@@ -30,32 +30,48 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
+type ToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
+
+const finalBotReplies = new WeakMap<ToolItem, string | null>();
+const botReplyCopiesByRows = new WeakMap<object, ReadonlySet<string>>();
+
+function finalBotReply(item: ToolItem): string | null {
+  let reply = finalBotReplies.get(item);
+  if (reply === undefined) {
+    const sent = botMessageFromToolItem(item);
+    reply = sent?.final === true ? sent.text.trim() : null;
+    finalBotReplies.set(item, reply);
+  }
+  return reply;
+}
+
 /**
- * Assistant text written in the same provider turn after a final `send_message` succeeded, before
- * the user says anything more: the copy of the reply that message already showed. History keeps
- * it; the feed hides it. A retry runs in a new provider turn, so its text stays.
+ * Rows hidden so a final `send_message` reply shows once: its same-turn copy while it streams,
+ * then the sent message once the copy is complete, so the settled turn folds like any other.
+ * A later row can hide an earlier one, so a cached feed rebuilds whenever this set changes.
  */
 export function botReplyCopyItemIds(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
 ): ReadonlySet<string> {
-  const repliedTurns = new Set<string>();
-  const copies = new Set<string>();
+  const cached = botReplyCopiesByRows.get(rows);
+  if (cached !== undefined) return cached;
+  const replies = new Map<string, { readonly itemId: string; readonly text: string }>();
+  const hidden = new Set<string>();
   for (const { item } of rows) {
-    if (item.type === "user_message") {
-      repliedTurns.clear();
-    } else if (item.providerTurnId === null) {
-      continue;
-    } else if (
-      item.type === "dynamic_tool" &&
-      item.status === "completed" &&
-      botMessageFromToolItem(item)?.final === true
-    ) {
-      repliedTurns.add(item.providerTurnId);
-    } else if (item.type === "assistant_message" && repliedTurns.has(item.providerTurnId)) {
-      copies.add(item.id);
+    if (item.type === "user_message") replies.clear();
+    if (item.providerTurnId === null) continue;
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const text = finalBotReply(item);
+      if (text !== null) replies.set(item.providerTurnId, { itemId: item.id, text });
+    } else if (item.type === "assistant_message") {
+      const reply = replies.get(item.providerTurnId);
+      const text = item.text.trim();
+      if (reply === undefined || !reply.text.startsWith(text)) continue;
+      hidden.add(!item.streaming && text === reply.text ? reply.itemId : item.id);
     }
   }
-  return copies;
+  botReplyCopiesByRows.set(rows, hidden);
+  return hidden;
 }
 
 export function workspacePreparationRetryRunIds(

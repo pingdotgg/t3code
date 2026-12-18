@@ -3294,6 +3294,7 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly botReplyCopies: ReadonlySet<string>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3441,6 +3442,8 @@ export function buildThreadFeed(
     }
   }
 
+  const botReplyCopies = botReplyCopyItemIds(visibleTurnItems);
+
   let restartIndex = -1;
   if (
     previous !== null &&
@@ -3449,7 +3452,8 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+    setsEqual(previous.botReplyCopies, botReplyCopies)
   ) {
     const firstChanged =
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
@@ -3465,8 +3469,6 @@ export function buildThreadFeed(
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
 
-  // A copy always follows its final message, so a restart before it rebuilds its row.
-  const botReplyCopies = botReplyCopyItemIds(visibleTurnItems);
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
@@ -3690,6 +3692,7 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            botReplyCopies,
             feed,
             restarts,
           };

@@ -654,8 +654,9 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
-  it("shows the bot's updates and final message in order, and hides only the reply text a successful final copies", () => {
+  it("shows the bot's updates and final message once, in order, and keeps every other reply text", () => {
     type ToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
+    type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
     const firstTurn = ProviderTurnId.make("provider-turn-1");
     // Claude gives every item its own node; only the provider turn ties a reply to its messages.
     const inTurn = (id: string, ordinal: number, providerTurnId = firstTurn) => ({
@@ -670,10 +671,14 @@ describe("buildThreadFeed", () => {
       input: {},
       output: { sentMessage: text, emotion: { label: "happy" }, final },
     });
-    const reply = (ordinal: number, providerTurnId = firstTurn): OrchestrationV2TurnItem => ({
+    const reply = (
+      ordinal: number,
+      providerTurnId = firstTurn,
+      text = "다 됐어요.",
+    ): AssistantItem => ({
       ...assistantMessage(),
       ...inTurn(`reply-${ordinal}`, ordinal, providerTurnId),
-      text: "다 됐어요.",
+      text,
     });
     const shown = (rows: OrchestrationV2ProjectedTurnItem[], cache?: ThreadFeedCache) =>
       buildThreadFeed(rows, cache === undefined ? undefined : { cache }).flatMap((entry) =>
@@ -690,19 +695,22 @@ describe("buildThreadFeed", () => {
       sent("update-1", 1, "확인해 볼게요.", false),
       sent("update-2", 2, "절반쯤 했어요.", false),
     ];
-    const asSent = [
-      "user:Run checks",
-      "sent:확인해 볼게요.",
-      "sent:절반쯤 했어요.",
-      "sent:다 됐어요.",
-    ];
+    const shownUpdates = ["user:Run checks", "sent:확인해 볼게요.", "sent:절반쯤 했어요."];
 
-    // The copy arrives after the final message, so the cached feed restarts before it.
+    // The cached feed rebuilds the earlier sent row once the copy completes.
     const cache = createThreadFeedCache();
     const final = sent("final", 3, "다 됐어요.", true);
     const beforeCopy = rowsOf([...updates, final]);
-    expect(shown(beforeCopy, cache)).toEqual(asSent);
-    expect(shown([...beforeCopy, projected(reply(4), 4)], cache)).toEqual(asSent);
+    expect(shown(beforeCopy, cache)).toEqual([...shownUpdates, "sent:다 됐어요."]);
+    const streaming = { ...reply(4, firstTurn, "다 "), streaming: true };
+    expect(shown([...beforeCopy, projected(streaming, 4)], cache)).toEqual([
+      ...shownUpdates,
+      "sent:다 됐어요.",
+    ]);
+    expect(shown([...beforeCopy, projected(reply(4), 4)], cache)).toEqual([
+      ...shownUpdates,
+      "assistant:다 됐어요.",
+    ]);
 
     const failedFinal: ToolItem = { ...final, status: "failed", output: { isError: true } };
     const steer: OrchestrationV2TurnItem = {
@@ -712,13 +720,24 @@ describe("buildThreadFeed", () => {
       inputIntent: "steer",
       text: "하나만 더",
     };
-    for (const items of [
-      [...updates, reply(3)],
-      [...updates, failedFinal, reply(4)],
-      [...updates, final, reply(4, ProviderTurnId.make("provider-turn-retry"))],
-      [...updates, final, steer, reply(5)],
-    ]) {
-      expect(shown(rowsOf(items)).at(-1)).toBe("assistant:다 됐어요.");
+    const addition = "하나 더 알려 드릴게요.";
+    for (const [items, tail] of [
+      [[...updates, reply(3)], ["assistant:다 됐어요."]],
+      [[...updates, failedFinal, reply(4)], ["assistant:다 됐어요."]],
+      [
+        [...updates, final, reply(4, ProviderTurnId.make("provider-turn-retry"))],
+        ["sent:다 됐어요.", "assistant:다 됐어요."],
+      ],
+      [
+        [...updates, final, steer, reply(5)],
+        ["sent:다 됐어요.", "user:하나만 더", "assistant:다 됐어요."],
+      ],
+      [
+        [...updates, final, reply(4, firstTurn, addition)],
+        ["sent:다 됐어요.", `assistant:${addition}`],
+      ],
+    ] as const) {
+      expect(shown(rowsOf(items))).toEqual([...shownUpdates, ...tail]);
     }
   });
 

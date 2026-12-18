@@ -1070,7 +1070,11 @@ function reuseTimelineEntries(
     !shallow(input.attempts, before.attempts) ||
     !shallow(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
-    input.resolve !== before.resolve
+    input.resolve !== before.resolve ||
+    !shallow(
+      botReplyCopyItemIds(input.visibleTurnItems),
+      botReplyCopyItemIds(before.visibleTurnItems),
+    )
   ) {
     return null;
   }
