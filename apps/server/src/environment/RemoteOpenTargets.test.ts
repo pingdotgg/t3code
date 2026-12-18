@@ -164,7 +164,7 @@ describe("RemoteOpenTargets", () => {
           username: "t3-user",
         });
         expect(targets).toEqual(
-          lan ? [{ kind: "mdns", host: "studio.local", username: "t3-user" }] : [],
+          lan ? [{ kind: "mdns", host: "studio.local", username: "t3-user", sshd: true }] : [],
         );
       }),
   );
