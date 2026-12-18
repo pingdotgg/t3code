@@ -2,7 +2,9 @@ import { useClerk } from "@clerk/react";
 import {
   createCloudAccountService,
   ManagedRelay,
+  observeClerkRelayTokenRequests,
   setManagedRelaySession,
+  type ClerkTokenFailureInfo,
 } from "@t3tools/client-runtime/relay";
 import {
   reportAtomCommandResult,
@@ -25,14 +27,24 @@ export function deactivateManagedRelayAuthentication(): void {
 export function activateManagedRelayAuthentication(
   accountId: string,
   readClerkToken: () => Promise<string | null>,
+  lastClerkTokenFailure?: () => ClerkTokenFailureInfo | null,
 ): void {
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken,
+    ...(lastClerkTokenFailure !== undefined ? { lastClerkTokenFailure } : {}),
   });
 }
 
 type ClerkInstance = ReturnType<typeof useClerk>;
+
+function safeResolveRelayClerkTokenTemplate(): string | undefined {
+  try {
+    return resolveRelayClerkTokenOptions()?.template;
+  } catch {
+    return undefined;
+  }
+}
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
   return async () =>
@@ -60,8 +72,13 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   deactivate: deactivateManagedRelayAuthentication,
   detach: deactivateManagedRelayAuthentication,
   cleanUp: cleanUpManagedRelayAccount,
-  activate: ({ source, accountId }) =>
-    activateManagedRelayAuthentication(accountId, clerkTokenReader(source)),
+  activate: ({ source, accountId }) => {
+    const lastClerkTokenFailure = observeClerkRelayTokenRequests(
+      source,
+      safeResolveRelayClerkTokenTemplate(),
+    );
+    activateManagedRelayAuthentication(accountId, clerkTokenReader(source), lastClerkTokenFailure);
+  },
 });
 
 export function ManagedRelayAuthProvider({ children }: { readonly children: ReactNode }) {
