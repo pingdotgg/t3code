@@ -4660,7 +4660,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
-    // The last value of a key wins, as with `git config --get`.
+    // The last value of a key wins, as with `git config --get`. A valueless key reads as null and
+    // an explicitly empty one as "", which Git treats as false.
     const configValues = new Map(
       config
         .split("\0")
@@ -4669,12 +4670,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const newline = entry.indexOf("\n");
           return newline === -1
             ? [entry, null]
-            : [entry.slice(0, newline), entry.slice(newline + 1).trim() || null];
+            : [entry.slice(0, newline), entry.slice(newline + 1).trim()];
         }),
     );
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
-      configValues.get("status.showuntrackedfiles") ?? null,
+      configValues.get("status.showuntrackedfiles") || null,
     );
     // With weaker stat checks, an in-place edit restoring size and mtime matches stats a skipped
     // refresh left behind, so only a full refresh keeps the index's stats current.

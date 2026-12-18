@@ -6039,36 +6039,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect("keeps saving index stats when Git does not trust ctime", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const file = (yield* Path.Path).join(cwd, "tracked.txt");
-        yield* git(cwd, ["config", "core.trustctime", "false"]);
-        yield* git(cwd, ["config", "core.checkStat", "default"]);
-        yield* writeTextFile(cwd, "tracked.txt", "original\n");
-        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
-        yield* git(cwd, ["add", "tracked.txt"]);
-        yield* git(cwd, ["commit", "-m", "add tracked file"]);
-        yield* driver.statusDetailsLocal(cwd);
-        yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
-        yield* driver.statusDetailsLocal(cwd);
+      // Git reads an explicitly empty value as false.
+      Effect.forEach(
+        ["false", ""],
+        (trustCtime) =>
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            yield* initRepoWithCommit(cwd);
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const file = (yield* Path.Path).join(cwd, "tracked.txt");
+            yield* git(cwd, ["config", "core.trustctime", trustCtime]);
+            yield* git(cwd, ["config", "core.checkStat", "default"]);
+            yield* writeTextFile(cwd, "tracked.txt", "original\n");
+            yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+            yield* git(cwd, ["add", "tracked.txt"]);
+            yield* git(cwd, ["commit", "-m", "add tracked file"]);
+            yield* driver.statusDetailsLocal(cwd);
+            yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
+            yield* driver.statusDetailsLocal(cwd);
 
-        // Same size and the committed mtime: only the stats the last refresh saved tell it apart.
-        NodeFS.writeFileSync(file, "modified\n");
-        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
-        const status = yield* driver.statusDetailsLocal(cwd);
+            // Same size and the committed mtime: only the stats the last refresh saved tell it apart.
+            NodeFS.writeFileSync(file, "modified\n");
+            yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+            const status = yield* driver.statusDetailsLocal(cwd);
 
-        assert.deepStrictEqual(
-          status.workingTree.files.map(({ path, insertions, deletions }) => ({
-            path,
-            insertions,
-            deletions,
-          })),
-          [{ path: "tracked.txt", insertions: 1, deletions: 1 }],
-        );
-      }),
+            assert.deepStrictEqual(
+              status.workingTree.files.map(({ path, insertions, deletions }) => ({
+                path,
+                insertions,
+                deletions,
+              })),
+              [{ path: "tracked.txt", insertions: 1, deletions: 1 }],
+            );
+          }),
+        { discard: true },
+      ),
     );
 
     it.effect("gives status and the numstat their full timeout after a slow index refresh", () =>
