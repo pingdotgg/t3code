@@ -283,7 +283,10 @@ import {
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
-import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import {
+  holdComposerMenuItemIndex,
+  resolveComposerMenuActiveItemId,
+} from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
@@ -1379,6 +1382,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerHighlightedSearchKey, setComposerHighlightedSearchKey] = useState<string | null>(
     null,
   );
+  const [composerHighlightedIndex, setComposerHighlightedIndex] = useState(-1);
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
@@ -1507,8 +1511,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
+  const composerKeptItemId =
+    composerHighlightedSearchKey === composerMenuSearchKey ? composerHighlightedItemId : null;
   const {
-    items: composerMenuItems,
+    items: composerMenuMatches,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
@@ -1536,9 +1542,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
-    keepItemId:
-      composerHighlightedSearchKey === composerMenuSearchKey ? composerHighlightedItemId : null,
+    keepItemId: composerKeptItemId,
   });
+  const composerMenuItems = holdComposerMenuItemIndex(
+    composerMenuMatches,
+    composerKeptItemId,
+    composerHighlightedIndex,
+  );
 
   const composerMenuOpen = Boolean(composerTrigger);
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
@@ -2807,6 +2817,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onComposerMenuItemHighlighted = (itemId: string | null) => {
     setComposerHighlightedItemId(itemId);
     setComposerHighlightedSearchKey(composerMenuSearchKey);
+    setComposerHighlightedIndex(composerMenuItems.findIndex((item) => item.id === itemId));
   };
   const onComposerMenuItemHighlightedStable = useStableCallback(onComposerMenuItemHighlighted);
 
@@ -2822,6 +2833,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const nextItem = composerMenuItems[nextIndex];
     setComposerHighlightedItemId(nextItem?.id ?? null);
     setComposerHighlightedSearchKey(composerMenuSearchKey);
+    setComposerHighlightedIndex(nextIndex);
   };
 
   const blurMobileComposerAfterSend = () => {
