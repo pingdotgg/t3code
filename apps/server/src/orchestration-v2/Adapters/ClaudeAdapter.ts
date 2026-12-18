@@ -8301,6 +8301,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const clearPendingBackgroundTasksForNativeThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (nativeThreadId: string) {
+            // The tasks are gone with their process; no task_notification will end their tails.
+            yield* Effect.forEach(
+              rosterForNativeThread(
+                yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                nativeThreadId,
+              ).keys(),
+              stopTaskOutputTailOfTask,
+              { discard: true },
+            );
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               if (!current.has(nativeThreadId)) {
                 return current;
@@ -8391,8 +8400,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
             nativeThreadId,
           );
-          // The process took its background commands along; no task_notification will end their tails.
-          yield* Effect.forEach(roster.keys(), stopTaskOutputTailOfTask, { discard: true });
           const hadRoster = roster.size > 0;
           const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
           const hadPersistedRoster = (remembered?.pendingBackgroundTasks?.length ?? 0) > 0;
