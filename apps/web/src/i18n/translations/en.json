@@ -9749,7 +9749,6 @@
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "1b8e5125412bfefb": "Share with guest",
-  "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
@@ -23549,5 +23548,15 @@
   "d72454d6d8c37c45": "The agent asks a question",
   "1ff5ca2e6b23a6ef": ["Your answer to ", ["question"]],
   "2809aeaf6482b9b8": "Your answer",
-  "2ce25cbd97c6d683": "Answer"
+  "2ce25cbd97c6d683": "Answer",
+  "1cd397b6675e63cb": "What the guest can do",
+  "7cabeda5bdf173f0": "Full access",
+  "e216f702052633c6": "Can view",
+  "776cfc95597953df": "The guest sees the thread as you do, including command output and the agent's reasoning. Only you can change who it is shared with or stop sharing.",
+  "db66114e7d349bd3": "This machine runs an older T3 Code, so each message the guest sends waits for your approval.",
+  "b34789468aa8c22c": "Can view",
+  "2f7a70fc54b23f1b": "Watches the thread live. They cannot send messages or act on it.",
+  "d73021b221188fbb": "Full access",
+  "62bd46f4e242899c": "Sends messages to the agent, stops turns, and answers the agent's questions and approvals.",
+  "9893d8e5122260a3": "The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine."
 }
