@@ -72,6 +72,7 @@ export const definition = defineSourceControl({
     tokenAccess: "read and write access to pull requests and contents",
     newTokenUrl: (host) => `https://${host}/settings/personal-access-tokens/new`,
     appSignIn: APP_SIGN_IN,
+    accountRules: true,
   },
   changeRequest: {
     shortLabel: "PR",

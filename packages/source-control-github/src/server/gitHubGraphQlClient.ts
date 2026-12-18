@@ -290,13 +290,24 @@ const layerProtocol = GraphQLProtocol.layerHttp({
 
 export const layer = Layer.merge(GitHubGraphQlAuth.layer, layerProtocol);
 
-/** Isolate credentials/rate-limit scopes; transport URLs already separate hosts. */
-export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) =>
-  JSON.stringify([
+/**
+ * Isolate credentials (pinned, or chosen for the repository) and rate-limit scopes; transport
+ * URLs already separate hosts.
+ */
+export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) => {
+  const scoped = Context.getOrElse(
+    context,
+    GitHubRequestPolicy.GitHubCredentialRepository,
+    () => null,
+  );
+  return JSON.stringify([
     Context.getOrElse(context, GitHubRequestPolicy.PinnedGitHubCredential, () => null)
       ?.credentialFingerprint ?? null,
+    // A repository whose credential could not be chosen batches alone, never under another's.
+    scoped === null ? null : (scoped.held?.fingerprint ?? `unchosen:${scoped.repository}`),
     Context.getOrElse(context, SourceControlRateLimit.CredentialScope, () => ""),
   ]);
+};
 
 const fromClientError = (
   target: { readonly host: string; readonly operation: string },

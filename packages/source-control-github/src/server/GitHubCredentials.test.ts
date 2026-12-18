@@ -28,15 +28,20 @@ const TOKEN_VARIABLES = [
 
 const ENTERPRISE_TOKEN_VARIABLES = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
 
-const hostSettings = (
-  hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }>,
-) =>
+type HostChoice = {
+  readonly account?: string;
+  readonly enabled?: boolean;
+  readonly owners?: Record<string, string>;
+  readonly repositories?: Record<string, string>;
+};
+
+const hostSettings = (hosts: Record<string, HostChoice>) =>
   Object.fromEntries(
     Object.entries(hosts).map(([host, choice]) => [host, { enabled: true, ...choice }]),
   );
 
 function harness(
-  hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }> = {},
+  hosts: Record<string, HostChoice> = {},
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
@@ -184,6 +189,46 @@ describe("GitHubCredentials", () => {
       expect(calls).toHaveLength(3);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "resolves repository, owner, host and active credentials in order, skipping stale rules",
+    () => {
+      const { layer } = harness(
+        {
+          "github.com": {
+            account: "personal",
+            owners: { acme: "work", departed: "gone", same: "personal" },
+            repositories: { "acme/handbook": "docs", "acme/legacy": "gone" },
+          },
+          "ghe.example.test": { account: "gone", owners: { acme: "gone" } },
+        },
+        ["gone"],
+        {},
+        "me",
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const tokenFor = (host: string, repository: string) =>
+          credentials
+            .get(host, repository)
+            .pipe(Effect.map((credential) => Redacted.value(credential.token)));
+        expect(yield* tokenFor("GitHub.com", "Acme/Handbook")).toBe("token-for-docs");
+        expect(yield* tokenFor("github.com", "acme/web")).toBe("token-for-work");
+        expect(yield* tokenFor("github.com", "acme/legacy")).toBe("token-for-work");
+        expect(yield* tokenFor("github.com", "departed/web")).toBe("token-for-personal");
+        expect(yield* tokenFor("github.com", "other/web")).toBe("token-for-personal");
+        expect(yield* tokenFor("github.com", "constructor/repo")).toBe("token-for-personal");
+        expect(yield* tokenFor("ghe.example.test", "acme/web")).toBe("active-token");
+        // A rule is the reason a login acts, even one naming the host's own login.
+        const ruledFor = (repository: string) =>
+          credentials.get("github.com", repository).pipe(Effect.map((held) => held.ruled === true));
+        expect(yield* ruledFor("acme/web")).toBe(true);
+        expect(yield* ruledFor("departed/web")).toBe(false);
+        expect(yield* ruledFor("other/web")).toBe(false);
+        expect(yield* ruledFor("same/web")).toBe(true);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);

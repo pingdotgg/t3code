@@ -67,37 +67,49 @@ export interface PullRequestEventsInput {
 export const make = Effect.gen(function* () {
   const rest = yield* GitHubRest.GitHubRest;
   const httpClient = yield* HttpClient.HttpClient;
-  /** Keyed by host for account-wide refusals, and by pull request for one it cannot read. */
+  /**
+   * Keyed by host for account-wide refusals, and by pull request for one it cannot read, each per
+   * account: repositories on one host can be read as different logins.
+   */
   const pausedUntil = new Map<string, number>();
 
   const subscribe = Effect.fn("GitHubPullRequestEvents.subscribe")(function* (
     input: PullRequestEventsInput,
   ) {
     const resourceUrl = `https://${input.host}/${input.repository}/pull/${input.number}`;
+    const account = yield* rest.credential(input.host, { repository: input.repository }).pipe(
+      Effect.map((held) => held.fingerprint),
+      Effect.orElseSucceed(() => ""),
+    );
+    const hostKey = `${input.host}\n${account}`;
+    const resourceKey = `${resourceUrl}\n${account}`;
     const now = yield* Clock.currentTimeMillis;
-    if (Math.max(pausedUntil.get(input.host) ?? 0, pausedUntil.get(resourceUrl) ?? 0) > now) {
+    if (Math.max(pausedUntil.get(hostKey) ?? 0, pausedUntil.get(resourceKey) ?? 0) > now) {
       return Option.none();
     }
     const pause = (key: string, duration: Duration.Duration) =>
       Effect.sync(() => pausedUntil.set(key, now + Duration.toMillis(duration)));
     const response = yield* rest
-      .rest({
-        host: input.host,
-        operation: "subscribePullRequestEvents",
-        method: "POST",
-        path: "event-subscriptions",
-        body: { resource_url: resourceUrl, event_types: EVENT_TYPES },
-      })
+      .withRepositoryAccount(
+        input,
+        rest.rest({
+          host: input.host,
+          operation: "subscribePullRequestEvents",
+          method: "POST",
+          path: "event-subscriptions",
+          body: { resource_url: resourceUrl, event_types: EVENT_TYPES },
+        }),
+      )
       .pipe(
         Effect.asSome,
         Effect.catchTags({
           GitHubApiNotFoundError: () =>
-            pause(resourceUrl, REFUSED_PAUSE).pipe(Effect.as(Option.none())),
+            pause(resourceKey, REFUSED_PAUSE).pipe(Effect.as(Option.none())),
           GitHubApiResponseError: (error) =>
             (error.status === 403
-              ? pause(input.host, REFUSED_PAUSE)
+              ? pause(hostKey, REFUSED_PAUSE)
               : error.status === 422
-                ? pause(input.host, LIMIT_PAUSE)
+                ? pause(hostKey, LIMIT_PAUSE)
                 : Effect.void
             ).pipe(Effect.as(Option.none())),
         }),
@@ -114,29 +126,34 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // As the account that subscribed: another login's DELETE is refused and the slot leaks.
   const unsubscribe = Effect.fn("GitHubPullRequestEvents.unsubscribe")(function* (
-    host: string,
+    input: PullRequestEventsInput,
     id: string | number,
   ) {
     yield* rest
-      .rest({
-        host,
-        operation: "unsubscribePullRequestEvents",
-        method: "DELETE",
-        path: `event-subscriptions/${encodeURIComponent(String(id))}`,
-      })
+      .withRepositoryAccount(
+        input,
+        rest.rest({
+          host: input.host,
+          operation: "unsubscribePullRequestEvents",
+          method: "DELETE",
+          path: `event-subscriptions/${encodeURIComponent(String(id))}`,
+        }),
+      )
       .pipe(Effect.ignore);
   });
 
   /** One SSE connection: "changed" when it opens and per event, and last, how it ended. */
   const connection = (
     host: string,
+    repository: string,
     eventsUrl: string,
     personal: boolean,
   ): Stream.Stream<"changed" | Ending> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const held = yield* rest.credential(host, { personal });
+        const held = yield* rest.credential(host, { personal, repository });
         const response = yield* (
           httpClient
             .execute(
@@ -202,7 +219,7 @@ export const make = Effect.gen(function* () {
           Effect.map((openedAt) => {
             let ending: Ending = "reconnect";
             let changes = 0;
-            return connection(target.host, eventsUrl, personal).pipe(
+            return connection(target.host, target.repository, eventsUrl, personal).pipe(
               Stream.flatMap((element) => {
                 if (element === "changed") {
                   changes += 1;
@@ -249,7 +266,7 @@ export const make = Effect.gen(function* () {
     const subscription = (session: { renew: boolean }): Stream.Stream<void> =>
       Stream.unwrap(
         Effect.acquireRelease(subscribe(target), (held) =>
-          Option.isSome(held) ? unsubscribe(target.host, held.value.id) : Effect.void,
+          Option.isSome(held) ? unsubscribe(target, held.value.id) : Effect.void,
         ).pipe(
           Effect.map(
             Option.match({
