@@ -360,6 +360,35 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         output: null,
       },
     });
+    // A launch notice steered into a turn that ended before the provider confirmed reading it.
+    const notice = yield* createThread("unread-notice");
+    yield* createRun(notice, "interrupted");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-notice"),
+      type: "turn-item.updated",
+      threadId: notice,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:unread-notice"),
+        threadId: notice,
+        runId: RunId.make(`run:${notice}:1`),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        status: "pending",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        source: { kind: "system" },
+        outcome: "completed",
+        summary: "Launched thread completed",
+      },
+    });
     const outboxOnly = yield* createThread("outbox-only");
     yield* outbox.enqueue([
       {
@@ -415,7 +444,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       ],
       ["queued-runs", [queued], "runs_recovery_idx"],
       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
-      ["unread-steers", [], "turn_items_active_run_idx"],
+      ["unread-steers", [notice], "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
       [
         "subagent-results",

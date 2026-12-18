@@ -1236,6 +1236,23 @@ function followsCurrentConversation(
   );
 }
 
+// A launch's completion notice has no other record the agent reads. Steered into a turn it stays
+// unread until the provider confirms it, and takes a turn of its own if the turn ends first.
+function isSteerableServerNotice(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "creationSource" | "notification" | "delegatedCompletion" | "senderThreadId"
+  >,
+): boolean {
+  return (
+    message.creationSource === "server" &&
+    message.notification?.source.kind === "system" &&
+    message.delegatedCompletion === undefined &&
+    // A handoff continuation names its own thread and resumes it in the new worktree.
+    message.senderThreadId === undefined
+  );
+}
+
 function queuedRunModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
@@ -4121,20 +4138,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
 
+  const isUnreadNotice = (item: OrchestrationV2TurnItem) =>
+    item.type === "notification" &&
+    item.source.kind === "system" &&
+    (item.status === "pending" || item.status === "cancelled");
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["pending"],
+      turnItemTypes: ["user_message", "notification"],
+      turnItemStatuses: ["pending", "cancelled"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
-    const unread = turnItems.filter(isUnreadSteer);
+    const unread = turnItems.filter((item) => isUnreadSteer(item) || isUnreadNotice(item));
     if (unread.length === 0) return;
-    const messageIds = unread.flatMap((item) =>
-      item.type === "user_message" ? [item.messageId] : [],
+    // A notification item does not name its message; the message's id derives the item's.
+    const noticeRunIds = unread.flatMap((item) =>
+      item.type === "notification" && item.runId !== null ? [item.runId] : [],
     );
+    const notices =
+      noticeRunIds.length === 0
+        ? []
+        : (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+            messageRunIds: noticeRunIds,
+          })).messages.filter(isSteerableServerNotice);
+    const messageIdOf = (item: OrchestrationV2TurnItem) =>
+      item.type === "user_message"
+        ? item.messageId
+        : notices.find(
+            (notice) => idAllocator.derive.userTurnItem({ messageId: notice.id }) === item.id,
+          )?.id;
+    const messageIds = unread.flatMap((item) => messageIdOf(item) ?? []);
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
       messageIds,
     });
@@ -4142,22 +4178,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
+      const messageId = messageIdOf(item);
       const message = projection.messages.find(
-        (candidate) =>
-          item.type === "user_message" &&
-          candidate.id === item.messageId &&
-          candidate.runId === item.runId,
+        (candidate) => candidate.id === messageId && candidate.runId === item.runId,
       );
       if (
         run === undefined ||
         message === undefined ||
+        // A notice that started its own run was not steered.
+        (item.type === "notification" && run.userMessageId === message.id) ||
         isActiveRun(run) ||
         (yield* awaitsCheckpointCapture(run))
       ) {
         continue;
       }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+      // A notice has no sender to resend it, so its follow-up waits in the held queue instead.
+      if (
+        item.type === "user_message" &&
+        (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
+      ) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -4222,7 +4262,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (left, right) =>
         left.afterRunOrdinal - right.afterRunOrdinal || left.item.ordinal - right.item.ordinal,
     );
-    for (const { run, message, steer, afterRunOrdinal } of placed) {
+    for (const { item, run, message, steer, afterRunOrdinal } of placed) {
       const followUp = {
         type: "message.dispatch",
         commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
@@ -4230,7 +4270,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
-        ...(message.followsThreadSelection === true
+        // A notice picks no model: its turn runs on the thread's selection, as when it queues.
+        ...(message.followsThreadSelection === true || item.type === "notification"
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
         text: message.text,
@@ -7602,7 +7643,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly providerInstanceId: ProviderInstanceId;
         readonly modelSwitch?: OrchestrationV2ModelSwitch | undefined;
         readonly ordinal?: number;
+        readonly unreadUntilConfirmed?: boolean;
       }) {
+        const unreadUntilConfirmed = messageInput.unreadUntilConfirmed === true;
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -7646,10 +7689,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeItemRef: null,
           parentItemId: null,
           ordinal: messageInput.ordinal ?? (yield* nextTurnItemOrdinal(input.projection)),
-          status: "completed",
+          status: unreadUntilConfirmed ? "pending" : "completed",
           title: null,
           startedAt: now,
-          completedAt: now,
+          completedAt: unreadUntilConfirmed ? null : now,
           updatedAt: now,
           type: "user_message",
           messageId: input.messageId,
@@ -7769,6 +7812,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurnId: providerTurn.id,
         providerThreadId: providerThread.id,
         providerInstanceId: targetRun.providerInstanceId,
+        // Stop or a restart can retire the steer before the provider is asked, with no other trace.
+        unreadUntilConfirmed: isSteerableServerNotice(input),
       });
       yield* Ref.update(input.effects, (existing) => [
         ...existing,
@@ -8333,8 +8378,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // Stop drops a steer it reached, but holds a server notice in the queue as it does a queued one.
+    let steerFollowUpHeldByStop = false;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+      const stopReachedSource =
+        source !== undefined && (yield* stopReachedRun(command, command.threadId, source.id));
+      steerFollowUpHeldByStop = stopReachedSource && isSteerableServerNotice(command);
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
@@ -8343,7 +8393,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (yield* stopReachedRun(command, command.threadId, source.id))
+        (stopReachedSource && !steerFollowUpHeldByStop)
       ) {
         yield* emit(
           events,
@@ -8977,7 +9027,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || goalNotice)
+        : noticeKind === "delegated_task" ||
+          goalNotice ||
+          (command.restartContinuationOfRunId === undefined && isSteerableServerNotice(command)))
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -9396,6 +9448,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
+        steerFollowUpHeldByStop ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&

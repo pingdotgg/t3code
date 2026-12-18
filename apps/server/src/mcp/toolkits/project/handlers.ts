@@ -234,9 +234,10 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
- * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
- * any error drops it. Stable ids make a launch retry's second notice a replay.
+ * For `notifyOnCompletion`: sends the caller one notice, steered into its running turn or queued,
+ * once the launch's first run and the work it delegated end. Best effort and detached from the
+ * tool call: a restart, a lost link or any error drops it. Stable ids make a launch retry's
+ * second notice a replay.
  */
 const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   function* (

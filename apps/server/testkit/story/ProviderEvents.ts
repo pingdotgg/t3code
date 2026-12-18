@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1003,13 +1004,27 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-        const steer = turnItems.findLast(
-          (item) =>
-            item.type === "user_message" &&
-            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-        );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const { turnItems, messages } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        // A steered notice is a notification item; its message's id derives the item's.
+        const steers = turnItems.flatMap((item) => {
+          if (item.type === "user_message") {
+            return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"
+              ? [{ id: item.id, runId: item.runId, messageId: item.messageId }]
+              : [];
+          }
+          const notice =
+            item.type === "notification" && item.status === "pending"
+              ? messages.find(
+                  (message) =>
+                    IdAllocator.derive.userTurnItem({ messageId: message.id }) === item.id,
+                )
+              : undefined;
+          return notice === undefined
+            ? []
+            : [{ id: item.id, runId: item.runId, messageId: notice.id }];
+        });
+        const steer = steers.at(-1);
+        if (steer === undefined || steer.runId === null) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });

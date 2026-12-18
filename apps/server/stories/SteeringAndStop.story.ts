@@ -973,4 +973,68 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  const launchNotice = (threadId: ReturnType<typeof Thread.ref>) =>
+    Thread.queue(threadId, "launch-ended", {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "system" },
+        outcome: "completed",
+        summary: "Launched thread completed",
+      },
+    });
+
+  it.effect("[#59277] a launch notice the turn ended without reading takes the next turn", () => {
+    const t1 = Thread.ref("launch-notice-unread");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(launchNotice(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launch-ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "launch-ended"),
+      Story.runs(t1, ["completed", "running"]),
+    );
+  });
+
+  it.effect("[#59277] a launch notice the provider confirms reading is not sent again", () => {
+    const t1 = Thread.ref("launch-notice-read");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(launchNotice(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launch-ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
+  it.effect(
+    "[#59277] Stop holds an unread launch notice in the queue until the next message",
+    () => {
+      const t1 = Thread.ref("launch-notice-stopped");
+      return story(
+        Story.runningTurn(t1, "long task"),
+        // An earlier steer the provider never answers keeps the notice's own steer from being sent.
+        Story.when(Thread.steer(t1, "earlier")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "earlier" }),
+        Story.when(launchNotice(t1)),
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+
+        // As for any held message, the send that releases the queue goes first.
+        Story.when(Thread.send(t1, "carry on")),
+        Story.turnStarts(t1, "carry on"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "launch-ended"),
+        Story.runs(t1, ["interrupted", "completed", "running"]),
+      );
+    },
+  );
 });
