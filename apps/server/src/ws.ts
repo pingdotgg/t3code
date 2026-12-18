@@ -2485,27 +2485,28 @@ export const layerServerConfigWsRpc = (options: {
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
+            if (input.acpRetryId) {
+              const outcome = yield* providerRegistry.refreshUsageLimits(input.instanceId, {
+                fresh: input.fresh === true,
+                acpRetryId: input.acpRetryId,
+              });
+              return { providers: [], acpRetryOutcome: outcome ?? "skipped" };
+            }
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
             }
             if (input.limitsOnly === true) {
-              const [outcome] = yield* Effect.all(
+              yield* Effect.all(
                 [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
                     fresh: input.fresh === true,
-                    acpRetryId: input.acpRetryId,
                   }),
-                  input.instanceId === undefined && !input.acpRetryId
-                    ? usageLimitSources.refresh
-                    : Effect.void,
                 ],
-                { concurrency: "unbounded" },
+                { concurrency: "unbounded", discard: true },
               );
-              return {
-                providers: [],
-                ...(input.acpRetryId && { acpRetryOutcome: outcome ?? "skipped" }),
-              };
+              return { providers: [] };
             }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({

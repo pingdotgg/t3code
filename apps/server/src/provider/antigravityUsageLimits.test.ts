@@ -412,19 +412,26 @@ describe("Antigravity usage limits", () => {
           version: "1.5.32",
           script: 'if [ "$1" = acp ]; then touch "$(dirname "$0")/profile/started"; fi; exit 1',
         });
-        const { acpRetryId } = yield* usage.probe;
-        expect(acpRetryId).toBeDefined();
+        const first = yield* usage.probe;
+        const latest = yield* usage.probe;
+        expect(first.acpRetryId).toBeDefined();
+        expect(latest.acpRetryId).toBeDefined();
+        expect(latest.acpRetryId).not.toBe(first.acpRetryId);
         const published = {
           checkedAt: "2026-10-09T12:00:00.000Z",
           windows: [{ id: "5h", kind: "session" as const, label: "Session", usedPercent: 75 }],
+          acpRetryId: first.acpRetryId,
         };
-        const unrelated = yield* usage.probeViaAcp("previous-request");
-        expect(resolveUsageLimitsAfterProbe({ published, probed: unrelated })).toBe(published);
+        const late = yield* usage.probeViaAcp(first.acpRetryId);
+        expect(resolveUsageLimitsAfterProbe({ published, probed: late })).toEqual({
+          ...published,
+          acpRetryId: latest.acpRetryId,
+        });
         yield* fs.writeFileString(
           path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
           "replacement",
         );
-        const stale = yield* usage.probeViaAcp(acpRetryId);
+        const stale = yield* usage.probeViaAcp(latest.acpRetryId);
         expect(stale.acpRetryId).toBeUndefined();
         expect(resolveUsageLimitsAfterProbe({ published, probed: stale })?.windows).toEqual([]);
         expect(yield* fs.exists(path.join(usage.profileDirectory, "started"))).toBe(false);
@@ -442,18 +449,20 @@ describe("Antigravity usage limits", () => {
           const started = yield* Queue.unbounded<void>();
           let hang = false;
           let hangSetup = false;
+          let hangRecovery = false;
           const stall = Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never));
           const hung = ChildProcessSpawner.make((command) =>
             hang ? stall : spawner.spawn(command),
           );
           const usage = yield* probeWith({
             version: "1.5.31",
-            script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            script: `${writeLoginLog}\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           }).pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, hung),
             Effect.provideService(FileSystem.FileSystem, {
               ...fs,
               copyFile: (...args) => (hangSetup ? stall : fs.copyFile(...args)),
+              readFileString: (...args) => (hangRecovery ? stall : fs.readFileString(...args)),
             }),
           );
           const published = yield* usage.probe;
@@ -467,11 +476,14 @@ describe("Antigravity usage limits", () => {
           const retained = resolveUsageLimitsAfterProbe({ published, probed: timeout });
           expect(retained?.windows).toEqual(published.windows);
           hangSetup = true;
-          const setup = yield* Effect.forkChild(usage.probeViaAcp(timeout.acpRetryId));
-          yield* Queue.take(started);
-          yield* TestClock.adjust("30 seconds");
-          const failed = yield* Fiber.join(setup);
-          expect(failed.acpRetryId).toBe(timeout.acpRetryId);
+          for (const probe of [usage.probe, usage.probeViaAcp(timeout.acpRetryId)]) {
+            const setup = yield* Effect.forkChild(probe);
+            yield* Queue.take(started);
+            yield* TestClock.adjust("30 seconds");
+            const failed = yield* Fiber.join(setup);
+            expect(failed.acpRetryId).toBe(timeout.acpRetryId);
+            expect(failed).not.toHaveProperty("retrySkipped", true);
+          }
           hangSetup = false;
           const retry = yield* Effect.forkChild(usage.probeViaAcp(timeout.acpRetryId));
           yield* Queue.take(started);
@@ -485,6 +497,33 @@ describe("Antigravity usage limits", () => {
           expect(
             resolveUsageLimitsAfterProbe({ published: retained, probed: stale })?.windows,
           ).toEqual([]);
+
+          // A successful CLI read for the new sign-in can supersede the retry before publication.
+          hang = false;
+          const fresh = yield* usage.probe;
+          expect(fresh.checkedAt).not.toBe(published.checkedAt);
+          expect(fresh.windows).toHaveLength(3);
+          const late = yield* usage.probeViaAcp(timeout.acpRetryId);
+          expect(late).toEqual({ ...fresh, cliEmail: "person@x.com", retrySkipped: true });
+
+          hang = true;
+          const blocked = yield* Effect.forkChild(usage.probe);
+          yield* Queue.take(started);
+          hangRecovery = true;
+          yield* TestClock.adjust("30 seconds");
+          yield* Queue.take(started);
+          yield* TestClock.adjust("5 seconds");
+          const unverified = yield* Fiber.join(blocked);
+          expect(unverified.acpRetryId).toBeUndefined();
+          expect(
+            resolveUsageLimitsAfterProbe({ published: retained, probed: unverified })?.windows,
+          ).toEqual([]);
+          // Publishing the cleared limits reads the same token again during a health check.
+          const email = yield* Effect.forkChild(usage.accountEmail);
+          yield* Queue.take(started);
+          yield* TestClock.adjust("5 seconds");
+          expect(email.pollUnsafe()).toBeDefined();
+          expect(yield* Fiber.join(email)).toBeUndefined();
         }).pipe(Effect.scoped),
     );
 

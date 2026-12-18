@@ -254,6 +254,7 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 type AntigravityUsageResult = ServerProviderUsageLimits & {
   /** Present for authoritative reads, including an empty result when the sign-in changed. */
   readonly cliEmail?: string | undefined;
+  readonly retrySkipped?: boolean;
 };
 
 interface AntigravityProviderOptions {
@@ -455,7 +456,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       withUsageAccess(usageAccess, probe).pipe(
         Effect.tap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
-            const { cliEmail, ...probed } = result;
+            const { cliEmail, retrySkipped: _retrySkipped, ...probed } = result;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
             return {
@@ -484,8 +485,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             Effect.forkIn(scope),
           ),
         ),
-        Effect.map((result): AcpRetryOutcome => {
-          if (result.needsUsageAccess || result.unavailable?.reason === "unsupported")
+        Effect.map((result: AntigravityUsageResult): AcpRetryOutcome => {
+          if (
+            result.retrySkipped ||
+            result.needsUsageAccess ||
+            (result.unavailable?.reason === "unsupported" && !result.acpRetryId)
+          )
             return "skipped";
           return result.windows.length ? "success" : "failed";
         }),

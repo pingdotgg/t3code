@@ -1074,9 +1074,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* refresh({ fresh: true });
       expect((yield* failed)?.usageLimits?.windows).toEqual(acpLimits.windows);
       const retried = yield* harness.nextPublish((s) => s.usageLimits?.acpRetryId === "again");
-      result = { ...failedUsage, acpRetryId: "again" };
+      // A new sign-in drops the old windows but can still offer an ACP retry.
+      result = { ...failedUsage, unavailable: { reason: "unsupported" }, acpRetryId: "again" };
       yield* harness.provider.onSessionStarted(started, undefined, { refreshUsage: true });
-      yield* retried;
+      expect((yield* retried)?.usageLimits?.windows).toEqual([]);
+      // A setup failure replays the verified warning for that sign-in.
+      expect(yield* refresh({ fresh: true, acpRetryId: "again" })).toBe("failed");
       result = {
         checkedAt: acpLimits.checkedAt,
         windows: [],

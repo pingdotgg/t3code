@@ -38,6 +38,7 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
 const PROBE_TIMEOUT_MS = 30_000;
+const RECOVERY_TIMEOUT_MS = 2_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const ACP_UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_ACP_USAGE_MIN_VERSION} or newer to check limits via ACP.`;
@@ -278,12 +279,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
 
   // Only the opaque id leaves the server. A client can still have the old warning after a sign-in.
-  let retry: { id: string; token: string; fingerprint: string } | undefined;
+  type SignIn = { token: string; fingerprint: string };
+  let latest: (SignIn & { limits: ServerProviderUsageLimits }) | undefined;
   const probe = Effect.fn("AntigravityUsage.probe")(function* (
     viaAcp: boolean,
     acpRetryId?: string,
   ) {
-    let candidate: typeof retry;
+    let candidate: (SignIn & { canCheckViaAcp: boolean }) | undefined;
     let discardCached = false;
     const changedSignIn = (checkedAt: string) => {
       lastRead = undefined;
@@ -305,7 +307,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
             reason: "probeFailed",
             message: message ?? FAILED_MESSAGE,
           })),
-      ...(candidate && { acpRetryId: candidate.id }),
+      ...(candidate?.canCheckViaAcp && { acpRetryId: SecureRandom.uuidV4Unsafe() }),
+    });
+
+    const recover = Effect.gen(function* () {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // The draft can still belong to an older sign-in. Replay only the verified result.
+      if (acpRetryId && !latest) return changedSignIn(checkedAt);
+      // Setup can fail before the private home has a credential to fingerprint.
+      const saved = candidate ? undefined : latest;
+      const identity = candidate ?? saved ?? lastRead;
+      if (!identity) return failed(checkedAt);
+      const current = yield* sameSignIn(identity.token, identity.fingerprint).pipe(
+        Effect.timeout(RECOVERY_TIMEOUT_MS),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!current) return changedSignIn(checkedAt);
+      if (!saved || (!acpRetryId && !saved.limits.acpRetryId)) return failed(checkedAt);
+      return acpRetryId && saved.limits.acpRetryId !== acpRetryId
+        ? { ...saved.limits, retrySkipped: true }
+        : saved.limits;
     });
 
     const read = Effect.gen(function* () {
@@ -353,17 +374,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
       const { usageHome, logFile, env, stored } = yield* prepareHome(token);
       if (acpRetryId !== undefined) {
-        if (retry?.id !== acpRetryId) return failed(checkedAt);
-        if (retry.token !== token || retry.fingerprint !== stored.fingerprint)
+        // The CLI can finish before its result reaches the provider draft.
+        if (latest?.limits.acpRetryId !== acpRetryId) return yield* recover;
+        if (latest.token !== token || latest.fingerprint !== stored.fingerprint)
           return changedSignIn(checkedAt);
       }
       // Neither sign-in necessarily has an email for the provider's account check.
       if (lastRead && (lastRead.token !== token || lastRead.fingerprint !== stored.fingerprint)) {
         discardCached = true;
       }
-      if (canCheckViaAcp) {
-        candidate = { id: SecureRandom.uuidV4Unsafe(), token, fingerprint: stored.fingerprint };
-      }
+      candidate = { token, fingerprint: stored.fingerprint, canCheckViaAcp };
       const result = viaAcp
         ? yield* readAcpGroups(executable, usageHome, env, logFile)
         : yield* readCliGroups(executable.executablePath, usageHome, env, logFile);
@@ -394,25 +414,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return failed(checkedAt, limits?.unavailable?.message);
     });
 
-    const failedRead = Effect.gen(function* () {
-      const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      // Setup can fail before the private home has a credential to fingerprint.
-      if (acpRetryId && retry?.id === acpRetryId) candidate ??= retry;
-      const identity = candidate ?? lastRead;
-      if (!identity) return failed(checkedAt);
-      const current = yield* sameSignIn(identity.token, identity.fingerprint).pipe(
-        Effect.orElseSucceed(() => false),
-      );
-      return current ? failed(checkedAt) : changedSignIn(checkedAt);
-    });
+    const previous = latest;
     const result = yield* read.pipe(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
       Effect.timeout(PROBE_TIMEOUT_MS),
-      Effect.catch(() => failedRead),
+      Effect.catch(() => recover),
     );
-    if (acpRetryId === undefined || retry?.id === acpRetryId)
-      retry = result.acpRetryId ? candidate : undefined;
+    if (latest === previous) {
+      if (!result.acpRetryId && !result.windows.length) latest = undefined;
+      else if (candidate) latest = { ...candidate, limits: result };
+    }
     return result;
   });
 
@@ -429,10 +441,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return lastRead?.token === token && lastRead.fingerprint === stored.fingerprint
         ? lastRead.email
         : stored.email;
-    }).pipe(Effect.orElseSucceed(() => undefined)),
+    }).pipe(
+      Effect.timeout(RECOVERY_TIMEOUT_MS),
+      Effect.orElseSucceed(() => undefined),
+    ),
     clear: Effect.gen(function* () {
       lastRead = undefined;
-      retry = undefined;
+      latest = undefined;
       yield* removeOldCopy;
     }),
   };
