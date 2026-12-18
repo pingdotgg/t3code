@@ -34,6 +34,39 @@ const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
 
 /**
+ * A group's end slot has no height, so nearest-center gives it almost no room: a short row below
+ * (the Active label) wins a few pixels under the last member, and from above it means "after the
+ * group". The upper half row under the last member joins the group as its last member instead.
+ */
+function groupEndOver(
+  items: readonly SidebarListItem[],
+  source: Row,
+  { droppableRects: rects, collisionRect }: Parameters<CollisionDetection>[0],
+  nearest: string | number,
+): string | number {
+  const index = items.findIndex((item) => sidebarListItemId(item) === nearest);
+  const end = items[index]?.kind === "group-end" ? index : index - 1;
+  const slot = items[end];
+  const last = items[end - 1];
+  if (slot?.kind !== "group-end" || last?.kind !== "thread" || last.key === source.key)
+    return nearest;
+  const slotRect = rects.get(slot.key);
+  const lastRect = rects.get(last.key);
+  if (!slotRect || !lastRect) return nearest;
+  const next = items[end + 1];
+  const nextRect = next && rects.get(sidebarListItemId(next));
+  const limit = Math.min(
+    slotRect.top + lastRect.height / 2,
+    nextRect ? nextRect.top + nextRect.height / 2 : Infinity,
+  );
+  const y = collisionRect.top + collisionRect.height / 2;
+  if (y < lastRect.top + lastRect.height / 2 || y >= limit) return nearest;
+  // dnd-kit drops after the row it is over on the way down, before it on the way up.
+  const down = items.findIndex((item) => item === source) < end;
+  return down ? last.key : slot.key;
+}
+
+/**
  * The row a dragged group is over. A heading and its member rows move as one block, which can be
  * taller than the room it has to travel. So its leading edge picks the slot: the top edge on the
  * way up, the bottom edge on the way down. Crossing the middle of a row moves the block past it.
@@ -176,6 +209,7 @@ export function createSidebarCollisionDetection(
     }
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
+    if (items && source?.kind === "thread") nearest = groupEndOver(items, source, args, nearest);
     if (nearest === active.id) return [{ id: nearest }];
     return [{ id: valid(String(nearest)) ? nearest : active.id }];
   };

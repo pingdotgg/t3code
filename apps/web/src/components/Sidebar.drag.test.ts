@@ -168,6 +168,60 @@ describe("sidebar collision detection", () => {
   });
 
   it.each([
+    { from: "Pinned above", section: "active", source: "p", expected: "g2" },
+    { from: "Active below", section: "pinned", source: "c", expected: "group-end" },
+  ] as const)(
+    "joins a group last just under its last member from $from",
+    ({ section, source, expected }) => {
+      const member = (key: string): SidebarListItem => ({
+        kind: "thread",
+        key,
+        section,
+        group: "G",
+      });
+      const groupEnd = `group-end:${section}:G`;
+      const group: SidebarListItem[] = [
+        { kind: "group", key: "heading", section, group: "G" },
+        member("g1"),
+        member("g2"),
+        { kind: "group-end", key: groupEnd, section, group: "G" },
+      ];
+      const items =
+        section === "active"
+          ? [pinnedHeader, thread("p", "pinned"), divider, ...group, settledHeader]
+          : [pinnedHeader, ...group, divider, thread("c", "active"), settledHeader];
+      const { rects, activeIndex } = layout(items, source, source);
+      const home = rects[activeIndex]!;
+      const g2 = rects[items.findIndex((item) => sidebarListItemId(item) === "g2")]!;
+      const detect = createSidebarCollisionDetection(() => true, { items });
+      // The dragged card's middle sits 10px under the last member.
+      const top = g2.bottom + 10 - home.height / 2;
+      const collisionRect = { ...home, top, bottom: top + home.height };
+      const over = detect({
+        active: {
+          id: source,
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: rects[index]! },
+        })),
+        pointerCoordinates: null,
+      })[0]?.id;
+      expect(over).toBe(expected === "group-end" ? groupEnd : expected);
+    },
+  );
+
+  it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
     { sourceSection: "pinned", pins: 1 },
