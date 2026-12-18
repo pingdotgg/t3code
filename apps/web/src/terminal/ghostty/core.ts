@@ -703,6 +703,9 @@ export class GhosttyTerminalCore {
 
   encodeKey(event: KeyboardEvent, action: "press" | "release" = "press"): string {
     this.ensureActive();
+    // Only Kitty's report-event-types flag enables release reports. Read it
+    // on every keyup so a program can change modes between press and release.
+    if (action === "release" && (this.kittyKeyboardFlags() & 2) === 0) return "";
     this.runtime.call("ghostty_key_encoder_set_from_terminal", this.keyEncoder, this.terminal);
     this.runtime.call(
       "ghostty_key_event_set_action",

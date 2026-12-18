@@ -281,6 +281,26 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(optionZ)).toBe("\x1b[122;3u");
   });
 
+  it("encodes key releases only while Kitty report-event-types is on", async () => {
+    const core = await createCore();
+    const keyA = {
+      code: "KeyA",
+      key: "a",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    core.write("\x1b[>1u");
+    expect(core.encodeKey(keyA, "release")).toBe("");
+    core.write("\x1b[=3;1u");
+    expect(core.encodeKey(keyA, "release")).toBe("\x1b[97;1:3u");
+  });
+
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {
     const core = await createCore();
     const runtime = await loadGhosttyRuntime();
