@@ -298,7 +298,10 @@ export interface BackendInstanceSpec {
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
-  readonly onStateDirOwned?: () => Effect.Effect<void>;
+  /** Receives the refused run's WSL fields: a WSL backend's home is the distro's, not the desktop's. */
+  readonly onStateDirOwned?: (
+    run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+  ) => Effect.Effect<void>;
   /** Called once when restarts keep failing, so the person learns the app is not working. */
   readonly onRestartLoop?: (input: {
     readonly attempts: number;
@@ -1144,7 +1147,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       desiredRunning: false,
                     }));
                     if (stateDirOwned) {
-                      yield* (spec.onStateDirOwned?.() ?? Effect.void).pipe(Effect.ignore);
+                      yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(
+                        Effect.ignore,
+                      );
                     } else {
                       yield* logInstanceError("backend refused incompatible database", { reason });
                       yield* reportStartupFailure(

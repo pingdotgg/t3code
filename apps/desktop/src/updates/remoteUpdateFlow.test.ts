@@ -6,6 +6,11 @@ import {
   nextRemoteDesktopUpdateStep,
   type RemoteDesktopUpdateAttempts,
 } from "./remoteUpdateFlow.ts";
+import {
+  reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadStart,
+  reduceDesktopUpdateStateOnUpdateAvailable,
+} from "./updateMachine.ts";
 
 const NO_ATTEMPTS: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
 
@@ -32,6 +37,31 @@ function makeState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdateSt
 }
 
 describe("nextRemoteDesktopUpdateStep", () => {
+  it("waits for an active check or download before refusing a failed version", () => {
+    const failed = makeState({
+      status: "error",
+      availableVersion: "1.2.4",
+      notAppliedVersion: "1.2.4",
+    });
+    const checkedAt = "2026-01-01T00:00:00.000Z";
+    const checking = reduceDesktopUpdateStateOnCheckStart(failed, checkedAt);
+    const attempts = { checks: 1, downloads: 0 };
+    assert.deepEqual(nextRemoteDesktopUpdateStep(checking, attempts, null), { action: "wait" });
+    const replacement = reduceDesktopUpdateStateOnUpdateAvailable(checking, "1.2.5", checkedAt);
+    assert.deepEqual(nextRemoteDesktopUpdateStep(replacement, attempts, null), {
+      action: "download",
+    });
+
+    const retry = reduceDesktopUpdateStateOnDownloadStart(
+      makeState({
+        status: "available",
+        availableVersion: "1.2.4",
+        notAppliedVersion: "1.2.4",
+      }),
+    );
+    assert.deepEqual(nextRemoteDesktopUpdateStep(retry, NO_ATTEMPTS, null), { action: "wait" });
+  });
+
   it("does not install again a version that did not apply on this machine", () => {
     const notApplied = makeState({
       status: "available",

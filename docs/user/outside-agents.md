@@ -8,6 +8,7 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use Cue in another app (MCP)**
 
 - Cloud assistants (like ChatGPT or Claude) require **Cue Connect** enabled on the environment.
 - To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).
+- On a headless host, run `cue mcp url` to print the running server's MCP endpoint. Use `cue mcp url --json` to also see whether the URL uses Cue Connect.
 - To copy the raw MCP endpoint (`https://<environment-address>/mcp`) of the machine you are on, use **MCP URL** in **Settings → Sharing & access**: it is the Cue Connect address when the tunnel is on, otherwise a `localhost` or `https://` address. For a saved remote environment, open its menu in **Settings → Environments → Copy MCP URL**. OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
 ### CLI clients and ChatGPT

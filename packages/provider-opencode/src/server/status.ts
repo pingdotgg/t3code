@@ -46,7 +46,7 @@ import {
 } from "./automaticModels.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
 import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";
-import { ServiceUnavailableError } from "@opencode/protocol/errors";
+import * as Predicate from "effect/Predicate";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
 const OPENCODE_PRESENTATION = {
@@ -663,11 +663,12 @@ const catalogFingerprint = (models: ReadonlyArray<OpenCode2Model>) =>
 // A cold OpenCode 2.2.5 503s model reads for about a minute while its location plugins activate.
 const PLUGIN_ACTIVATION_DEADLINE = "2 minutes";
 
-const isServiceUnavailable = Schema.is(ServiceUnavailableError);
 const isActivatingPlugins = (error: unknown): boolean =>
   OpenCodeRuntime.isOpenCodeRuntimeError(error)
     ? isActivatingPlugins(error.cause)
-    : isServiceUnavailable(error) && error.service === "plugin";
+    : Predicate.isObject(error) &&
+      error._tag === "ServiceUnavailableError" &&
+      error.service === "plugin";
 
 /** A cold server can list a partial catalog; two agreeing reads reduce that startup race. */
 const settleOpenCode2Catalog = <E>(
@@ -1235,14 +1236,13 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   }) {
     // Preserve the helper's version even when its inventory request fails.
     version = server.version;
+    const client = yield* openCodeRuntime.createOpenCodeSdkClient({
+      baseUrl: server.url,
+      directory: cwd,
+      ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
+    });
     const inventory = yield* openCodeRuntime
-      .loadOpenCodeInventory(
-        openCodeRuntime.createOpenCodeSdkClient({
-          baseUrl: server.url,
-          directory: cwd,
-          ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
-        }),
-      )
+      .loadOpenCodeInventory(client)
       .pipe(Effect.timeoutOption(inventoryTimeoutMs));
     // Cue: a hung request would hold the provider's refresh lock, so no Refresh could run.
     if (Option.isNone(inventory)) {

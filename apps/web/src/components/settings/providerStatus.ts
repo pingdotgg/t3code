@@ -3,9 +3,10 @@ import type {
   ServerProviderVersionAdvisory,
   ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import {
   hasOneClickUpdateProviderCandidate,
   isProviderUpdateCandidate,
@@ -38,7 +39,7 @@ export type ProviderStatusKey = keyof typeof PROVIDER_STATUS_STYLES;
 /** The server names a custom endpoint in English; other auth labels are product or plan names. */
 export function providerAuthLabel(
   auth: Pick<ServerProvider["auth"], "label" | "type">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (auth.type === "customEndpoint") return resolve(msg("Custom API endpoint"));
   return auth.label ?? auth.type;
@@ -72,7 +73,7 @@ export function getProviderStatusKey(
 
 export function getProviderSummary(
   provider: ServerProvider | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (!provider) {
     return {
@@ -93,6 +94,12 @@ export function getProviderSummary(
   // Cue: the placeholder before the first check says nothing about the provider yet.
   if (provider.statusPending === true) {
     return { headline: resolve(msg("Checking…")), detail: null };
+  }
+  if (welcomeAgentState(provider, null) === "checking") {
+    return {
+      headline: resolve(msg("Checking provider status")),
+      detail: provider.message ?? null,
+    };
   }
   if (!provider.installed) {
     return {
@@ -164,7 +171,7 @@ export function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
   showCompatibility = true,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly title: string;
   readonly detail: string;
@@ -286,7 +293,7 @@ export function providerRowCanUpdateAll(
 export function providerCompatibilityRowHint(
   compatibility: ServerProviderCompatibilityAdvisory,
   canUpdateAll: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const latestIsIncompatible =
     compatibility.latestVersionStatus === "broken" ||

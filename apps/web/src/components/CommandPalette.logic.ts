@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
+import type { ShortcutMatchContext } from "../keybindings";
 import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -40,8 +41,8 @@ import {
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { isProductFeatureShown } from "../product/productFlags";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
@@ -55,7 +56,7 @@ export function buildLinkedThreadActionItems(
     icon: ReactNode;
     runThread: (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   return input.threads.map((thread) => ({
     kind: "action",
@@ -241,6 +242,8 @@ export interface CommandPaletteItem {
   readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;
   readonly shortcutCommand?: KeybindingCommand;
+  /** For a command bound only inside a focused panel, the context its shortcut applies in. */
+  readonly shortcutContext?: Partial<ShortcutMatchContext>;
   readonly secondary?: boolean;
 }
 
@@ -395,7 +398,7 @@ export function buildCommandPaletteProjectMetadata(
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;
     readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, { readonly label: string }>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const searchTerms: string[] = [];
   const environmentLabels = new Set<string>();
@@ -506,7 +509,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = filterSearchableThreads(input.threads).filter(
@@ -633,7 +636,7 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     now?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
@@ -702,12 +705,6 @@ export function filterCommandPaletteGroups(
     }
   }
 
-  const now = input.now ?? Date.now();
-  const ranked = rankSearchGroups(
-    searchableGroups.map((group) => ({ group, items: group.items })),
-    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
-  );
-  const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
   const currentQuery = searchQuery.trim();
   const phraseItems = messageItems.filter(
@@ -716,6 +713,23 @@ export function filterCommandPaletteGroups(
       isMessagePhraseMatch(item.threadContentMatch.quality),
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));
+  const now = input.now ?? Date.now();
+  const ranked = rankSearchGroups(
+    searchableGroups.map((group) => {
+      if (group.value !== "threads-search") return { group, items: group.items };
+      let secondaryCount = 0;
+      for (const item of group.items) {
+        if (item.secondary) secondaryCount += 1;
+      }
+      return {
+        group,
+        items: group.items,
+        limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
+      };
+    }),
+    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
+  );
+  const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const wholeNames: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
   for (const { group, ranked: entries } of ranked) {
@@ -803,7 +817,7 @@ export function buildBrowseGroups(
     browseUp: () => void | Promise<void>;
     browseTo: (name: string) => void | Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const items: CommandPaletteActionItem[] = [];
 
@@ -877,7 +891,7 @@ export function buildRootGroups(
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
   if (input.actionItems.length > 0) {
@@ -895,7 +909,7 @@ export function buildRootGroups(
 
 export function getCommandPaletteInputPlaceholder(
   mode: CommandPaletteMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (mode) {
     case "root":
@@ -949,7 +963,7 @@ export type AddProjectCloneFlow =
 
 export function remoteProjectInputPlaceholder(
   flow: AddProjectCloneFlow | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!flow) return null;
   if (flow.step === "confirm") return null;
@@ -963,13 +977,13 @@ export function remoteProjectInputPlaceholder(
 
 export function buildPaletteRemoteSourceReadiness(
   discovery: SourceControlDiscoveryResult | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AddProjectRemoteSourceReadiness {
   return buildAddProjectRemoteSourceReadiness(discovery, resolve);
 }
 
 /** Cue: a plain sentence; `resolve` stays for upstream's call sites. */
-export function errorMessage(error: unknown, _resolve: MessageResolver = m): string {
+export function errorMessage(error: unknown, _resolve: MessageResolver = mSource): string {
   return plainErrorSentence(error);
 }
 

@@ -4,9 +4,9 @@ import {
 } from "@t3tools/client-runtime/pull-request-stack";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestStack } from "@t3tools/contracts";
-import { msg, select } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 export {
@@ -19,7 +19,7 @@ export function pullRequestStackMerge(
   stack: PullRequestStack,
   number: number,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const term = changeRequestTermKind(terminology);
   const { blocker, ...scope } = pullRequestStackMergeScope(stack, number);
@@ -46,7 +46,7 @@ export function pullRequestStackMergeLabel(
   label: string,
   count: number,
   number: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return sharedPullRequestStackMergeLabel(label, count, number, resolve);
 }

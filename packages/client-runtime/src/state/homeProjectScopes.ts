@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
@@ -52,7 +52,7 @@ export function buildHomeProjectScopes(
     readonly environmentId: EnvironmentId | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<HomeProjectScope> {
   const projects = input.projects.filter(
     (project) => input.environmentId === null || project.environmentId === input.environmentId,
@@ -210,7 +210,7 @@ export function buildBoringProjectFolderScopes(input: {
   return [...pickableProjectGroups(sorted), ...sorted.filter((scope) => scope.archived)];
 }
 
-/** Convert boring-mode folder scopes into `buildThreadListV2Items` folder groups. */
+/** Convert boring-mode folder scopes into `buildThreadListItems` folder groups. */
 export function toProjectFolderGroups(
   scopes: ReadonlyArray<HomeProjectScope>,
   filterActive: boolean,

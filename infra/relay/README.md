@@ -61,8 +61,27 @@ vp test run
 To run a smaller test set while iterating:
 
 ```sh
-vp test run src/environments/EnvironmentLinker.test.ts
+vp test run stories/AuthAndLinking.story.ts
 ```
+
+Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via
+`testkit/story/Story.ts` against migrated in-memory Postgres (`PGlite`) and real SQLite
+`HookInboxStore`, faking only external boundaries (`IdentityProvider`, Cloudflare,
+APNs/FCM/T3 Chat/Axiom HTTP).
+
+To run the opt-in live E2E suite against a real deployed personal/preview stage (Cloudflare +
+PlanetScale + Clerk, hard-guarded against `prod`):
+
+```sh
+RELAY_LIVE_URL=https://relay-dev-$USER.<your-zone> CLERK_SECRET_KEY=sk_test_... \
+  vp run --filter t3code-relay test:live
+```
+
+Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_*` key, so live
+Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK_TOKEN`. With a
+`sk_test_*` key, omitting both mints and deletes an ephemeral Clerk user. Set `RELAY_LIVE_DEPLOY=1`
+(with Alchemy stage env configured) to run a full Alchemy deploy → verify → destroy cycle
+(`NO_DESTROY=1` keeps the stage for debugging).
 
 Before considering a change complete, run the repository-wide checks from the root:
 
@@ -90,6 +109,11 @@ APNs is off unless `APNS_ENABLED=true`; only then are the `APNS_*` values requir
 reference the production-owned zones. Set `RELAY_API_ZONE_NAME` and `RELAY_TUNNEL_ZONE_NAME` to your own
 domains (for example `example.com` and `tunnel.example.com`); see
 [Cue Connect setup](../../docs/operations/cue-connect-setup.md).
+
+Secrets in the stack's Alchemy state are sealed with the KMS key from
+[`infra/state-key`](../state-key/README.md), so deploying or reading them needs AWS credentials
+allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
+environment's `ALCHEMY_STATE_ROLE_ARN` variable.
 
 The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
 stable and nightly clients. Cue runs it as `cuerelay`, a single `PS_5` node on AWS
@@ -123,7 +147,7 @@ the shared Alchemy `prod` stage on every push to `main` of `ImLukeF/cue`, once t
 variable `RELAY_API_ZONE_NAME` (or `RELAY_DOMAIN`) is set. Stable and nightly release builds both
 resolve their static public config from the same
 `production` GitHub environment. Labeling a same-repository PR `relay:preview` deploys a `pr-<number>`
-stage, and the cleanup workflow tears it down; see
+stage, verifies it with `test:live`, and the cleanup workflow tears it down; see
 [`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can
 deploy personal non-production stages locally with any stage name other than `prod`.
 
@@ -146,6 +170,8 @@ variables.
 
 The `production` GitHub environment must define these Actions variables:
 
+- `ALCHEMY_STATE_ROLE_ARN`, the `production` role from `infra/state-key` (also set on
+  `relay-staging`, `relay-preview` and `relay-preview-cleanup` with their own roles)
 - `RELAY_TUNNEL_ZONE_NAME`
 - `RELAY_ALERT_NOTIFIER_ID`, the Axiom notifier that relay alerts page. Without it the deployment
   creates no monitors or health dashboard. See

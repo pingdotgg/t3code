@@ -265,49 +265,57 @@ export const layer = Layer.effect(
     // A forced quit can leave this app's own server running, holding the data
     // folder. Offer to stop exactly that process; anything else (the background
     // service, another copy) only gets an explanation.
-    const handlePrimaryStateDirOwned = Effect.gen(function* () {
-      const environment = yield* Effect.serviceOption(DesktopEnvironment.DesktopEnvironment);
-      const orphanPid = Option.isNone(environment)
-        ? null
-        : yield* DesktopOrphanedBackend.findOrphanedBackend(
-            environment.value.stateDir,
-            process.execPath,
+    const handlePrimaryStateDirOwned = (
+      run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+    ) =>
+      Effect.gen(function* () {
+        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+        if (run.runningDistro !== undefined) {
+          yield* electronDialog.showErrorBox(
+            m(msg("This Cue home is unavailable")),
+            DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null),
           );
-      if (orphanPid === null) {
-        const owner = yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.provideContext(homeOwnerContext),
+          return yield* electronApp.quit;
+        }
+        const orphanPid = yield* DesktopOrphanedBackend.findOrphanedBackend(
+          environment.stateDir,
+          process.execPath,
         );
-        yield* electronDialog.showErrorBox(
-          m(msg("This Cue home is unavailable")),
-          DesktopHomeOwner.homeOwnedMessage(owner),
-        );
-        return yield* electronApp.quit;
-      }
-      const { response } = yield* electronDialog
-        .showMessageBox({
-          type: "warning",
-          title: "Cue is still running in the background",
-          message: "Cue is still running in the background",
-          detail:
-            "A previous Cue session did not shut down and is still using your data. Choose Quit it and reopen to stop it and start normally.",
-          buttons: ["Quit it and reopen", "Quit"],
-          defaultId: 0,
-          cancelId: 1,
-        })
-        .pipe(Effect.orElseSucceed(() => ({ response: 1, checkboxChecked: false })));
-      if (response !== 0) return yield* electronApp.quit;
-      const stopped = yield* DesktopOrphanedBackend.stopOrphanedBackend(orphanPid);
-      if (!stopped) {
-        yield* logBackendPoolWarning("leftover backend did not stop", { pid: orphanPid });
-        yield* electronDialog.showErrorBox(
-          "Cue couldn't stop the previous session",
-          `The previous session (process ${orphanPid}) is still running. Restart your computer, then open Cue again.`,
-        );
-        return yield* electronApp.quit;
-      }
-      yield* electronApp.relaunch({});
-      yield* electronApp.exit(0);
-    });
+        if (orphanPid === null) {
+          const owner = yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
+            Effect.provideContext(homeOwnerContext),
+          );
+          yield* electronDialog.showErrorBox(
+            m(msg("This Cue home is unavailable")),
+            DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
+          );
+          return yield* electronApp.quit;
+        }
+        const { response } = yield* electronDialog
+          .showMessageBox({
+            type: "warning",
+            title: "Cue is still running in the background",
+            message: "Cue is still running in the background",
+            detail:
+              "A previous Cue session did not shut down and is still using your data. Choose Quit it and reopen to stop it and start normally.",
+            buttons: ["Quit it and reopen", "Quit"],
+            defaultId: 0,
+            cancelId: 1,
+          })
+          .pipe(Effect.orElseSucceed(() => ({ response: 1, checkboxChecked: false })));
+        if (response !== 0) return yield* electronApp.quit;
+        const stopped = yield* DesktopOrphanedBackend.stopOrphanedBackend(orphanPid);
+        if (!stopped) {
+          yield* logBackendPoolWarning("leftover backend did not stop", { pid: orphanPid });
+          yield* electronDialog.showErrorBox(
+            "Cue couldn't stop the previous session",
+            `The previous session (process ${orphanPid}) is still running. Restart your computer, then open Cue again.`,
+          );
+          return yield* electronApp.quit;
+        }
+        yield* electronApp.relaunch({});
+        yield* electronApp.exit(0);
+      });
 
     // While the server is down the window can't show anything, so a crash loop
     // is reported natively, once per loop.
@@ -386,7 +394,7 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () => handlePrimaryStateDirOwned,
+      onStateDirOwned: handlePrimaryStateDirOwned,
       onRestartLoop: handlePrimaryRestartLoop,
     });
 

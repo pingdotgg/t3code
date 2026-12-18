@@ -424,7 +424,7 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
     models,
     statusPending: true,
     probe: {
-      installed: true,
+      installed: false,
       version: null,
       status: "warning",
       auth: { status: "unknown" },

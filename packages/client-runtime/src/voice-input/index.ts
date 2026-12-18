@@ -3,12 +3,14 @@
 export {
   /** @public */
   VoiceInputController,
+  resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
   /** @public */
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputErrorCode,
+  type VoiceInputFailure,
   type VoiceInputPhase,
   type VoiceInputState,
   type VoiceRecorder,
@@ -61,6 +63,7 @@ export {
   downloadSpeechSynthesisModel,
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
+  isSpeechModelBusyError,
   speakSpeechMath,
   linkSpeechSynthesisModels,
   prepareSpeechSynthesis,

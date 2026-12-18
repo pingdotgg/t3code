@@ -163,6 +163,8 @@ export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
 export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   cwd: TrimmedNonEmptyString,
+  /** The directory scanned in place of `cwd` while its folder was missing. */
+  fallbackCwd: Schema.optionalKey(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   slashCommands: Schema.Array(ServerProviderSlashCommand),
   slashCommandsPending: Schema.optional(Schema.Boolean),
@@ -448,12 +450,17 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
 } {
   const counts = new Map<string, number>();
   const descriptorsByKey = new Map<string, ReadonlyArray<ProviderOptionDescriptor>>();
+  const keyByDescriptors = new Map<ReadonlyArray<ProviderOptionDescriptor>, string>();
   const visitModels = (models: ReadonlyArray<ServerProviderModel> | undefined) => {
     if (models === undefined) return;
     for (const model of models) {
       const descriptors = model.capabilities?.optionDescriptors;
       if (descriptors === undefined || descriptors.length === 0) continue;
-      const key = JSON.stringify(descriptors);
+      let key = keyByDescriptors.get(descriptors);
+      if (key === undefined) {
+        key = JSON.stringify(descriptors);
+        keyByDescriptors.set(descriptors, key);
+      }
       counts.set(key, (counts.get(key) ?? 0) + 1);
       if (!descriptorsByKey.has(key)) descriptorsByKey.set(key, descriptors);
     }
@@ -486,7 +493,8 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
     const next = models.map((model) => {
       const descriptors = model.capabilities?.optionDescriptors;
       if (descriptors === undefined || descriptors.length === 0) return model;
-      const profileId = profileIdByKey.get(JSON.stringify(descriptors));
+      const key = keyByDescriptors.get(descriptors);
+      const profileId = key === undefined ? undefined : profileIdByKey.get(key);
       if (profileId === undefined) return model;
       changed = true;
       const { optionDescriptors: _omitted, ...restCapabilities } = model.capabilities!;
@@ -773,6 +781,10 @@ export const isProviderReady = (snapshot: ServerProvider): boolean =>
 /** Legacy producers omit this field and support text generation. */
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
+
+/** Legacy servers omit this field; keep existing behavior until the server reports it. */
+export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider): boolean =>
+  snapshot.investigatesCheckout !== false;
 
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
@@ -1195,7 +1207,6 @@ export const LINK_KEY_STALE_NOTICE_ID = "remote-access:link-key-stale";
 /** The boolean `T3CODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
 export const ServerFeatureFlags = Schema.Struct({
   secretProviders: Schema.optionalKey(Schema.Boolean),
-  tanstackSource: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
@@ -1205,6 +1216,8 @@ export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
+  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
@@ -1247,6 +1260,8 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
+  pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -1630,6 +1645,7 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
 export const DatabaseMigrationProgress = Schema.Struct({
   current: Schema.Int.check(Schema.isGreaterThan(0)),
   total: Schema.Int.check(Schema.isGreaterThan(0)),
+  long: Schema.optionalKey(Schema.Boolean),
 });
 export type DatabaseMigrationProgress = typeof DatabaseMigrationProgress.Type;
 

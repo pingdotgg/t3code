@@ -1,15 +1,18 @@
 import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import type {
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-  RuntimeRequestId,
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ProviderApprovalDecision,
+  type ProviderApprovalOption,
+  type RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
   type ApprovalTextPart,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -19,13 +22,16 @@ import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { cn } from "../../lib/cn";
+import { useEnvironmentScope } from "../../state/session";
 import { CompactDotMatrixWaveform } from "../voice-input/DotMatrixWaveform";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { partitionApprovalOptions, resolveApprovalOptionTone } from "./approvalOptions";
 
 export interface PendingApprovalCardProps {
+  readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
@@ -43,6 +49,8 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
@@ -51,8 +59,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       label: gt({ context: "verb, rejects the approval request" })`Decline`,
     },
   ];
-  const { approveOptions, declineOption } = partitionApprovalOptions(options);
-  const warning = options.find((option) => option.warning)?.warning;
+  const visibleOptions = options.filter(
+    (option) => option.scope !== "project" || canRememberApproval,
+  );
+  const { approveOptions, declineOption } = partitionApprovalOptions(visibleOptions);
+  const warning = visibleOptions.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
@@ -140,8 +151,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                 {gt`${plural(
                   { count: detail.hiddenLength },
                   {
-                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
+                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.`,
                   },
                 )} The text ends with:`}
               </Text>
@@ -197,7 +208,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                 )}
               >
                 <Button
-                  label={option.label}
+                  label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
                   tone={tone}
                   disabled={actionsDisabled}
                   onPress={() => void props.onRespond(props.approval.requestId, option.decision)}

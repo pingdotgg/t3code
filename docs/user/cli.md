@@ -48,6 +48,7 @@ See [Install Cue](./install.md#command-line) for installation (`curl -fsSL https
 | ------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `cue doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `cue browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
+| `cue browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |
 | `cue trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
 | `cue triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the Cue triage playbook.                   |
 | `cue feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |

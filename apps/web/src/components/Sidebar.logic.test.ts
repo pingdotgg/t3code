@@ -1,4 +1,4 @@
-import { mFallback, msg, type GT, type GTOptions, type Placeholder } from "gt-react";
+import { mSource, msg, type GT, type GTOptions, type Placeholder } from "gt-react";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -26,6 +26,7 @@ import {
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
+  applySidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
@@ -64,9 +65,9 @@ const gtFallback = ((
   ...values: ReadonlyArray<Placeholder>
 ) =>
   Array.isArray(first)
-    ? mFallback(msg(first as TemplateStringsArray, ...values))
+    ? mSource(msg(first as TemplateStringsArray, ...values))
     : (strings: TemplateStringsArray, ...rest: ReadonlyArray<Placeholder>) =>
-        mFallback(msg(first as GTOptions)(strings, ...rest))) as GT;
+        mSource(msg(first as GTOptions)(strings, ...rest))) as GT;
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -1268,5 +1269,47 @@ describe("shouldHideLeftWorkingShelf", () => {
         hiddenRightPanelSurfaces: [],
       }),
     ).toBe(false);
+  });
+});
+
+describe("applySidebarThreadDrop", () => {
+  it("settling a group origin dragged below another group keeps the group below it", () => {
+    const groupA = { id: "a", name: "A" };
+    const groupB = { id: "b", name: "B" };
+    const lifecycle = {
+      pinnedAt: null,
+      pinOrderKey: null,
+      activeOrderKey: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      settledAt: null,
+      settledOverride: null,
+      unsettledAt: null,
+    };
+    const b1 = { ...lifecycle, id: "b1", createdAt: "2026-06-02T09:00:00.000Z", group: groupB };
+    // Reopened after B formed, then its heading was dragged below B.
+    const a1 = {
+      ...lifecycle,
+      id: "a1",
+      createdAt: "2026-06-01T09:00:00.000Z",
+      settledOverride: "active" as const,
+      unsettledAt: "2026-06-03T09:00:00.000Z",
+      activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(b1), null)!,
+      activeOrderAt: "2026-06-04T09:00:00.000Z",
+      group: groupA,
+    };
+    const a2 = { ...lifecycle, id: "a2", createdAt: "2026-06-05T09:00:00.000Z", group: groupA };
+    expect(sortActiveThreadsByOrderKey([a1, b1, a2]).map((thread) => thread.id)).toEqual([
+      "b1",
+      "a1",
+      "a2",
+    ]);
+
+    const settled = applySidebarThreadDrop(a1, "settled", "2026-06-06T09:00:00.000Z");
+    expect(
+      sortActiveThreadsByOrderKey([b1, a2], undefined, [settled, b1, a2]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["b1", "a2"]);
   });
 });

@@ -1,6 +1,6 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import { plainErrorSentence } from "@t3tools/client-runtime/errors";
+import { plainErrorSentence, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -250,7 +250,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 ? gt`Could not copy pairing URL`
                 : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
-          description: canCopyToClipboard ? error.message : gt`Showing the full value instead.`,
+          description: canCopyToClipboard
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt`Showing the full value instead.`,
         }),
       );
     },

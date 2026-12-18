@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { ZipErrorCode } from "./zipError.ts";
@@ -21,6 +21,6 @@ export const ZIP_ERROR_MESSAGES: Record<ZipErrorCode, string> = {
 };
 
 /** @public */
-export function zipErrorText(code: ZipErrorCode, resolve: M = mFallback): string {
+export function zipErrorText(code: ZipErrorCode, resolve: M = mSource): string {
   return resolve(ZIP_ERROR_MESSAGES[code]);
 }

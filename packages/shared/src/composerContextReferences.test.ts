@@ -387,6 +387,8 @@ describe("provider projection", () => {
     expect(projectComposerContextForProvider({ text: threeSpaceCloser, records: [] })).toBe(
       threeSpaceCloser,
     );
+    const crlf = `\`\`\`md\r\n${link}\r\n${link}\r\n\`\`\``;
+    expect(projectComposerContextForProvider({ text: crlf, records: [] })).toBe(crlf);
   });
 });
 

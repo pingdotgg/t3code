@@ -365,7 +365,7 @@ const make = Effect.gen(function* () {
           decodedRule._tag === "Success" &&
           decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
         ) {
-          return { value: decodedRule.value, rule: decodedRule.value };
+          return { value: entry, rule: decodedRule.value };
         }
         return { value: entry, rule: null };
       });
@@ -376,11 +376,12 @@ const make = Effect.gen(function* () {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
       readonly retiredCount: number;
+      readonly entries: ReadonlyArray<unknown>;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [], retiredCount: 0 };
+      return { keybindings: [], issues: [], retiredCount: 0, entries: [] };
     }
 
     const rawConfig = yield* readRawConfig;
@@ -391,10 +392,12 @@ const make = Effect.gen(function* () {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
         retiredCount: 0,
+        entries: [],
       };
     }
 
     const keybindings: KeybindingRule[] = [];
+    const entries: unknown[] = [];
     const issues: ServerConfigIssue[] = [];
     let retiredCount = 0;
     for (const [index, entry] of decodedEntries.value.entries()) {
@@ -432,9 +435,10 @@ const make = Effect.gen(function* () {
         continue;
       }
       keybindings.push(decodedRule.value);
+      entries.push(entry);
     }
 
-    return { keybindings, issues, retiredCount };
+    return { keybindings, issues, retiredCount, entries };
   });
 
   const appliedMigrationsPath = path.join(
@@ -634,10 +638,11 @@ const make = Effect.gen(function* () {
         const appendedReplacements = pendingLateDefaults.filter(
           (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
         );
+        // With no issues every entry decoded, so the written-back raw entries line up by index.
         const updatedConfig = customConfig.map(
-          (entry) =>
+          (entry, index) =>
             appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? entry,
+              ?.replaceAlongsideWith ?? runtimeConfig.entries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }

@@ -1,5 +1,4 @@
 import { T, msg, useGT, useMessages } from "gt-react";
-import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { errorToastDescription } from "~/components/errors/ErrorDetails";
 import {
@@ -87,7 +86,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
             size="xs"
             variant="ghost"
             onClick={() =>
-              void runProjectCloneActionStable(m(msg("Failed to cancel clone")), () =>
+              void runProjectCloneActionStable(messages(msg("Failed to cancel clone")), () =>
                 cancelProjectClone({ environmentId, input: { projectId } }),
               )
             }
@@ -117,7 +116,7 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
             size="xs"
             variant="ghost"
             onClick={() =>
-              void runProjectCloneActionStable(m(msg("Failed to retry clone")), () =>
+              void runProjectCloneActionStable(messages(msg("Failed to retry clone")), () =>
                 retryProjectClone({ environmentId, input: { projectId } }),
               )
             }

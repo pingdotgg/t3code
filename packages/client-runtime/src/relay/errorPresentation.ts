@@ -4,7 +4,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
@@ -125,7 +125,7 @@ function environmentLinkFailureText(
 export function environmentLinkFailureDetail(
   error: Parameters<typeof relayRequestFailureText>[0],
   link: { readonly challenge: string; readonly proof: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const text = environmentLinkFailureText(error, link);
   return text === null ? null : resolveMarkedText(text, resolve);
@@ -278,7 +278,7 @@ export function relayRequestFailureDetail(
     readonly relayError?: RelayProtectedError | undefined;
     readonly status?: number | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const text = relayRequestFailureText(error);
   return text === null ? null : resolveMarkedText(text, resolve);
@@ -286,7 +286,7 @@ export function relayRequestFailureDetail(
 
 export function relayOfflineReasonMessage(
   status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status.offlineReason) {
     case "tunnel_released":
