@@ -186,6 +186,33 @@ describe("spokenFromToolItem", () => {
     ).toBe(input.message);
   });
 
+  it("reads why nothing was spoken from every shape a provider stores a failure in", () => {
+    const reason = "Voice is off in this chat. Don't ask again; carry on in text.";
+    const failure = {
+      _tag: "OrchestratorMcpFailure",
+      code: "orchestration_error",
+      message: reason,
+    };
+    const outcome = { state: "not_spoken", reason };
+    const read = (output: unknown) =>
+      spokenFromToolItem({ toolName: "speak_to_user", status: "failed", input, output })?.outcome;
+    expect(read({ content: `Error: ${JSON.stringify(failure)}` })).toEqual(outcome);
+    expect(
+      read({ content: [{ type: "text", text: JSON.stringify(failure) }], isError: true }),
+    ).toEqual(outcome);
+    expect(read({ isError: true, spokenError: reason })).toEqual(outcome);
+    expect(read({ content: "Error: connection closed" })).toEqual({
+      state: "not_spoken",
+      reason: "connection closed",
+    });
+  });
+
+  it("says a call that a Stop cut short was not spoken", () => {
+    expect(
+      spokenFromToolItem({ toolName: "speak_to_user", status: "interrupted", input })?.outcome,
+    ).toEqual({ state: "not_spoken", reason: undefined });
+  });
+
   it("is waiting while the call runs and ignores other tools", () => {
     expect(spokenFromToolItem({ toolName: "speak_to_user", status: "running", input })).toEqual({
       message: input.message,

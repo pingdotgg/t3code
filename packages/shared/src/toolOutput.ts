@@ -143,6 +143,26 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+const ERROR_TEXT_PREFIX = "Error: ";
+
+// A stored compact result keeps its reason under `spokenError`; a raw failure carries `message`,
+// as an object or as JSON text.
+function spokenReason(
+  data: { readonly [key: string]: unknown } | undefined,
+  text: string | undefined,
+): string | undefined {
+  let message: unknown = data?.spokenError ?? data?.message;
+  if (message === undefined && text !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      message = Predicate.isObject(parsed) ? parsed.message : undefined;
+    } catch {
+      message = text;
+    }
+  }
+  return typeof message === "string" && message.trim() !== "" ? message.trim() : undefined;
+}
+
 function boundedId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
@@ -188,11 +208,16 @@ export function compactDynamicToolOutput(
     ) {
       output.spokenOn = spokenOn;
     }
-    // A stored compact result keeps its reason under `spokenError`; a raw one is the plain text.
-    const reason = result.failed ? (data?.spokenError ?? result.text) : undefined;
-    if (typeof reason === "string" && reason.trim() !== "") {
-      output.spokenError = reason.trim().slice(0, SPOKEN_ERROR_MAX_LENGTH);
-    }
+    // Claude stores a tool failure as the plain string `Error: {"message": …}`, so it never reads as failed.
+    const errorText = result.text?.startsWith(ERROR_TEXT_PREFIX)
+      ? result.text.slice(ERROR_TEXT_PREFIX.length)
+      : undefined;
+    if (errorText !== undefined) output.isError = true;
+    const reason =
+      result.failed || errorText !== undefined
+        ? spokenReason(data, errorText ?? result.text)
+        : undefined;
+    if (reason !== undefined) output.spokenError = reason.slice(0, SPOKEN_ERROR_MAX_LENGTH);
   }
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
@@ -357,7 +382,12 @@ export function spokenFromToolItem(item: {
   if (output?.spokenOn !== undefined) {
     return { message, outcome: { state: "spoken", device: output.spokenOn } };
   }
-  if (output?.isError === true || item.status === "failed" || item.status === "cancelled") {
+  if (
+    output?.isError === true ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted"
+  ) {
     return { message, outcome: { state: "not_spoken", reason: output?.spokenError } };
   }
   return { message, outcome: { state: "unknown" } };

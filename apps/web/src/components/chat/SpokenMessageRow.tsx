@@ -21,11 +21,11 @@ export function SpokenMessageRow(props: {
     >
       <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-icon-muted" />
       <div className="flex min-w-0 flex-col">
-        <p className="min-w-0 text-sm text-foreground">{props.text}</p>
+        <p className="min-w-0 text-sm text-foreground wrap-anywhere">{props.text}</p>
         {outcome === null ? null : (
           <p
             className={cn(
-              "min-w-0 text-xs",
+              "min-w-0 text-xs wrap-anywhere",
               props.spoken.state === "not_spoken"
                 ? "text-warning-foreground"
                 : "text-muted-foreground",
