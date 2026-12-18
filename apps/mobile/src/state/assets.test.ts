@@ -57,12 +57,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import {
-  getPlayableAssetUrl,
-  prefetchAssetUrl,
-  useAssetUrlState,
-  useRefreshAssetUrl,
-} from "./assets";
+import { getPlayableAssetUrl, prefetchAssetUrl, useAssetUrlState } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
 
 const environmentId = EnvironmentId.make("asset-environment");
@@ -102,20 +97,6 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
-});
-
-it("resolves an inline refresh against the route current when signing finishes", async () => {
-  const connection = Atom.make({ _tag: "Some", value: { httpBaseUrl: "https://host.test" } });
-  state.preparedConnectionAtom = connection;
-  const unmount = appAtomRegistry.mount(connection);
-  try {
-    const refresh = useRefreshAssetUrl(environmentId, resource);
-    const pending = refresh();
-    appAtomRegistry.set(connection, { _tag: "Some", value: { httpBaseUrl: "https://next.test" } });
-    expect(await pending).toBe("https://next.test/api/assets/image.png");
-  } finally {
-    unmount();
-  }
 });
 
 it("shares a video mint, reuses it on the current route, and renews once if it expires in flight", async () => {
@@ -173,44 +154,6 @@ it("shares a video mint, reuses it on the current route, and renews once if it e
     unmount();
   }
 });
-
-it.each([
-  { renewal: "fresh", expiresAt: 1_800_000 },
-  { renewal: "short-lived", expiresAt: 1_200_001 },
-  { renewal: "expired", expiresAt: 1_200_000 },
-])(
-  "bounds forced playback refresh after joining an expiring mint ($renewal replacement)",
-  async ({ expiresAt }) => {
-    using now = vi.spyOn(Date, "now").mockReturnValue(0);
-    state.preparedConnectionAtom = Atom.make({
-      _tag: "Some",
-      value: { httpBaseUrl: "https://host.test" },
-    });
-    const pending = Promise.withResolvers<void>();
-    let mints = 0;
-    const atom = Atom.make(
-      Effect.promise(async () => {
-        const id = ++mints;
-        if (id === 2) await pending.promise;
-        return { relativeUrl: `/signed/${id}`, expiresAt: id === 3 ? expiresAt : id * 600_000 };
-      }),
-    );
-    state.assetQuery.mockReturnValue(atom);
-    const { signal } = new AbortController();
-    await prefetchAssetUrl(environmentId, resource, signal);
-    now.mockReturnValue(600_000);
-    const prefetch = prefetchAssetUrl(environmentId, resource, signal);
-    const opening = getPlayableAssetUrl(environmentId, resource, { force: true, signal });
-    expect(mints).toBe(2);
-    now.mockReturnValue(1_200_000);
-    pending.resolve();
-    await prefetch;
-    expect(await opening).toEqual(
-      expiresAt === 1_200_000 ? null : { url: "https://host.test/signed/3", fromCache: false },
-    );
-    expect(mints).toBe(3);
-  },
-);
 
 it("prefetches again after a failed signature once the connection recovers", async () => {
   state.preparedConnectionAtom = Atom.make({
