@@ -462,7 +462,7 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
 
 it.live("points every agent at the gateway while Labs is on", () =>
   Effect.gen(function* () {
-    const { route, upstream, gateway } = yield* setup;
+    const { route, upstream, gateway, servers } = yield* setup;
     {
       const tools = yield* route();
       const routed = tools.servers.find((server) => server.name === "logs");
@@ -483,6 +483,18 @@ it.live("points every agent at the gateway while Labs is on", () =>
         tools.servers.find((server) => server.name === "files")?.transport.type,
         "stdio",
       );
+      const renewed = yield* gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: threadA,
+        credentialId: "credential-renewed",
+        endpoint: "http://127.0.0.1:3774/mcp",
+        authorizationHeader: "Bearer session-renewed",
+        tools: agentTools(servers, []),
+      });
+      const approvalKey = tools.upstreamFingerprints?.get("logs");
+      assert.isString(approvalKey);
+      assert.equal(renewed.upstreamFingerprints?.get("logs"), approvalKey);
     }
     // A server T3 hasn't signed in to keeps its client, but never the secret from settings.
     const unrouted = yield* gateway.route({

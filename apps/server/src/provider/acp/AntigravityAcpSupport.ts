@@ -247,17 +247,32 @@ const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_.-]+)\??$/;
 
-export const antigravitySessionMcpTool: NonNullable<AcpAdapterFlavor["sessionMcpTool"]> = (
+// agy 1.6 reports effective_grant for explicit Ask rules. Older clients omit the
+// trigger, so we cannot distinguish an ordinary prompt from mandatory review.
+const isDefaultAutoPrompt = Schema.is(
+  Schema.Struct({
+    antigravity: Schema.Struct({
+      autoReview: Schema.Struct({
+        mode: Schema.Literal("auto"),
+        decision: Schema.Literal("escalated"),
+        trigger: Schema.Struct({ type: Schema.Literal("default_fallback") }),
+      }),
+    }),
+  }),
+);
+
+export function antigravitySessionMcpTool({
   policy,
   request,
   mode,
-  servers,
-) => {
+  tools: { servers },
+}: Parameters<NonNullable<AcpAdapterFlavor["sessionMcpApproval"]>>[0]) {
   const { toolCall } = request;
   if (
     policy.runtimeMode !== "auto" ||
     policy.interactionMode !== "default" ||
     mode?.currentModeId !== "auto" ||
+    !isDefaultAutoPrompt(request._meta) ||
     (policy.approvalPolicy !== undefined && policy.approvalPolicy !== "never") ||
     (toolCall.kind !== "execute" && toolCall.kind !== "other") ||
     toolCall._meta?.is_mcp_tool_call === false ||
@@ -273,17 +288,17 @@ export const antigravitySessionMcpTool: NonNullable<AcpAdapterFlavor["sessionMcp
   if (proxied !== undefined) {
     const input = unknownRecord(toolCall.rawInput);
     const server = servers.find(({ name }) => name === input?.ServerName);
-    return server && input?.ToolName === proxied ? `${server.name}/${proxied}` : undefined;
+    return server && input?.ToolName === proxied ? { server, tool: proxied } : undefined;
   }
   // Direct calls join server and tool with "_", which is also legal inside either name.
   const direct = /^Run mcp_([A-Za-z0-9_.-]+)\??$/.exec(title)?.[1];
   if (!direct) return undefined;
   const matches = servers.filter(({ name }) => direct.startsWith(`${name}_`));
   if (matches.length !== 1) return undefined;
-  const server = matches[0]!.name;
-  const tool = direct.slice(server.length + 1);
-  return tool ? `${server}/${tool}` : undefined;
-};
+  const server = matches[0]!;
+  const tool = direct.slice(server.name.length + 1);
+  return tool ? { server, tool } : undefined;
+}
 
 const isAntigravityT3McpTool = (
   tool: string,

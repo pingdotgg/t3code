@@ -50,7 +50,9 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 For a server you added in T3 Code, choose **Allow for this thread** on the approval card to let Antigravity use that tool again with different arguments. The card shows the server and tool together, such as `docs/search`. Choose **Allow once** to review each call.
 
-The approval lasts for the current Antigravity session. Other tools and servers still ask. If T3 Code cannot tell which server a call belongs to, it asks each time.
+The approval survives a restart when you resume the same conversation. Starting a fresh conversation or changing the server configuration makes the tool ask again. Other tools and servers still need their own approval.
+
+If Antigravity requires manual review or doesn't say why it's asking, T3 Code won't offer or reuse a thread approval.
 
 ## Multiple accounts and removal
 

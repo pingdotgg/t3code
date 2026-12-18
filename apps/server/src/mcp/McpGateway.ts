@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { hashToolInput } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -158,6 +159,7 @@ const make = Effect.gen(function* () {
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
+    const upstreamFingerprints = new Map<string, string>();
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
@@ -171,6 +173,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       routed.add(server.name);
+      upstreamFingerprints.set(server.name, hashToolInput(server));
       servers.push({
         name: server.name,
         transport: {
@@ -204,7 +207,10 @@ const make = Effect.gen(function* () {
       // A changed or raced route ends the displaced binding's relays immediately.
       yield* Deferred.succeed(displaced.revoked, undefined);
     }
-    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
+    return {
+      ...agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers),
+      ...(upstreamFingerprints.size > 0 ? { upstreamFingerprints } : {}),
+    };
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
