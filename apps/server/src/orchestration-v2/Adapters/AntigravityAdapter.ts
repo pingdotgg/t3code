@@ -25,6 +25,7 @@ import {
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
+  antigravitySessionMcpTool,
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
@@ -437,6 +438,7 @@ export function makeAntigravityAcpAdapterFlavor(
         }),
     },
     permissionDisposition: antigravityPermissionDisposition,
+    sessionMcpTool: antigravitySessionMcpTool,
     approvalOptions: antigravityApprovalOptions,
     approvalPresentation: antigravityApprovalPresentation,
     extractPermissionQuestion: (request) => {

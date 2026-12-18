@@ -29,6 +29,7 @@ import {
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import {
   acpPermissionDisposition,
   unknownRecord,
@@ -57,7 +58,10 @@ export {
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 };
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  extractAntigravityCommand,
+  normalizeAntigravitySessionUpdate,
+} from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -241,7 +245,45 @@ const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
-const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
+const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_.-]+)\??$/;
+
+export const antigravitySessionMcpTool: NonNullable<AcpAdapterFlavor["sessionMcpTool"]> = (
+  policy,
+  request,
+  mode,
+  servers,
+) => {
+  const { toolCall } = request;
+  if (
+    policy.runtimeMode !== "auto" ||
+    policy.interactionMode !== "default" ||
+    mode?.currentModeId !== "auto" ||
+    (policy.approvalPolicy !== undefined && policy.approvalPolicy !== "never") ||
+    (toolCall.kind !== "execute" && toolCall.kind !== "other") ||
+    toolCall._meta?.is_mcp_tool_call === false ||
+    request.subject?.type === "command" ||
+    extractAntigravityCommand({ data: toolCall }) !== undefined ||
+    request.options.some((option) => option._meta?.["agy.security.warning"] !== undefined)
+  ) {
+    return undefined;
+  }
+
+  const title = toolCall.title ?? "";
+  const proxied = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+  if (proxied !== undefined) {
+    const input = unknownRecord(toolCall.rawInput);
+    const server = servers.find(({ name }) => name === input?.ServerName);
+    return server && input?.ToolName === proxied ? `${server.name}/${proxied}` : undefined;
+  }
+  // Direct calls join server and tool with "_", which is also legal inside either name.
+  const direct = /^Run mcp_([A-Za-z0-9_.-]+)\??$/.exec(title)?.[1];
+  if (!direct) return undefined;
+  const matches = servers.filter(({ name }) => direct.startsWith(`${name}_`));
+  if (matches.length !== 1) return undefined;
+  const server = matches[0]!.name;
+  const tool = direct.slice(server.length + 1);
+  return tool ? `${server}/${tool}` : undefined;
+};
 
 const isAntigravityT3McpTool = (
   tool: string,

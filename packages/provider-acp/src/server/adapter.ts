@@ -474,6 +474,7 @@ type AcpPromptOutcomeCheck = (
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
+  readonly reason?: string;
 }
 
 export interface AcpAdapterFlavor {
@@ -640,12 +641,21 @@ export interface AcpAdapterFlavor {
   ) => AcpPermissionDisposition;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
+    canRememberTool?: boolean,
   ) => ReadonlyArray<ProviderApprovalOption>;
+  /** Identifies a configured MCP tool whose one-shot approval the user can repeat for this session. */
+  readonly sessionMcpTool?: (
+    policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+    request: EffectAcpSchema.RequestPermissionRequest,
+    mode: AcpSessionModeState | undefined,
+    servers: ReadonlyArray<ResolvedMcpServer>,
+  ) => string | undefined;
   /** Overrides card kind or prompt from vendor-specific permission fields without altering policy grants. */
   readonly approvalPresentation?: (
     request: EffectAcpSchema.RequestPermissionRequest,
     parsed: AcpPermissionRequest,
     tracked?: AcpToolCallState,
+    sessionTool?: string,
   ) => AcpApprovalPresentation | undefined;
   /** Options T3 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
@@ -1915,6 +1925,8 @@ function isAcpPlanModeId(id: string): boolean {
   const name = id.slice(id.lastIndexOf("#") + 1);
   return name === "plan" || name === "architect";
 }
+
+const encodeMcpApprovalKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 function selectPermissionOptionId(
   request: EffectAcpSchema.RequestPermissionRequest,
@@ -8846,6 +8858,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          sessionTool: string | undefined,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -8853,8 +8866,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             params.sessionId === (yield* Ref.get(activeSessionId))
               ? context.tools.get(params.toolCall.toolCallId)
               : undefined;
-          const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
-          const approvalOptions = flavor.approvalOptions?.(params);
+          const presentation = flavor.approvalPresentation?.(params, parsed, tracked, sessionTool);
+          const approvalOptions = flavor.approvalOptions?.(params, sessionTool !== undefined);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -8930,6 +8943,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             requestId,
             requestKind,
             ...(prompt === undefined ? {} : { prompt }),
+            ...(presentation?.reason === undefined ? {} : { reason: presentation.reason }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8966,6 +8980,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return {
             context,
             decision,
+            approvalOptions,
             nativeResponseAcknowledgement,
             requestId,
             transportRequestId,
@@ -9909,6 +9924,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               projectAcpRuntimeSessionUpdate(handlerGeneration, rawNotification),
             );
           }
+          const approvedMcpTools = new Set<string>();
+          const sessionMcpApproval = Effect.fnUntraced(function* (
+            context: ActiveAcpTurn,
+            request: EffectAcpSchema.RequestPermissionRequest,
+          ) {
+            if (
+              !flavor.sessionMcpTool ||
+              request.sessionId !== (yield* Ref.get(activeSessionId)) ||
+              context.tools.get(request.toolCall.toolCallId)?.approvalCommand !== undefined
+            ) {
+              return undefined;
+            }
+            const once = selectPermissionOptionId(request, "accept");
+            if (!once || request.options.some((option) => option.kind === "allow_always")) {
+              return undefined;
+            }
+            const { threadId, runtimePolicy } = context.input;
+            const tools = (yield* mcpSessions.read(threadId))?.tools;
+            if (!tools?.servers.length) return undefined;
+            const tool = flavor.sessionMcpTool(
+              runtimePolicy,
+              request,
+              yield* targetRuntime.getModeState,
+              tools.servers,
+            );
+            if (!tool) return undefined;
+            const key = encodeMcpApprovalKey([
+              threadId,
+              request.sessionId,
+              tools.fingerprint,
+              tool,
+            ]);
+            return { key, tool, once };
+          });
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
             Effect.gen(function* () {
               if (
@@ -10020,16 +10069,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     };
                   }
                   const approvalContext = yield* activeContext;
-                  if (approvalContext !== null) {
-                    yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                  const approval = yield* sessionMcpApproval(approvalContext, answerableParams);
+                  if (approval && approvedMcpTools.has(approval.key)) {
+                    return {
+                      _tag: "Immediate" as const,
+                      response: {
+                        outcome: { outcome: "selected", optionId: approval.once },
+                      } as const,
+                    };
                   }
+                  yield* applySteerBoundaryPermissionRequest(approvalContext, params);
                   return {
                     _tag: "Pending" as const,
+                    grantKey: approval?.key,
                     pending: yield* beginApprovalRequest(
                       approvalContext,
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      approval?.tool,
                     ),
                   };
                 }),
@@ -10078,14 +10136,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
-              const offeredOptions = flavor.approvalOptions?.(params);
+              const offeredOptions = admitted.value.pending.approvalOptions;
               const decision =
                 answered === "acceptForSession" &&
                 offeredOptions !== undefined &&
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
+              // An MCP tool approval must never authorize ACP client terminals.
+              if (admitted.value.grantKey !== undefined) {
+                if (decision === "acceptForSession") approvedMcpTools.add(admitted.value.grantKey);
+              } else if (decision === "accept" || decision === "acceptForSession") {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",

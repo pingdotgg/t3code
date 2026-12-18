@@ -3056,6 +3056,133 @@ describe("AntigravityAdapter executed model", () => {
 });
 
 describe("AntigravityAdapter runtime mode ceiling", () => {
+  it.effect("remembers only the user-approved MCP server and tool in Auto", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-antigravity-mcp");
+      const instanceId = ProviderInstanceId.make("antigravity-mcp");
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        threadId,
+        environmentId: EnvironmentId.make("env-test"),
+        providerInstanceId: instanceId,
+        providerSessionId: "provider-session-antigravity-test",
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        tools: {
+          servers: ["docs", "wiki", "docs_team"].map((name) => ({
+            name,
+            transport: { type: "http", url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+      });
+      const finish = yield* Queue.unbounded<void>();
+      const agy = yield* openAgyHarness({
+        threadId,
+        instanceId,
+        runtimeMode: "auto",
+        runtime: {
+          modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] },
+          onPrompt: () => Queue.take(finish).pipe(Effect.as(END_TURN)),
+        },
+      });
+      let turn = yield* agy.thread.startTurn("search docs");
+      yield* turn.awaitStarted();
+      const request = (toolCallId: string, title: string, rawInput = {}, description?: string) =>
+        agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          ...(description === undefined ? {} : { description }),
+          toolCall: { toolCallId, title, kind: "execute", rawInput },
+          options: [
+            { optionId: "once", kind: "allow_once", name: "Allow" },
+            { optionId: "deny", kind: "reject_once", name: "Deny" },
+          ],
+        });
+      const answer = Effect.fn("answer")(function* (
+        id: string,
+        title: string,
+        rawInput: Record<string, unknown>,
+        decision: "accept" | "acceptForSession" | "decline",
+        rememberable: boolean,
+        description?: string,
+      ) {
+        const pending = yield* request(id, title, rawInput, description).pipe(Effect.forkScoped);
+        const { turnItem } = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "approval_request" && e.turnItem.nativeItemRef?.nativeId === id,
+        );
+        if (turnItem.type !== "approval_request") return assert.fail("expected approval");
+        assert.equal(turnItem.reason, description?.trim());
+        if (rememberable) assert.equal(turnItem.requestKind, "permission");
+        assert.equal(
+          turnItem.options?.some((o) => o.decision === "acceptForSession"),
+          rememberable,
+        );
+        if (decision === "acceptForSession") assert.equal(turnItem.prompt, "docs/search");
+        yield* turn.respond({ requestId: turnItem.requestId, decision });
+        assert.deepEqual((yield* Fiber.join(pending)).outcome, {
+          outcome: "selected",
+          optionId: decision === "decline" ? "deny" : "once",
+        });
+      });
+      const docs = { ServerName: "docs", ToolName: "search" };
+      yield* answer(
+        "one",
+        "MCP Tool search",
+        { ...docs, Arguments: { query: "staging", token: "private" } },
+        "accept",
+        true,
+      );
+      yield* answer(
+        "two",
+        "Run mcp_docs_search?",
+        { toolSummary: "Search the runbook", query: "staging" },
+        "acceptForSession",
+        true,
+      );
+      yield* Queue.offer(finish, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      turn = yield* agy.thread.startTurn("search again");
+      yield* turn.awaitStarted();
+      for (const call of [
+        request("three", "MCP Tool search", docs),
+        request("four", "Run mcp_docs_search", { query: "another" }),
+      ]) {
+        assert.deepEqual((yield* call).outcome, { outcome: "selected", optionId: "once" });
+      }
+      yield* answer(
+        "write",
+        "Run mcp_docs_write",
+        { toolSummary: "Edit" },
+        "decline",
+        true,
+        " Update the runbook ",
+      );
+      yield* answer(
+        "wiki",
+        "MCP Tool search",
+        { ...docs, ServerName: "wiki", Arguments: { toolSummary: "Search the wiki" } },
+        "decline",
+        true,
+      );
+      yield* answer("shell", "Run mcp_docs_search", { CommandLine: "pwd" }, "decline", false);
+      yield* answer("ambiguous", "Run mcp_docs_team_search", {}, "decline", false);
+      yield* answer("unknown", "Run mcp_missing_search", {}, "decline", false);
+      yield* answer("mismatch", "MCP Tool write", docs, "decline", false);
+      yield* Queue.offer(finish, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      turn = yield* agy.thread.startTurn("ask first", {
+        runtimePolicy: { approvalPolicy: "on-request" },
+      });
+      yield* turn.awaitStarted();
+      yield* answer("restricted", "MCP Tool search", docs, "decline", false);
+      yield* turn.interrupt();
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   const modesSetFor = Effect.fn("modesSetFor")(function* (
     pickedMode: string,
     modes: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "runtimeMode" | "maxRuntimeMode">,
