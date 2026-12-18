@@ -133,6 +133,7 @@ export function FloatingBotFeed({
   const lastLoadBubbleCountRef = useRef(0);
   const lastLoadFirstIdRef = useRef<string | null>(null);
   const appliedFadeRef = useRef<FloatingBotFeedFade | null>(null);
+  const appliedScrollbarWidthRef = useRef(0);
 
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
@@ -193,6 +194,12 @@ export function FloatingBotFeed({
       distanceFromBottom > 72 &&
       scroller.scrollHeight - scroller.clientHeight > 60;
     setShowJumpLatest((current) => (current === nextJump ? current : nextJump));
+
+    const scrollbarWidth = scroller.offsetWidth - scroller.clientWidth;
+    if (scrollbarWidth !== appliedScrollbarWidthRef.current) {
+      appliedScrollbarWidthRef.current = scrollbarWidth;
+      scroller.style.setProperty("--floating-bot-feed-scrollbar", `${scrollbarWidth}px`);
+    }
 
     const nextScrolled = scroller.scrollTop > 4;
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));

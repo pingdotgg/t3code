@@ -3137,6 +3137,8 @@ html[data-floating-bot-window="true"] body {
     --floating-bot-feed-overscan: 6px;
     margin: calc(var(--floating-bot-feed-overscan) * -1) -12px;
     padding: var(--floating-bot-feed-overscan) 12px;
+    /* The scrollbar takes its width from the right overscan, never from the bubbles' column. */
+    padding-right: max(0px, calc(12px - var(--floating-bot-feed-scrollbar, 0px)));
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
     --floating-bot-feed-mask: linear-gradient(
