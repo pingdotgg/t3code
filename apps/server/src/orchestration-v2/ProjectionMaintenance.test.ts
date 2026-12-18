@@ -390,6 +390,60 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps prompt references decodable across page boundaries during online pruning", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:prune-page-order");
+    yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+    // Anchor sits on the earliest ascending page (sequences 2-3).
+    yield* sink.write({ events: subagentEvents(threadId, now, 0, "anchor") });
+    // Push borrowing rows past the 50-row page boundary.
+    for (let revision = 0; revision < 55; revision += 1) {
+      yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], revision)] });
+    }
+    const borrowerIds = [
+      "event:turn-item-compaction:subagent:borrower",
+      "event:turn-item-compaction:subagent-item:borrower",
+    ];
+    yield* sink.write({ events: subagentEvents(threadId, now, 0, "borrower") });
+    // Make the borrowing rows non-head so the head scan does not pin their anchors.
+    yield* sink.write({
+      events: [itemEvent(threadId, now, itemSpecs[1], 0, "event:prune-page-order:tail")],
+    });
+
+    const borrowed = yield* sql<{
+      readonly event_id: string;
+      readonly prompt_sequence: number | null;
+    }>`
+        SELECT event_id, json_extract(payload_json, '$.promptSequence') AS prompt_sequence
+        FROM orchestration_events
+        WHERE event_id IN ${sql.in(borrowerIds)}
+        ORDER BY sequence ASC
+      `;
+    assert.lengthOf(borrowed, 2);
+    assert.isTrue(borrowed.every((row) => typeof row.prompt_sequence === "number"));
+
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("1 day");
+
+    // A concurrent reader may decode the thread between committed delete pages.
+    const checkDecodable = eventStore.read({ threadId }).pipe(Stream.runDrain, Effect.orDie);
+    const summary = yield* maintenance.pruneEventStore(checkDecodable);
+    assert.isAbove(summary.deletedEventCount, 55);
+
+    const remaining = yield* remainingEventIds(threadId);
+    assert.notInclude(remaining, "event:turn-item-compaction:subagent:anchor");
+    assert.notInclude(remaining, "event:turn-item-compaction:subagent-item:anchor");
+    for (const id of borrowerIds) {
+      assert.notInclude(remaining, id);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 function messageUpdated(threadId: ThreadId, now: DateTime.Utc, text: string) {
   return {
     id: EventId.make(`event:purge:${threadId}:message`),
