@@ -93,6 +93,24 @@ describe("claudeUsageResponseToLimits", () => {
     usedPercent: expect.closeTo(9.262, 10),
   };
 
+  it("reports a zero cap instead of a percentage unless spend supplies a usable budget", () => {
+    const rate_limits = {
+      five_hour: { utilization: 12, resets_at: null },
+      seven_day: null,
+      extra_usage: { is_enabled: true, monthly_limit: 0, used_credits: 0, utilization: 0 },
+    };
+    const response = { rate_limits_available: true, rate_limits };
+    const zero = claudeUsageResponseToLimits({ checkedAt, response }).limits;
+    expect(zero.zeroSpendCap).toBe(true);
+    expect(zero.windows.map((window) => window.id)).toEqual(["five_hour"]);
+    const paid = claudeUsageResponseToLimits({
+      checkedAt,
+      response: { ...response, rate_limits: { ...enterpriseResponse.rate_limits, ...rate_limits } },
+    }).limits;
+    expect(paid.zeroSpendCap).toBeUndefined();
+    expect(paid.windows).toContainEqual(monthlyWindow);
+  });
+
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
     expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual(
       {

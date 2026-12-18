@@ -94,7 +94,7 @@ function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["ra
   }
 
   const extra = rateLimits.extra_usage;
-  if (extra?.is_enabled !== true) return undefined;
+  if (extra?.is_enabled !== true || extra.monthly_limit === 0) return undefined;
   const percent = percentFromAmounts(extra.used_credits, extra.monthly_limit) ?? extra.utilization;
   return typeof percent === "number" && Number.isFinite(percent) && percent >= 0
     ? clampPercent(percent)
@@ -211,7 +211,9 @@ export function claudeUsageResponseToLimits(input: {
   return {
     limits: {
       ...makeUsageLimits({ checkedAt, windows }),
-      ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
+      ...(spendPercent === undefined && extra?.is_enabled && extra.monthly_limit === 0
+        ? { zeroSpendCap: true }
+        : {}),
     },
     names: { overageIncluded },
   };
