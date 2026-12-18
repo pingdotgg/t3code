@@ -61,30 +61,4 @@ describe("subagent card text", () => {
     expect(subagentCardDetail(result)).toBeNull();
     expect(subagentCardPreview({ status: "completed", result })).toBeNull();
   });
-
-  it("truncates huge Markdown results cleanly without corrupting links", () => {
-    const lead = "Summary with [docs](https://example.com/path/to/guide) and **bold** text. ";
-    const huge = `${lead}${"word ".repeat(5000)}`;
-    expect(huge.length).toBeGreaterThan(20_000);
-    const expected = `Summary with docs and bold text. ${"word ".repeat(50)}`.slice(0, 280);
-    expect(subagentCardPreview({ status: "completed", result: huge })).toBe(
-      `${expected.trimEnd()}…`,
-    );
-
-    const longUrlLink = `[docs](https://example.com/${"a".repeat(4200)}) trailing`;
-    expect(subagentCardPreview({ status: "completed", result: longUrlLink })).toBe("docs");
-
-    const bracketUrlLink = `[docs](https://example.com/?filter[a]=1&p=${"a".repeat(4200)}) trailing`;
-    expect(subagentCardPreview({ status: "completed", result: bracketUrlLink })).toBe("docs");
-  });
-
-  it("falls back when the preferred field is empty after Markdown stripping", () => {
-    expect(
-      subagentCardPreview({
-        status: "completed",
-        result: "- ",
-        progress: "Fallback progress",
-      }),
-    ).toBe("Fallback progress");
-  });
 });

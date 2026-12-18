@@ -3729,16 +3729,6 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
-  "1b4b195f412f39e3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " earlier agent"],
-        "other": ["Show ", ["count"], " earlier agents"]
-      }
-    ]
-  ],
   "c0ba1ec68e4e3faf": "Befehl",
   "d5fc26bc0e251a53": "Im Hintergrund läuft nichts.",
   "52dc93a40982a2a0": "Thread konnte nicht aktualisiert werden",
@@ -13102,7 +13092,7 @@
   "19884bc2089327b0": "Dieses Projekt ist ein Unterverzeichnis eines Repositorys. Wähle einen anderen Branch oder füge das Repository-Stammverzeichnis als Projekt hinzu, um diesen Worktree wiederzuverwenden.",
   "3d99040e64e890ed": "Zeigt den vollständigen Pi-Status",
   "fb9c21fffbf9a7a4": ["Agenten öffnen, ", ["agents"]],
-  "8ce3bfc7b0cb7cbd": "Opens this thread's agents",
+  "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
   "f7868e6f4f77c279": [
     [
       "count",

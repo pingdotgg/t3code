@@ -3874,16 +3874,6 @@
   "dbdf2bf688ab29ef": "Zatrzymaj",
   "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
-  "1b4b195f412f39e3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " earlier agent"],
-        "other": ["Show ", ["count"], " earlier agents"]
-      }
-    ]
-  ],
   "c0ba1ec68e4e3faf": "Polecenie",
   "d5fc26bc0e251a53": "Nic nie działa w tle.",
   "52dc93a40982a2a0": "Nie udało się zaktualizować wątku",
@@ -14098,7 +14088,7 @@
   "19884bc2089327b0": "Ten projekt jest podkatalogiem repozytorium. Wybierz inną gałąź albo dodaj katalog główny repozytorium jako projekt, aby użyć tego worktree ponownie.",
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
   "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
-  "8ce3bfc7b0cb7cbd": "Opens this thread's agents",
+  "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [
     [
       "count",

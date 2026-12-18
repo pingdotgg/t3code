@@ -2421,7 +2421,7 @@ function renderFeedEntry(
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
-            accessibilityHint={m(msg("Opens this thread's agents"))}
+            accessibilityHint={m(msg("Opens this turn's subagents"))}
             onPress={props.onOpenAgents}
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1.5 pl-2 active:opacity-70"
           >

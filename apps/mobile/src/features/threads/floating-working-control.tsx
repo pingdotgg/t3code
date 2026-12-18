@@ -174,8 +174,14 @@ export function FloatingWorkingControl(props: {
   const agentsText =
     agents === null
       ? ""
-      : agentsCompact && agents.compactLabel !== undefined
-        ? agents.compactLabel
+      : agentsCompact && agents.active
+        ? gt({ context: "number of agents working" })`${plural(
+            { count: agents.liveCount },
+            {
+              one: part`${{ count: agents.liveCount }} active`,
+              other: part`${{ count: agents.liveCount }} active`,
+            },
+          )}`
         : agents.label;
   const statusInteractive =
     props.status?.kind === "connection" ||
@@ -275,7 +281,7 @@ export function FloatingWorkingControl(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open agents, ${{ agents: agents.accessibilityLabel }}`}
-          accessibilityHint={gt`Opens this thread's agents`}
+          accessibilityHint={gt`Opens this turn's subagents`}
           onPress={props.onOpenAgents}
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"

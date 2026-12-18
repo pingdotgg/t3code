@@ -55,13 +55,6 @@ function rowTitle(
   return promptTitle(prompt);
 }
 
-export function resolveSubagentRowTitle(
-  subagent: Pick<OrchestrationV2Subagent, "title" | "prompt">,
-  resolve: MessageResolver = m,
-): string {
-  return rowTitle(subagent, resolve);
-}
-
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   if (isActiveSubagentStatus(status)) return "working";
   if (status === "completed") return "completed";

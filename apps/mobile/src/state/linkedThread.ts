@@ -29,45 +29,24 @@ export function useLinkedThreadReach(
 ) {
   // Only subscribe to environment presentations when a remote child exists so host churn elsewhere
   // does not re-render local subagent rows or sheets.
-  const remoteEnvIds: EnvironmentId[] = [];
-  const seenRemoteEnvIds = new Set<EnvironmentId>();
-  for (const subagent of subagents) {
-    if (subagent.childThreadId === null && subagent.remoteChild !== undefined) {
-      const id = subagent.remoteChild.environmentId;
-      if (!seenRemoteEnvIds.has(id)) {
-        seenRemoteEnvIds.add(id);
-        remoteEnvIds.push(id);
-      }
-    }
-  }
-  const hasRemote = remoteEnvIds.length > 0;
-  remoteEnvIds.sort();
-  const connectedKey = useAtomValue(
-    hasRemote ? environmentPresentations.presentationsAtom : NO_PRESENTATIONS_ATOM,
-    (presentationById) => {
-      if (!hasRemote) return "";
-      let key = "";
-      for (const id of remoteEnvIds) {
-        const own = presentationById.get(id);
-        const state = own === undefined ? "0" : own.connection.phase === "connected" ? "2" : "1";
-        key += `${id}:${state}\n`;
-      }
-      return key;
-    },
+  const hasRemote = subagents.some(
+    (subagent) => subagent.childThreadId === null && subagent.remoteChild !== undefined,
   );
-  const connectionById = new Map<string, { connected: boolean }>();
-  if (connectedKey.length > 0) {
-    for (const entry of connectedKey.split("\n")) {
-      if (entry.length === 0) continue;
-      const sep = entry.lastIndexOf(":");
-      const state = entry.slice(sep + 1);
-      if (state === "0") continue;
-      connectionById.set(entry.slice(0, sep), { connected: state === "2" });
-    }
-  }
-  const ownConnection = (id: EnvironmentId) => connectionById.get(id);
+  const presentationById = useAtomValue(
+    hasRemote ? environmentPresentations.presentationsAtom : NO_PRESENTATIONS_ATOM,
+  );
+  const ownConnection = (id: EnvironmentId) => {
+    const own = presentationById.get(id);
+    return own && { connected: own.connection.phase === "connected" };
+  };
   const remote = hasRemote
-    ? remoteEnvIds.filter((id) => ownConnection(id)?.connected !== true)
+    ? subagents.flatMap((subagent) =>
+        subagent.childThreadId === null &&
+        subagent.remoteChild !== undefined &&
+        ownConnection(subagent.remoteChild.environmentId)?.connected !== true
+          ? [subagent.remoteChild.environmentId]
+          : [],
+      )
     : [];
   const links = useLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };

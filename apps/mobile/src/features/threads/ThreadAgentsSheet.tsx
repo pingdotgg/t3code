@@ -27,11 +27,10 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use, useEffect, useState } from "react";
+import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -286,17 +285,6 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   });
 }
 
-function useSheetListReady(immediate: boolean): boolean {
-  const [ready, setReady] = useState(immediate);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers mounting the sheet list by one frame so the sheet header paints immediately
-  useEffect(() => {
-    if (immediate || ready) return;
-    const frame = requestAnimationFrame(() => setReady(true));
-    return () => cancelAnimationFrame(frame);
-  }, [immediate, ready]);
-  return immediate || ready;
-}
-
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const target = props.route.params;
   const isInspector = props.presentation === "inspector";
@@ -418,9 +406,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       gapBefore: listItems.length > 0,
     });
   }
-  const listReady = useSheetListReady(isInspector || listItems.length <= 4);
-
-  const content = listReady ? (
+  const content = (
     <LegendList
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
@@ -459,7 +445,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                 environmentId={target.environmentId}
                 subagent={item.subagent}
                 group={item.group}
-                providerLookup={tree.providerLookup}
                 selectedPhase={selectedPhaseByWorkflow[item.key] ?? null}
                 onSelectPhase={(phase) =>
                   setSelectedPhaseByWorkflow((current) => ({ ...current, [item.key]: phase }))
@@ -499,10 +484,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         );
       }}
     />
-  ) : (
-    <View className="flex-1 items-center justify-center">
-      <AppActivityIndicator />
-    </View>
   );
 
   const count = Math.max(overview.liveCount, parentShell?.runningSubagentCount ?? 0);
@@ -595,14 +576,7 @@ function ShowEarlierAgentsRow(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const count = Math.min(EARLIER_AGENTS_PAGE_SIZE, props.remainingCount);
-  const label = gt`${plural(
-    { count },
-    {
-      one: part`Show ${{ count }} earlier agent`,
-      other: part`Show ${{ count }} earlier agents`,
-    },
-  )}`;
+  const label = `${gt`Load earlier`} (${props.remainingCount})`;
   return (
     <RowPressable
       accessibilityRole="button"

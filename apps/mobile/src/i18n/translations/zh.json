@@ -3531,16 +3531,6 @@
   "dbdf2bf688ab29ef": "停止",
   "82da957e7e4f0b27": "无法停止工作流",
   "00dc6c25d399e444": "无法停止智能体",
-  "1b4b195f412f39e3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " earlier agent"],
-        "other": ["Show ", ["count"], " earlier agents"]
-      }
-    ]
-  ],
   "c0ba1ec68e4e3faf": "命令",
   "d5fc26bc0e251a53": "后台没有正在运行的内容。",
   "52dc93a40982a2a0": "无法更新会话",
@@ -11989,7 +11979,7 @@
   "19884bc2089327b0": "此项目是仓库的子目录。请选择其他分支，或将仓库根目录添加为项目以复用此工作树。",
   "3d99040e64e890ed": "显示完整的 Pi 状态",
   "fb9c21fffbf9a7a4": ["打开智能体，", ["agents"]],
-  "8ce3bfc7b0cb7cbd": "Opens this thread's agents",
+  "da53e8b2e6b0f117": "打开此轮次的子智能体",
   "f7868e6f4f77c279": [
     [
       "count",
