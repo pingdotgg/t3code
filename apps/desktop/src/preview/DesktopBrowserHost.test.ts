@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -583,6 +582,47 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Each focus hold re-took Chromium's "Capturing" wake lock, so an idle page kept the display on.
+  it.effect("leaves an idle guest unfocused while Playwright sets up targets the page starts", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+
+      // What Playwright sends, outside any turn, for a worker the page starts...
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+      yield* send(1, "Runtime.enable", "WORKER-SESSION");
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* send(3, "Runtime.runIfWaitingForDebugger", "WORKER-SESSION");
+      yield* send(4, "Target.setAutoAttach", "WORKER-SESSION");
+      // ...and for a target it does not drive, such as a service worker.
+      yield* send(5, "Runtime.runIfWaitingForDebugger", "SERVICE-WORKER-SESSION");
+      yield* send(6, "Target.detachFromTarget", "t3-preview-page");
+      yield* settle;
+      expect(debuggee.sent).toEqual([1, 2, 3, 4, 5, 6]);
+
+      yield* TestClock.adjust("1 hour");
+      expect(debuggee.focusEmulation).toEqual([]);
+      expect(debuggee.nativeCaptures()).toBe(0);
+
+      yield* command(host, 7, "Runtime.evaluate");
+      yield* settle;
+      expect(debuggee.focusEmulation).toEqual([true]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops waiting on a screenshot the page navigated away from", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -724,8 +764,8 @@ describe("DesktopBrowserHost", () => {
         answer: (method, sessionId) => {
           if (method === "Runtime.evaluate") {
             return sessionId === undefined
-              ? { result: { type: "object", value: false, objectId: "FOCUSED-IFRAME" } }
-              : { result: { type: "undefined" } };
+              ? { result: { type: "object", objectId: "FOCUSED-IFRAME" } }
+              : { result: { type: "object", subtype: "null", value: null } };
           }
           if (method === "DOM.describeNode") return { node: { frameId: "FRAME" } };
           if (method === "Runtime.releaseObject") return {};
@@ -980,6 +1020,72 @@ describe("DesktopBrowserHost", () => {
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
     }),
+  );
+
+  const startNavigation =
+    (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
+      debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
+  it.effect.each([
+    {
+      name: "a new document starts loading",
+      before: () => {},
+      during: startNavigation(false),
+      delivered: [],
+    },
+    {
+      name: "the loading document commits",
+      before: startNavigation(false),
+      during: (debuggee: ReturnType<typeof makeDebuggee>) => debuggee.navigate(),
+      delivered: [],
+    },
+    {
+      name: "the page changes its own history",
+      before: () => {},
+      during: startNavigation(true),
+      delivered: ["Input.dispatchMouseEvent"],
+    },
+  ])(
+    "drops a press waiting on host composition only if the guest leaves its document: $name",
+    ({ before, during, delivered }) =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const dispatched: Array<string> = [];
+        const debuggee = makeDebuggee({
+          answer: (method) => {
+            if (!method.startsWith("Input.")) return undefined;
+            dispatched.push(method);
+            return {};
+          },
+        });
+        const started = Promise.withResolvers<void>();
+        const finished = Promise.withResolvers<void>();
+        Object.assign(debuggee.tab.webContents, {
+          hostWebContents: {
+            isDestroyed: () => false,
+            executeJavaScript: () => {
+              started.resolve();
+              return finished.promise;
+            },
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        before(debuggee);
+        const message = {
+          id: 1,
+          method: "Input.dispatchMouseEvent",
+          sessionId: "t3-preview-page",
+          params: { type: "mousePressed" },
+        };
+        yield* host.handleCommandLine(
+          encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
+        );
+        yield* Effect.promise(() => started.promise);
+        during(debuggee);
+        finished.resolve();
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(dispatched).toEqual(delivered);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("relays no input to a guest while the person at its window annotates it", () =>

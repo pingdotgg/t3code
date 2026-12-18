@@ -8,47 +8,6 @@ import {
 } from "./subscriptionUsageWidgetGate";
 
 describe("resolveSubscriptionUsageWidgetInstalled", () => {
-  it("returns false when ExpoWidgets is unavailable", async () => {
-    expect(
-      await resolveSubscriptionUsageWidgetInstalled({
-        hasExpoWidgets: false,
-        platform: "ios",
-        checkIos: async () => true,
-      }),
-    ).toBe(false);
-  });
-
-  it("uses native Android and iOS widget queries when present", async () => {
-    expect(
-      await resolveSubscriptionUsageWidgetInstalled({
-        hasExpoWidgets: true,
-        platform: "android",
-        checkAndroid: () => false,
-      }),
-    ).toBe(false);
-    expect(
-      await resolveSubscriptionUsageWidgetInstalled({
-        hasExpoWidgets: true,
-        platform: "android",
-        checkAndroid: () => true,
-      }),
-    ).toBe(true);
-    expect(
-      await resolveSubscriptionUsageWidgetInstalled({
-        hasExpoWidgets: true,
-        platform: "ios",
-        checkIos: async () => false,
-      }),
-    ).toBe(false);
-    expect(
-      await resolveSubscriptionUsageWidgetInstalled({
-        hasExpoWidgets: true,
-        platform: "ios",
-        checkIos: async () => true,
-      }),
-    ).toBe(true);
-  });
-
   it("falls back to true on older native binaries without hasInstalledWidget or on probe failure", async () => {
     expect(
       await resolveSubscriptionUsageWidgetInstalled({

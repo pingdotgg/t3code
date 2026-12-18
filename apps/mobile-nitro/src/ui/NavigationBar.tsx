@@ -5,7 +5,7 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -39,19 +39,71 @@ declare module "nitro-ui-renderer" {
   }
 }
 
+function sameArray<T>(
+  prev: ReadonlyArray<T> | undefined,
+  next: ReadonlyArray<T>,
+  equal: (a: T, b: T) => boolean,
+): boolean {
+  if (prev === undefined || prev.length !== next.length) return false;
+  for (let index = 0; index < next.length; index += 1) {
+    if (!equal(prev[index]!, next[index]!)) return false;
+  }
+  return true;
+}
+
+function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.group === b.group &&
+    a.on === b.on &&
+    a.subtitle === b.subtitle
+  );
+}
+
+function sameAction(a: NavigationAction, b: NavigationAction): boolean {
+  return a.id === b.id && a.title === b.title && a.systemImage === b.systemImage;
+}
+
+function sameMenuItem(a: NavigationMenuItem, b: NavigationMenuItem): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.systemImage === b.systemImage &&
+    a.subtitle === b.subtitle &&
+    a.destructive === b.destructive &&
+    a.disabled === b.disabled &&
+    a.on === b.on
+  );
+}
+
+const lastFilters = new WeakMap<NavigationBarItems, ReadonlyArray<NavigationFilter>>();
+const lastActions = new WeakMap<NavigationBarItems, ReadonlyArray<NavigationAction>>();
+const lastMenuItems = new WeakMap<NavigationBarItems, ReadonlyArray<NavigationMenuItem>>();
+const lastTitleMenu = new WeakMap<NavigationBarItems, ReadonlyArray<NavigationFilter>>();
+
 const NativeNavigationBar = registerView("NavigationBarItems", () => new NavigationBarItems(), {
   ...viewPropsSetters,
   searchPlaceholder: (view, value) => {
     view.searchPlaceholder = value;
   },
   filters: (view, value) => {
-    view.filters = value ?? [];
+    const next = value ?? [];
+    if (sameArray(lastFilters.get(view), next, sameFilter)) return;
+    lastFilters.set(view, next);
+    view.filters = next;
   },
   actions: (view, value) => {
-    view.actions = value ?? [];
+    const next = value ?? [];
+    if (sameArray(lastActions.get(view), next, sameAction)) return;
+    lastActions.set(view, next);
+    view.actions = next;
   },
   menuItems: (view, value) => {
-    view.menuItems = value ?? [];
+    const next = value ?? [];
+    if (sameArray(lastMenuItems.get(view), next, sameMenuItem)) return;
+    lastMenuItems.set(view, next);
+    view.menuItems = next;
   },
   menuTitle: (view, value) => {
     view.menuTitle = value;
@@ -66,7 +118,10 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
     view.leadingSubtitle = value;
   },
   titleMenu: (view, value) => {
-    view.titleMenu = value ?? [];
+    const next = value ?? [];
+    if (sameArray(lastTitleMenu.get(view), next, sameFilter)) return;
+    lastTitleMenu.set(view, next);
+    view.titleMenu = next;
   },
   railCompose: (view, value) => {
     view.railCompose = value ?? false;
@@ -93,6 +148,8 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
     view.statusIconColor = value ?? "";
   },
 });
+
+const BAR_LAYOUT = { position: "absolute", width: 0, height: 0 } as const;
 
 export type { NavigationAction, NavigationFilter };
 
@@ -126,6 +183,10 @@ export function NavigationBar(props: {
     readonly onChange: (text: string) => void;
     /** Waits this long after the last keystroke, for searches that ask the server. */
     readonly debounceMs?: number;
+    /** Called with true when the field opens and false when it closes. */
+    readonly onActiveChange?: (active: boolean) => void;
+    /** Lets the screen fill this bar's field. */
+    readonly field?: SearchField;
   };
   readonly filters?: {
     readonly items: ReadonlyArray<NavigationFilter>;
@@ -197,10 +258,6 @@ export function NavigationBar(props: {
     },
     [],
   );
-  // Inactive backgrounded inspector panes must not compete for the inspector navigation bar.
-  if (inspectorPane !== null && !inspectorPane.active) {
-    return null;
-  }
   const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
   const encodeInlineMenus =
     (Platform.OS === "ios" || props.androidMenuButtons === true) && visibleMenus.length > 0;
@@ -268,9 +325,68 @@ export function NavigationBar(props: {
     Platform.OS === "ios" && props.itemStyle === "standard"
       ? `${baseMinimization}:standard`
       : baseMinimization;
+  const hasSearch = search !== undefined;
+  const hasSearchActive = search?.onActiveChange !== undefined;
+  const hasFilters = filters?.onSelect !== undefined;
+  const hasActions = effectiveActions.length > 0 || effectiveMenuItems.length > 0;
+  const hasTitleMenu = title?.menu?.onSelect !== undefined;
+  const hasStatusPress = title?.status?.onPress !== undefined;
+  const searchField = search?.field;
+  const handlersRef = useRef({
+    onSearch,
+    onSearchActive: search?.onActiveChange,
+    onFilter: filters?.onSelect,
+    onAction,
+    onTitleMenu: title?.menu?.onSelect,
+    onStatusPress: title?.status?.onPress,
+  });
+  useLayoutEffect(() => {
+    handlersRef.current = {
+      onSearch,
+      onSearchActive: search?.onActiveChange,
+      onFilter: filters?.onSelect,
+      onAction,
+      onTitleMenu: title?.menu?.onSelect,
+      onStatusPress: title?.status?.onPress,
+    };
+  });
+  const bindBar = useCallback(
+    (view: NavigationBarItems | null) => {
+      if (view === null) return;
+      view.setOnSearchTextChanged(
+        hasSearch ? (text) => handlersRef.current.onSearch?.(text) : undefined,
+      );
+      view.setOnSearchActiveChanged(
+        hasSearchActive ? (active) => handlersRef.current.onSearchActive?.(active) : undefined,
+      );
+      searchField?.attach(view);
+      view.setOnFilterSelected(hasFilters ? (id) => handlersRef.current.onFilter?.(id) : undefined);
+      view.setOnActionSelected(hasActions ? (id) => handlersRef.current.onAction(id) : undefined);
+      view.setOnTitleMenuSelected(
+        hasTitleMenu ? (id) => handlersRef.current.onTitleMenu?.(id) : undefined,
+      );
+      view.setOnStatusTitlePressed(
+        hasStatusPress ? () => handlersRef.current.onStatusPress?.() : undefined,
+      );
+      return () => {
+        view.setOnSearchTextChanged(undefined);
+        view.setOnSearchActiveChanged(undefined);
+        searchField?.detach(view);
+        view.setOnFilterSelected(undefined);
+        view.setOnActionSelected(undefined);
+        view.setOnTitleMenuSelected(undefined);
+        view.setOnStatusTitlePressed(undefined);
+      };
+    },
+    [hasSearch, hasSearchActive, hasFilters, hasActions, hasTitleMenu, hasStatusPress, searchField],
+  );
+  // Inactive backgrounded inspector panes must not compete for the inspector navigation bar.
+  if (inspectorPane !== null && !inspectorPane.active) {
+    return null;
+  }
   return (
     <NativeNavigationBar
-      layout={{ position: "absolute", width: 0, height: 0 }}
+      layout={BAR_LAYOUT}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
       actions={effectiveActions}
@@ -290,25 +406,32 @@ export function NavigationBar(props: {
       statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
       statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
       statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
-      ref={(view) => {
-        if (view === null) return;
-        view.setOnSearchTextChanged(onSearch);
-        view.setOnFilterSelected(filters?.onSelect);
-        view.setOnActionSelected(
-          effectiveActions.length === 0 && effectiveMenuItems.length === 0 ? undefined : onAction,
-        );
-        view.setOnTitleMenuSelected(title?.menu?.onSelect);
-        view.setOnStatusTitlePressed(title?.status?.onPress);
-        return () => {
-          view.setOnSearchTextChanged(undefined);
-          view.setOnFilterSelected(undefined);
-          view.setOnActionSelected(undefined);
-          view.setOnTitleMenuSelected(undefined);
-          view.setOnStatusTitlePressed(undefined);
-        };
-      }}
+      ref={bindBar}
     />
   );
+}
+
+export interface SearchField {
+  readonly attach: (view: NavigationBarItems) => void;
+  readonly detach: (view: NavigationBarItems) => void;
+  /** Fills the open search field, which then reports the text like typing would. */
+  readonly setText: (text: string) => void;
+}
+
+export function useSearchField(): SearchField {
+  const [field] = useState(() => {
+    let current: NavigationBarItems | null = null;
+    return {
+      attach: (view: NavigationBarItems) => {
+        current = view;
+      },
+      detach: (view: NavigationBarItems) => {
+        if (current === view) current = null;
+      },
+      setText: (text: string) => current?.setSearchText(text),
+    };
+  });
+  return field;
 }
 
 /** One exclusive section of a filter menu, typed by its values. */
@@ -319,7 +442,11 @@ export type FilterGroup = {
 
 export function filterGroup<Value extends string>(
   title: string,
-  options: ReadonlyArray<{ readonly value: Value; readonly label: string }>,
+  options: ReadonlyArray<{
+    readonly value: Value;
+    readonly label: string;
+    readonly systemImage?: string;
+  }>,
   selected: Value,
   onSelect: (value: Value) => void,
 ): FilterGroup {
@@ -328,6 +455,7 @@ export function filterGroup<Value extends string>(
     items: options.map((option) => ({
       id: id(option.value),
       title: option.label,
+      systemImage: option.systemImage,
       group: title,
       on: option.value === selected,
     })),
