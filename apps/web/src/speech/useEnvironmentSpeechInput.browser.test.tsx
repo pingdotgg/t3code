@@ -276,6 +276,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly attachStoredAudio?: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
@@ -292,6 +293,7 @@ function Probe(props: {
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
+          ...(props.attachStoredAudio ? { attachStoredAudio: props.attachStoredAudio } : {}),
           open: () => {},
         }
       : undefined,
@@ -792,6 +794,31 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("attaches a raw recording to a persistent stored draft after switching owners", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  const attachStoredAudio = vi.fn(async (_wav: Uint8Array<ArrayBuffer>) => {});
+  try {
+    await using screen = await render(
+      <Probe ownerKey="citation-a" persistent acceptsAudio attachStoredAudio={attachStoredAudio} />,
+    );
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    const bound = mocks.voice.bindRecording();
+    await screen.rerender(
+      <Probe ownerKey="citation-b" persistent acceptsAudio attachStoredAudio={attachStoredAudio} />,
+    );
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => bound.stop());
+    await vi.waitFor(() => expect(attachStoredAudio).toHaveBeenCalledOnce());
+    expect(mocks.committed).not.toHaveBeenCalled();
     expect(mocks.transcribeCalls).toEqual([]);
   } finally {
     localStorage.removeItem(key);

@@ -95,6 +95,7 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  readonly attachStoredAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly open: () => void;
 };
 
@@ -412,14 +413,25 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             const response = await fetch(uri, { signal });
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();
+            const wav = encodeSpeechWav(samples);
+            if (!live()) {
+              if (!persistent?.attachStoredAudio) {
+                throw new VoiceTranscriptionError({
+                  code: "unavailable",
+                  ...translatableMessage(msg("This draft is no longer available.")),
+                });
+              }
+              await persistent.attachStoredAudio(wav);
+              return;
+            }
             const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
+            if (current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            await current.attachAudio(wav);
           }
         : null,
       label: latestRef.current.input.label ?? null,

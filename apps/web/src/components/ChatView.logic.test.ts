@@ -1001,6 +1001,30 @@ describe("snapshotComposerSend", () => {
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
   });
+
+  it("orders inline-referenced file attachments by prompt order while keeping unreferenced files after", () => {
+    const makeFile = (id: string, name: string) => ({
+      type: "file" as const,
+      id,
+      name,
+      mimeType: name.endsWith(".wav") ? "audio/wav" : "text/plain",
+      sizeBytes: 644,
+      file: new File([new Uint8Array(644)], name, {
+        type: name.endsWith(".wav") ? "audio/wav" : "text/plain",
+      }),
+    });
+    const voice2 = makeFile("v2", "recording-1700000000002.wav");
+    const extra = makeFile("doc", "notes.txt");
+    const voice1 = makeFile("v1", "recording-1700000000001.wav");
+    const snapshot = snapshotComposerSend({
+      ...contents(
+        "[Voice](t3-context://v1/file/file_v1) then [Voice](t3-context://v1/file/file_v2)",
+      ),
+      files: [voice2, extra, voice1],
+    });
+    expect(snapshot.files.map((file) => file.id)).toEqual(["v1", "v2", "doc"]);
+    expect(snapshot.attachments.map((attachment) => attachment.id)).toEqual(["v1", "v2", "doc"]);
+  });
 });
 
 describe("resolveProactiveSubagentsOfferRevision", () => {

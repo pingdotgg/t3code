@@ -15,13 +15,18 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
+import type { VoiceInputTarget } from "./voiceInputSession";
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
+  readonly acceptsAudio?: boolean | undefined;
+  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
+  readonly presented?: boolean | undefined;
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
   readonly text: string;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -35,10 +40,14 @@ export function useTextFieldSpeech(input: {
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const speech = useEnvironmentSpeechInput({
+    ...(input.acceptsAudio === undefined ? {} : { acceptsAudio: input.acceptsAudio }),
+    attachAudio: input.attachAudio,
+    waitForSubmission: input.waitForSubmission,
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
     label: input.label,
+    presented: input.presented,
     persistentDraft: input.persistentDraft,
     disabled: input.disabled,
     offerSetup: false,
@@ -87,6 +96,7 @@ export function TextFieldSpeechControls({
         <ComposerSpeechControls
           size="compact"
           state={speech.state}
+          rawAudio={speech.rawAudio}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}

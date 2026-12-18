@@ -4,7 +4,10 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   Extension,
   findChildren,
@@ -17,7 +20,7 @@ import {
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
-import { useGT } from "gt-react";
+import { msg, useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
@@ -61,6 +64,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -136,7 +140,13 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
-import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import type { ComposerFileAttachment } from "~/composerDraftStore";
+import { fileContextReference } from "~/lib/composerContextRecords";
+import type { VoiceInputTarget } from "~/speech/voiceInputSession";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -151,7 +161,10 @@ import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
-import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
+import type {
+  AssistantCitationAudioAttachment,
+  AssistantCitationSpeechTarget,
+} from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
@@ -174,6 +187,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import {
   findAssistantCitationOccurrence,
+  insertStoredAssistantCitationAudio,
   readStoredAssistantCitationComment,
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
@@ -280,6 +294,16 @@ export type ComposerCitationCommentRequest = {
 type ComposerCitationVoiceDraft = {
   readonly ownerScope?: string | undefined;
   readonly label: string | null;
+  readonly acceptsAudio?: boolean | undefined;
+  readonly stageAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>) => Promise<ComposerFileAttachment>)
+    | undefined;
+  readonly stageStoredAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>) => Promise<ComposerFileAttachment | null>)
+    | undefined;
+  readonly removeStoredAudio?: ((fileId: string) => void) | undefined;
+  readonly readStoredVoiceContextIds?: (() => ReadonlySet<string>) | undefined;
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly readPrompt: () => string | null;
   readonly commitPrompt: (nextPrompt: string) => void;
   readonly open: () => void;
@@ -610,14 +634,174 @@ const ComposerCitationExtension = Node.create({
   },
 });
 
+function resolveAdjacentCitationVoiceFile(
+  node: ProseMirrorNode,
+  contextRecords: ComposerDraftContextRecords,
+  stagedAudioByContextId?: ReadonlyMap<string, ComposerFileAttachment>,
+): { readonly contextId: string; readonly file: ComposerFileAttachment | null } | null {
+  if (node.type.name !== "composer-context-reference" || node.attrs.kind !== "file") return null;
+  const contextId = (node.attrs.contextId as string) ?? "";
+  if (!contextId) return null;
+  const entry = contextRecords.get(contextId);
+  if (entry?.kind === "file") {
+    return voiceMessageDuration(entry.record) !== null ? { contextId, file: entry.record } : null;
+  }
+  const staged = stagedAudioByContextId?.get(contextId);
+  if (staged) {
+    return voiceMessageDuration(staged) !== null ? { contextId, file: staged } : null;
+  }
+  return node.attrs.label === "Voice" ? { contextId, file: null } : null;
+}
+
+function collectAdjacentCitationAudioRefs(
+  doc: ProseMirrorNode,
+  citationPos: number,
+  contextRecords: ComposerDraftContextRecords,
+  stagedAudioByContextId?: ReadonlyMap<string, ComposerFileAttachment>,
+): {
+  readonly attachments: ReadonlyArray<AssistantCitationAudioAttachment>;
+  readonly runEnd: number;
+} {
+  const citationNode = doc.nodeAt(citationPos);
+  if (!citationNode || citationNode.type.name !== "composer-citation") {
+    return { attachments: [], runEnd: citationPos };
+  }
+  const citationEnd = citationPos + citationNode.nodeSize;
+  const $end = doc.resolve(citationEnd);
+  const parentEnd = $end.end();
+  const attachments: AssistantCitationAudioAttachment[] = [];
+  let cursor = citationEnd;
+  let runEnd = citationEnd;
+  while (cursor < parentEnd) {
+    let scanPos = cursor;
+    let nextNode = doc.resolve(scanPos).nodeAfter;
+    if (!nextNode) break;
+    if (nextNode.isText) {
+      if (!/^[ ]+$/.test(nextNode.text ?? "")) break;
+      scanPos += nextNode.nodeSize;
+      if (scanPos >= parentEnd) break;
+      nextNode = doc.resolve(scanPos).nodeAfter;
+      if (!nextNode) break;
+    }
+    const voice = resolveAdjacentCitationVoiceFile(
+      nextNode,
+      contextRecords,
+      stagedAudioByContextId,
+    );
+    if (!voice) break;
+    if (voice.file) {
+      attachments.push({ contextId: voice.contextId, file: voice.file });
+    }
+    runEnd = scanPos + nextNode.nodeSize;
+    cursor = runEnd;
+  }
+  return { attachments, runEnd };
+}
+
+function insertCitationAudioReference(
+  editor: TiptapEditor,
+  citationPos: number,
+  file: ComposerFileAttachment,
+  contextRecords: ComposerDraftContextRecords,
+  stagedAudioByContextId?: ReadonlyMap<string, ComposerFileAttachment>,
+): boolean {
+  const nodeType = editor.schema.nodes["composer-context-reference"];
+  if (!nodeType) return false;
+  const { doc } = editor.state;
+  const current = doc.nodeAt(citationPos);
+  if (!current || current.type.name !== "composer-citation") return false;
+  const { runEnd } = collectAdjacentCitationAudioRefs(
+    doc,
+    citationPos,
+    contextRecords,
+    stagedAudioByContextId,
+  );
+  const parentEnd = doc.resolve(runEnd).end();
+  const hasSpaceAfter = runEnd < parentEnd && doc.textBetween(runEnd, runEnd + 1) === " ";
+  const reference = fileContextReference(file);
+  const content: ProseMirrorNode[] = [
+    editor.schema.text(" "),
+    nodeType.create({
+      kind: reference.kind,
+      contextId: reference.contextId,
+      label: reference.label,
+      source: formatInlineContextReference(reference),
+    }),
+  ];
+  if (!hasSpaceAfter) {
+    content.push(editor.schema.text(" "));
+  }
+  editor.view.dispatch(editor.state.tr.insert(runEnd, content));
+  return true;
+}
+
+function deleteCitationAudioReferencesFromTransaction(
+  tr: Transaction,
+  contextIds: ReadonlySet<string>,
+): boolean {
+  if (contextIds.size === 0) return false;
+  const targets: Array<{ from: number; to: number }> = [];
+  tr.doc.descendants((candidate, pos) => {
+    if (
+      candidate.type.name === "composer-context-reference" &&
+      candidate.attrs.kind === "file" &&
+      contextIds.has((candidate.attrs.contextId as string) ?? "")
+    ) {
+      targets.push({ from: pos, to: pos + candidate.nodeSize });
+    }
+  });
+  if (targets.length === 0) return false;
+  for (const target of targets.reverse()) {
+    const $from = tr.doc.resolve(target.from);
+    const parentStart = $from.start();
+    const parentEnd = $from.end();
+    const hasSpaceBefore =
+      target.from > parentStart && tr.doc.textBetween(target.from - 1, target.from) === " ";
+    const hasSpaceAfter =
+      target.to < parentEnd && tr.doc.textBetween(target.to, target.to + 1) === " ";
+    const from =
+      hasSpaceBefore && (target.to === parentEnd || hasSpaceAfter) ? target.from - 1 : target.from;
+    const to = !hasSpaceBefore && hasSpaceAfter ? target.to + 1 : target.to;
+    tr.delete(from, to);
+  }
+  return true;
+}
+
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentContext = use(ComposerCitationCommentContext);
+  const contextRecords = use(ComposerContextRecordsContext);
   const citation = node.attrs.citation as AssistantCitation;
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
     commentContext.openComment?.key === citeKey ? commentContext.openComment : null;
   const citationVoiceDraft = commentContext.citationVoiceDraft;
   const voiceIdentity = commentTarget?.voiceIdentity;
+  const [stagedAudioByContextId, setStagedAudioByContextId] = useState<
+    ReadonlyMap<string, ComposerFileAttachment>
+  >(() => new Map());
+  const doc = useSyncExternalStore(
+    (listener) => {
+      if (!commentTarget) return () => {};
+      editor.on("update", listener);
+      return () => {
+        editor.off("update", listener);
+      };
+    },
+    () => editor.state.doc,
+  );
+
+  const nodePos = () => {
+    const pos = typeof getPos === "function" ? getPos() : null;
+    return typeof pos === "number" ? pos : null;
+  };
+
+  const currentPos = commentTarget ? nodePos() : null;
+  const audioAttachments =
+    commentTarget && currentPos !== null
+      ? collectAdjacentCitationAudioRefs(doc, currentPos, contextRecords, stagedAudioByContextId)
+          .attachments
+      : undefined;
+
   const speechTarget: AssistantCitationSpeechTarget | undefined =
     voiceIdentity && citationVoiceDraft
       ? {
@@ -628,6 +812,43 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
             voiceIdentity.index,
           ]),
           label: citationVoiceDraft.label,
+          acceptsAudio: citationVoiceDraft.acceptsAudio,
+          attachAudio: citationVoiceDraft.stageAudio
+            ? async (wav) => {
+                const staged = await citationVoiceDraft.stageAudio!(wav);
+                const pos = nodePos();
+                const current = pos === null ? null : editor.state.doc.nodeAt(pos);
+                if (pos === null || current?.type.name !== "composer-citation") {
+                  citationVoiceDraft.removeStoredAudio?.(staged.id);
+                  throw new VoiceTranscriptionError({
+                    code: "unavailable",
+                    ...translatableMessage(msg("This draft is no longer available.")),
+                  });
+                }
+                const reference = fileContextReference(staged);
+                const nextStaged = new Map(stagedAudioByContextId);
+                nextStaged.set(reference.contextId, staged);
+                setStagedAudioByContextId(nextStaged);
+                const inserted = insertCitationAudioReference(
+                  editor,
+                  pos,
+                  staged,
+                  contextRecords,
+                  nextStaged,
+                );
+                if (!inserted) {
+                  setStagedAudioByContextId((prev) => {
+                    const updated = new Map(prev);
+                    updated.delete(reference.contextId);
+                    return updated;
+                  });
+                  citationVoiceDraft.removeStoredAudio?.(staged.id);
+                  throw new Error("Could not finish voice recording.");
+                }
+                return reference.contextId;
+              }
+            : undefined,
+          waitForSubmission: citationVoiceDraft.waitForSubmission,
           persistentDraft: {
             readStoredText: () => {
               const storedPrompt = citationVoiceDraft.readPrompt();
@@ -654,15 +875,46 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
                 citationVoiceDraft.commitPrompt(nextPrompt);
               }
             },
+            attachStoredAudio: citationVoiceDraft.stageStoredAudio
+              ? async (wav) => {
+                  const storedPrompt = citationVoiceDraft.readPrompt();
+                  if (
+                    storedPrompt === null ||
+                    readStoredAssistantCitationComment(storedPrompt, voiceIdentity) === null
+                  ) {
+                    throw new VoiceTranscriptionError({
+                      code: "unavailable",
+                      ...translatableMessage(msg("This draft is no longer available.")),
+                    });
+                  }
+                  const staged = await citationVoiceDraft.stageStoredAudio!(wav);
+                  if (!staged) {
+                    throw new Error("Could not finish voice recording.");
+                  }
+                  const latestPrompt = citationVoiceDraft.readPrompt();
+                  const nextPrompt =
+                    latestPrompt === null
+                      ? null
+                      : insertStoredAssistantCitationAudio(
+                          latestPrompt,
+                          voiceIdentity,
+                          fileContextReference(staged),
+                          citationVoiceDraft.readStoredVoiceContextIds?.(),
+                        );
+                  if (nextPrompt === null) {
+                    citationVoiceDraft.removeStoredAudio?.(staged.id);
+                    throw new VoiceTranscriptionError({
+                      code: "unavailable",
+                      ...translatableMessage(msg("This draft is no longer available.")),
+                    });
+                  }
+                  citationVoiceDraft.commitPrompt(nextPrompt);
+                }
+              : undefined,
             open: citationVoiceDraft.open,
           },
         }
       : undefined;
-
-  const nodePos = () => {
-    const pos = typeof getPos === "function" ? getPos() : null;
-    return typeof pos === "number" ? pos : null;
-  };
 
   const onSaveComment = (comment: string): boolean => {
     if (!editor.isEditable) return false;
@@ -683,20 +935,59 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     return true;
   };
 
+  const removeAudioReferences = (contextIds: ReadonlyArray<string>) => {
+    if (contextIds.length === 0) return;
+    setStagedAudioByContextId((prev) => {
+      if (prev.size === 0) return prev;
+      const updated = new Map(prev);
+      for (const contextId of contextIds) updated.delete(contextId);
+      return updated;
+    });
+    const tr = editor.state.tr;
+    if (deleteCitationAudioReferencesFromTransaction(tr, new Set(contextIds))) {
+      editor.view.dispatch(tr);
+    }
+  };
+
   const removeOnCancel = commentTarget?.removeOnCancel;
-  const onRemove = () => {
+  const onRemove = (addedAudioContextIds: ReadonlyArray<string>) => {
     if (!removeOnCancel) return;
     const pos = nodePos();
     if (pos === null) return;
-    const { doc } = editor.state;
-    const current = doc.nodeAt(pos);
-    if (!current) return;
-    const end = pos + current.nodeSize;
-    const from = removeOnCancel.before && doc.textBetween(pos - 1, pos) === " " ? pos - 1 : pos;
-    const to = removeOnCancel.after && doc.textBetween(end, end + 1) === " " ? end + 1 : end;
+    if (addedAudioContextIds.length > 0) {
+      setStagedAudioByContextId((prev) => {
+        if (prev.size === 0) return prev;
+        const updated = new Map(prev);
+        for (const contextId of addedAudioContextIds) updated.delete(contextId);
+        return updated;
+      });
+    }
+    const tr = editor.state.tr;
+    deleteCitationAudioReferencesFromTransaction(tr, new Set(addedAudioContextIds));
+    const mappedPos = tr.mapping.map(pos);
+    const current = tr.doc.nodeAt(mappedPos);
+    if (!current) {
+      if (tr.docChanged) editor.view.dispatch(tr);
+      return;
+    }
+    const end = mappedPos + current.nodeSize;
+    const $mapped = tr.doc.resolve(mappedPos);
+    const parentStart = $mapped.start();
+    const parentEnd = $mapped.end();
+    const from =
+      removeOnCancel.before &&
+      mappedPos > parentStart &&
+      tr.doc.textBetween(mappedPos - 1, mappedPos) === " "
+        ? mappedPos - 1
+        : mappedPos;
+    const to =
+      removeOnCancel.after && end < parentEnd && tr.doc.textBetween(end, end + 1) === " "
+        ? end + 1
+        : end;
     // A read-only composer (dictation) can still receive a new citation, so Cancel must undo it.
-    const chain = editor.chain();
-    (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
+    tr.delete(from, to);
+    editor.view.dispatch(tr);
+    if (editor.isEditable) editor.view.focus();
   };
 
   const sentRef = useRef(false);
@@ -710,13 +1001,22 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
       if (sent) editor.view.focus();
       return;
     }
+    const { doc: currentDoc } = editor.state;
+    // Keep the caret after any voice recordings attached to this citation so typing does not split them.
+    const { runEnd } = collectAdjacentCitationAudioRefs(
+      currentDoc,
+      pos,
+      contextRecords,
+      stagedAudioByContextId,
+    );
+    const parentEnd = currentDoc.resolve(runEnd).end();
     // Cite ends the text with a space after the chip; typing before it glues the words to the citation.
     // Mid-text, skipping the space would glue them to the next word instead.
-    const end = pos + current.nodeSize;
-    const { doc } = editor.state;
     const trailingSpace =
-      doc.textBetween(end, end + 1) === " " && doc.resolve(end).end() === end + 1;
-    const caret = trailingSpace ? end + 1 : end;
+      runEnd < parentEnd &&
+      currentDoc.textBetween(runEnd, runEnd + 1) === " " &&
+      parentEnd === runEnd + 1;
+    const caret = trailingSpace ? runEnd + 1 : runEnd;
     // The send's controlled rewrite may still be pending; emitting this caret move would restore the old prompt.
     editor.chain().setMeta(SILENT_SELECTION_META, sent).focus(caret).run();
   };
@@ -751,6 +1051,9 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
           speechTarget,
+          audioAttachments,
+          onRemoveAudio: (contextId) => removeAudioReferences([contextId]),
+          onDiscardAudio: removeAudioReferences,
           onOpenChange: (open) => {
             if (open && !editor.isEditable) return;
             commentContext.onOpenChange(

@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   findAssistantCitationOccurrence,
+  insertStoredAssistantCitationAudio,
   readStoredAssistantCitationComment,
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
@@ -72,5 +73,30 @@ describe("stored citation comment persistence", () => {
     const occurrence = findAssistantCitationOccurrence(`${first} ${second}`, 0, citation)!;
     expect(readStoredAssistantCitationComment(second, occurrence)).toBeNull();
     expect(writeStoredAssistantCitationComment(second, occurrence, "dictated")).toBeNull();
+  });
+
+  it("inserts stored citation audio right after the target citation and its existing voice clips", () => {
+    const first = serializeAssistantCitation(citation);
+    const second = serializeAssistantCitation(withAssistantCitationComment(citation, "second"));
+    const prompt = `${first} ${second} `;
+    const occurrence = findAssistantCitationOccurrence(prompt, 0, citation)!;
+
+    const firstVoice = { kind: "file" as const, contextId: "file_voice-1", label: "Voice" };
+    const secondVoice = { kind: "file" as const, contextId: "file_voice-2", label: "Voice" };
+
+    const afterFirst = insertStoredAssistantCitationAudio(prompt, occurrence, firstVoice);
+    expect(afterFirst).toBe(`${first} [Voice](t3-context://v1/file/file_voice-1) ${second} `);
+
+    const afterSecond = insertStoredAssistantCitationAudio(
+      afterFirst!,
+      occurrence,
+      secondVoice,
+      new Set(["file_voice-1"]),
+    );
+    expect(afterSecond).toBe(
+      `${first} [Voice](t3-context://v1/file/file_voice-1) [Voice](t3-context://v1/file/file_voice-2) ${second} `,
+    );
+
+    expect(insertStoredAssistantCitationAudio(second, occurrence, firstVoice)).toBeNull();
   });
 });

@@ -197,6 +197,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
+import type { VoiceInputTarget } from "../../speech/voiceInputSession";
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
@@ -240,6 +241,7 @@ import {
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
+  fileContextReference,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   reviewCommentContextId,
@@ -684,6 +686,10 @@ function createPromptCursorClamper() {
 
 function createComposerCitationVoiceDraft(input: {
   readonly label: string | null;
+  readonly acceptsAudio: boolean;
+  readonly fileStagingLimit: number | null;
+  readonly stageAudio: (wav: Uint8Array<ArrayBuffer>) => Promise<ComposerFileAttachment>;
+  readonly waitForSubmission: VoiceInputTarget["waitForSubmission"];
   readonly composerDraftTarget: Parameters<typeof readComposerDraftPrompt>[0];
   readonly composerDraftTargetKey: string;
   readonly questionAttachmentTarget: string | null;
@@ -692,6 +698,10 @@ function createComposerCitationVoiceDraft(input: {
 }) {
   const {
     label,
+    acceptsAudio,
+    fileStagingLimit,
+    stageAudio,
+    waitForSubmission,
     composerDraftTarget,
     composerDraftTargetKey,
     questionAttachmentTarget,
@@ -711,6 +721,42 @@ function createComposerCitationVoiceDraft(input: {
   return {
     ownerScope: composerDraftTargetKey,
     label,
+    acceptsAudio,
+    stageAudio,
+    stageStoredAudio: async (wav: Uint8Array<ArrayBuffer>) => {
+      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+      if (live === null || fileStagingLimit === null) return null;
+      const rawFile = recordingFile(wav);
+      if (rawFile.size <= 0 || rawFile.size > fileStagingLimit) return null;
+      const attachment: ComposerFileAttachment = {
+        type: "file",
+        id: randomUUID(),
+        name: rawFile.name,
+        mimeType: rawFile.type || "audio/wav",
+        sizeBytes: rawFile.size,
+        file: rawFile,
+      };
+      const { addedIds } = useComposerDraftStore
+        .getState()
+        .addFiles(live, [attachment], { appendReference: false });
+      return addedIds.includes(attachment.id) ? attachment : null;
+    },
+    removeStoredAudio: (fileId: string) => {
+      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+      if (live !== null) useComposerDraftStore.getState().removeFile(live, fileId);
+    },
+    readStoredVoiceContextIds: () => {
+      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+      const files = live
+        ? (useComposerDraftStore.getState().getComposerDraft(live)?.files ?? [])
+        : [];
+      return new Set(
+        files
+          .filter((file) => voiceMessageDuration(file) !== null)
+          .map((file) => fileContextReference(file).contextId),
+      );
+    },
+    waitForSubmission,
     readPrompt: () => readComposerDraftPrompt(composerDraftTarget),
     commitPrompt: (nextPrompt: string) => {
       const live = resolveLiveComposerDraftTarget(composerDraftTarget);
@@ -1650,12 +1696,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
-  ) =>
-    addComposerDraftFiles(attachmentDraftTarget, files, {
+    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
+  ) => {
+    const result = addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
-      appendReference: questionAttachmentTarget === null,
+      appendReference: options?.appendReference ?? questionAttachmentTarget === null,
     });
+    composerFilesRef.current =
+      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    return result;
+  };
 
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
@@ -1673,6 +1723,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       releaseAttachmentUpload(fileId);
     }
     removeComposerDraftFile(attachmentDraftTarget, fileId);
+    composerFilesRef.current =
+      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
   };
 
   const addComposerDraftReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -2057,7 +2109,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
-    if (contextIds.length === 0 && composerContextRecords.size === 0) return;
+    const liveFiles =
+      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ??
+      composerFiles;
+    if (contextIds.length === 0 && composerContextRecords.size === 0 && liveFiles.length === 0) {
+      return;
+    }
     const referenced = new Set(contextIds);
     const retained = retainedContextPayloads;
 
@@ -2142,7 +2199,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
-      files: composerFiles,
+      files: liveFiles,
       queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
         ({ attachment, contextIds }) => ({
           attachment,
@@ -2164,11 +2221,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         appendReference: false,
       });
     }
-    for (const fileId of attachmentChanges.filesToRemove) {
-      removeComposerDraftFile(attachmentDraftTarget, fileId);
-    }
-    if (attachmentChanges.filesToRestore.length > 0) {
-      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+    if (attachmentChanges.filesToRemove.length > 0 || attachmentChanges.filesToRestore.length > 0) {
+      for (const fileId of attachmentChanges.filesToRemove) {
+        removeComposerDraftFile(attachmentDraftTarget, fileId);
+      }
+      if (attachmentChanges.filesToRestore.length > 0) {
+        addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+          appendReference: false,
+        });
+      }
+      composerFilesRef.current =
+        useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);
@@ -2413,6 +2476,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : null;
   const citationVoiceDraft = createComposerCitationVoiceDraft({
     label: activeThread?.title ?? null,
+    acceptsAudio,
+    fileStagingLimit,
+    stageAudio: async (wav) => {
+      let staged: ComposerFileAttachment | undefined;
+      await stageComposerAttachments([recordingFile(wav)], {
+        skipFileInlineReference: true,
+        focus: false,
+        onStagedFiles: (files) => {
+          staged = files[0];
+        },
+      });
+      if (!staged) throw new Error(gt`Could not finish voice recording.`);
+      return staged;
+    },
+    waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
     composerDraftTarget,
     composerDraftTargetKey,
     questionAttachmentTarget,
@@ -4639,7 +4717,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
         images: composerImagesRef.current,
-        files: composerFilesRef.current,
+        files:
+          useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ??
+          composerFilesRef.current,
         terminalContexts: composerTerminalContextsRef.current,
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,

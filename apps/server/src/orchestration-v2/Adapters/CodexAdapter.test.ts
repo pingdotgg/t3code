@@ -11,6 +11,7 @@ import {
 import {
   CheckpointId,
   CodexSettings,
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -58,6 +59,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -2871,6 +2874,170 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         assert.deepEqual(
           audioItems.map((item) => item.path),
           [wavPath, otherPath].slice(0, native),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "preserves quote-to-audio association on Codex turn/start in raw audio vs transcription mode",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3code-codex-citation-audio-",
+        });
+        const writeWav = (id: string, name: string, sizeBytes: number) =>
+          Effect.gen(function* () {
+            const attachment = {
+              type: "file" as const,
+              id,
+              name,
+              mimeType: "audio/wav",
+              sizeBytes,
+            };
+            const filePath = resolveAttachmentPath({ attachmentsDir, attachment })!;
+            const header = Buffer.from(
+              "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+              "hex",
+            );
+            header.writeUInt32LE(sizeBytes - 8, 4);
+            header.writeUInt32LE(sizeBytes - 44, 40);
+            yield* fs.writeFile(filePath, header);
+            yield* fs.truncate(filePath, sizeBytes);
+            return { attachment, filePath };
+          });
+
+        const firstWav = yield* writeWav("voice-1", "recording-1700000000001.wav", 32_044);
+        const secondWav = yield* writeWav("voice-2", "recording-1700000000002.wav", 48_044);
+
+        const firstCitation = serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("env-local"),
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("msg-1"),
+          text: "Use a mutex here",
+          comment: "extra typed note",
+          start: 0,
+          end: 16,
+          prefix: "",
+          suffix: "",
+        });
+        const secondCitation = serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("env-local"),
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("msg-1"),
+          text: "Retry three times",
+          start: 20,
+          end: 37,
+          prefix: "",
+          suffix: "",
+        });
+
+        const rawAudioPrompt = projectComposerContextForProvider({
+          text: `${firstCitation} [Voice](t3-context://v1/file/file_voice-1) ${secondCitation} [Voice](t3-context://v1/file/file_voice-2)`,
+          records: [
+            {
+              version: 1,
+              kind: "file",
+              contextId: ComposerContextId.make("file_voice-1"),
+              label: "Voice",
+              attachmentId: firstWav.attachment.id,
+              name: firstWav.attachment.name,
+              mimeType: firstWav.attachment.mimeType,
+              sizeBytes: firstWav.attachment.sizeBytes,
+            },
+            {
+              version: 1,
+              kind: "file",
+              contextId: ComposerContextId.make("file_voice-2"),
+              label: "Voice",
+              attachmentId: secondWav.attachment.id,
+              name: secondWav.attachment.name,
+              mimeType: secondWav.attachment.mimeType,
+              sizeBytes: secondWav.attachment.sizeBytes,
+            },
+          ],
+        });
+
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "codex-citation-raw-vs-transcript",
+          attachmentsDir,
+          models: Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Audio model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+        });
+
+        // Raw audio mode: both WAVs arrive as native localAudio in quote order + paired in prompt.
+        yield* thread.turn(rawAudioPrompt, {
+          attachments: [firstWav.attachment, secondWav.attachment],
+        });
+        const turnStarts = () =>
+          controller
+            .requests()
+            .filter((request) => request.method === "turn/start")
+            .map(
+              (request) =>
+                request.params as {
+                  readonly input?: ReadonlyArray<{
+                    readonly type?: string;
+                    readonly text?: string;
+                    readonly path?: string;
+                  }>;
+                },
+            );
+        const rawInput = turnStarts()[0]?.input ?? [];
+        const rawText = rawInput.find((item) => item.type === "text")?.text ?? "";
+        assert.include(
+          rawText,
+          "[assistant-quote-1] [File: Voice; ref=file_voice-1] [assistant-quote-2] [File: Voice; ref=file_voice-2]",
+        );
+        assert.include(rawText, `"text": "Use a mutex here"`);
+        assert.include(rawText, `"comment": "extra typed note"`);
+        assert.include(rawText, `"text": "Retry three times"`);
+        assert.include(
+          rawText,
+          `[Attached file "${firstWav.attachment.name}" is saved at: ${firstWav.filePath}]`,
+        );
+        assert.include(
+          rawText,
+          `[Attached file "${secondWav.attachment.name}" is saved at: ${secondWav.filePath}]`,
+        );
+        assert.deepEqual(
+          rawInput.filter((item) => item.type === "localAudio").map((item) => item.path),
+          [firstWav.filePath, secondWav.filePath],
+        );
+
+        // Transcription mode: transcribed text stays in citation.comment with zero audio attachments.
+        const transcribedCitation = serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("env-local"),
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("msg-1"),
+          text: "Use a mutex here",
+          comment: "dictated transcript only",
+          start: 0,
+          end: 16,
+          prefix: "",
+          suffix: "",
+        });
+        const transcriptPrompt = projectComposerContextForProvider({
+          text: transcribedCitation,
+          records: [],
+        });
+        yield* thread.turn(transcriptPrompt);
+        const transcriptInput = turnStarts()[1]?.input ?? [];
+        const transcriptText = transcriptInput.find((item) => item.type === "text")?.text ?? "";
+        assert.include(transcriptText, `"comment": "dictated transcript only"`);
+        assert.deepEqual(
+          transcriptInput.filter((item) => item.type === "localAudio"),
+          [],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

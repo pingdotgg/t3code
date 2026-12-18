@@ -566,3 +566,70 @@ it("falls back to local file paths when files exceed attachment limits", async (
     "'huge.png' is too large to attach, even after compression.",
   );
 });
+
+it("stages files without appending an inline reference when skipFileInlineReference is set", async () => {
+  const target = DraftId.make("draft-skip-inline");
+  const threadId = ThreadId.make("thread");
+  const setThreadError = vi.fn();
+  const insertAttachmentReferences = vi.fn(() => true);
+  const addComposerFilesToDraft = vi.fn((files: ReadonlyArray<{ id: string }>) => ({
+    addedIds: files.map((file) => file.id),
+    committedIds: files.map((file) => file.id),
+  }));
+  const input = {
+    activeThreadId: threadId,
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    attachmentDraftTarget: target,
+    fileStagingLimit: 1024 * 1024,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError,
+    countReservedAttachments: () => 0,
+    addComposerImage: (image) => [image.id],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft,
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences,
+  } satisfies IntakeInput;
+
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+
+  const audio = new File([new Uint8Array(644)], "recording-1700000000001.wav", {
+    type: "audio/wav",
+  });
+  const stagedNames: string[] = [];
+  const result = await act(() =>
+    intake.stageComposerAttachments([audio], {
+      skipFileInlineReference: true,
+      focus: false,
+      onStagedFiles: (files) => {
+        stagedNames.push(...files.map((file) => file.name));
+      },
+    }),
+  );
+
+  expect(result).toEqual({ inserted: false, staged: 1 });
+  expect(addComposerFilesToDraft).toHaveBeenCalledWith(expect.any(Array), {
+    appendReference: false,
+  });
+  expect(insertAttachmentReferences).not.toHaveBeenCalled();
+  expect(stagedNames).toEqual(["recording-1700000000001.wav"]);
+});
