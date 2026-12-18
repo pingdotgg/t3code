@@ -289,12 +289,23 @@ export function analyzeTrace(
     }
     return out;
   };
+  const stacks = new Map<number, { self: string; sources: Set<string>; packages: Set<string> }>();
   const stackOf = (id: number) => {
+    const cached = stacks.get(id);
+    if (cached) return cached;
     const stack: string[] = [];
     for (let node: number | undefined = id; node !== undefined; node = profile.parents.get(node)) {
       stack.push(sourceOf(node));
     }
-    return stack;
+    const info = {
+      self: packageOf(stack[0]!),
+      sources: new Set(stack),
+      packages: new Set(stack.map(packageOf)),
+    };
+    // Bound retained stacks when a trace visits many unique nodes.
+    if (stacks.size === 256) stacks.clear();
+    stacks.set(id, info);
+    return info;
   };
 
   const marks = new Map<string, { label: string; ts: number }>();
@@ -377,11 +388,11 @@ export function analyzeTrace(
       for (const [id, ms] of sampleWeights(start, stop)) {
         window.sampled += ms;
         const stack = stackOf(id);
-        add(window.self, packageOf(stack[0]!), ms);
-        for (const source of new Set(stack)) {
+        add(window.self, stack.self, ms);
+        for (const source of stack.sources) {
           if (!WRAPPERS.test(source)) add(window.bySource, source, ms);
         }
-        for (const name of new Set(stack.map(packageOf))) {
+        for (const name of stack.packages) {
           if (!WRAPPERS.test(name)) add(window.byPackage, name, ms);
         }
       }
@@ -392,7 +403,7 @@ export function analyzeTrace(
       if ((later.dur ?? 0) / 1_000 < LONG_TASK_MS) continue;
       const totals = new Map<string, number>();
       for (const [id, ms] of sampleWeights(later.ts!, later.ts! + (later.dur ?? 0))) {
-        for (const source of new Set(stackOf(id))) {
+        for (const source of stackOf(id).sources) {
           if (!WRAPPERS.test(source)) add(totals, source, ms);
         }
       }
