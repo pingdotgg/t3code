@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -58,6 +59,7 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const delayedRetryKeys = yield* Ref.make(new Set<string>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
@@ -154,13 +156,61 @@ export const layer = Layer.effectDiscard(
           return;
         }
         if (request.delegatedCompletion !== undefined) {
-          const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
-          const delivery = currentDelegatedCompletionDelivery(
-            projection,
-            request.delegatedCompletion,
-          );
+          const completion = request.delegatedCompletion;
+          const retryKey = delegatedCompletionRetryKey(request, completion);
+          const delivery = currentDelegatedCompletionDelivery(projection, completion);
           if (delivery === undefined) {
             yield* clearRetryAttempt(retryKey);
+            return;
+          }
+          const delayMs = request.delayMs;
+          if (delayMs !== undefined && delayMs > 0) {
+            const scheduled = yield* Ref.modify(delayedRetryKeys, (current) => {
+              if (current.has(retryKey)) return [false, current] as const;
+              const updated = new Set(current);
+              updated.add(retryKey);
+              return [true, updated] as const;
+            });
+            if (!scheduled) return;
+            const { delayMs: _delay, ...readyRequest } = request;
+            const clearDelayedRetry = Ref.update(delayedRetryKeys, (current) => {
+              if (!current.has(retryKey)) return current;
+              const updated = new Set(current);
+              updated.delete(retryKey);
+              return updated;
+            });
+            yield* Effect.gen(function* () {
+              yield* Effect.sleep(`${delayMs} millis`);
+              yield* clearDelayedRetry;
+              const nextProjection = yield* threads.getThreadRecords(
+                request.threadId,
+                ["messages", "runs", "providerTurns"],
+                { messageIds: [completion.messageId] },
+              );
+              if (currentDelegatedCompletionDelivery(nextProjection, completion) !== undefined) {
+                yield* requests.offer(readyRequest);
+              } else {
+                yield* clearRetryAttempt(retryKey);
+              }
+            }).pipe(
+              Effect.ensuring(clearDelayedRetry),
+              Effect.catchCauseIf(
+                (retryCause) => !Cause.hasInterruptsOnly(retryCause),
+                (retryCause) =>
+                  Effect.logWarning("orchestration-v2.provider-continuation.retry-check-failed", {
+                    threadId: request.threadId,
+                    providerThreadId: request.providerThreadId,
+                    cause: retryCause,
+                  }).pipe(
+                    Effect.andThen(clearDelayedRetry),
+                    Effect.andThen(requests.offer(readyRequest)),
+                  ),
+              ),
+              Effect.forkScoped,
+            );
+            return;
+          }
+          if ((yield* Ref.get(delayedRetryKeys)).has(retryKey)) {
             return;
           }
           const commandId = yield* ids.allocate.command({
