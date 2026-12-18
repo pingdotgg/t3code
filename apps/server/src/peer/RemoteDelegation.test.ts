@@ -2629,3 +2629,57 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.live("a task the box accepted is followed after the laptop restarts before recording it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const accepted = yield* Deferred.make<void>();
+      // The box launches the thread, but its answer never reaches the laptop.
+      yield* Ref.set(
+        thread.afterLaunch,
+        Deferred.succeed(accepted, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          yield* delegateToBox(before).pipe(Effect.forkScoped);
+          yield* Deferred.await(accepted);
+        }),
+      );
+      const launched = yield* Ref.get(thread.launched);
+      expect(launched).not.toBeNull();
+      yield* Ref.set(thread.afterLaunch, Effect.void);
+
+      // The laptop restarts with no retry from its agent.
+      const after = yield* makeLaptop(database, offers, linking);
+      yield* after.remote.start();
+      const recorded = yield* after.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.remoteChild?.threadId === launched,
+          ),
+          Stream.runHead,
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.flatten),
+        );
+      // Something here knows of the thread there, to follow, stop or report it.
+      expect(Option.isSome(recorded)).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
