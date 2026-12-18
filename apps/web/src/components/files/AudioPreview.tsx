@@ -138,10 +138,13 @@ function AudioChip(props: AudioPreviewProps) {
     const element = audio.current;
     if (!element) return;
     if (!element.paused) element.pause();
-    else
+    else {
+      if (src) setPlayingSrc(src);
       void element.play().catch((error: unknown) => {
+        if (element.paused) setPlayingSrc(null);
         if (!(error instanceof DOMException && error.name === "AbortError")) props.onError?.();
       });
+    }
   };
   const player =
     props.src && !props.failed ? (
