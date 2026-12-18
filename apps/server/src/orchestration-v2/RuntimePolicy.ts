@@ -55,9 +55,20 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+/** A local Auto thread's turn on a provider that cannot hold back its edits in the checkout. */
+export class RuntimePolicyAutoWorktreeUnsupportedError extends Schema.TaggedError<RuntimePolicyAutoWorktreeUnsupportedError>()(
+  "RuntimePolicyAutoWorktreeUnsupportedError",
+  { threadId: ThreadId, providerInstanceId: ProviderInstanceId },
+) {
+  override get message(): string {
+    return "This thread is in Auto workspace mode and has not moved to a worktree yet, and this provider cannot hold back its edits until then. Switch the thread to a provider that offers Auto to continue.";
+  }
+}
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyAutoWorktreeUnsupportedError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -158,11 +169,9 @@ export const layerFromProjectStore: Layer.Layer<
           input.thread.autoWorktree === true && input.thread.worktreePath === null;
         // Only a provider that refuses edits until the move may run an Auto thread in the checkout.
         if (autoWorktree && !providerSupportsAutoWorktree(instance?.driverKind)) {
-          return yield* new RuntimePolicyResolveError({
-            projectId: input.thread.projectId,
+          return yield* new RuntimePolicyAutoWorktreeUnsupportedError({
+            threadId: input.thread.id,
             providerInstanceId: input.modelSelection.instanceId,
-            cause:
-              "This thread is in Auto workspace mode and has not moved to a worktree yet, and this provider cannot hold back its edits until then. Switch the thread to a provider that offers Auto to continue.",
           });
         }
         const cwd =

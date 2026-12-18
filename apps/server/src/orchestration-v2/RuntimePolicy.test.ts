@@ -265,8 +265,8 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       const refused = yield* policy
         .resolve({ thread: { ...local, autoWorktree: true }, modelSelection: cursor })
         .pipe(Effect.flip);
-      assert.equal(refused._tag, "RuntimePolicyResolveError");
-      assert.include(String(refused.cause), "a provider that offers Auto");
+      assert.equal(refused._tag, "RuntimePolicyAutoWorktreeUnsupportedError");
+      assert.include(refused.message, "a provider that offers Auto");
       assert.equal(
         yield* policy
           .resolve({
