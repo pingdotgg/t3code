@@ -1,0 +1,506 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  CommandId,
+  EnvironmentId,
+  IsoDateTime,
+  MessageId,
+  ModelSelection,
+  OrchestrationMessageContext,
+  PastedTextAttachmentSource,
+  ProviderInteractionMode,
+  RuntimeMode,
+  SnapShotSource,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
+
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { randomUUID } from "../lib/utils";
+
+const DB_NAME = "t3code:thread-outbox";
+const DB_VERSION = 1;
+const MESSAGES_STORE = "messages";
+const BLOBS_STORE = "blobs";
+const BROADCAST_CHANNEL_NAME = "t3code:thread-outbox";
+
+export const WebQueuedAttachmentSchema = Schema.Struct({
+  id: Schema.String,
+  type: Schema.Literals(["image", "file"]),
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  blobKey: Schema.optional(Schema.String),
+  uploadedAttachmentId: Schema.optional(Schema.String),
+  imageSource: Schema.optional(SnapShotSource),
+  fileSource: Schema.optional(PastedTextAttachmentSource),
+});
+export type WebQueuedAttachment = typeof WebQueuedAttachmentSchema.Type;
+
+export const WebOutboxDeliveryStatusSchema = Schema.Literals(["queued", "sending", "failed"]);
+export type WebOutboxDeliveryStatus = typeof WebOutboxDeliveryStatusSchema.Type;
+
+export const WebQueuedThreadMessageSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  messageId: MessageId,
+  commandId: CommandId,
+  /** Final outgoing message text (after inline reference formatting). */
+  text: Schema.String,
+  /** Original composer prompt text for editing. */
+  draftText: Schema.String,
+  context: Schema.optional(OrchestrationMessageContext),
+  attachments: Schema.Array(WebQueuedAttachmentSchema),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  compactBeforeSend: Schema.optional(Schema.Boolean),
+  freshContext: Schema.optional(Schema.Boolean),
+  titleSeed: Schema.String,
+  syncBranch: Schema.optional(Schema.String),
+  createdAt: IsoDateTime,
+  status: WebOutboxDeliveryStatusSchema,
+  failureReason: Schema.optional(Schema.String),
+});
+export type WebQueuedThreadMessage = typeof WebQueuedThreadMessageSchema.Type;
+
+export interface WebQueuedThreadMessageDraftInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly commandId?: CommandId;
+  readonly text: string;
+  readonly draftText: string;
+  readonly context?: OrchestrationMessageContext;
+  readonly attachments: ReadonlyArray<{
+    readonly id: string;
+    readonly type: "image" | "file";
+    readonly name: string;
+    readonly mimeType: string;
+    readonly sizeBytes: number;
+    readonly blob?: Blob;
+    readonly uploadedAttachmentId?: string;
+    readonly imageSource?: SnapShotSource;
+    readonly fileSource?: PastedTextAttachmentSource;
+  }>;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly dispatchMode?: ComposerDispatchMode;
+  readonly compactBeforeSend?: boolean;
+  readonly freshContext?: boolean;
+  readonly titleSeed: string;
+  readonly syncBranch?: string;
+  readonly createdAt: string;
+}
+
+const isWebQueuedThreadMessage = Schema.is(WebQueuedThreadMessageSchema);
+
+export interface WebOutboxStorage {
+  readonly loadMessages: () => Promise<ReadonlyArray<WebQueuedThreadMessage>>;
+  readonly putMessage: (
+    message: WebQueuedThreadMessage,
+    blobs?: ReadonlyMap<string, Blob>,
+  ) => Promise<void>;
+  readonly deleteMessage: (messageId: MessageId, blobKeys: ReadonlyArray<string>) => Promise<void>;
+  readonly getBlob: (blobKey: string) => Promise<Blob | null>;
+  readonly clearEnvironment: (environmentId: EnvironmentId) => Promise<void>;
+}
+
+export function createMemoryWebOutboxStorage(): WebOutboxStorage {
+  const messages = new Map<MessageId, WebQueuedThreadMessage>();
+  const blobs = new Map<string, Blob>();
+  return {
+    async loadMessages() {
+      return [...messages.values()];
+    },
+    async putMessage(message, newBlobs) {
+      messages.set(message.messageId, message);
+      if (newBlobs) {
+        for (const [key, blob] of newBlobs) blobs.set(key, blob);
+      }
+    },
+    async deleteMessage(messageId, blobKeys) {
+      messages.delete(messageId);
+      for (const key of blobKeys) blobs.delete(key);
+    },
+    async getBlob(blobKey) {
+      return blobs.get(blobKey) ?? null;
+    },
+    async clearEnvironment(environmentId) {
+      for (const [id, message] of messages) {
+        if (message.environmentId !== environmentId) continue;
+        messages.delete(id);
+        for (const attachment of message.attachments) {
+          if (attachment.blobKey) blobs.delete(attachment.blobKey);
+        }
+      }
+    },
+  };
+}
+
+function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed."));
+  });
+}
+
+function idbTransactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed."));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted."));
+  });
+}
+
+function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
+  const memoryFallback = createMemoryWebOutboxStorage();
+  let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+  const openDb = (): Promise<IDBDatabase | null> => {
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    dbPromise ??= new Promise<IDBDatabase | null>((resolve) => {
+      try {
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(MESSAGES_STORE)) {
+            db.createObjectStore(MESSAGES_STORE, { keyPath: "messageId" });
+          }
+          if (!db.objectStoreNames.contains(BLOBS_STORE)) {
+            db.createObjectStore(BLOBS_STORE);
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  };
+
+  return {
+    async loadMessages() {
+      const db = await openDb();
+      if (!db) return memoryFallback.loadMessages();
+      const tx = db.transaction(MESSAGES_STORE, "readonly");
+      const raw = await idbRequest(tx.objectStore(MESSAGES_STORE).getAll());
+      return raw.filter(isWebQueuedThreadMessage);
+    },
+    async putMessage(message, newBlobs) {
+      const db = await openDb();
+      if (!db) return memoryFallback.putMessage(message, newBlobs);
+      const stores =
+        newBlobs && newBlobs.size > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
+      const tx = db.transaction(stores, "readwrite");
+      tx.objectStore(MESSAGES_STORE).put(message);
+      if (newBlobs && newBlobs.size > 0) {
+        const blobStore = tx.objectStore(BLOBS_STORE);
+        for (const [key, blob] of newBlobs) blobStore.put(blob, key);
+      }
+      await idbTransactionDone(tx);
+    },
+    async deleteMessage(messageId, blobKeys) {
+      const db = await openDb();
+      if (!db) return memoryFallback.deleteMessage(messageId, blobKeys);
+      const stores = blobKeys.length > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
+      const tx = db.transaction(stores, "readwrite");
+      tx.objectStore(MESSAGES_STORE).delete(messageId);
+      if (blobKeys.length > 0) {
+        const blobStore = tx.objectStore(BLOBS_STORE);
+        for (const key of blobKeys) blobStore.delete(key);
+      }
+      await idbTransactionDone(tx);
+    },
+    async getBlob(blobKey) {
+      const db = await openDb();
+      if (!db) return memoryFallback.getBlob(blobKey);
+      const tx = db.transaction(BLOBS_STORE, "readonly");
+      const result = await idbRequest(tx.objectStore(BLOBS_STORE).get(blobKey));
+      return result instanceof Blob ? result : null;
+    },
+    async clearEnvironment(environmentId) {
+      const db = await openDb();
+      if (!db) return memoryFallback.clearEnvironment(environmentId);
+      const tx = db.transaction([MESSAGES_STORE, BLOBS_STORE], "readwrite");
+      const messageStore = tx.objectStore(MESSAGES_STORE);
+      const blobStore = tx.objectStore(BLOBS_STORE);
+      const all = await idbRequest(messageStore.getAll());
+      for (const candidate of all) {
+        if (!isWebQueuedThreadMessage(candidate) || candidate.environmentId !== environmentId) {
+          continue;
+        }
+        messageStore.delete(candidate.messageId);
+        for (const attachment of candidate.attachments) {
+          if (attachment.blobKey) blobStore.delete(attachment.blobKey);
+        }
+      }
+      await idbTransactionDone(tx);
+    },
+  };
+}
+
+function groupWebOutboxMessages(
+  messages: ReadonlyArray<WebQueuedThreadMessage>,
+): Readonly<Record<string, ReadonlyArray<WebQueuedThreadMessage>>> {
+  const byThread: Record<string, Array<WebQueuedThreadMessage>> = {};
+  for (const message of messages) {
+    const key = scopedThreadKey({
+      environmentId: message.environmentId,
+      threadId: message.threadId,
+    });
+    (byThread[key] ??= []).push(message);
+  }
+  for (const list of Object.values(byThread)) {
+    list.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+  return byThread;
+}
+
+const EMPTY_THREAD_QUEUE: ReadonlyArray<WebQueuedThreadMessage> = [];
+
+const webOutboxMessagesAtom = Atom.make<ReadonlyArray<WebQueuedThreadMessage>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web:thread-outbox:messages"),
+);
+
+export const webOutboxByThreadKeyAtom = Atom.make((get) =>
+  groupWebOutboxMessages(get(webOutboxMessagesAtom)),
+).pipe(Atom.keepAlive, Atom.withLabel("web:thread-outbox:by-thread"));
+
+export const webOutboxForThreadAtom = Atom.family((threadKey: string) =>
+  Atom.make(
+    (get): ReadonlyArray<WebQueuedThreadMessage> =>
+      get(webOutboxByThreadKeyAtom)[threadKey] ?? EMPTY_THREAD_QUEUE,
+  ).pipe(Atom.withLabel(`web:thread-outbox:thread:${threadKey}`)),
+);
+
+export const webOutboxCountForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    let count = 0;
+    for (const message of get(webOutboxMessagesAtom)) {
+      if (message.environmentId === environmentId) count += 1;
+    }
+    return count;
+  }).pipe(Atom.withLabel(`web:thread-outbox:env-count:${environmentId}`)),
+);
+
+/** Messages currently held in-memory (e.g. being edited) so delivery skips them without losing FIFO order. */
+export const webOutboxHeldIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web:thread-outbox:held"),
+);
+
+/** Tracks synchronous in-flight enqueues per thread so an online send never races ahead of an IndexedDB write. */
+const pendingEnqueuesByThread = new Map<string, number>();
+
+let activeStorage: WebOutboxStorage = createIndexedDbWebOutboxStorage();
+let loadPromise: Promise<void> | null = null;
+let mutationQueue: Promise<void> = Promise.resolve();
+let broadcastChannel: BroadcastChannel | null = null;
+const tabId = randomUUID();
+
+function serialize<T>(work: () => Promise<T>): Promise<T> {
+  const next = mutationQueue.then(work, work);
+  mutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function notifyOtherTabs(): void {
+  try {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument
+    broadcastChannel?.postMessage({ sender: tabId, type: "changed" });
+  } catch {
+    // Ignore closed/unsupported channels.
+  }
+}
+
+function setMessages(messages: ReadonlyArray<WebQueuedThreadMessage>): void {
+  appAtomRegistry.set(webOutboxMessagesAtom, messages);
+}
+
+function readWebOutboxMessages(): ReadonlyArray<WebQueuedThreadMessage> {
+  return appAtomRegistry.get(webOutboxMessagesAtom);
+}
+
+export function hasWebOutboxBacklog(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  const threadKey = scopedThreadKey({ environmentId, threadId });
+  if ((pendingEnqueuesByThread.get(threadKey) ?? 0) > 0) return true;
+  return (appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey]?.length ?? 0) > 0;
+}
+
+export function loadWebThreadOutbox(): Promise<void> {
+  if (loadPromise !== null) return loadPromise;
+  if (broadcastChannel === null && typeof BroadcastChannel !== "undefined") {
+    try {
+      broadcastChannel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      broadcastChannel.onmessage = (event) => {
+        if (event.data?.sender === tabId) return;
+        void reloadWebThreadOutbox();
+      };
+    } catch {
+      broadcastChannel = null;
+    }
+  }
+  loadPromise = serialize(async () => {
+    const loaded = await activeStorage.loadMessages();
+    // Reset stale "sending" status left behind by a previous tab crash/reload.
+    const normalized = loaded.map((message) =>
+      message.status === "sending" ? { ...message, status: "queued" as const } : message,
+    );
+    setMessages(normalized);
+  });
+  return loadPromise;
+}
+
+function reloadWebThreadOutbox(): Promise<void> {
+  return serialize(async () => {
+    const loaded = await activeStorage.loadMessages();
+    setMessages(loaded);
+  });
+}
+
+export async function enqueueWebOutboxMessage(
+  input: WebQueuedThreadMessageDraftInput,
+): Promise<WebQueuedThreadMessage> {
+  const threadKey = scopedThreadKey({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+  });
+  pendingEnqueuesByThread.set(threadKey, (pendingEnqueuesByThread.get(threadKey) ?? 0) + 1);
+  try {
+    await loadWebThreadOutbox();
+    const blobs = new Map<string, Blob>();
+    const attachments: Array<WebQueuedAttachment> = input.attachments.map((attachment) => {
+      const blobKey = attachment.blob ? `${input.messageId}:${attachment.id}` : undefined;
+      if (blobKey && attachment.blob) blobs.set(blobKey, attachment.blob);
+      return {
+        id: attachment.id,
+        type: attachment.type,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        ...(blobKey ? { blobKey } : {}),
+        ...(attachment.uploadedAttachmentId
+          ? { uploadedAttachmentId: attachment.uploadedAttachmentId }
+          : {}),
+        ...(attachment.imageSource ? { imageSource: attachment.imageSource } : {}),
+        ...(attachment.fileSource ? { fileSource: attachment.fileSource } : {}),
+      };
+    });
+    const message: WebQueuedThreadMessage = {
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      messageId: input.messageId,
+      commandId: input.commandId ?? CommandId.make(randomUUID()),
+      text: input.text,
+      draftText: input.draftText,
+      ...(input.context ? { context: input.context } : {}),
+      attachments,
+      modelSelection: input.modelSelection,
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+      ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
+      ...(input.compactBeforeSend ? { compactBeforeSend: true } : {}),
+      ...(input.freshContext ? { freshContext: true } : {}),
+      titleSeed: input.titleSeed,
+      ...(input.syncBranch ? { syncBranch: input.syncBranch } : {}),
+      createdAt: input.createdAt,
+      status: "queued",
+    };
+    await serialize(async () => {
+      await activeStorage.putMessage(message, blobs);
+      const current = readWebOutboxMessages();
+      setMessages([...current.filter((entry) => entry.messageId !== message.messageId), message]);
+      notifyOtherTabs();
+    });
+    return message;
+  } finally {
+    const remaining = (pendingEnqueuesByThread.get(threadKey) ?? 1) - 1;
+    if (remaining <= 0) pendingEnqueuesByThread.delete(threadKey);
+    else pendingEnqueuesByThread.set(threadKey, remaining);
+  }
+}
+
+export function updateWebOutboxMessage(
+  messageId: MessageId,
+  updater: (current: WebQueuedThreadMessage) => WebQueuedThreadMessage | null,
+): Promise<WebQueuedThreadMessage | null> {
+  return serialize(async () => {
+    const current = readWebOutboxMessages().find((entry) => entry.messageId === messageId);
+    if (!current) return null;
+    const next = updater(current);
+    if (!next) return null;
+    await activeStorage.putMessage(next);
+    setMessages(
+      readWebOutboxMessages().map((entry) => (entry.messageId === messageId ? next : entry)),
+    );
+    notifyOtherTabs();
+    return next;
+  });
+}
+
+export function removeWebOutboxMessage(messageId: MessageId): Promise<boolean> {
+  return serialize(async () => {
+    const existing = readWebOutboxMessages().find((entry) => entry.messageId === messageId);
+    if (!existing) return false;
+    const blobKeys = existing.attachments.flatMap((attachment) =>
+      attachment.blobKey ? [attachment.blobKey] : [],
+    );
+    await activeStorage.deleteMessage(messageId, blobKeys);
+    setMessages(readWebOutboxMessages().filter((entry) => entry.messageId !== messageId));
+    notifyOtherTabs();
+    return true;
+  });
+}
+
+export function retryWebOutboxMessage(
+  messageId: MessageId,
+): Promise<WebQueuedThreadMessage | null> {
+  return updateWebOutboxMessage(messageId, (current) => ({
+    ...current,
+    commandId: CommandId.make(randomUUID()),
+    status: "queued",
+    failureReason: undefined,
+  }));
+}
+
+export function holdWebOutboxMessage(messageId: MessageId): () => void {
+  const current = appAtomRegistry.get(webOutboxHeldIdsAtom);
+  appAtomRegistry.set(webOutboxHeldIdsAtom, { ...current, [messageId]: true });
+  return () => {
+    const latest = appAtomRegistry.get(webOutboxHeldIdsAtom);
+    if (!(messageId in latest)) return;
+    const { [messageId]: _removed, ...rest } = latest;
+    appAtomRegistry.set(webOutboxHeldIdsAtom, rest);
+  };
+}
+
+export function readWebOutboxBlob(blobKey: string): Promise<Blob | null> {
+  return activeStorage.getBlob(blobKey);
+}
+
+export function clearWebThreadOutboxEnvironment(environmentId: EnvironmentId): Promise<void> {
+  return serialize(async () => {
+    await activeStorage.clearEnvironment(environmentId);
+    setMessages(readWebOutboxMessages().filter((entry) => entry.environmentId !== environmentId));
+    notifyOtherTabs();
+  });
+}
+
+/** Test-only hook to swap storage and reset singleton state between tests. */
+export function resetWebThreadOutboxForTest(storage: WebOutboxStorage): void {
+  activeStorage = storage;
+  loadPromise = null;
+  mutationQueue = Promise.resolve();
+  pendingEnqueuesByThread.clear();
+  appAtomRegistry.set(webOutboxMessagesAtom, []);
+  appAtomRegistry.set(webOutboxHeldIdsAtom, {});
+}

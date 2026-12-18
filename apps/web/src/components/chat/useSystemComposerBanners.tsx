@@ -1,11 +1,12 @@
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, msg, part, plural, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -22,6 +23,7 @@ import {
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
 import { serverEnvironment } from "../../state/server";
+import { webOutboxCountForEnvironmentAtom } from "../../state/threadOutbox";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
@@ -37,6 +39,8 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "../../versionSkew";
+
+const ZERO_OUTBOX_COUNT_ATOM = Atom.make(0);
 
 export type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
@@ -164,6 +168,11 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const serverUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(serverUpdateEnvironmentId),
   );
+  const offlineQueuedCount = useAtomValue(
+    activeEnvironmentUnavailableState
+      ? webOutboxCountForEnvironmentAtom(activeEnvironmentUnavailableState.environmentId)
+      : ZERO_OUTBOX_COUNT_ATOM,
+  );
   const [dismissedServerUpdateState, setDismissedServerUpdateState] = useState<
     typeof serverUpdateState | null
   >(null);
@@ -216,9 +225,24 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
             : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
-        ) : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
+        ) : (
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {activeEnvironment ? (
+              <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+            ) : null}
+            <span>
+              {offlineQueuedCount > 0
+                ? gt`${plural(
+                    { count: offlineQueuedCount },
+                    {
+                      one: part`${{ count: offlineQueuedCount }} message queued until reconnected.`,
+                      other: part`${{ count: offlineQueuedCount }} messages queued until reconnected.`,
+                    },
+                  )}`
+                : gt`Messages you send will queue until reconnected.`}
+            </span>
+          </span>
+        ),
         // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (

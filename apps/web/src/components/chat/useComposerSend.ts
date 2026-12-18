@@ -8,6 +8,8 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
+import { enqueueWebOutboxMessage, hasWebOutboxBacklog } from "../../state/threadOutbox";
+import { triggerWebThreadOutboxDrain } from "../../state/threadOutboxDelivery";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -31,6 +33,7 @@ import {
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
@@ -275,6 +278,13 @@ interface ComposerSendInput {
   readonly composerTerminalContextsRef: { current: TerminalContextDraft[] };
   readonly feedbackUploadsInFlightRef: { readonly current: Set<string> };
   readonly queuedRunEdit: ReturnType<typeof useQueuedRunEdit>;
+  readonly offlineMessageEdit?: {
+    readonly editingMessageId: MessageId | null;
+    readonly saveEdit: (input: {
+      readonly text: string;
+      readonly draftText: string;
+    }) => Promise<void>;
+  };
   readonly isRevertingCheckpoint: boolean;
   readonly threadDetailLoading: boolean;
   readonly activeEnvironmentUnavailable: boolean;
@@ -377,6 +387,7 @@ export function useComposerSend(input: ComposerSendInput) {
     composerTerminalContextsRef,
     feedbackUploadsInFlightRef,
     queuedRunEdit,
+    offlineMessageEdit,
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
@@ -571,7 +582,15 @@ export function useComposerSend(input: ComposerSendInput) {
       notifyDirectAnnotationAttached();
       return;
     }
-    if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
+    const isEditingOfflineMessage = offlineMessageEdit?.editingMessageId != null;
+    const canQueueOffline =
+      isServerThread &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !isEditingOfflineMessage &&
+      !answeringQuestion &&
+      !startsSideChat;
+    if (((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) && !canQueueOffline) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
       } else if (
@@ -608,7 +627,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (activeEnvironmentUnavailable) {
+    if (activeEnvironmentUnavailable && !canQueueOffline && !isEditingOfflineMessage) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -932,6 +951,17 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    if (isEditingOfflineMessage && offlineMessageEdit) {
+      const formattedEditText = formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text: promptForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      });
+      await offlineMessageEdit.saveEdit({ text: formattedEditText, draftText: promptForSend });
+      return;
+    }
     const {
       trimmedPrompt: trimmed,
       sendableTerminalContexts: sendableComposerTerminalContexts,
@@ -1228,6 +1258,71 @@ export function useComposerSend(input: ComposerSendInput) {
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
     ) {
+      return;
+    }
+
+    if (
+      canQueueOffline &&
+      multipleModelSelections === null &&
+      (activeEnvironmentUnavailable ||
+        sendInFlightRef.current ||
+        hasWebOutboxBacklog(environmentId, threadIdForSend))
+    ) {
+      const outboxAttachments = composerAttachmentsSnapshot.map((attachment) => {
+        const readyUpload = readAttachmentUpload(attachment.id);
+        const uploadedAttachmentId =
+          readyUpload?.status === "ready" ? readyUpload.attachmentId : undefined;
+        return {
+          id: attachment.id,
+          type: attachment.type,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+          ...(attachment.file ? { blob: attachment.file } : {}),
+          ...(uploadedAttachmentId ? { uploadedAttachmentId } : {}),
+          ...(attachment.type === "image" && attachment.source
+            ? { imageSource: attachment.source }
+            : {}),
+          ...(attachment.type === "file" && attachment.source
+            ? { fileSource: attachment.source }
+            : {}),
+        };
+      });
+      await enqueueWebOutboxMessage({
+        environmentId,
+        threadId: threadIdForSend,
+        messageId: messageIdForSend,
+        text: outgoingMessageText,
+        draftText: promptForSend,
+        ...(outgoingMessageContext ? { context: outgoingMessageContext } : {}),
+        attachments: outboxAttachments,
+        modelSelection: ctxSelectedModelSelection,
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        ...(turnDispatchMode ? { dispatchMode: turnDispatchMode } : {}),
+        ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+        ...(freshArm !== undefined ? { freshContext: true } : {}),
+        titleSeed: deriveComposerSendTitle(sendSnapshot, m),
+        ...(localCheckoutBranchMismatch
+          ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
+          : {}),
+        createdAt: messageCreatedAt,
+      });
+      setThreadError(threadIdForSend, null);
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      if (submissionIntent === "next") {
+        const advance =
+          planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+          handleNewThreadInActiveProject;
+        void advance();
+      }
+      if (!activeEnvironmentUnavailable && !sendInFlightRef.current) {
+        triggerWebThreadOutboxDrain(routeThreadKey);
+      }
       return;
     }
 
@@ -2003,6 +2098,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     sendInFlightRef.current = false;
+    triggerWebThreadOutboxDrain(routeThreadKey);
     setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
     if (!turnStartSucceeded) {
       setDockedDraftHeroThreadKey((currentThreadKey) =>

@@ -415,6 +415,12 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import {
+  holdWebOutboxMessage,
+  updateWebOutboxMessage,
+  webOutboxForThreadAtom,
+  type WebQueuedThreadMessage,
+} from "../state/threadOutbox";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -709,6 +715,60 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
   });
+  const [editingOfflineMessageId, setEditingOfflineMessageId] = useState<MessageId | null>(null);
+  const offlineEditSavedPromptRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry while editing it in the composer
+  useEffect(() => {
+    if (editingOfflineMessageId === null) return;
+    return holdWebOutboxMessage(editingOfflineMessageId);
+  }, [editingOfflineMessageId]);
+  const cancelOfflineMessageEdit = () => {
+    if (editingOfflineMessageId === null) return;
+    const restoredPrompt = offlineEditSavedPromptRef.current ?? "";
+    offlineEditSavedPromptRef.current = null;
+    setEditingOfflineMessageId(null);
+    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, restoredPrompt);
+    promptRef.current = restoredPrompt;
+    composerRef.current?.resetCursorState({
+      prompt: restoredPrompt,
+      cursor: restoredPrompt.length,
+    });
+  };
+  const beginOfflineMessageEdit = (message: WebQueuedThreadMessage) => {
+    offlineEditSavedPromptRef.current =
+      useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+    setEditingOfflineMessageId(message.messageId);
+    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, message.draftText);
+    promptRef.current = message.draftText;
+    composerRef.current?.resetCursorState({
+      prompt: message.draftText,
+      cursor: message.draftText.length,
+    });
+    composerRef.current?.focusAt(message.draftText.length);
+  };
+  const saveOfflineMessageEdit = async (update: {
+    readonly text: string;
+    readonly draftText: string;
+  }) => {
+    const targetId = editingOfflineMessageId;
+    if (targetId === null) return;
+    await updateWebOutboxMessage(targetId, (current) => ({
+      ...current,
+      text: update.text,
+      draftText: update.draftText,
+      status: "queued",
+      failureReason: undefined,
+    }));
+    const restoredPrompt = offlineEditSavedPromptRef.current ?? "";
+    offlineEditSavedPromptRef.current = null;
+    setEditingOfflineMessageId(null);
+    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, restoredPrompt);
+    promptRef.current = restoredPrompt;
+    composerRef.current?.resetCursorState({
+      prompt: restoredPrompt,
+      cursor: restoredPrompt.length,
+    });
+  };
   const composerDraftTarget = queuedRunEdit.draftTarget;
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
@@ -3655,6 +3715,10 @@ export default function ChatView(props: ChatViewProps) {
     composerTerminalContextsRef,
     feedbackUploadsInFlightRef,
     queuedRunEdit,
+    offlineMessageEdit: {
+      editingMessageId: editingOfflineMessageId,
+      saveEdit: saveOfflineMessageEdit,
+    },
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
@@ -3848,13 +3912,18 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
+          editingOfflineMessageId={editingOfflineMessageId}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
             messages,
           )}
           onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
+          onEditOfflineMessage={beginOfflineMessageEdit}
+          onCancelEdit={() => {
+            if (editingOfflineMessageId !== null) cancelOfflineMessageEdit();
+            else queuedRunEdit.cancelEdit();
+          }}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
           onImageExpand={onExpandDraftImage}
@@ -3906,10 +3975,16 @@ export default function ChatView(props: ChatViewProps) {
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const offlineQueuedMessages = useAtomValue(webOutboxForThreadAtom(activeThreadKey ?? ""));
+  const hasOfflineQueuedTurns = offlineQueuedMessages.some(
+    (message) =>
+      !serverProjection?.messages.some((committed) => committed.id === message.messageId),
+  );
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =
     queuedRunCount > 0 ||
+    hasOfflineQueuedTurns ||
     optimisticUserMessages.some(
       (message) =>
         message.inputIntent === "queued_turn" &&

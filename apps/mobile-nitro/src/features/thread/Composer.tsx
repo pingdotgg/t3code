@@ -29,12 +29,15 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  CommandId,
   type ComposerContextRecord,
+  MessageId,
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { randomUUID } from "../../platform/native.ts";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -145,6 +148,10 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import {
+  enqueueExistingThreadMessage,
+  hasQueuedExistingMessages,
+} from "../../state/threadOutbox.ts";
 import { sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -1153,6 +1160,39 @@ export const Composer = memo(function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
+      return;
+    }
+    if (
+      props.onSend === undefined &&
+      queuedEdit === null &&
+      !sideChat &&
+      picks.selection !== null &&
+      (!connected || hasQueuedExistingMessages(props.threadRef))
+    ) {
+      const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
+      const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const freshContext = freshSession && local.offersFreshSession;
+      const queued = await enqueueExistingThreadMessage({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        messageId: MessageId.make(randomUUID()),
+        commandId: CommandId.make(randomUUID()),
+        text: reviewComments.text,
+        attachments: sending,
+        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+        modelSelection: picks.selection,
+        ...(followUp ? { dispatchMode: followUp } : {}),
+        ...(freshContext ? { freshContext: true } : {}),
+        createdAt: new Date().toISOString(),
+      });
+      if (!queued) {
+        reviewComments.restore();
+        setError(m(msg("Could not queue message.")));
+        return;
+      }
+      if (freshContext) setFreshSessionPending(composerKey, false);
+      setKeepFullHistory(composerKey, false);
+      clearDraft();
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
