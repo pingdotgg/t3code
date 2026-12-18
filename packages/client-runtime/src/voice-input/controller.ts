@@ -108,10 +108,11 @@ export interface VoiceRecorder {
   stop(): Promise<void>;
 }
 
+/** Resolves "transcribe" when the draft no longer takes audio, so the recording is transcribed instead. */
 export type VoiceRecordingHandler = (
   uri: string,
   options: { readonly signal: AbortSignal },
-) => Promise<void | "cancelled">;
+) => Promise<void | "cancelled" | "transcribe">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
@@ -653,20 +654,35 @@ export class VoiceInputController {
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
-      const transcription = this.transcription;
+      let transcription = this.transcription;
       const recordingUri = this.recordingUri;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
-        const result = await this.recordingHandler(recordingUri, {
-          signal: this.transcriptionAbortController.signal,
-        });
+        const signal = this.transcriptionAbortController.signal;
+        const result = await this.recordingHandler(recordingUri, { signal });
         if (!this.isCurrent(operationToken)) return;
-        if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
-        this.setState(IDLE_STATE);
-        return;
+        if (result !== "transcribe") {
+          if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
+          this.setState(IDLE_STATE);
+          return;
+        }
+        this.recordingHandler = null;
+        const transcriber = this.dependencies.getTranscriber();
+        if (!transcriber) {
+          this.setError(msg("Voice transcription is not available."), null, "unavailable");
+          return;
+        }
+        try {
+          transcription = await runTranscriptionOperation(() => transcriber.prepare({ signal }));
+        } catch (error) {
+          if (this.isCurrent(operationToken)) this.setFailure(preparationFailure(error), "retry");
+          return;
+        }
+        if (!this.isCurrent(operationToken)) return;
+        this.transcription = transcription;
       }
       if (
         !transcription ||

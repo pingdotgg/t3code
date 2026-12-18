@@ -257,7 +257,7 @@ export class VoiceInputSession {
         const attach = target?.attachRecording;
         if (!target || !attach) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          if ((await attach(uri, options)) === "transcribe") return "transcribe";
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {

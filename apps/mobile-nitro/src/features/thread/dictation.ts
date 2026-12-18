@@ -78,7 +78,17 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      void globalVoiceSession.start(captured);
+      const handler = captured.recordingHandler;
+      void globalVoiceSession.start({
+        ...captured,
+        recordingHandler: handler
+          ? (path, options) =>
+              // The draft switched to a model without audio input while recording.
+              draftRef.current.ownerKey === captured.ownerKey && !draftRef.current.recordingHandler
+                ? Promise.resolve("transcribe")
+                : handler(path, options)
+          : null,
+      });
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

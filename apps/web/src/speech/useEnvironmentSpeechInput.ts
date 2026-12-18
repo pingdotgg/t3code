@@ -99,7 +99,7 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
-  /** Model support gates starting a recording. The same draft can still finish it after a switch. */
+  /** Whether the draft's model takes audio; a raw recording that ends without it is transcribed. */
   readonly acceptsAudio?: boolean;
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
@@ -409,6 +409,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ownerKey: owner,
       attachRecording: rawAudio
         ? async (uri, { signal }) => {
+            // The draft switched to a model without audio input while recording.
+            if (live() && latestRef.current.input.acceptsAudio !== true) return "transcribe";
             const response = await fetch(uri, { signal });
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();

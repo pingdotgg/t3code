@@ -68,6 +68,7 @@ export function useVoiceInputController(input: {
     )
       return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+    const handler = captured.recordingHandler;
     void session.start({
       ...createVoiceInputTarget(
         ownerKey,
@@ -84,7 +85,13 @@ export function useVoiceInputController(input: {
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
       label: captured.label,
-      recordingHandler: captured.recordingHandler ?? null,
+      recordingHandler: handler
+        ? (uri, options) =>
+            // The draft switched to a model without audio input while recording.
+            ownsDraft() && !latestInput.current.recordingHandler
+              ? Promise.resolve("transcribe")
+              : handler(uri, options)
+        : null,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();

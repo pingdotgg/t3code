@@ -194,7 +194,8 @@ export function createBrowserPcmCapture(
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
         signal = options.signal;
-        let acceptingAudio = true;
+        // Preparing for a recording that already finished: nothing is left to stream.
+        let acceptingAudio = recordingUri === null;
         stopAcceptingAudio = () => {
           acceptingAudio = false;
         };
@@ -202,6 +203,7 @@ export function createBrowserPcmCapture(
         const recording = Promise.withResolvers<void>();
         recordingStarted = recording.resolve;
         options.signal.addEventListener("abort", () => recording.resolve(), { once: true });
+        if (!acceptingAudio) recording.resolve();
         let streaming: VoiceStreamingSession | undefined;
         let destination: PreparedBrowserTranscription | undefined;
         const pending = prepare(options, canStream, recording.promise)
