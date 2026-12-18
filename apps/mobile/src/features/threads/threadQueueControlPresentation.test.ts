@@ -48,4 +48,17 @@ describe("threadQueueControlPresentation", () => {
     expect(guest.canEdit).toBe(false);
     expect(guest.canDismiss).toBe(true);
   });
+
+  it("disables editing any row while a queued-edit save is in flight", () => {
+    const saving = resolveThreadQueueRowControls({
+      busy: false,
+      canPromoteToSteer: true,
+      canSendNow: false,
+      isEditing: false,
+      isSavingEdit: true,
+      text: "Other queued message",
+    });
+
+    expect(saving.canEdit).toBe(false);
+  });
 });

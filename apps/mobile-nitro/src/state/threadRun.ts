@@ -252,6 +252,10 @@ export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | nul
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 
+export function isQueuedRunEditSaving(ref: ThreadRef): boolean {
+  return threadKey(ref) in appAtomRegistry.get(queuedRunEdits.savingAtom);
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
@@ -322,6 +326,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
  */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
+  if (isQueuedRunEditSaving(ref)) return;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
   if (previous?.runId === edit.runId) return;
@@ -344,6 +349,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
 export function endQueuedRunEdit(ref: ThreadRef) {
+  if (isQueuedRunEditSaving(ref)) return;
   const edit = queuedRunEdits.get(threadKey(ref));
   if (edit === null) return;
   discardEditDraft(ref, edit.runId);

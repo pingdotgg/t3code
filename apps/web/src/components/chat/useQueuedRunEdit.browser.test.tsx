@@ -692,19 +692,44 @@ describe("useQueuedRunEdit", () => {
       errors: ["The earlier edit was saved. Review your newer changes and save again."],
       act: typeMore,
     },
-    { during: "the user cancels the edit", editingRunId: null, threadPrompt: "", act: cancel },
+    {
+      during: "the user cancels the edit",
+      editingRunId: null,
+      threadPrompt: "",
+      errors: [null],
+      act: cancel,
+    },
     {
       during: "the user cancels the edit and the save fails",
-      editingRunId: null,
+      editingRunId: RUN,
       threadPrompt: "",
       reply: "Failure" as const,
       errors: ["Could not save the edited queued message."],
+      editPrompt: "changed",
       act: cancel,
     },
     {
       during: "the user edits another queued message",
-      editingRunId: RUN_2,
+      editingRunId: null,
       threadPrompt: "",
+      errors: [null],
+      act: ({ hook }: MidSave) =>
+        act(() =>
+          requireHook(hook).beginEdit({
+            runId: RUN_2,
+            messageId: MessageId.make("message-2"),
+            text: "second",
+            attachments: [],
+          }),
+        ),
+    },
+    {
+      during: "the user edits another queued message and the save fails",
+      editingRunId: RUN,
+      threadPrompt: "",
+      reply: "Failure" as const,
+      errors: ["Could not save the edited queued message."],
+      editPrompt: "changed",
       act: ({ hook }: MidSave) =>
         act(() =>
           requireHook(hook).beginEdit({
@@ -738,6 +763,7 @@ describe("useQueuedRunEdit", () => {
     );
     await using screen = await render(view(THREAD_A, "queued", hook));
     await beginChangedEdit(hook);
+    const editTarget = requireHook(hook).draftTarget;
 
     const setThreadError = vi.fn();
     // Not inside act(): act would hold the projection update until the save settles.
@@ -753,6 +779,9 @@ describe("useQueuedRunEdit", () => {
     );
     expect(requireHook(hook).editingRunId).toBe(scenario.editingRunId);
     expect(promptOf(THREAD_A)).toBe(scenario.threadPrompt);
+    if ("editPrompt" in scenario && scenario.editPrompt !== undefined) {
+      expect(promptOf(editTarget)).toBe(scenario.editPrompt);
+    }
   });
 });
 

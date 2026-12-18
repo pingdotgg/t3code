@@ -225,3 +225,55 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("disables edit and cancel controls while a queued-edit save is in flight", async () => {
+  setup();
+  const firstRunId = RunId.make("run:first");
+  const secondRunId = RunId.make("run:second");
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: firstRunId, userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: secondRunId, userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const onEditQueuedRun = vi.fn();
+  const onCancelEdit = vi.fn();
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({
+    ref,
+    editingRunId: firstRunId,
+    isSavingEdit: true,
+    onEditQueuedRun,
+    onCancelEdit,
+  });
+
+  await expect
+    .element(page.getByRole("button", { name: "Cancel editing queued message" }))
+    .toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+
+  await screen.rerender(
+    <QueuedRunsControl
+      {...baseProps}
+      ref={ref}
+      editingRunId={null}
+      isSavingEdit
+      onEditQueuedRun={onEditQueuedRun}
+      onCancelEdit={onCancelEdit}
+    />,
+  );
+  expect(ref.current?.editLatest(false)).toBe(false);
+  expect(onEditQueuedRun).not.toHaveBeenCalled();
+});

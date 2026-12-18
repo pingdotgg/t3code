@@ -94,6 +94,30 @@ describe("makeQueuedRunEditStore", () => {
     expect(store.get("env:thread")).toBeNull();
     expect(registry.get(store.savingAtom)).toEqual({});
   });
+
+  it("refuses to replace or end an edit while a save is in flight", () => {
+    const { registry, runs, store, exits, begin } = setup();
+    begin();
+    const finishSave = store.startSave("env:thread");
+    const secondRun = RunId.make("run-2");
+
+    expect(
+      store.begin(
+        "env:thread",
+        { runId: secondRun, text: "other" },
+        { runs, onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }) },
+      ),
+    ).toBe(false);
+    expect(store.end("env:thread")).toBe(false);
+    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "draft" });
+    expect(registry.get(store.savingAtom)).toEqual({ "env:thread": true });
+
+    expect(finishSave?.(false)).toBe(true);
+    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "draft" });
+    expect(registry.get(store.savingAtom)).toEqual({});
+    expect(store.end("env:thread")).toBe(true);
+    expect(store.get("env:thread")).toBeNull();
+  });
 });
 
 describe("makeQueuedRunsAtom", () => {
