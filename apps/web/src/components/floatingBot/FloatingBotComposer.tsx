@@ -99,7 +99,11 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
-import { FLOATING_BOT_DOCK_DRAG_CLASS, type FloatingBotDockDragHandlers } from "./FloatingBotDock";
+import {
+  FLOATING_BOT_DOCK_DRAG_CLASS,
+  FLOATING_BOT_DOCK_SELECTOR,
+  type FloatingBotDockDragHandlers,
+} from "./FloatingBotDock";
 import type {
   FloatingBotAttachmentChip,
   FloatingBotOptimisticMessage,
@@ -232,6 +236,7 @@ export function FloatingBotComposer({
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const modelSwitchSeqRef = useRef(0);
   const [attachments, setAttachments] = useState<ReadonlyArray<LocalAttachment>>([]);
   const [sending, setSending] = useState(false);
@@ -689,24 +694,22 @@ export function FloatingBotComposer({
         </div>
       ) : null}
 
-      <div className="flex items-start gap-1.5">
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={prompt}
-          disabled={!canOperate || shell === null}
-          data-testid="floating-bot-composer-input"
-          aria-label={gt`Message Bot`}
-          placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
-          onChange={(event) => setDraftPrompt(threadRef, event.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          className="min-h-7 max-h-27 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-xs leading-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
-        />
-        <div className="flex h-7 shrink-0 items-center">{closeButton}</div>
-      </div>
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        value={prompt}
+        disabled={!canOperate || shell === null}
+        data-testid="floating-bot-composer-input"
+        aria-label={gt`Message Bot`}
+        placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
+        onChange={(event) => setDraftPrompt(threadRef, event.target.value)}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        className="min-h-7 max-h-27 w-full resize-none bg-transparent px-1.5 py-1.5 text-xs leading-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
+      />
 
       <div className="flex h-7 items-center gap-1.5">
+        {closeButton}
         <Button
           size="icon-xs"
           variant="ghost"
@@ -722,12 +725,24 @@ export function FloatingBotComposer({
           <Menu>
             <MenuTrigger
               disabled={!canOperate || sending}
-              render={<Button size="xs" variant="ghost" className="min-w-0 shrink" />}
+              render={
+                <Button
+                  ref={modelTriggerRef}
+                  size="xs"
+                  variant="ghost"
+                  className="min-w-0 shrink"
+                />
+              }
             >
               <span className="truncate text-2xs text-muted-foreground">{activeModelLabel}</span>
               <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
             </MenuTrigger>
-            <MenuPopup side="top" align="start" className="max-h-72 max-w-[340px] overflow-y-auto">
+            <MenuPopup
+              side="top"
+              align="start"
+              anchor={() => modelTriggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
+              className="max-h-72 max-w-[340px] overflow-y-auto"
+            >
               <MenuRadioGroup
                 value={selectedModelValue}
                 onValueChange={(value: string) => {

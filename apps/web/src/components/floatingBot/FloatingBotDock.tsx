@@ -15,7 +15,7 @@ import {
   SettingsIcon,
   XIcon,
 } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useRef } from "react";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -49,6 +49,8 @@ export type FloatingBotDockDragHandlers = Pick<
 >;
 
 export const FLOATING_BOT_DOCK_DRAG_CLASS = "cursor-grab active:cursor-grabbing";
+/** A dock control's menu opens above the whole dock, so it never covers the text field. */
+export const FLOATING_BOT_DOCK_SELECTOR = "[data-floating-glass-rect='composer']";
 
 function resolveStatusDotClass(status: ThreadListStatus | null): string {
   switch (status) {
@@ -92,6 +94,7 @@ export function FloatingBotMenu({
 }) {
   const gt = useGT();
   const router = useRouter();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const identities = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
@@ -117,7 +120,9 @@ export function FloatingBotMenu({
 
   return (
     <Menu>
-      <MenuTrigger render={<Button size="xs" variant="ghost" className="min-w-0 shrink" />}>
+      <MenuTrigger
+        render={<Button ref={triggerRef} size="xs" variant="ghost" className="min-w-0 shrink" />}
+      >
         <span
           aria-hidden
           className={cn(
@@ -129,7 +134,11 @@ export function FloatingBotMenu({
         <span className="truncate text-2xs text-muted-foreground">{labelOf(environmentId)}</span>
         <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
-      <MenuPopup side="top" align="start">
+      <MenuPopup
+        side="top"
+        align="start"
+        anchor={() => triggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
+      >
         <MenuRadioGroup
           value={environmentId}
           onValueChange={(next: EnvironmentId) =>
@@ -218,9 +227,9 @@ export function FloatingBotDockBar({
         draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
       )}
     >
+      {closeButton}
       {menu}
       <div className="min-w-4 flex-1" aria-hidden />
-      {closeButton}
     </div>
   );
 }
