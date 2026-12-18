@@ -364,6 +364,18 @@ const make = Effect.gen(function* () {
     const pinned = session.environmentId;
     const selected = pinned === null ? yield* remote.selected : [pinned];
     if (selected.length === 0) return yield* here();
+    // Only the machines that could win are worth a look: each costs a probe.
+    const quieter =
+      pinned === null
+        ? yield* store
+            .activeSessionCounts(session.sessionId)
+            .pipe(
+              Effect.map((counts) =>
+                selected.filter((id) => (counts.get(id) ?? 0) < (counts.get(null) ?? 0)),
+              ),
+            )
+        : selected;
+    if (quieter.length === 0) return yield* here();
     const project = (yield* host.listProjects).find(
       (candidate) => candidate.id === request.projectId,
     );
@@ -374,12 +386,14 @@ const make = Effect.gen(function* () {
         message: `Project ${project?.name ?? request.projectId} has no repository to run on another machine.`,
       });
     }
+    // Resolved before the pin: a failure here sent nothing anywhere.
+    const runtimeMode = yield* host.resolveRuntimeMode({
+      projectId: request.projectId,
+      requested: request.runtimeMode,
+    });
 
     let machine: Machine | null;
     if (pinned === null) {
-      // Asking the machines costs a probe each, so only the ones that could win are asked.
-      const before = yield* store.activeSessionCounts(session.sessionId);
-      const quieter = selected.filter((id) => (before.get(id) ?? 0) < (before.get(null) ?? 0));
       const machines = yield* remote.candidates(quieter);
       if (machines.length === 0) return yield* here();
       // Picked and pinned in one step, so chats placed at once see each other.
@@ -401,10 +415,6 @@ const make = Effect.gen(function* () {
       machine = { environmentId: pinned, label: (yield* remote.label(pinned)) ?? pinned };
     }
 
-    const runtimeMode = yield* host.resolveRuntimeMode({
-      projectId: request.projectId,
-      requested: request.runtimeMode,
-    });
     const launched = yield* remote
       .launchChat({ machine, request, project, repository, runtimeMode, resumed: pinned !== null })
       .pipe(Effect.result);
@@ -471,7 +481,9 @@ const make = Effect.gen(function* () {
     if (admitted !== "admitted") return yield* refuse(session.sessionId);
     const route = yield* store.getRoute(session.organizationId, issue.team.id);
 
-    let mode = override.mode;
+    // A chat whose launch may have reached its pinned machine is launched there again, as a chat.
+    let mode: ModeChoice | undefined =
+      session.environmentId === null ? override.mode : { kind: "chat" };
     if (mode === undefined) {
       const pipelines = yield* host.listPipelines;
       const projectDefault =
@@ -534,7 +546,7 @@ const make = Effect.gen(function* () {
       kind: work.kind,
       threadId: work.threadId,
       pipelineRunId: work.runId,
-      ...(work.environmentId === null ? {} : { environmentId: work.environmentId }),
+      environmentId: work.environmentId,
       state: "working",
       pending: [],
     });
@@ -848,6 +860,9 @@ const make = Effect.gen(function* () {
           yield* setSession(session.sessionId, { state: session.state, pending: session.pending });
         }
       }
+    } else if (session.environmentId !== null) {
+      const label = (yield* remote.label(session.environmentId)) ?? session.environmentId;
+      summary = `${label} may have started the chat before its answer was lost; check J4 Code there.`;
     }
     yield* outbox.activity(
       session.sessionId,

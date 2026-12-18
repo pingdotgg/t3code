@@ -523,9 +523,10 @@ it.effect("launches again on the same machine after an unknown outcome, never el
       yield* sink.handle(createdEvent({ sessionId: "s-main" }));
       yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
       assert.strictEqual((yield* store.getSession("s-remote"))?.environmentId, "env-w");
-      // The machine is quiet again, and this one now has fewer sessions: the pin still holds.
+      // This machine is quieter now, and the issue asks for a pipeline: the pinned chat still holds.
       state.machines = [];
       state.remoteLaunch = "ok";
+      state.issue = { ...state.issue, labels: ["j4:pipeline/Review"] };
       yield* sink.handle(promptedEvent("s-remote", "try again"));
       const launches = calls(state, "remote.launchChat");
       assert.deepStrictEqual(
@@ -537,7 +538,9 @@ it.effect("launches again on the same machine after an unknown outcome, never el
       );
       assert.strictEqual(launches[0]?.["clampedRuntimeMode"], "approval-required");
       assert.strictEqual(calls(state, "host.launchChat").length, 1);
+      assert.strictEqual(calls(state, "host.startPipeline").length, 0);
       const session = yield* store.getSession("s-remote");
+      assert.strictEqual(session?.kind, "thread");
       assert.strictEqual(session?.threadId, "remote-thread-s-remote");
       assert.strictEqual(session?.state, "working");
     }),
