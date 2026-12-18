@@ -1064,9 +1064,13 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
   if (runId === undefined) {
-    const config = yield* getInitialServerConfig();
-    if (config.environment.capabilities.threadStop === true) {
-      // A paginated projection can omit commands still running from earlier turns.
+    const { capabilities } = (yield* getInitialServerConfig()).environment;
+    if (
+      capabilities.threadStop === true &&
+      (input.holdQueue !== false || capabilities.threadStopHoldQueue === true)
+    ) {
+      // A paginated projection can omit commands still running from earlier turns. Servers
+      // without threadStopHoldQueue hold the queue on thread.stop, so they get run.interrupt.
       return yield* dispatch({
         type: "thread.stop",
         commandId: yield* allocateCommandId(input),

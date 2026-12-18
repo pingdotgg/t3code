@@ -84,6 +84,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
+  readonly advertiseThreadStopHoldQueue?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -133,6 +134,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         capabilities: {
           repositoryIdentity: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
+          ...(input.advertiseThreadStopHoldQueue === true ? { threadStopHoldQueue: true } : {}),
         },
       },
     } as never),
@@ -1028,6 +1030,64 @@ describe("V2 environment commands", () => {
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each([true, false])(
+    "a stop that sends the queue uses thread.stop only where the server honors it (%s)",
+    (honorsHoldQueue) =>
+      Effect.gen(function* () {
+        const runId = RunId.make("run-active");
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseThreadStop: true,
+          advertiseThreadStopHoldQueue: honorsHoldQueue,
+          projection: {
+            ...v2Projection,
+            runs: [
+              {
+                id: runId,
+                threadId: v2ThreadId,
+                ordinal: 1,
+                providerInstanceId: v2Projection.thread.providerInstanceId,
+                modelSelection: v2Projection.thread.modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make("message-active"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "running",
+                requestedAt: v2Now,
+                startedAt: v2Now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            ],
+          },
+        });
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("stop-send-queue"),
+          threadId: v2ThreadId,
+          holdQueue: false,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(commands).toEqual([
+          honorsHoldQueue
+            ? {
+                type: "thread.stop",
+                commandId: "stop-send-queue",
+                threadId: v2ThreadId,
+                holdQueue: false,
+              }
+            : {
+                type: "run.interrupt",
+                commandId: "stop-send-queue",
+                threadId: v2ThreadId,
+                runId,
+                holdQueue: false,
+              },
+        ]);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(
