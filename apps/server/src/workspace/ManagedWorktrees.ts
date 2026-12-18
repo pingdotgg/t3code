@@ -369,16 +369,18 @@ const make = Effect.gen(function* () {
       : thread.worktreePath
         ? [thread.worktreePath]
         : [];
-  const inventoryWithThreads = Effect.fn("ManagedWorktrees.inventory")(function* () {
-    const resolveCanonical = makeCanonicalCache();
+  const inventoryWithThreads = Effect.fn("ManagedWorktrees.inventory")(function* (
+    include?: (group: { threads: CleanupThread[]; paths: string[] }) => boolean,
+  ) {
     const threads = yield* readThreads();
-    const uniqueRawPaths = [...new Set(threads.flatMap(threadPaths))];
-    yield* Effect.forEach(uniqueRawPaths, resolveCanonical, { concurrency: 16 });
-    const threadEntries: Array<{ thread: CleanupThread; paths: string[] }> = [];
-    for (const thread of threads) {
-      const raw = threadPaths(thread);
-      if (raw.length === 0) continue;
-      threadEntries.push({ thread, paths: yield* Effect.forEach(raw, resolveCanonical) });
+    const threadEntries = threads
+      .map((thread) => ({ thread, paths: threadPaths(thread) }))
+      .filter((entry) => entry.paths.length > 0);
+    const uniqueRawPaths = [...new Set(threadEntries.flatMap((entry) => entry.paths))];
+    const resolved = yield* Effect.forEach(uniqueRawPaths, canonical, { concurrency: 16 });
+    const byRawPath = new Map(uniqueRawPaths.map((raw, index) => [raw, resolved[index]!]));
+    for (const entry of threadEntries) {
+      entry.paths = entry.paths.map((raw) => byRawPath.get(raw)!);
     }
     const uniquePaths = [...new Set(threadEntries.flatMap((entry) => entry.paths))];
     if (uniquePaths.length === 0) {
@@ -450,10 +452,12 @@ const make = Effect.gen(function* () {
       const root = find(pathToIndex.get(entry.paths[0]!)!);
       grouped.get(root)!.threads.push(entry.thread);
     }
-    const rawGroups = [...grouped.values()].map((group) => ({
-      threads: group.threads.sort((left, right) => left.id.localeCompare(right.id)),
-      paths: group.paths.sort(),
-    }));
+    const rawGroups = [...grouped.values()]
+      .filter((group) => !include || include(group))
+      .map((group) => ({
+        threads: group.threads.sort((left, right) => left.id.localeCompare(right.id)),
+        paths: group.paths.sort(),
+      }));
     const groups = yield* Effect.forEach(
       rawGroups,
       (group) => fingerprint(group.paths).pipe(Effect.map((id) => ({ id, ...group }))),
@@ -1485,8 +1489,7 @@ const make = Effect.gen(function* () {
     return { report, identities, saved, excluded };
   });
   const list = Effect.fn("ManagedWorktrees.list")(function* (input: ManagedWorktreesListOptions) {
-    const { groups, threads } = yield* inventoryWithThreads();
-    const filteredGroups = groups.filter(
+    const { groups: filteredGroups, threads } = yield* inventoryWithThreads(
       (group) =>
         (input.projectIds === undefined ||
           group.threads.some((thread) => input.projectIds!.includes(thread.projectId))) &&
@@ -1586,7 +1589,9 @@ const make = Effect.gen(function* () {
                   group.paths,
                   Effect.gen(function* () {
                     const { groups: currentGroups, threads: currentThreads } =
-                      yield* inventoryWithThreads();
+                      yield* inventoryWithThreads((candidate) =>
+                        candidate.paths.includes(group.paths[0]!),
+                      );
                     const current = currentGroups.find((entry) => entry.id === target.id);
                     if (!current)
                       return yield* new ManagedWorktreeError({
@@ -1601,6 +1606,11 @@ const make = Effect.gen(function* () {
                           .map((thread) => thread.id),
                       ),
                       targetPaths: current.paths,
+                      ...(current.paths.some((checkout) =>
+                        isGeneratedWorkspaceContainer(path.basename(path.dirname(checkout))),
+                      )
+                        ? {}
+                        : { registrationTargets: current }),
                     });
                     const checked = yield* inspect(current, checkedContext, options?.keepWhen);
                     if (checked.report.fingerprint !== target.fingerprint)
@@ -1680,18 +1690,17 @@ const make = Effect.gen(function* () {
                           detail:
                             "Local changes appeared during cleanup. Remaining worktrees were retained.",
                         });
-                      const head = yield* git.resolveCommit({
-                        cwd: resource.identity.checkoutRoot,
-                        revision: "HEAD",
-                      });
                       const branch = yield* git.execute({
                         operation: "ManagedWorktrees.recheckBranch",
                         cwd: resource.identity.checkoutRoot,
-                        args: ["rev-parse", "--abbrev-ref", "HEAD"],
+                        args: ["rev-parse", "HEAD^{commit}", "--abbrev-ref", "HEAD"],
                       });
+                      const head = branch.stdout.trim().split(/\r?\n/);
                       if (
-                        head.commitSha !== resource.commit ||
-                        branch.stdout.trim() !== (resource.branch ?? "HEAD")
+                        branch.stdoutTruncated ||
+                        head.length !== 2 ||
+                        head[0] !== resource.commit ||
+                        head[1] !== (resource.branch ?? "HEAD")
                       )
                         return yield* new ManagedWorktreeError({
                           detail: "The branch or commit changed during cleanup.",

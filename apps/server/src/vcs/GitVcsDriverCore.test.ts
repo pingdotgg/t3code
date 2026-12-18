@@ -43,6 +43,7 @@ import {
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewResult,
   type WorktreeSubmodules,
+  type WorktreeFetchProgress,
 } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
@@ -2442,6 +2443,98 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
       ),
     ),
   ),
+);
+
+it.effect("shares a worktree base fetch across sibling worktrees", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+      const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+      yield* git(updater, ["clone", remote, "."]);
+      yield* git(updater, ["config", "user.email", "test@test.com"]);
+      yield* git(updater, ["config", "user.name", "Test"]);
+      yield* writeTextFile(updater, "remote.txt", "remote\n");
+      yield* git(updater, ["add", "remote.txt"]);
+      yield* git(updater, ["commit", "-m", "remote commit"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      const path = yield* Path.Path;
+      const worktrees = yield* makeTmpDir("git-vcs-driver-fetch-worktrees-");
+      const firstWorktree = path.join(worktrees, "first");
+      const secondWorktree = path.join(worktrees, "second");
+      yield* git(cwd, ["worktree", "add", "--detach", firstWorktree, "HEAD"]);
+      yield* git(cwd, ["worktree", "add", "--detach", secondWorktree, "HEAD"]);
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fetchStarted = yield* Deferred.make<void>();
+      const firstProgress = yield* Deferred.make<void>();
+      const releaseFetch = yield* Deferred.make<void>();
+      let fetches = 0;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            !command.args.some((arg) => typeof arg === "string" && arg.includes("refs/heads/")) ||
+            !command.args.includes("--progress")
+          ) {
+            return yield* delegate.spawn(command);
+          }
+          fetches += 1;
+          yield* Deferred.succeed(fetchStarted, undefined);
+          return ChildProcessSpawner.makeHandle({
+            ...makeSuccessfulHandle(""),
+            exitCode: Deferred.await(releaseFetch).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+            stderr: Stream.concat(
+              Stream.make(new TextEncoder().encode("Receiving objects: 50% (1/2), 1 KiB\n")),
+              Stream.empty,
+            ),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const progress = (started: Deferred.Deferred<void>) => (value: WorktreeFetchProgress) =>
+        Effect.gen(function* () {
+          assert.equal(value.attempt, 1);
+          yield* Deferred.succeed(started, undefined);
+        });
+      const first = yield* driver
+        .fetchWorktreeBaseCommit({
+          cwd: firstWorktree,
+          refName: initialBranch,
+          onProgress: progress(firstProgress),
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(fetchStarted);
+      yield* Deferred.await(firstProgress);
+      const secondProgress = yield* Deferred.make<void>();
+      const second = yield* driver
+        .fetchWorktreeBaseCommit({
+          cwd: secondWorktree,
+          refName: initialBranch,
+          onProgress: progress(secondProgress),
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      assert.equal(fetches, 1);
+      yield* Deferred.await(secondProgress);
+      yield* Fiber.interrupt(first);
+      yield* git(cwd, [
+        "fetch",
+        "origin",
+        `+refs/heads/${initialBranch}:refs/remotes/origin/${initialBranch}`,
+      ]);
+      yield* Deferred.succeed(releaseFetch, undefined);
+      const fetched = yield* Fiber.join(second);
+      assert.equal(fetched?.remoteRefName, `origin/${initialBranch}`);
+      assert.equal(fetches, 1);
+    }),
+  ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([

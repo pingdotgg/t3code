@@ -1387,6 +1387,42 @@ it.live("ignores a damaged session that is no longer live while listing", () =>
   }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
 
+it.live("keeps a checkout if its branch changes at the same commit just before removal", () =>
+  Effect.gen(function* () {
+    const context = yield* fixture();
+    const { git, fs } = context;
+    yield* Effect.gen(function* () {
+      const service = yield* ManagedWorktrees.ManagedWorktrees;
+      const [group] = yield* service.list({ skipBlockedInspection: true });
+      const checkout = group!.resources[0]!.path;
+      const checks = yield* Ref.make(0);
+      const [result] = yield* service.remove(
+        { targets: [group!], deleteIgnoredFiles: false },
+        {
+          beforeRemove: Ref.updateAndGet(checks, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 2
+                ? git
+                    .execute({
+                      operation: "test",
+                      cwd: checkout,
+                      args: ["checkout", "-b", "changed"],
+                    })
+                    .pipe(Effect.orDie, Effect.asVoid)
+                : Effect.void,
+            ),
+          ),
+          releaseIdleSessions: true,
+          keepWhen: "any-local-files",
+        },
+      );
+      assert.equal(result?.outcome, "failed");
+      assert.include(result?.detail ?? "", "branch or commit changed");
+      assert.isTrue(yield* fs.exists(checkout));
+    }).pipe(Effect.provide(context.layer));
+  }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
 it.live(
   "deduplicates repository verification and combines HEAD branch and commit resolution during list",
   () =>
@@ -2483,7 +2519,7 @@ it.live(
 );
 
 it.live(
-  "scans only target-group repositories on list, falls back for cross-repo worktrees, and keeps full scans on remove",
+  "scopes registration scans to target repositories with fallback for cross-repo worktrees and full scans for container removal",
   () =>
     Effect.gen(function* () {
       const container = "workspace-00000000-0000-4000-8000-000000000005";
@@ -2579,7 +2615,33 @@ it.live(
         );
         assert.strictEqual(recordedCalls.filter((call) => call.cwd === unrelatedRepo).length, 1);
 
-        // (c) Removal keeps scanning all repositories so container directory protection stays intact.
+        const standalone = path.join(temp, "worktrees", "standalone");
+        const source = workspace.bindings[0]!.sourcePathAtBind;
+        yield* git.execute({
+          operation: "test",
+          cwd: source,
+          args: ["worktree", "add", "-b", "standalone", standalone],
+        });
+        const standaloneId = ThreadId.make("thread-standalone");
+        yield* persist({
+          ...threadWithoutWorkspace,
+          id: standaloneId,
+          worktreePath: standalone,
+          branch: "standalone",
+        });
+        const [candidate] = yield* service.list({
+          threadIds: new Set([standaloneId]),
+          skipBlockedInspection: true,
+        });
+        recordedCalls.length = 0;
+        const [cleaned] = yield* service.remove({
+          targets: [candidate!],
+          deleteIgnoredFiles: true,
+        });
+        assert.strictEqual(cleaned?.outcome, "removed", cleaned?.detail);
+        assert.isTrue(recordedCalls.some((call) => call.cwd === source));
+        assert.isFalse(recordedCalls.some((call) => call.cwd === unrelatedRepo));
+
         recordedCalls.length = 0;
         const [removed] = yield* service.remove({
           targets: [{ id: targeted[0]!.id, fingerprint: targeted[0]!.fingerprint }],

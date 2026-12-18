@@ -13344,10 +13344,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         limit !== 0
           ? []
           : yield* sql<{ readonly project_id: string; readonly count: number }>`
-              WITH older AS (${older})
-              SELECT older.project_id, COUNT(*) AS count FROM older
-              WHERE ${listed}
-              GROUP BY older.project_id
+              SELECT t.project_id, COUNT(*) AS count
+              FROM orchestration_v2_projection_threads t ${index}
+              WHERE t.deleted_at IS NULL
+                AND t.archived_at IS NULL
+                AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                AND ${field("$.lineage.sideChat")} IS NOT 1
+                AND ${field("$.settledOverride")} = 'settled'
+                AND ${before.threadId === undefined ? sql`${field("$.settledAt")} < ${before.settledAt}` : sql`(${field("$.settledAt")} < ${before.settledAt} OR (${field("$.settledAt")} = ${before.settledAt} AND t.thread_id > ${before.threadId}))`}
+                AND (${field("$.delegatedFrom.environmentId")} IS NULL
+                  OR ${field("$.delegatedFrom.threadId")} IS NULL)
+                ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
+              GROUP BY t.project_id
             `;
       return {
         threadIds: pageRows.map((row) => ThreadId.make(row.thread_id)),

@@ -1763,8 +1763,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : yield* filterIgnoredPaths(input.cwd, input.excludePaths),
       );
+      const [repository, config] = yield* Effect.all(
+        [resolveCaptureRepository(input.cwd), readCheckpointConfig(input.cwd)],
+        { concurrency: 2 },
+      );
       const { gitCommonDir, indexPath, prefix, headExists, worktreeRoot, topLevel, head } =
-        yield* resolveCaptureRepository(input.cwd);
+        repository;
       const preparing = input.prepareObjectsIn !== undefined;
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
       const captureLocation = captureIndexes.locate({
@@ -1775,12 +1779,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       let indexSeed: Effect.Success<ReturnType<typeof checkpointIndexes.load>>;
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
       // being staged then belongs to the next checkpoint instead of being applied to this one.
-      const [headMoves, { config, sparseConfigured, sparseCheckoutChecked, probe }, previous] =
+      const [headMoves, { sparseConfigured, sparseCheckoutChecked, probe }, previous] =
         yield* Effect.all(
           [
             preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
             Effect.gen(function* () {
-              const config = yield* readCheckpointConfig(input.cwd);
               const sparseValue = CheckpointCaptureIndex.lastConfigValue(
                 config.stdout,
                 "core.sparsecheckout",
@@ -1814,7 +1817,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       ),
                     )
                   : null;
-              return { config, sparseConfigured, sparseCheckoutChecked, probe };
+              return { sparseConfigured, sparseCheckoutChecked, probe };
             }),
             input.previousCheckpointRef === undefined
               ? Effect.succeed(null)

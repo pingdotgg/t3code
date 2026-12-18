@@ -527,11 +527,13 @@ export const make = Effect.gen(function* () {
               const end = now();
               const totalMs = end - start;
               const queueMs = (acquired ?? end) - start;
+              const executionMs = acquired === undefined ? 0 : end - acquired;
               if (stage !== undefined) {
                 yield* Effect.annotateCurrentSpan({
                   "checkpoint.git_stage": stage,
                   "checkpoint.git_permit_acquired": acquired !== undefined,
                   "checkpoint.git_permit_wait_ms": queueMs,
+                  "checkpoint.git_execution_ms": executionMs,
                 });
               }
               if (totalMs < SLOW_CHECKPOINT_GIT_MS) return;
@@ -539,7 +541,8 @@ export const make = Effect.gen(function* () {
                 subcommand,
                 totalMs,
                 queueMs,
-                executionMs: acquired === undefined ? 0 : end - acquired,
+                executionMs,
+                ...(stage === undefined ? {} : { stage }),
                 outcome: outcomeFromExit(exit),
                 ...trace?.summary(),
               };

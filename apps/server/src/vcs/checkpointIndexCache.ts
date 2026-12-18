@@ -79,17 +79,25 @@ export function makeCheckpointIndexCache() {
           catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
         });
         if (!parsed) return null;
-        const stats = yield* Effect.forEach(
-          parsed.entries,
-          (entry) =>
+        const stats = new Array<ReturnType<typeof indexEntryStat> | undefined>(
+          parsed.entries.length,
+        );
+        const pending = parsed.entries.entries();
+        yield* Effect.forEach(
+          Array.from({ length: Math.min(32, parsed.entries.length) }),
+          () =>
             Effect.tryPromise({
-              try: () => NodeFSP.lstat(`${root}/${entry.path}`, { bigint: true }),
+              try: async (signal) => {
+                for (const [index, entry] of pending) {
+                  if (signal.aborted) return;
+                  stats[index] = await NodeFSP.lstat(`${root}/${entry.path}`, {
+                    bigint: true,
+                  }).then(indexEntryStat, () => undefined);
+                }
+              },
               catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
-            }).pipe(
-              Effect.map(indexEntryStat),
-              Effect.orElseSucceed(() => undefined),
-            ),
-          { concurrency: 32 },
+            }),
+          { concurrency: 32, discard: true },
         );
         return yield* Effect.try({
           try: () => invalidateChangedIndexStats(parsed, stats, timestamp, options),

@@ -37,7 +37,7 @@ const NULL_OID = "0".repeat(40);
 const MIN_GIT = [2, 42] as const;
 // Settings that change what a checkout writes. Read in the new worktree, so conditional includes apply.
 const CHECKOUT_CONFIG =
-  "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout)|filter\\.|lfs\\.|extensions\\.)";
+  "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout|sparsecheckoutcone)|filter\\.|lfs\\.|extensions\\.)";
 // Keeps cache indexes in the one format the stat rewriter reads.
 const CACHE_INDEX_CONFIG = [
   "index.version=2",
@@ -45,7 +45,7 @@ const CACHE_INDEX_CONFIG = [
   "core.splitIndex=false",
   "core.untrackedCache=false",
   "core.fsmonitor=false",
-  "core.sparseCheckout=false",
+  "index.sparse=false",
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
   "checkout.workers=0",
@@ -197,7 +197,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     ),
   );
 
-  // Null for setups the cache cannot reproduce, such as sparse checkouts.
+  // The sparse pattern file belongs to the worktree, so it must be part of the cache key.
   const fingerprint = Effect.fn("WorktreeCheckoutCache.fingerprint")(function* (
     cwd: string,
     commonDir: string,
@@ -214,7 +214,21 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           : ([pair.slice(0, newline), pair.slice(newline + 1)] as const);
       });
     const sparse = pairs.findLast(([key]) => key === "core.sparsecheckout")?.[1];
-    if (sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) return null;
+    let sparsePatterns = "";
+    if (sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) {
+      const sparsePath = yield* git("sparsePath", cwd, [
+        "rev-parse",
+        "--git-path",
+        "info/sparse-checkout",
+      ]);
+      if (sparsePath === null || sparsePath.trim() === "") return null;
+      const sparseFile = path.resolve(cwd, sparsePath.trim());
+      const contents = yield* fileSystem
+        .readFileString(sparseFile)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (contents === null) return null;
+      sparsePatterns = contents;
+    }
     const attributesFile = pairs
       .findLast(([key]) => key === "core.attributesfile")?.[1]
       ?.replace(/^~(?=$|\/)/, homeDirectory);
@@ -234,6 +248,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
     );
     const hash = NodeCrypto.createHash("sha256").update(config);
+    if (sparsePatterns !== "") hash.update("\0sparse\0").update(sparsePatterns);
     for (const contents of attributes) hash.update("\0").update(contents);
     return hash.digest("hex").slice(0, 16);
   });
@@ -360,7 +375,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       readonly stats: ReadonlyArray<IndexEntryStat | undefined>;
     },
   ) {
-    const directories = parentDirectories(recorded.paths);
+    const directories = parentDirectories(
+      recorded.paths.filter((_, index) => recorded.stats[index] !== undefined),
+    );
     for (const [index, entryPath] of recorded.paths.entries()) {
       if (recorded.stats[index]?.kind === "directory") directories.add(entryPath);
     }
@@ -457,7 +474,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         ...(stdin === undefined ? {} : { stdin }),
       }).pipe(Effect.map(completeStdout));
     return yield* Effect.gen(function* () {
-      if ((yield* run([...CACHE_INDEX_CONFIG, "read-tree", tree])) === null) return true;
+      if (
+        (yield* run([
+          ...CACHE_INDEX_CONFIG,
+          "-c",
+          "core.sparseCheckout=false",
+          "read-tree",
+          tree,
+        ])) === null
+      )
+        return true;
       const files = yield* run(["ls-files", "-z"]);
       if (files === null) return true;
       const output = yield* run(["check-attr", "--cached", "--all", "-z", "--stdin"], files);

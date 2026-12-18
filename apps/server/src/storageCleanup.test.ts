@@ -8793,6 +8793,48 @@ const mergedPullRequestList = (
     nextCursors: {},
   }) as unknown as PullRequestListResult;
 
+it.effect("retains deferred branches and rotates automatic PR checks across sweeps", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture(disabledCleanup, { autoDeleteMergedBranches: true });
+      yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+      yield* fixture.command(fixture.worktree, ["commit", "--allow-empty", "-m", "unmerged"]);
+      for (let index = 0; index < 34; index++)
+        yield* fixture.command(fixture.repo, ["branch", `pending-${index}`, "feature"]);
+      fixture.setPullRequestListResult(mergedPullRequestList([], true));
+      yield* fixture.activate(Stream.empty);
+      yield* fixture.service.reports.pipe(
+        Stream.filter((report) => report !== null),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      yield* fixture.service.drain;
+      const first = fixture.branchPullRequestCalls().map((call) => call.branch);
+      expect(first).toHaveLength(32);
+      const deferred = (yield* fixture.service.latestReport)?.entries.filter(
+        (entry) => entry.reason === "Remote merge verification budget exhausted",
+      );
+      expect(deferred).toHaveLength(3);
+      expect(deferred?.every((entry) => entry.outcome === "kept")).toBe(true);
+      fixture.clearBranchPullRequestCalls();
+      yield* TestClock.adjust(StorageCleanup.PERIODIC_SWEEP_INTERVAL);
+      yield* fixture.service.drain;
+      expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(
+        deferred?.map((entry) => entry.path),
+      );
+      fixture.clearBranchPullRequestCalls();
+      yield* fixture.service.runNow;
+      expect(fixture.branchPullRequestCalls()).toHaveLength(35);
+      expect(
+        (yield* fixture.command(fixture.repo, ["branch", "--list", "pending-*"])).stdout
+          .trim()
+          .split("\n"),
+      ).toHaveLength(34);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  ),
+);
+
 it.effect("skips per-branch pull request lookups for branches absent from the merged list", () =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -10160,15 +10202,24 @@ it.effect("invalidates only the merged repository in unmergedBranchPrCache on me
           .sort(),
       ).toEqual(["feature", "feature-b"]);
 
+      const queriedRepositories = new Set<string>();
+      fixture.setBeforeGitExecute((input) =>
+        Effect.sync(() => {
+          if (input.operation === "StorageCleanup.mainBranches") queriedRepositories.add(input.cwd);
+        }),
+      );
       fixture.clearBranchPullRequestCalls();
       yield* TestClock.adjust("1 minute");
       yield* Deferred.succeed(triggerMerge, undefined);
       yield* Deferred.await(mergeDelivered);
       yield* fixture.service.drain;
+      expect(queriedRepositories).toEqual(new Set([fixture.repo]));
       expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
 
+      queriedRepositories.clear();
       fixture.clearBranchPullRequestCalls();
       yield* fixture.service.runNow;
+      expect(queriedRepositories).toEqual(new Set([fixture.repo, repoB]));
       expect(
         fixture
           .branchPullRequestCalls()

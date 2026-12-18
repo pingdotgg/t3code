@@ -414,7 +414,8 @@ const make = Effect.gen(function* () {
         return yield* new SkillManagerError({ operation: "discover", reason: "invalid-package" });
       if (visited.has(real) || visited.size >= 2000 || depth > 6) return;
       visited.add(real);
-      if (yield* fs.exists(path.join(directory, "SKILL.md"))) {
+      const entries = yield* fs.readDirectory(directory);
+      if (entries.includes("SKILL.md")) {
         const metadata = yield* readMetadata(directory).pipe(Effect.result);
         if (metadata._tag === "Failure") {
           if (directory === root) return yield* metadata.failure;
@@ -431,7 +432,7 @@ const make = Effect.gen(function* () {
           candidates.push({ ...data, directory });
         if (input.skill && candidates.length) return;
       }
-      for (const entry of (yield* fs.readDirectory(directory)).toSorted()) {
+      for (const entry of entries.toSorted()) {
         if (entry === ".git" || entry === "node_modules") continue;
         const child = path.join(directory, entry);
         if ((yield* fs.stat(child)).type === "Directory") yield* walk(child, depth + 1);

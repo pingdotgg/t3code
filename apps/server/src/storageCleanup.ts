@@ -203,6 +203,7 @@ const MERGED_PR_BRANCHES_CACHE_TTL_MS = 15 * 60 * 1_000;
 const REMOTE_DEFAULT_BRANCH_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES = 2_048;
 const MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES = 256;
+const MAX_AUTOMATIC_BRANCH_PR_LOOKUPS_PER_REPOSITORY = 32;
 const MAX_REMOTE_DEFAULT_BRANCH_CACHE_ENTRIES = 256;
 const MERGED_BRANCH_PROJECT_CONCURRENCY = 4;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
@@ -574,6 +575,8 @@ const make = Effect.gen(function* () {
   // Default remote-tracking ref refreshes shared by branch and worktree cleanup within one sweep.
   // Failures are cached too, so one broken repository costs one fetch per sweep.
   const sweepRefreshedDefaultRefs = new Map<string, Exit.Exit<void, GitCommandError>>();
+  const sweepRemoteHeads = new Map<string, string>();
+  const nextPrBranch = new Map<string, string>();
   const sweepMergedCommitsByBase = new Map<string, ReadonlySet<string>>();
   // Unmerged (repo, branch, sha) PR proofs reused across automatic sweeps until TTL, merge, or manual run.
   const unmergedBranchPrCache = new Map<
@@ -1720,6 +1723,7 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
     sharedThreadSnapshot?: CleanupThreadSnapshotReader,
+    projectIds?: ReadonlySet<ProjectId>,
   ) {
     if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
       return {
@@ -2119,6 +2123,7 @@ const make = Effect.gen(function* () {
         branch = defaultBranches.get(key);
         if (branch === undefined) {
           branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
+          branch ??= sweepRemoteHeads.get(`${pathKey(repositoryCwd)}\0${remote}`) ?? null;
           if (branch === null) {
             const remoteCacheKey = `${pathKey(repositoryCwd)}\0${remote}`;
             const cached =
@@ -2458,6 +2463,7 @@ const make = Effect.gen(function* () {
     >();
     for (const member of snapshot.threads) {
       if (
+        (projectIds && !projectIds.has(member.projectId)) ||
         member.workspace === undefined ||
         !threadIdle(member, now, serverSettings) ||
         !worktreeCleanupEnabled({
@@ -2497,6 +2503,7 @@ const make = Effect.gen(function* () {
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
     for (const thread of candidates) {
+      if (projectIds && !projectIds.has(thread.projectId)) continue;
       if (thread.workspace !== undefined) {
         const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
         if (!("workspaceRoot" in thread)) {
@@ -3739,16 +3746,17 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    yield* reportOrphanWorktrees(
-      roots,
-      (yield* projectStore.list({ includeDeleted: true })).flatMap((project) => [
-        project.workspaceRoot,
-        ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
-      ]),
-      entries,
-      scratchRoot,
-      trigger,
-    );
+    if (!projectIds)
+      yield* reportOrphanWorktrees(
+        roots,
+        (yield* projectStore.list({ includeDeleted: true })).flatMap((project) => [
+          project.workspaceRoot,
+          ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
+        ]),
+        entries,
+        scratchRoot,
+        trigger,
+      );
     return {
       waiting,
       waitingOnSession,
@@ -3970,6 +3978,7 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
     sharedThreadSnapshot?: CleanupThreadSnapshotReader,
+    projectIds?: ReadonlySet<ProjectId>,
   ) {
     if (
       !settings.autoDeleteMergedBranches &&
@@ -4196,6 +4205,7 @@ const make = Effect.gen(function* () {
       readonly project: (typeof enabledProjects)[number];
       readonly cwd: string;
       readonly cwds: string[];
+      readonly owners: Set<ProjectId>;
       readonly common: string;
       readonly projectEntry: {
         readonly kind: "branch";
@@ -4220,22 +4230,40 @@ const make = Effect.gen(function* () {
       const existing = targetsByCommon.get(probed.common);
       if (existing !== undefined) {
         existing.cwds.push(probed.cwd);
+        existing.owners.add(probed.project.id);
         continue;
       }
       const repoEntries: StorageCleanupReportEntry[] = [];
       orderedSlots.push({ entries: repoEntries });
-      const target = { ...probed, cwds: [probed.cwd], repoEntries };
+      const target = {
+        ...probed,
+        cwds: [probed.cwd],
+        owners: new Set([probed.project.id]),
+        repoEntries,
+      };
       targetsByCommon.set(probed.common, target);
       uniqueTargets.push(target);
     }
+    const targets = projectIds
+      ? uniqueTargets.filter(({ owners }) => [...owners].some((id) => projectIds.has(id)))
+      : uniqueTargets;
+    let prLookups = 0;
+    let prDeferred = 0;
     const repoOutcomes = yield* Effect.forEach(
-      uniqueTargets,
-      ({ project, cwd, cwds, common, projectEntry, repoEntries }) => {
+      targets,
+      ({ project, cwd, cwds, owners, common, projectEntry, repoEntries }) => {
         let repoWaitingOnSession = false;
         let repoWaitingOnTerminal = false;
         return Effect.gen(function* () {
           const branches = yield* readBranches(cwd);
-          const candidates = branches.filter((branch) => !isMainOrMasterBranch(branch.name));
+          let candidates = branches.filter((branch) => !isMainOrMasterBranch(branch.name));
+          if (trigger === "automatic") {
+            const resume = nextPrBranch.get(common);
+            const offset = resume ? candidates.findIndex((branch) => branch.name === resume) : -1;
+            if (offset > 0)
+              candidates = candidates.slice(offset).concat(candidates.slice(0, offset));
+            nextPrBranch.delete(common);
+          }
           if (candidates.length === 0) return;
           const remote = yield* git
             .resolvePrimaryRemoteName(cwd)
@@ -4245,6 +4273,7 @@ const make = Effect.gen(function* () {
           let mergedPrBranches: ReadonlySet<string> | null = null;
           let mergedPrListTruncated = false;
           let mergedPrListChecked = false;
+          let automaticBranchPrLookups = 0;
           const loadMergedPrBranches = Effect.fnUntraced(function* () {
             if (mergedPrListChecked) return;
             mergedPrListChecked = true;
@@ -4259,7 +4288,10 @@ const make = Effect.gen(function* () {
               }
             }
             const listed = yield* pullRequests
-              .list({ state: "merged", projectId: project.id, limit: 500 }, cwd)
+              .list(
+                { state: "merged", projectId: project.id, limit: trigger === "manual" ? 500 : 99 },
+                cwd,
+              )
               .pipe(Effect.option);
             if (Option.isNone(listed)) return;
             const result = listed.value;
@@ -4276,7 +4308,8 @@ const make = Effect.gen(function* () {
                 .map((entry) => entry.headBranch),
             );
             mergedPrBranches = branches;
-            mergedPrListTruncated = result.truncated;
+            mergedPrListTruncated =
+              result.truncated || Object.keys(result.nextCursors ?? {}).length > 0;
             if (trigger !== "manual") {
               // Re-insert to keep the entry newest, and evict the oldest when full.
               mergedPrBranchesCache.delete(commonKey);
@@ -4288,7 +4321,7 @@ const make = Effect.gen(function* () {
                 common,
                 projectId: project.id,
                 branches,
-                truncated: result.truncated,
+                truncated: mergedPrListTruncated,
                 checkedAt: now,
                 expiresAt: now + MERGED_PR_BRANCHES_CACHE_TTL_MS,
               });
@@ -4305,10 +4338,20 @@ const make = Effect.gen(function* () {
             const heads = yield* git.execute({
               operation: "StorageCleanup.mainBranches",
               cwd,
-              args: ["ls-remote", "--heads", "--", remote, "refs/heads/main", "refs/heads/master"],
+              args: [
+                "ls-remote",
+                "--symref",
+                "--",
+                remote,
+                "HEAD",
+                "refs/heads/main",
+                "refs/heads/master",
+              ],
               timeoutMs: 20_000,
             });
             if (heads.stdoutTruncated) return;
+            const defaultHead = /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(heads.stdout)?.[1];
+            if (defaultHead) sweepRemoteHeads.set(`${pathKey(cwd)}\0${remote}`, defaultHead);
             const remoteHeads = new Map<string, string | null>();
             for (const line of heads.stdout.split(/\r?\n/)) {
               for (const name of ["main", "master"] as const) {
@@ -4467,6 +4510,19 @@ const make = Effect.gen(function* () {
                     const sharedKey = `${pathKey(cwd)}\0${branch.name}`;
                     let pr = sweepPullRequests.get(sharedKey) ?? null;
                     if (pr === null) {
+                      if (
+                        automaticBranchPrLookups >= MAX_AUTOMATIC_BRANCH_PR_LOOKUPS_PER_REPOSITORY
+                      ) {
+                        prDeferred++;
+                        if (!nextPrBranch.has(common)) {
+                          if (nextPrBranch.size >= MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES)
+                            nextPrBranch.delete(nextPrBranch.keys().next().value!);
+                          nextPrBranch.set(common, branch.name);
+                        }
+                        return keep("remote merge verification budget exhausted");
+                      }
+                      automaticBranchPrLookups++;
+                      prLookups++;
                       pr = yield* gitManager.branchPullRequest(
                         { cwd, branch: branch.name },
                         { confirmTerminal: false },
@@ -4554,7 +4610,7 @@ const make = Effect.gen(function* () {
                 const ids = new Set([
                   ...threads
                     .filter(
-                      (thread) => thread.projectId === project.id && thread.branch === branch.name,
+                      (thread) => owners.has(thread.projectId) && thread.branch === branch.name,
                     )
                     .map((thread) => thread.id),
                   ...paths
@@ -4767,6 +4823,11 @@ const make = Effect.gen(function* () {
       },
       { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
     );
+    yield* Effect.annotateCurrentSpan({
+      "cleanup.repositories": targets.length,
+      "cleanup.automaticPrLookups": prLookups,
+      "cleanup.prDeferred": prDeferred,
+    });
     for (const slot of orderedSlots) {
       entries.push(...slot.entries);
     }
@@ -5835,13 +5896,19 @@ const make = Effect.gen(function* () {
   let sweptDeletions = 0;
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
+    projectIds?: ReadonlySet<ProjectId>,
   ) {
+    yield* Effect.annotateCurrentSpan({
+      "cleanup.trigger": trigger,
+      "cleanup.scope": projectIds ? "projects" : "full",
+    });
     const deletionsAtStart = deletions;
     const now = yield* Clock.currentTimeMillis;
     // Per-sweep PR lookups are stale by definition; a manual sweep also clears the
     // cross-sweep negative cache so the user sees fresh answers.
     sweepPullRequests.clear();
     sweepRefreshedDefaultRefs.clear();
+    sweepRemoteHeads.clear();
     sweepMergedCommitsByBase.clear();
     if (trigger === "manual") {
       unmergedBranchPrCache.clear();
@@ -5876,6 +5943,7 @@ const make = Effect.gen(function* () {
       entries,
       trigger,
       sharedThreadSnapshot,
+      projectIds,
     ).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
@@ -5923,6 +5991,7 @@ const make = Effect.gen(function* () {
       entries,
       trigger,
       sharedThreadSnapshot,
+      projectIds,
     ).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -5964,11 +6033,18 @@ const make = Effect.gen(function* () {
         Effect.logWarning("deleted workspace artifact cleanup failed", { cause }),
       ),
     );
-    deletedWorktreeWaits = deletedWorktrees.waiting;
-    mergedBranchWaitsOnSession = mergedBranches.waitingOnSession;
-    worktreeWaitsOnSession = deletedWorktrees.waitingOnSession;
-    waitsOnTerminal = mergedBranches.waitingOnTerminal || deletedWorktrees.waitingOnTerminal;
-    keptDeletedWorktrees = deletedWorktrees.kept;
+    deletedWorktreeWaits = (!!projectIds && deletedWorktreeWaits) || deletedWorktrees.waiting;
+    mergedBranchWaitsOnSession =
+      (!!projectIds && mergedBranchWaitsOnSession) || mergedBranches.waitingOnSession;
+    worktreeWaitsOnSession =
+      (!!projectIds && worktreeWaitsOnSession) || deletedWorktrees.waitingOnSession;
+    waitsOnTerminal =
+      (!!projectIds && waitsOnTerminal) ||
+      mergedBranches.waitingOnTerminal ||
+      deletedWorktrees.waitingOnTerminal;
+    keptDeletedWorktrees = projectIds
+      ? [...new Set([...keptDeletedWorktrees, ...deletedWorktrees.kept])]
+      : deletedWorktrees.kept;
     sweptDeletions = deletionsAtStart;
     for (const category of [
       {
@@ -6299,7 +6375,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const automaticSweepQueued = yield* Ref.make(false);
+  const automaticSweepQueued = yield* Ref.make<Set<ProjectId> | "full" | null>(null);
   // A slow automatic sweep defers the next one, so background sweeps never run back to back.
   // Monotonic time keeps the deadline independent of wall-clock steps in either direction.
   let nextAutomaticSweepAllowedAtNanos = 0n;
@@ -6313,7 +6389,7 @@ const make = Effect.gen(function* () {
       if (merge !== undefined) {
         return invalidatePrCachesForMerge(merge).pipe(
           Effect.andThen(synchronizeMergedBase(merge)),
-          Effect.andThen(requestSweep),
+          Effect.andThen(requestProjectSweep(merge.projectId)),
         );
       }
       if (completion !== undefined) {
@@ -6331,11 +6407,11 @@ const make = Effect.gen(function* () {
           return;
         }
         // Queued stays set through the cooldown, so triggers arriving meanwhile coalesce.
-        yield* Ref.set(automaticSweepQueued, false);
+        const pending = yield* Ref.getAndSet(automaticSweepQueued, null);
         // Measure the sweep with the monotonic clock: a wall-clock step while it runs would
         // otherwise produce a nonsense duration and cooldown.
         const startedAt = yield* Clock.monotonicTimeNanos;
-        const exit = yield* sweep("automatic").pipe(
+        const exit = yield* sweep("automatic", pending instanceof Set ? pending : undefined).pipe(
           Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
           Effect.provideService(VcsProcess.Background, true),
           Effect.exit,
@@ -6365,20 +6441,25 @@ const make = Effect.gen(function* () {
       ),
       sweepScope,
     );
-  const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) =>
-      queued
-        ? Effect.void
-        : Effect.gen(function* () {
-            const now = yield* Clock.monotonicTimeNanos;
-            if (now >= nextAutomaticSweepAllowedAtNanos) {
-              yield* worker.enqueue({});
-              return;
-            }
-            yield* scheduleAutomaticSweep(nanosToMillis(nextAutomaticSweepAllowedAtNanos - now));
-          }),
-    ),
-  );
+  const requestProjectSweep = (projectId?: ProjectId): Effect.Effect<void> =>
+    Ref.modify(automaticSweepQueued, (pending) => {
+      const next = !projectId || pending === "full" ? "full" : new Set(pending).add(projectId);
+      return [pending !== null, next] as const;
+    }).pipe(
+      Effect.flatMap((queued) =>
+        queued
+          ? Effect.void
+          : Effect.gen(function* () {
+              const now = yield* Clock.monotonicTimeNanos;
+              if (now >= nextAutomaticSweepAllowedAtNanos) {
+                yield* worker.enqueue({});
+                return;
+              }
+              yield* scheduleAutomaticSweep(nanosToMillis(nextAutomaticSweepAllowedAtNanos - now));
+            }),
+      ),
+    );
+  const requestSweep = requestProjectSweep();
   const runNow = Effect.gen(function* () {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
     yield* worker.enqueue({ completion });
@@ -6504,7 +6585,7 @@ const make = Effect.gen(function* () {
           )
             return Effect.void;
         }
-        if (event.type === "thread.deleted") return requestSweep;
+        if (event.type === "thread.deleted") return requestProjectSweep(event.payload.projectId);
         if (
           !sessionWaitPending &&
           !anyWorktreePolicy(lastSettings, (rules) => rules.worktreeOnDelete)

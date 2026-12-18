@@ -73,9 +73,18 @@ const setup = Effect.gen(function* () {
     return delegate.spawn(command);
   });
   const clone = yield* testCloner;
+  const cloned = new Set<string>();
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
+      Effect.provideService(CheckoutCloner.CheckoutCloner, (source, destination) =>
+        clone(source, destination).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              cloned.add(destination);
+            }),
+          ),
+        ),
+      ),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
@@ -108,6 +117,7 @@ const setup = Effect.gen(function* () {
     repo,
     create,
     checkedOutWithGit,
+    cloned,
     cacheDir: worktreeCheckoutCacheDir,
     build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
   };
@@ -143,6 +153,24 @@ const indexMatchesFiles = (worktreePath: string) => {
 
 // The feature is macOS-only; the fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
+  it.effect("clones inherited sparse checkouts without materializing excluded files", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      sh(fixture.repo, ["sparse-checkout", "set", "--no-cone", "/README.md"]);
+      const stock = yield* fixture.create("stock", "main", false);
+      yield* fixture.build(stock);
+      const fast = yield* fixture.create("fast");
+      assert.isTrue(fixture.cloned.has(NodePath.join(fast, "README.md")));
+      assert.isFalse(fixture.checkedOutWithGit("fast"));
+      assert.isFalse(NodeFS.existsSync(NodePath.join(fast, "src")));
+      assert.equal(sh(fast, ["ls-files", "-t"]), sh(stock, ["ls-files", "-t"]));
+      assert.equal(sh(fast, ["status", "--porcelain"]), "");
+      sh(fixture.repo, ["sparse-checkout", "set", "--no-cone", "/src/"]);
+      const changed = yield* fixture.create("changed");
+      assert.isTrue(NodeFS.existsSync(NodePath.join(changed, "src", "tool.sh")));
+      assert.isFalse(NodeFS.existsSync(NodePath.join(changed, "README.md")));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
   it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
     (branch) =>
