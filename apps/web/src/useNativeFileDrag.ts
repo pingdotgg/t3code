@@ -69,6 +69,8 @@ export function useNativeFileDrag(
       const waiting =
         remote &&
         setTimeout(() => {
+          // A slow path lookup can still be pending after the pointer is released.
+          if (release.signal.aborted) return;
           waitingToast = toastManager.add({
             type: "loading",
             title: m(msg("Getting the file…")),
