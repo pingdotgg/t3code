@@ -875,6 +875,17 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["   at Core.Store.Load() in ", "/tmp/my app/src/Core/Store.cs"],
+    ["   at Program.<Main>$(String[] args) in ", "C:\\Users\\Jane Doe\\src\\Api\\Program.cs"],
+  ])("opens the .NET stack frame %j%s at its line", (prefix, path) => {
+    const links = extractTerminalLinks(`${prefix}${path}:line 7`, "/tmp/my app/src/Api");
+    const end = prefix.length + path.length + ":line".length;
+    expect(links.map(({ text, start, end, fallback }) => ({ text, start, end, fallback }))).toEqual(
+      [{ text: `${path}:line`, start: prefix.length, end, fallback: { text: `${path}:7`, end } }],
+    );
+  });
+
   it.each([["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]]])(
     "keeps the paths inside the Go frame candidate %j as fallbacks",
     (line, inner) => {
