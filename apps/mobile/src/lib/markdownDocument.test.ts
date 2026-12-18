@@ -19,12 +19,14 @@ describe("bare URLs next to CJK text", () => {
     expect(render(markdown)).toBe(expected);
   });
 
-  it.each(["Control: see https://github.com/pingdotgg/t3code here", "参考：<https://example.com>"])(
-    "are left alone when md4c already decides them: %s",
-    (markdown) => {
-      expect(render(markdown)).toBe(markdown);
-    },
-  );
+  it.each([
+    "Control: see https://github.com/pingdotgg/t3code here",
+    "参考：<https://example.com>",
+    "See {https://example.xyz/docs} now",
+    "[https://example.xyz/docs][ref]\n\n[ref]: https://example.xyz/target",
+  ])("are left alone when md4c already decides them: %s", (markdown) => {
+    expect(render(markdown)).toBe(markdown);
+  });
 });
 
 describe("bare URLs md4c's permissive autolink scan rejects or cuts short", () => {

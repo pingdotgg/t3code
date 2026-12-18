@@ -13,9 +13,13 @@ export function trimTrailing(text: string, characters: string): string {
   return text.slice(0, end);
 }
 
-/** Whether md4c links this whole URL on its own; it trims `?!.,:;` from the end of one. */
+/**
+ * Whether md4c links this URL on its own, up to any closing `}` or `]` it leaves after the link;
+ * it trims `?!.,:;` from the end of one.
+ */
 export function nativeAutolinkCoversUrl(url: string): boolean {
-  return NATIVE_BARE_URL.test(url) && trimTrailing(url, "?!.,:;") === url;
+  const linked = trimTrailing(url, "}]");
+  return NATIVE_BARE_URL.test(linked) && trimTrailing(linked, "?!.,:;") === linked;
 }
 
 /** Whether md4c starts a scheme autolink after this character; after other ASCII it leaves text. */
@@ -45,14 +49,28 @@ function webBareUrl(candidate: string): string {
 
 /**
  * Wraps bare URLs md4c would start but not link whole as `<url>`, so the native renderer links
- * them where web does. Skips code, inline links, and paragraphs where `$`, `\(` or `\[` could
- * start math, since md4c does not link a URL inside math.
+ * them where web does. Skips code, link labels and destinations, and paragraphs where `$`, `\(`
+ * or `\[` could start math, since md4c does not link a URL inside math.
  */
 export function markdownWithNativeAutolinks(markdown: string): string {
   if (!markdown.includes("://")) return markdown;
   const urls: Array<{ start: number; end: number }> = [];
+  // Open `[` labels in the paragraph so far: a URL in a link label is the label, not a link.
+  let labels = 0;
+  let scanned = 0;
+  const blankLine = /\n[ \t\r]*\n/y;
   for (const match of markdown.matchAll(BARE_URL)) {
-    if (!nativeAutolinkStartsAfter(markdown[match.index - 1])) continue;
+    for (; scanned < match.index; scanned++) {
+      const character = markdown[scanned];
+      if (character === "\\") scanned++;
+      else if (character === "[") labels++;
+      else if (character === "]") labels = Math.max(labels - 1, 0);
+      else if (character === "\n") {
+        blankLine.lastIndex = scanned;
+        if (blankLine.test(markdown)) labels = 0;
+      }
+    }
+    if (labels > 0 || !nativeAutolinkStartsAfter(markdown[match.index - 1])) continue;
     const url = webBareUrl(match[0]);
     if (!/^https?:\/\/[^\x00-\x2f]/i.test(url) || nativeAutolinkCoversUrl(url)) continue;
     urls.push({ start: match.index, end: match.index + url.length });

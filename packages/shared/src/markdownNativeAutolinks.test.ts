@@ -33,6 +33,10 @@ describe("markdownWithNativeAutolinks", () => {
     "[see https://example.xyz/it's](https://example.xyz/it's)",
     "<https://example.xyz/it's> and src=\"https://example.xyz/it's\"",
     "Math $x$ next to https://example.xyz/it's",
+    "[https://example.xyz/docs][ref]\n\n[ref]: https://example.xyz/target",
+    "[see https://example.xyz/it's][ref]\n\n[ref]: https://example.xyz/target",
+    "[https://example.xyz/docs] and [https://example.xyz/it's]",
+    "See {https://example.xyz/docs} now",
   ])("leaves URLs md4c links whole and URLs outside prose alone: %j", (markdown) => {
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
