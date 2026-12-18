@@ -283,7 +283,11 @@ import {
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
-import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import {
+  type ComposerMenuPick,
+  keepPickedComposerMenuItem,
+  resolveComposerMenuActiveItemId,
+} from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
@@ -1376,9 +1380,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     position: ComposerPromptHistoryPosition;
   } | null>(null);
   const pendingPromptHistoryRef = useRef<{ targetKey: string } | null>(null);
-  const [composerHighlightedSearchKey, setComposerHighlightedSearchKey] = useState<string | null>(
-    null,
-  );
+  const [composerMenuPick, setComposerMenuPick] =
+    useState<ComposerMenuPick<ComposerCommandItem> | null>(null);
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
@@ -1505,7 +1508,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
-    items: composerMenuItems,
+    items: composerMenuResults,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
@@ -1539,6 +1542,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
+  const composerHighlightedSearchKey = composerMenuPick?.searchKey ?? null;
+  const composerMenuItems = keepPickedComposerMenuItem({
+    items: composerMenuResults,
+    pick: composerMenuPick,
+    highlightedItemId: composerHighlightedItemId,
+    currentSearchKey: composerMenuSearchKey,
+  });
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
     highlightedItemId: composerHighlightedItemId,
@@ -1876,7 +1886,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (composerHighlightedItemId !== null || composerHighlightedSearchKey !== null)
   ) {
     setComposerHighlightedItemId(null);
-    setComposerHighlightedSearchKey(null);
+    setComposerMenuPick(null);
   }
 
   const lastSyncedPendingInputRef = useRef<{
@@ -1934,7 +1944,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   if (shownComposerSessionKey !== composerSessionKey) {
     setShownComposerSessionKey(composerSessionKey);
     setComposerHighlightedItemId(null);
-    setComposerHighlightedSearchKey(null);
+    setComposerMenuPick(null);
     setComposerSubmissionError(null);
     setProviderInputSubmissionError(null);
     const pendingAnswer = activePendingProgress?.customAnswer;
@@ -2802,9 +2812,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
 
+  const pickComposerMenuItem = (index: number) => {
+    const item = composerMenuItems[index];
+    setComposerHighlightedItemId(item?.id ?? null);
+    setComposerMenuPick(
+      item && composerMenuSearchKey !== null
+        ? { item, index, searchKey: composerMenuSearchKey }
+        : null,
+    );
+  };
   const onComposerMenuItemHighlighted = (itemId: string | null) => {
-    setComposerHighlightedItemId(itemId);
-    setComposerHighlightedSearchKey(composerMenuSearchKey);
+    pickComposerMenuItem(composerMenuItems.findIndex((item) => item.id === itemId));
   };
   const onComposerMenuItemHighlightedStable = useStableCallback(onComposerMenuItemHighlighted);
 
@@ -2817,9 +2835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const offset = key === "ArrowDown" ? 1 : -1;
     const nextIndex =
       (normalizedIndex + offset + composerMenuItems.length) % composerMenuItems.length;
-    const nextItem = composerMenuItems[nextIndex];
-    setComposerHighlightedItemId(nextItem?.id ?? null);
-    setComposerHighlightedSearchKey(composerMenuSearchKey);
+    pickComposerMenuItem(nextIndex);
   };
 
   const blurMobileComposerAfterSend = () => {
