@@ -765,6 +765,13 @@ function mathmlBoolean(value: string | undefined) {
   if (/^false$/i.test(value ?? "")) return false;
 }
 
+function isMathmlSpaceLike(node: XmlNode): boolean {
+  if (node.hasText) return false;
+  if (node.name === "mphantom") return !node.mathExpression;
+  if (MATHML_ACCENT_WRAPPERS.has(node.name)) return children(node).every(isMathmlSpaceLike);
+  return ["mspace", "mtext", "maligngroup", "malignmark"].includes(node.name);
+}
+
 // Unwrap only the mark. Grouping and limit detection must keep their original operands.
 function mathmlAccentOperator(script: XmlNode) {
   let node = script;
@@ -776,13 +783,7 @@ function mathmlAccentOperator(script: XmlNode) {
       node = base;
     } else {
       if (!MATHML_ACCENT_WRAPPERS.has(node.name)) return;
-      const [only, other] = children(node).filter(
-        (child) =>
-          child.hasText ||
-          (child.name !== "mspace" &&
-            child.name !== "mtext" &&
-            !MATHML_ACCENT_WRAPPERS.has(child.name)),
-      );
+      const [only, other] = children(node).filter((child) => !isMathmlSpaceLike(child));
       if (!only || other || node.children.some((part) => typeof part === "string" && part.trim()))
         return;
       node = only;
@@ -801,7 +802,14 @@ function isMathmlAccent(script: XmlNode, override: string | undefined) {
   if (isPrimeScript(script)) return false;
   const symbol = value.trim();
   // Only these two have both an accent (postfix) and a non-accent (infix) entry.
-  if (symbol === "^" || symbol === "_") return (operator.attrs.form ?? "postfix") === "postfix";
+  if (symbol === "^" || symbol === "_") {
+    if (operator.attrs.form !== undefined) return operator.attrs.form === "postfix";
+    // A lone operator in a script row is postfix. A direct script defaults to infix.
+    return (
+      script.name === "mrow" ||
+      ((script.name === "mstyle" || script.name === "mpadded") && children(script).length > 1)
+    );
+  }
   return MATHML_ACCENTS.has(symbol);
 }
 
@@ -1705,11 +1713,7 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === SVG_NS
     )
       node.epubSvgText = true;
-    if (
-      node.epubSvg &&
-      !stack.some((ancestor) => ancestor.epubSvg) &&
-      (stack.length === 1 || stack.some((ancestor) => ancestor.name === "figure"))
-    ) {
+    if (node.epubSvg && !stack.some((ancestor) => ancestor.epubSvg)) {
       // Walk the illustration once so nested SVGs share its label order.
       let hasPrevious = false;
       for (const label of all(node, "text", [...HIDDEN, "defs"])) {
