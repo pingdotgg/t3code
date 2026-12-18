@@ -291,7 +291,8 @@ export const make = Effect.gen(function* () {
       supported: true,
       installedPath: report.installedPath,
       onPath: report.onPath,
-      launcherPath: null,
+      // The Windows launcher still runs on the host, e.g. for the boot-error triage command.
+      launcherPath: (yield* exists(launcher)) ? launcher : null,
       wslDistro: report.distro,
       ...(report.shadowedBy === null ? {} : { shadowedBy: report.shadowedBy }),
     } satisfies DesktopCliCommandState;
