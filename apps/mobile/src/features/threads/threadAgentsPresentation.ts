@@ -34,9 +34,9 @@ export interface SubagentRowPresentation {
   readonly runsOn: string | null;
 }
 
-function rowTitle(
+export function resolveSubagentRowTitle(
   subagent: Pick<OrchestrationV2Subagent, "title" | "prompt">,
-  resolve: MessageResolver,
+  resolve: MessageResolver = mSource,
 ): string {
   const title = subagent.title?.trim();
   if (title) return formatSubagentDisplayTitle(title);
@@ -92,7 +92,7 @@ export function resolveSubagentRowPresentation(
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
   return {
-    title: rowTitle(subagent, resolve),
+    title: resolveSubagentRowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
     statusLabel: rowStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
     tone: rowTone(subagent.status),
