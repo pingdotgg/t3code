@@ -30,11 +30,9 @@ on:
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - .github/workflows/mobile-dev-client.yml
-      - .github/scripts/mobile-dev-client-cache.mjs
   pull_request:
     paths:
       - .github/workflows/mobile-dev-client.yml
-      - .github/scripts/mobile-dev-client-cache.mjs
       - scripts/mobile-native-client.ts
       - apps/mobile-nitro/scripts/native-fingerprint.ts
   workflow_dispatch:
@@ -93,14 +91,27 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@t3tools/mobile...
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
           save-pnpm-store: "false"
 
+      # Anything but a confirmed hit builds: a miss, no login, or a probe that fails.
       - id: cache
         name: Probe native client cache
-        env:
-          T3_TASK_CACHE_READ_TOKEN: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-        run: node .github/scripts/mobile-dev-client-cache.mjs
+        run: |
+          android=()
+          ios=()
+          for platform in android ios; do
+            for app in expo nitro; do
+              status="$(node scripts/mobile-native-client.ts cached "$platform" --app "$app" | tail -n 1 | jq -r .status || true)"
+              echo "$platform $app: ${status:-error}"
+              if [ "$status" != cached ]; then
+                if [ "$platform" = android ]; then android+=("$app"); else ios+=("$app"); fi
+              fi
+            done
+          done
+          echo "android_apps=$(jq -cn '$ARGS.positional' --args "${android[@]}")" >> "$GITHUB_OUTPUT"
+          echo "ios_apps=$(jq -cn '$ARGS.positional' --args "${ios[@]}")" >> "$GITHUB_OUTPUT"
 
   android:
     name: Android ${{ matrix.abi }}${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
