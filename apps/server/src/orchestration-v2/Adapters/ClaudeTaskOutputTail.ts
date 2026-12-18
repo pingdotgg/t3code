@@ -16,8 +16,6 @@ export const CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS = 1000;
 const MAX_LOCATE_ATTEMPTS = 40;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
-/** How far back skipped output is searched for the last OSC 9;4 progress report. */
-const MAX_OSC94_SCAN_BYTES = 16 * MAX_READ_BYTES;
 /** Longer than any OSC 9;4 report, so one that straddles the cut is still read whole. */
 const OSC94_OVERLAP_BYTES = 32;
 
@@ -119,16 +117,13 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         Effect.gen(function* () {
           const handle = yield* fileSystem.open(filePath, { flag: "r" });
           if (start > offset) {
-            // The hub reads progress reports from the raw chunks, so keep the last skipped one.
+            // The hub reads progress reports from the raw chunks, so keep the last skipped one. The
+            // whole skipped region is scanned in blocks: no more I/O than a tail that never skips.
             const latin1 = new TextDecoder("latin1");
             const end = Math.min(size, start + OSC94_OVERLAP_BYTES);
             let carry = "";
             let found: ReturnType<typeof scanOsc94Progress> = undefined;
-            for (
-              let at = Math.max(offset, start - MAX_OSC94_SCAN_BYTES);
-              at < end;
-              at += MAX_READ_BYTES
-            ) {
+            for (let at = offset; at < end; at += MAX_READ_BYTES) {
               yield* handle.seek(BigInt(at), "start");
               const block = yield* handle.readAlloc(Math.min(MAX_READ_BYTES, end - at));
               if (Option.isNone(block)) break;

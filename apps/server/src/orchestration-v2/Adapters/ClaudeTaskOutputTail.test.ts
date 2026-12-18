@@ -90,7 +90,7 @@ describe("tailClaudeTaskOutput", () => {
 
         // The skip lands on the second byte of a two-byte é, past a progress report the hub needs.
         const report = "\u001b]9;4;1;42\u0007";
-        yield* fileSystem.writeFileString(file, `start\n${report}${"é\n".repeat(1_000_000)}end.\n`);
+        yield* fileSystem.writeFileString(file, `start\n${report}${"é\n".repeat(2_000_000)}end.\n`);
         const flooded = yield* Queue.take(chunks);
         assert.isAtMost(flooded.length, report.length + 256 * 1024 + 1);
         assert.equal(flooded.slice(0, report.length + 3), `${report}\n\né`);
