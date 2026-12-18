@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   readRelayJwtKeyId,
+  RELAY_HOOK_DELIVERY_HEADER,
   RELAY_HOOK_DELIVERY_TYP,
   relayMintKeyFromPem,
   verifyRelayJwt,
@@ -197,6 +198,13 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
       const boxA = Story.Host.ref("env-hold-a");
       const boxB = Story.Host.ref("env-hold-b");
       let boxAStatus = 530;
+      let heldProof: string | undefined;
+      const claimsOf = (token: string | undefined) =>
+        JSON.parse(Buffer.from(token?.split(".")[1] ?? "", "base64url").toString()) as {
+          readonly deliveryId: string;
+          readonly iat: number;
+          readonly exp: number;
+        };
 
       return story(
         Story.User.link(alice, boxA),
@@ -245,6 +253,10 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
 
         // BoxA comes online, wakes its inbox, and draining delivers all 4 held webhooks FIFO.
         Story.do("bring boxA online and clear earlier failed attempts", (state) => {
+          const attempts = state.ctx.http.hostHookRequests.get(state.getLinkedHost(boxA).hostname);
+          heldProof = attempts?.find((req) => new URL(req.url).search === "?seq=502")?.headers[
+            RELAY_HOOK_DELIVERY_HEADER
+          ];
           boxAStatus = 200;
           state.ctx.http.hostHookRequests.set(state.getLinkedHost(boxA).hostname, []);
         }),
@@ -264,6 +276,13 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           expect(delivered[0]?.headers["x-sig"]).toBe("sig-502");
           expect(delivered[0]?.headers["x-t3-relay-delivery-id"]).not.toBe("forged-delivery-id");
           expect(Array.from(delivered[0]!.bodyBytes)).toEqual([502 & 0xff, 42]);
+          // The inbox signs the held request again with the current key, for this attempt only.
+          const sentProof = delivered[0]?.headers[RELAY_HOOK_DELIVERY_HEADER];
+          expect(heldProof).toBeDefined();
+          expect(sentProof).not.toBe(heldProof);
+          const sent = claimsOf(sentProof);
+          expect(sent.deliveryId).toBe(claimsOf(heldProof).deliveryId);
+          expect(sent.exp - sent.iat).toBe(5 * 60);
         }),
 
         // Opting boxA back out clears only boxA's inbox, leaving boxB untouched.

@@ -37,7 +37,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
      before every build supports it.
   2. Wait while environments pick it up.
   3. Sign with the new key. This is the update deadline: builds that cannot verify it stop working.
-  4. Publish a manifest with only the new key, signed by the new key.
+  4. Publish a manifest with only the new key, signed by the new key. Webhooks held in the offline
+     inbox are not stranded: the inbox signs each one again when it sends it
+     ([`deliveryProof.ts`](../../infra/relay/src/hooks/deliveryProof.ts)).
 - **An unknown key means "retry", not "forged".** When a token names a key the environment has not
   discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
   mint requests get 500 instead of 401.
