@@ -1,6 +1,7 @@
 import { flushSync } from "react-dom";
 import { create } from "zustand";
 
+import { dismissChatOverlays } from "./components/chat/threadOverlayRetention";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "./threadRoutes";
 
 export const usePendingThread = create<ThreadRouteTarget | null>(() => null);
@@ -82,6 +83,7 @@ export function loadThreadRoute(path: string, load: () => Promise<void>): Promis
     if (target) {
       preparedChats.get(target)?.();
       if (!target.isConnected) return commit();
+      if (current.dataset.threadSlot) dismissChatOverlays(current.dataset.threadSlot);
       current.inert = true;
       current.ariaHidden = "true";
       target.inert = false;

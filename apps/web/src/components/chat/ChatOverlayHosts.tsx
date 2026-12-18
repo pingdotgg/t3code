@@ -6,7 +6,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
 
@@ -30,7 +29,7 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { useDeviceState } from "../../state/device";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { registerChatOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay, useChatOverlay } from "./threadOverlayRetention";
 
 /**
  * Open state for overlays the chat view hosts. It lives in atoms rather than
@@ -56,11 +55,6 @@ function closeThreadOverlay<T>(atom: ThreadOverlayAtom<T>): void {
   appAtomRegistry.set(atom, null);
 }
 
-function useThreadOverlay<T>(atom: ThreadOverlayAtom<T>, threadKey: string | null): T | null {
-  const entry = useAtomValue(atom);
-  return threadKey !== null && entry?.threadKey === threadKey ? entry.value : null;
-}
-
 const pullRequestThreadDialogAtom = makeThreadOverlayAtom<{
   readonly initialReference: string | null;
   readonly key: number;
@@ -84,7 +78,7 @@ export function PullRequestThreadDialogHost(props: {
     pullRequestUrl: string;
   }) => Promise<void> | void;
 }) {
-  const state = useThreadOverlay(pullRequestThreadDialogAtom, props.threadKey);
+  const state = useChatOverlay(pullRequestThreadDialogAtom, props.threadKey)?.value ?? null;
   if (state === null) return null;
   // A checkout can finish after its dialog was replaced or its route left; ignore it then.
   const isCurrent = () => appAtomRegistry.get(pullRequestThreadDialogAtom)?.value === state;
@@ -128,7 +122,7 @@ export function DeviceSetupDialogHost(props: {
   readonly threadKey: string | null;
   readonly threadRef: ScopedThreadRef | null;
 }) {
-  const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
+  const open = useChatOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
   const { threadRef } = props;
   return (
     <Dialog
@@ -156,7 +150,7 @@ export function BranchRestoreConfirmHost(props: {
   readonly canWriteSourceControl: boolean;
   readonly onConfirm: () => void;
 }) {
-  const open = useThreadOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
+  const open = useChatOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
   return (
     <AlertDialog
       open={open}
@@ -225,7 +219,7 @@ export function RevertConfirmHost(props: {
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {
-  const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
+  const pending = useChatOverlay(revertConfirmAtom, props.threadKey)?.value ?? null;
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
   // Only a missing snapshot depends on the task folder: its repositories may still restore.

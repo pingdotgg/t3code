@@ -2,9 +2,12 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
+import { use } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { isThreadPoppedOut } from "../../threadPopoutStore";
+import { HiddenThreadContext } from "./backgroundThread";
 
 /**
  * Chat overlays (dialogs, media previews) are opened for one thread and must not
@@ -25,6 +28,16 @@ export function registerThreadOverlay(retain: Retainer) {
 export function registerChatOverlay(retain: Retainer) {
   registerThreadOverlay(retain);
   chatRetainers.push(retain);
+}
+
+// A dialog portal lives outside its inert chat. Its last atom snapshot can
+// still be open when the route resolves after the chat has paused.
+export function useChatOverlay<T extends { readonly threadKey: string }>(
+  atom: Atom.Atom<T | null>,
+  threadKey: string | null,
+) {
+  const entry = useAtomValue(atom);
+  return !use(HiddenThreadContext) && entry?.threadKey === threadKey ? entry : null;
 }
 
 export function dismissChatOverlays(threadKey: string) {

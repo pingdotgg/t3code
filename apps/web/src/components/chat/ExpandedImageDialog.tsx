@@ -34,11 +34,10 @@ import {
   type ImageAnnotationStatus,
 } from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
-import { registerChatOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay, useChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -524,8 +523,8 @@ export function ExpandedImageDialogHost({
   readonly threadKey: string;
   readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
-  const state = useAtomValue(expandedImagePreviewAtom);
-  if (state?.threadKey !== threadKey) return null;
+  const state = useChatOverlay(expandedImagePreviewAtom, threadKey);
+  if (!state) return null;
   const { preview, fromTimeline } = state;
   return (
     <ExpandedImageDialog
