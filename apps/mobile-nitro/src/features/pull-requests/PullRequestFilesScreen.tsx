@@ -19,6 +19,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { copyText } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
@@ -63,9 +64,11 @@ function FileRow(props: Rows["file"]) {
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { file } = props;
+  const fileName = file.path.split("/").at(-1) ?? file.path;
   return (
     <Pressable
       onPress={() => actions.openFile(file.path)}
+      onLongPress={() => copyText(fileName)}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -87,7 +90,7 @@ function FileRow(props: Rows["file"]) {
       <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
-          {file.path.split("/").at(-1) ?? file.path}
+          {fileName}
         </Text>
         {file.previousPath ? (
           <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">

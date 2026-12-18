@@ -17,6 +17,7 @@ import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
@@ -150,6 +151,7 @@ const FileRow = memo(function FileRow(props: {
   readonly onPress: (path: string) => void;
 }) {
   const { file } = props;
+  const fileName = file.path.split("/").at(-1) ?? file.path;
   const gt = useGT();
   const values = { path: file.path, additions: file.additions, deletions: file.deletions };
   return (
@@ -185,12 +187,13 @@ const FileRow = memo(function FileRow(props: {
             )}`
       }
       onPress={() => props.onPress(file.path)}
+      onLongPress={() => copyTextWithHaptic(fileName)}
       className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3 active:opacity-70"
     >
       <PierreEntryIcon kind="file" path={file.path} size={20} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Text textRole="footnote" className="font-t3-medium" numberOfLines={2}>
-          {file.path.split("/").at(-1)}
+          {fileName}
         </Text>
         {props.directory ? (
           <Text textRole="caption" className="text-foreground-muted" numberOfLines={1}>

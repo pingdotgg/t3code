@@ -277,7 +277,11 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
   const directory = separator < 0 ? "" : file.path.slice(0, separator);
   const fileName = separator < 0 ? file.path : file.path.slice(separator + 1);
   return (
-    <Pressable onPress={() => openFile(file.path)} layout={FILE_ROW_PRESSABLE_LAYOUT}>
+    <Pressable
+      onPress={() => openFile(file.path)}
+      onLongPress={() => copyText(fileName)}
+      layout={FILE_ROW_PRESSABLE_LAYOUT}
+    >
       <View layout={FILE_ROW_INNER_LAYOUT}>
         <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
         <View layout={FILE_ROW_TEXT_COL_LAYOUT}>
