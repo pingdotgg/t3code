@@ -49,7 +49,11 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
 export function createTranscriptJsonReader(
   reserve: (bytes: number) => void,
   selectPath: (path: JsonPath) => boolean,
-  options?: { readonly maxDepth?: number },
+  options?: {
+    readonly maxDepth?: number;
+    // Reports each selected top-level string field as soon as it ends, before the record does.
+    readonly onTopLevelString?: (key: string, value: string) => void;
+  },
 ) {
   // 3.6.0 omits the synchronous tokenizer from types; parser() adds an unnecessary async generator.
   const { jsonParser } = StreamJson as typeof StreamJson & {
@@ -60,6 +64,7 @@ export function createTranscriptJsonReader(
   const tokenize = jsonParser({ packValues: false });
   const assembler = new Assembler();
   let key: string | null = null;
+  let keySelected = false;
   let value = "";
   let depth = 0;
   let complete = false;
@@ -133,7 +138,13 @@ export function createTranscriptJsonReader(
         return;
       case "endString":
       case "endNumber":
-        if (selectedValue) assemble(token);
+        if (selectedValue) {
+          const parent = stack[0];
+          if (token.name === "endString" && stack.length === 1 && typeof parent?.key === "string") {
+            options?.onTopLevelString?.(parent.key, value);
+          }
+          assemble(token);
+        }
         endValue();
         return;
       case "nullValue":
@@ -162,12 +173,16 @@ export function createTranscriptJsonReader(
         }
         if (token.name === "startKey") {
           key = "";
+          keySelected = stack.at(-1)?.selected !== false;
         } else if (token.name === "stringChunk" && key !== null) {
-          reserve(token.value.length * 2);
-          key += token.value;
+          if (keySelected) {
+            reserve(token.value.length * 2);
+            key += token.value;
+          }
         } else if (token.name === "endKey") {
           selectToken({ name: "keyValue", value: key ?? "" });
           key = null;
+          keySelected = false;
         } else {
           selectToken(token);
         }

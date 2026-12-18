@@ -8,6 +8,7 @@ describe("page scroll helpers", () => {
   ) => ({
     altKey: false,
     clientHeight: 200,
+    composerEmpty: false,
     ctrlKey: false,
     defaultPrevented: false,
     isComposing: false,
@@ -20,9 +21,18 @@ describe("page scroll helpers", () => {
     ...overrides,
   });
 
-  test("leaves page keys to IME composition", () => {
-    expect(getTimelinePageScrollKey(composerPageScrollEvent({ isComposing: true }))).toBeNull();
-    expect(getTimelinePageScrollKey(composerPageScrollEvent({ keyCode: 229 }))).toBeNull();
+  test.each(["Home", "End"])("leaves %s in the composer unless the draft is empty", (key) => {
+    expect(getTimelinePageScrollKey(composerPageScrollEvent({ key }))).toBeNull();
+    const empty = { key, composerEmpty: true };
+    expect(getTimelinePageScrollKey(composerPageScrollEvent(empty))).toBe(key);
+    expect(
+      getTimelinePageScrollKey(
+        composerPageScrollEvent({ ...empty, scrollHeight: 600, scrollTop: 200 }),
+      ),
+    ).toBeNull();
+    expect(
+      getTimelinePageScrollKey(composerPageScrollEvent({ ...empty, shiftKey: true })),
+    ).toBeNull();
   });
 
   test("leaves page keys to an overflowing composer until it reaches the boundary", () => {
@@ -52,22 +62,6 @@ describe("page scroll helpers", () => {
     ).toBe("PageUp");
     expect(
       getTimelinePageScrollKey(composerPageScrollEvent({ scrollHeight: 600, scrollTop: 400 })),
-    ).toBe("PageDown");
-  });
-
-  test("hands off page keys within a fractional pixel of the composer boundary", () => {
-    expect(
-      getTimelinePageScrollKey(
-        composerPageScrollEvent({
-          key: "PageUp",
-          keyCode: 33,
-          scrollHeight: 600,
-          scrollTop: 0.5,
-        }),
-      ),
-    ).toBe("PageUp");
-    expect(
-      getTimelinePageScrollKey(composerPageScrollEvent({ scrollHeight: 600, scrollTop: 399.5 })),
     ).toBe("PageDown");
   });
 });

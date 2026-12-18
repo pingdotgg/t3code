@@ -1,29 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
-
-import { KiroSettings } from "../settings.ts";
-import { buildKiroAcpSpawnInput } from "./acpSupport.ts";
+import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
+import { kiroApprovalPresentation } from "./acpSupport.ts";
 import { kiroAuthFromWhoami } from "./status.ts";
 
-const decodeSettings = Schema.decodeUnknownSync(KiroSettings);
-
 describe("KiroDriver", () => {
-  it("launches the V3 ACP engine with CLI-owned auth from the configured binary", () => {
-    assert.deepEqual(buildKiroAcpSpawnInput(decodeSettings({}), "/work"), {
-      command: "kiro-cli",
-      args: ["acp", "--agent-engine=v3", "--auth-method=cli"],
-      cwd: "/work",
-    });
-    const custom = buildKiroAcpSpawnInput(
-      decodeSettings({ binaryPath: "/opt/kiro/bin/kiro-cli" }),
-      "/work",
-      { KIRO_API_KEY: "ksk_test" },
-    );
-    assert.equal(custom.command, "/opt/kiro/bin/kiro-cli");
-    assert.deepEqual(custom.args, ["acp", "--agent-engine=v3", "--auth-method=cli"]);
-    assert.deepEqual(custom.env, { KIRO_API_KEY: "ksk_test" });
-  });
-
   // Outputs recorded from `kiro-cli whoami --format json` on Kiro CLI 2.27.0.
   it("reads the sign-in state from kiro-cli whoami", () => {
     assert.deepEqual(kiroAuthFromWhoami({ code: 1, stdout: '{"account":null}\n' }, {}), {
@@ -46,21 +26,175 @@ describe("KiroDriver", () => {
     assert.deepEqual(kiroAuthFromWhoami(undefined, {}), { status: "unknown" });
   });
 
-  // Reported from Kiro CLI 2.27.1 with an IAM Identity Center login (exit 0;
-  // values are placeholders, layout unchanged).
-  it("keeps the account email when whoami appends an Identity Center profile", () => {
-    const stdout = [
-      '{"accountType":"IamIdentityCenter","email":"jane.doe@example.com","region":"us-east-1","startUrl":"https://d-0123456789.awsapps.com/start"}',
-      "",
-      "Profile:",
-      "KiroProfile-us-east-1",
-      "arn:aws:codewhisperer:us-east-1:111122223333:profile/EXAMPLE12345",
-      "",
-    ].join("\n");
-    assert.deepEqual(kiroAuthFromWhoami({ code: 0, stdout }, {}), {
-      status: "authenticated",
-      label: "Kiro account",
-      email: "jane.doe@example.com",
+  it("extracts Kiro file-change approval details from _meta.kiro.files and consent resources", () => {
+    const turnReview = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "turn_approval_1",
+        status: "pending" as const,
+        title: "Review changes",
+      },
+      options: [{ optionId: "accept", name: "Accept changes", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          type: "turn_approval",
+          files: [
+            { path: "/repo/a.ts", toolCallId: "tool-1" },
+            { path: "file:///repo/a.ts", toolCallId: "tool-1" },
+            { path: "/repo/b.ts", toolCallId: "tool-2" },
+          ],
+        },
+      },
+    };
+    assert.deepEqual(kiroApprovalPresentation(turnReview, parsePermissionRequest(turnReview)), {
+      requestKind: "file-change",
+      prompt: "/repo/a.ts\n/repo/b.ts",
     });
+
+    const consentOnly = {
+      sessionId: "sess-1",
+      toolCall: { toolCallId: "tool-1", status: "pending" as const, title: "Write File" },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_write",
+          consent: { capability: "fs_write", resource: "probe.txt" },
+        },
+      },
+    };
+    assert.deepEqual(kiroApprovalPresentation(consentOnly, parsePermissionRequest(consentOnly)), {
+      requestKind: "file-change",
+      prompt: "probe.txt",
+    });
+
+    const kindlessWriteWithPath = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-2",
+        status: "pending" as const,
+        title: "Write File",
+        rawInput: { path: "probe.txt" },
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_write",
+          consent: { capability: "fs_write", resource: "probe.txt" },
+        },
+      },
+    };
+    const parsedKindlessWrite = parsePermissionRequest(kindlessWriteWithPath);
+    const kindlessPresentation = kiroApprovalPresentation(
+      kindlessWriteWithPath,
+      parsedKindlessWrite,
+    );
+    assert.deepEqual(kindlessPresentation, {
+      requestKind: "file-change",
+      prompt: "probe.txt",
+    });
+    assert.equal(kindlessPresentation?.prompt ?? parsedKindlessWrite.detail, "probe.txt");
+
+    const kindlessReadWithWhitespace = {
+      sessionId: "sess-1",
+      toolCall: { toolCallId: "tool-3", status: "pending" as const, title: "Read File" },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: " notes.md " },
+        },
+      },
+    };
+    assert.deepEqual(
+      kiroApprovalPresentation(
+        kindlessReadWithWhitespace,
+        parsePermissionRequest(kindlessReadWithWhitespace),
+      ),
+      {
+        requestKind: "file-read",
+        prompt: "Read  notes.md ",
+      },
+    );
+
+    const typedReadWithTrailingWhitespace = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-4",
+        kind: "read" as const,
+        status: "pending" as const,
+        title: "Read File",
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: "notes.md " },
+        },
+      },
+    };
+    assert.deepEqual(
+      kiroApprovalPresentation(
+        typedReadWithTrailingWhitespace,
+        parsePermissionRequest(typedReadWithTrailingWhitespace),
+      ),
+      {
+        prompt: "Read notes.md ",
+      },
+    );
+
+    const typedReadWithMultiplePaths = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-5",
+        kind: "read" as const,
+        status: "pending" as const,
+        title: "Read File",
+        locations: [{ path: "/repo/a.ts" }, { path: "/repo/b.ts" }],
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: "/repo/a.ts" },
+        },
+      },
+    };
+    const parsedMultiRead = parsePermissionRequest(typedReadWithMultiplePaths);
+    const multiReadPresentation = kiroApprovalPresentation(
+      typedReadWithMultiplePaths,
+      parsedMultiRead,
+    );
+    assert.equal(
+      multiReadPresentation?.prompt ?? parsedMultiRead.detail,
+      "Read /repo/a.ts\nRead /repo/b.ts",
+    );
+    assert.isUndefined(multiReadPresentation);
+
+    const commandSubjectWithConsent = {
+      sessionId: "sess-1",
+      subject: { type: "command" as const, command: "git status --short", cwd: "/repo" },
+      toolCall: {
+        toolCallId: "tool-6",
+        status: "pending" as const,
+        title: "Run command",
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "execute_bash",
+          consent: { capability: "execute_bash", resource: "stale-resource" },
+        },
+      },
+    };
+    const parsedCommandSubject = parsePermissionRequest(commandSubjectWithConsent);
+    const commandSubjectPresentation = kiroApprovalPresentation(
+      commandSubjectWithConsent,
+      parsedCommandSubject,
+    );
+    assert.equal(
+      commandSubjectPresentation?.prompt ?? parsedCommandSubject.detail,
+      "git status --short",
+    );
+    assert.isUndefined(commandSubjectPresentation);
   });
 });

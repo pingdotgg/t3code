@@ -2022,6 +2022,54 @@ export class CallToolResult extends Schema.Class<CallToolResult>("@effect/ai/Mcp
 }) {}
 
 /**
+ * Key for {@link ToolErrorInfo} in a tool result's `_meta`.
+ *
+ * @stability unstable
+ * @category constants
+ * @since 4.2.0
+ */
+export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
+
+/**
+ * Decodes the error classification `McpServer` adds to tool results in
+ * `_meta[TOOL_ERROR_META_KEY]`.
+ *
+ * **Details**
+ *
+ * - `failure`: a declared toolkit failure in either failure mode. `tag` is
+ *   the failure's `_tag` when it is a nonempty string. A declared
+ *   {@link InvalidParams} in `failureMode: "return"` has this classification
+ *   on every protocol revision.
+ * - `invalidInput`: argument decoding failed, or a handler's
+ *   {@link InvalidParams} propagated to the protocol adapter. Revisions before
+ *   `2025-11-25` report these as JSON-RPC errors with code `-32602` instead.
+ * - `internal`: a server-side execution error. For a toolkit tool this is an
+ *   undeclared failure or defect, and the text is replaced with a generic
+ *   message. An {@link InternalError} raised by an `addTool` or `toolSource`
+ *   handler keeps its message, so the text is not guaranteed to be scrubbed.
+ *
+ * Results a handler marks with `isError` itself are not classified. Error
+ * metadata does not populate `structuredContent`.
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.0
+ */
+export const ToolErrorInfo = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("failure"), tag: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literals(["invalidInput", "internal"]) })
+])
+
+/**
+ * The classification of an `isError` tool result.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type ToolErrorInfo = typeof ToolErrorInfo.Type
+
+/**
  * Represents a client request to invoke a tool provided by the server.
  *
  * **When to use**
@@ -3032,13 +3080,23 @@ export type ElicitResult = typeof ElicitResult.Type
  * Version-neutral request for additional MCP client input.
  *
  * @stability unstable
+ * @category schemas
+ * @since 4.0.0
+ */
+export const McpInputRequest = Schema.Union([
+  Schema.Struct({ method: Schema.Literal("roots/list"), params: optional(UnknownObject) }),
+  Schema.Struct({ method: Schema.Literal("sampling/createMessage"), params: UnknownObject }),
+  Schema.Struct({ method: Schema.Literal("elicitation/create"), params: UnknownObject })
+]).annotate({ identifier: "McpInputRequest" })
+
+/**
+ * Version-neutral request for additional MCP client input.
+ *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export type McpInputRequest =
-  | { readonly method: "roots/list"; readonly params?: Readonly<Record<string, unknown>> | undefined }
-  | { readonly method: "sampling/createMessage"; readonly params: Readonly<Record<string, unknown>> }
-  | { readonly method: "elicitation/create"; readonly params: Readonly<Record<string, unknown>> }
+export type McpInputRequest = typeof McpInputRequest.Type
 
 /**
  * Version-neutral response supplied by an MCP client for a prior input request.
@@ -3062,14 +3120,26 @@ export type McpInputResponse = Readonly<Record<string, unknown>>
  * `requestState` is opaque to the client and is returned unchanged with the
  * keyed input responses.
  *
+ * `InputRequired` is also a schema, so a toolkit tool can declare it as its
+ * `failure`. The constructor validates its fields and throws when they are
+ * invalid.
+ *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export class InputRequired extends Data.TaggedClass("InputRequired")<{
-  readonly inputRequests?: Readonly<Record<string, McpInputRequest>> | undefined
-  readonly requestState?: string | undefined
-}> {
+export class InputRequired extends Schema.TaggedClass<InputRequired>("@effect/ai/McpSchema/InputRequired")(
+  "InputRequired",
+  Schema.Struct({
+    inputRequests: optional(Schema.Record(Schema.String, McpInputRequest)),
+    requestState: optional(Schema.String)
+  }).check(
+    Schema.makeFilter(
+      (fields) => fields.inputRequests !== undefined || fields.requestState !== undefined,
+      { message: "InputRequired requires at least one of inputRequests or requestState" }
+    )
+  )
+) {
   // The overload preserves the requirement that at least one of inputRequests or requestState is present.
   // oxlint-disable-next-line no-useless-constructor
   constructor(
@@ -3081,9 +3151,10 @@ export class InputRequired extends Data.TaggedClass("InputRequired")<{
       | {
         readonly inputRequests?: Readonly<Record<string, McpInputRequest>> | undefined
         readonly requestState: string
-      }
+      },
+    options?: Schema.MakeOptions
   ) {
-    super(fields)
+    super(fields, options)
   }
 }
 

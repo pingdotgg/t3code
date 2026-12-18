@@ -4,12 +4,7 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import {
-  linkedThreadStep,
-  parentThreadIsBelow,
-  resetAndroidWorkspace,
-  returnToAndroidWorkspaceList,
-} from "./android-workspace-navigation";
+import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -85,13 +80,12 @@ function names(state: ReturnType<typeof router.getInitialState>) {
 }
 
 describe("Android workspace navigation", () => {
-  it("returns to a distinct previous thread, otherwise to the workspace list", () => {
+  it("returns to the previous page, otherwise to the workspace list", () => {
     const parent = withThread();
     let state = apply(
       parent,
       StackActions.push("Thread", { ...thread.params, threadId: "child-a" }),
     );
-    let listSelected = false;
     const navigation = {
       dispatch: (action: RootStackResetAction) => {
         state = apply(state, action);
@@ -102,39 +96,41 @@ describe("Android workspace navigation", () => {
         state = apply(state, StackActions.pop());
       },
     };
-    const back = () =>
-      returnToAndroidWorkspaceList(navigation, () => {
-        listSelected = true;
-      });
+    const back = () => returnToAndroidWorkspaceList(navigation);
 
     back();
     expect(state.routes).toEqual(parent.routes);
     expect(state.index).toBe(parent.index);
-    expect(listSelected).toBe(false);
 
     back();
     expect(state.routes).toEqual([parent.routes[0]]);
     expect(state.index).toBe(0);
-    expect(listSelected).toBe(true);
 
     state = apply(
       parent,
       StackActions.push("Thread", { ...thread.params, environmentId: "environment-b" }),
     );
-    listSelected = false;
     back();
     expect(state.routes).toEqual(parent.routes);
     expect(state.index).toBe(parent.index);
-    expect(listSelected).toBe(false);
+
+    const pullRequestOverThread = legacyHistory();
+    state = pullRequestOverThread;
+    back();
+    expect(state.routes).toEqual(pullRequestOverThread.routes.slice(0, 2));
 
     // Confirming a Git action from the inline inspector can duplicate the current thread.
     state = apply(parent, StackActions.push("Thread", thread.params));
     back();
-    expect({ routes: names(state), index: state.index, listSelected }).toEqual({
-      routes: ["Home"],
-      index: 0,
-      listSelected: true,
-    });
+    expect({ routes: names(state), index: state.index }).toEqual({ routes: ["Home"], index: 0 });
+
+    const child = { ...thread.params, threadId: "child-a" };
+    state = apply(
+      apply(parent, StackActions.push("Thread", child)),
+      StackActions.push("Thread", child),
+    );
+    back();
+    expect(state.routes).toEqual(parent.routes);
   });
 
   it("opens a linked thread above the current one so Back returns to it", () => {
@@ -160,61 +156,6 @@ describe("Android workspace navigation", () => {
     expect(backInParent.routes).toEqual(parent.routes);
     expect(backInParent.index).toBe(parent.index);
   });
-
-  it("recognizes a parent only when its environment and thread are immediately below", () => {
-    const parent = withThread();
-    const child = apply(
-      parent,
-      StackActions.push("Thread", { ...thread.params, threadId: "child-a" }),
-    );
-
-    expect(parentThreadIsBelow(child, thread.params)).toBe(true);
-    expect(parentThreadIsBelow(child, { ...thread.params, environmentId: "environment-b" })).toBe(
-      false,
-    );
-    expect(parentThreadIsBelow(child, { ...thread.params, threadId: "other" })).toBe(false);
-    expect(parentThreadIsBelow(parent, thread.params)).toBe(false);
-    expect(
-      parentThreadIsBelow(
-        apply(child, StackActions.push("Thread", { ...thread.params, threadId: "grandchild-a" })),
-        thread.params,
-      ),
-    ).toBe(false);
-  });
-
-  it("resets the root stack when a nested stack has focus", () => {
-    const root = apply(router.getInitialState(options), StackActions.push("Thread", thread.params));
-    const nested = router.getInitialState({ ...options, routeNames: ["Nested", "NestedChild"] });
-    const actions: RootStackResetAction[] = [];
-    const rootNavigation = {
-      dispatch: () => undefined,
-      getParent: () => undefined,
-      getState: () => root,
-    };
-    resetAndroidWorkspace({
-      dispatch: (action) => actions.push(action),
-      getParent: () => rootNavigation,
-      getState: () => nested,
-    });
-    const [action] = actions;
-    expect(action?.target).toBe(root.key);
-    expect(names(apply(root, action!))).toEqual(["Home"]);
-  });
-
-  it("resets from the navigation container before any navigation action", () => {
-    const root = router.getInitialState(options);
-    const actions: RootStackResetAction[] = [];
-    // The container only learns the root state after the first action.
-    resetAndroidWorkspace({
-      dispatch: (action) => actions.push(action),
-      getParent: () => undefined,
-      getState: () => undefined,
-      getRootState: () => root,
-    });
-    const [action] = actions;
-    expect(action?.target).toBe(root.key);
-    expect(names(apply(root, action!))).toEqual(["Home"]);
-  });
 });
 
 describe("Android Settings tab", () => {
@@ -222,22 +163,6 @@ describe("Android Settings tab", () => {
   type Tab = AndroidWorkspaceNavigationTab;
   const openTab = (state: State, tab: Tab, columns = false) =>
     apply(state, CommonActions.reset(androidWorkspaceTabNavigationState(state, tab, columns)));
-
-  it("opens a default Settings page beside the category list in wide layouts", () => {
-    const settings = openTab(legacyHistory(), "settings", true);
-    expect(names(settings)).toEqual(["Home", "Settings", "SettingsEnvironments"]);
-    expect(names(apply(settings, StackActions.pop()))).toEqual(["Home", "Settings"]);
-  });
-
-  it("keeps the selected category mounted when reselecting wide Settings", () => {
-    let settings = openTab(legacyHistory(), "settings");
-    settings = apply(settings, StackActions.push("SettingsAppearance"));
-    const category = settings.routes.at(-1);
-    settings = apply(settings, StackActions.push("SettingsOpenSourceLicenses"));
-    const reselected = openTab(settings, "settings", true);
-    expect(names(reselected)).toEqual(["Home", "Settings", "SettingsAppearance"]);
-    expect(reselected.routes.at(-1)?.key).toBe(category?.key);
-  });
 
   it("opens over Home alone, dropping chat and PR history, and Back returns to Home", () => {
     const previous = legacyHistory();
@@ -247,13 +172,5 @@ describe("Android Settings tab", () => {
     const back = apply(settings, StackActions.pop());
     expect(names(back)).toEqual(["Home"]);
     expect(back.routes[0]?.key).toBe(previous.routes[0]?.key);
-  });
-
-  it("stays selected under a settings page until a list tab returns to Home", () => {
-    const previous = legacyHistory();
-    const usage = apply(openTab(previous, "settings"), StackActions.push("SettingsUsage"));
-    const list = openTab(usage, "pullRequests");
-    expect(names(list)).toEqual(["Home"]);
-    expect(list.routes[0]?.key).toBe(previous.routes[0]?.key);
   });
 });

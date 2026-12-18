@@ -8,6 +8,7 @@ export type ThreadSnapshotHistoryMeta = {
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
+  readonly historyGapCursor?: string;
 };
 
 export type ThreadSnapshotLoadResult =
@@ -19,12 +20,19 @@ export type ThreadSnapshotLoadResult =
   | { readonly _tag: "missing" }
   | { readonly _tag: "unavailable" };
 
+export type ThreadSnapshotLoadOptions = {
+  readonly deferTurns?: boolean;
+  /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
+  readonly historyGap?: boolean;
+};
+
 export class ThreadSnapshotLoader extends Context.Service<
   ThreadSnapshotLoader,
   {
     readonly load: (
       prepared: PreparedConnection,
       threadId: ThreadId,
+      options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
   }
 >()("@t3tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}

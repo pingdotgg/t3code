@@ -1,8 +1,8 @@
-import { pipe } from "effect/Function";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -203,7 +203,20 @@ function normalizeReplayFrame(value: unknown): unknown {
     normalized.params !== null
   ) {
     const params = { ...(normalized.params as Record<string, unknown>) };
-    if (params.approvalPolicy === "never") {
+    // Older recordings used `never` for full access, before MCP prompts were kept interactive.
+    if (
+      params.approvalPolicy === "never" ||
+      stableStringify(params.approvalPolicy) ===
+        stableStringify({
+          granular: {
+            mcp_elicitations: true,
+            request_permissions: false,
+            rules: false,
+            sandbox_approval: false,
+            skill_approval: false,
+          },
+        })
+    ) {
       delete params.approvalPolicy;
     }
     if (
@@ -239,11 +252,20 @@ function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): R
 /**
  * `cwd`, `model`, host-supplied MCP servers (machine-local URLs, short-lived
  * authorization headers) and the T3 thread id vary per machine or run, and
- * recorder-only keys are not the client's.
+ * recorder-only keys are not the client's. The config read before a thread
+ * request carries the same `cwd`.
  */
 function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<string>): unknown {
   if (typeof frame !== "object" || frame === null) return frame;
   const record = frame as Record<string, unknown>;
+  if (
+    record.method === "config/read" &&
+    typeof record.params === "object" &&
+    record.params !== null
+  ) {
+    const { cwd: _cwd, ...params } = record.params as Record<string, unknown>;
+    return { ...record, params };
+  }
   if (
     (record.method !== "thread/start" &&
       record.method !== "thread/resume" &&
@@ -254,6 +276,10 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
     return frame;
   }
   const { cwd: _cwd, model: _model, config, ...params } = record.params as Record<string, unknown>;
+  // Older recordings omitted the source for ordinary threads.
+  if (record.method === "thread/start" && params.threadSource === "user") {
+    delete params.threadSource;
+  }
   if (typeof config !== "object" || config === null) return { ...record, params };
   const owned = Object.fromEntries(
     Object.entries(config as Record<string, unknown>).filter(
@@ -272,13 +298,21 @@ function sameFrame(
   right: unknown,
   ignoredConfigKeys: ReadonlySet<string> = new Set(),
 ): boolean {
-  const normalize = (frame: unknown) =>
-    pipe(
-      normalizeReplayFrame(frame),
-      (request) => normalizeThreadRequest(request, ignoredConfigKeys),
-      stableStringify,
-    );
-  return normalize(left) === normalize(right);
+  const expected = normalizeThreadRequest(normalizeReplayFrame(left), ignoredConfigKeys);
+  const actual = normalizeThreadRequest(normalizeReplayFrame(right), ignoredConfigKeys);
+  // Older recordings predate turn triggers. Keep comparing any trigger the recorder captured.
+  if (
+    Predicate.isObject(expected) &&
+    expected.method === "turn/start" &&
+    Predicate.isObject(expected.params) &&
+    !("turnTrigger" in expected.params) &&
+    Predicate.isObject(actual) &&
+    actual.method === "turn/start" &&
+    Predicate.isObject(actual.params)
+  ) {
+    delete actual.params.turnTrigger;
+  }
+  return stableStringify(expected) === stableStringify(actual);
 }
 
 function normalizeLegacyInboundFrame(value: unknown): unknown {
