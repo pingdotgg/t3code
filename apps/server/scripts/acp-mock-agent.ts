@@ -40,6 +40,8 @@ const advertisedCommandNames = (process.env.T3_ACP_AVAILABLE_COMMANDS ?? "")
 // Agents that load their commands from disk advertise them after session/new answers.
 const advertisedCommandsDelayMs = Number(process.env.T3_ACP_AVAILABLE_COMMANDS_DELAY_MS ?? "");
 const loadedCommandNames = process.env.T3_ACP_LOADED_COMMANDS?.split(",").filter(Boolean);
+// CodeBuddy sends built-ins first, then a fuller list once its skills load.
+const followUpCommandNames = process.env.T3_ACP_FOLLOW_UP_COMMANDS?.split(",").filter(Boolean);
 // omp advertises a loaded session's commands only after it answers session/load.
 const loadedCommandsDelayMs = Number(process.env.T3_ACP_LOADED_COMMANDS_DELAY_MS ?? "");
 const emitToolCalls = process.env.T3_ACP_EMIT_TOOL_CALLS === "1";
@@ -629,6 +631,22 @@ const program = Effect.gen(function* () {
           );
         } else {
           yield* publishCommands;
+        }
+        if (followUpCommandNames !== undefined) {
+          yield* Effect.sleep("200 millis").pipe(
+            Effect.andThen(
+              agent.client.sessionUpdate({
+                sessionId,
+                update: {
+                  sessionUpdate: "available_commands_update",
+                  availableCommands: [...advertisedCommandNames, ...followUpCommandNames].map(
+                    (name) => ({ name, description: `${name} command` }),
+                  ),
+                },
+              }),
+            ),
+            Effect.forkDetach,
+          );
         }
       }
       return {

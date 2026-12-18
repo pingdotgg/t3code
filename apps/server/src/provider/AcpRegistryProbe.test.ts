@@ -286,6 +286,49 @@ describe("ACP Registry probe", () => {
     });
   });
 
+  it("routes CodeBuddy skill-type ACP commands to the provider skill menu", () => {
+    expect(
+      normalizeAcpRegistryCommands([
+        { name: "branch", description: "Create a branch" },
+        {
+          name: "probe-skill",
+          description: "Probe skill",
+          _meta: { type: "skill", source: "user", isBuiltIn: false },
+        },
+      ]),
+    ).toEqual({
+      slashCommands: [{ name: "branch", description: "Create a branch" }],
+      skills: [
+        {
+          name: "probe-skill",
+          description: "Probe skill",
+          path: "acp://skill/probe-skill",
+          scope: "agent",
+          enabled: true,
+        },
+      ],
+    });
+  });
+
+  it.live("keeps commands an agent advertises in a later available_commands_update", () =>
+    Effect.gen(function* () {
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: localMockSettings,
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          T3_ACP_AVAILABLE_COMMANDS: "branch",
+          T3_ACP_FOLLOW_UP_COMMANDS: "probe-skill",
+        },
+      });
+      expect(result.slashCommands.map((command) => command.name)).toEqual([
+        "branch",
+        "probe-skill",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it.effect("preserves edge whitespace in native session directory paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
