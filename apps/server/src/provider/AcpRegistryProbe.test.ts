@@ -286,6 +286,42 @@ describe("ACP Registry probe", () => {
     });
   });
 
+  it("routes CodeBuddy skill-typed ACP commands to the provider skill menu", () => {
+    expect(
+      normalizeAcpRegistryCommands([
+        { name: "compact", description: "Compact the conversation" },
+        {
+          name: "loop",
+          description: "Run a prompt repeatedly",
+          _meta: { type: "skill", source: "bundled", isBuiltIn: true },
+        },
+        {
+          name: "probe-skill",
+          description: "A probe skill",
+          _meta: { type: "skill", source: "user", isBuiltIn: false },
+        },
+      ]),
+    ).toEqual({
+      slashCommands: [{ name: "compact", description: "Compact the conversation" }],
+      skills: [
+        {
+          name: "loop",
+          description: "Run a prompt repeatedly",
+          path: "acp://skill/loop",
+          scope: "agent",
+          enabled: true,
+        },
+        {
+          name: "probe-skill",
+          description: "A probe skill",
+          path: "acp://skill/probe-skill",
+          scope: "agent",
+          enabled: true,
+        },
+      ],
+    });
+  });
+
   it.effect("preserves edge whitespace in native session directory paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
