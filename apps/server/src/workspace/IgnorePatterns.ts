@@ -14,6 +14,7 @@ type Token =
   | { readonly type: "folders" };
 
 interface Pattern {
+  readonly prefix: string;
   readonly tokens: ReadonlyArray<Token>;
   readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
@@ -119,7 +120,16 @@ function parseLine(rawLine: string): Pattern | undefined {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });
   }
-  return { tokens, fast: compileFastMatcher(tokens), negated, folderOnly };
+  const fast = compileFastMatcher(tokens);
+  let prefix = "";
+  if (!fast) {
+    // Only leading ASCII literals compare identically before UTF-8 encoding.
+    for (const token of tokens) {
+      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
+      prefix += token.char;
+    }
+  }
+  return { tokens, fast, prefix, negated, folderOnly };
 }
 
 /**
@@ -189,6 +199,7 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
+        if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
         const matched = pattern.fast
           ? pattern.fast(relativePath)
           : matches(pattern.tokens, (path ??= globBytes(relativePath)));
