@@ -898,7 +898,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const pass = Effect.fnUntraced(
     function* (changed: string | undefined) {
       held = [];
-      const threads = yield* projections.getThreadsWithPullRequests();
+      const threads = yield* projections.getThreadsWithPullRequests(undefined, {
+        watchedOnly: true,
+      });
       const targets = threads.flatMap((thread) =>
         visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined ||
@@ -1019,7 +1021,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   // A full read, since an unchanged fingerprint or snapshot would otherwise skip the detail.
   const readThreadWatches = (threadId: ThreadId) =>
-    projections.getThreadsWithPullRequests(threadId).pipe(
+    projections.getThreadsWithPullRequests(threadId, { watchedOnly: true }).pipe(
       Effect.flatMap((threads) =>
         Effect.forEach(
           threads.flatMap((thread) =>

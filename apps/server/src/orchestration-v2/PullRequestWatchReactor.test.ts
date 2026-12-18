@@ -629,9 +629,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             ProjectionStore.ProjectionStoreV2,
             Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({
               ...store,
-              getThreadsWithPullRequests: (thread?: ThreadId) =>
+              getThreadsWithPullRequests: (
+                thread?: ThreadId,
+                options?: { readonly includeArchived?: boolean; readonly watchedOnly?: boolean },
+              ) =>
                 store
-                  .getThreadsWithPullRequests(thread)
+                  .getThreadsWithPullRequests(thread, options)
                   .pipe(
                     Effect.tap(() =>
                       thread === undefined ? Effect.void : Deferred.succeed(agentRead, undefined),

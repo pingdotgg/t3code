@@ -832,6 +832,90 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  it.effect(
+    "reuses stamped remote identities across cache expiry until config changes or include.path is used",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const plainDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-stamped-plain-",
+        });
+        const includedDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-stamped-included-",
+        });
+        const globalConfig = path.join(plainDir, "missing-global.gitconfig");
+        const includedConfig = path.join(includedDir, "remotes.gitconfig");
+
+        yield* git(plainDir, ["init"]);
+        yield* git(plainDir, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
+
+        yield* git(includedDir, ["init"]);
+        yield* fileSystem.writeFileString(
+          includedConfig,
+          '[remote "origin"]\n\turl = git@github.com:T3Tools/included.git\n',
+        );
+        yield* git(includedDir, ["config", "include.path", includedConfig]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run({
+                  ...input,
+                  env: { ...input.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+                });
+              }),
+          }),
+        );
+
+        expect((yield* resolver.resolve(plainDir))?.canonicalKey).toBe("github.com/t3tools/t3code");
+        expect((yield* resolver.resolve(includedDir))?.canonicalKey).toBe(
+          "github.com/t3tools/included",
+        );
+
+        runs.length = 0;
+        yield* TestClock.adjust("16 minutes");
+        expect((yield* resolver.resolve(plainDir))?.canonicalKey).toBe("github.com/t3tools/t3code");
+        expect(runs.map((args) => args[2])).toEqual(["rev-parse"]);
+
+        runs.length = 0;
+        expect((yield* resolver.resolve(includedDir))?.canonicalKey).toBe(
+          "github.com/t3tools/included",
+        );
+        expect(runs.map((args) => args[2])).toEqual(["rev-parse", "remote", "config"]);
+
+        yield* git(plainDir, ["remote", "set-url", "origin", "git@github.com:T3Tools/updated.git"]);
+        runs.length = 0;
+        yield* TestClock.adjust("16 minutes");
+        expect((yield* resolver.resolve(plainDir))?.canonicalKey).toBe(
+          "github.com/t3tools/updated",
+        );
+        expect(runs.map((args) => args[2])).toEqual(["rev-parse", "remote", "config"]);
+
+        runs.length = 0;
+        expect((yield* resolver.resolve(plainDir, { refresh: true }))?.canonicalKey).toBe(
+          "github.com/t3tools/updated",
+        );
+        expect(runs.map((args) => args[2])).toEqual(["rev-parse", "remote", "config"]);
+
+        yield* git(plainDir, [
+          "remote",
+          "set-url",
+          "origin",
+          "git@github.com:T3Tools/refreshed.git",
+        ]);
+        runs.length = 0;
+        expect((yield* resolver.resolve(plainDir, { refresh: true }))?.canonicalKey).toBe(
+          "github.com/t3tools/refreshed",
+        );
+        expect(runs.map((args) => args[2])).toEqual(["rev-parse", "remote", "config"]);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("retries a no-remote miss when Git names a relative global config file", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -11,7 +11,8 @@ import {
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { derive as deriveIds } from "@t3tools/provider-core/server/IdAllocator";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import * as Digest from "effect/crypto/Digest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous SHA-256 digest avoids per-row WebCrypto async overhead in pull request sweeps.
+import * as NodeCrypto from "node:crypto";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -924,7 +925,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
-    options?: { readonly includeArchived?: boolean },
+    options?: { readonly includeArchived?: boolean; readonly watchedOnly?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
@@ -2828,7 +2829,7 @@ const isInlineWorkOutput = (payloadJson: string) => {
   );
 };
 
-type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
+type ProjectionStoreServices = SqlClient.SqlClient;
 
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
   ProjectionStoreV2,
@@ -2850,7 +2851,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
-    const digests = yield* Digest.Digest;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -12298,7 +12298,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
-    const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
       string,
       { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
@@ -12317,44 +12316,76 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
             ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
             AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+            ${
+              options?.watchedOnly === true
+                ? sql`AND EXISTS (
+                    SELECT 1 FROM json_each(
+                      CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END,
+                      '$.pullRequests'
+                    ) AS link
+                    WHERE json_type(link.value, '$.watch') = 'object'
+                      AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+                  )`
+                : sql``
+            }
           ORDER BY updated_at ASC, thread_id ASC
         `;
+          const threads = new Array<ProjectionThreadPullRequests>(rows.length);
+          const misses: Array<{
+            readonly index: number;
+            readonly threadId: string;
+            readonly digest: string;
+            readonly payloadJson: string;
+          }> = [];
           let cacheHits = 0;
-          const threads = yield* Effect.forEach(rows, (row) =>
-            Effect.gen(function* () {
-              const digest = yield* digests.digestHex(
-                Digest.sha256,
-                textEncoder.encode(row.payload_json),
-              );
-              const cached = decodedPullRequestThreads.get(row.thread_id);
-              if (cached?.digest === digest) {
-                cacheHits++;
-                return cached.thread;
-              }
-              return yield* decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread): ProjectionThreadPullRequests => ({
-                  id: thread.id,
-                  projectId: thread.projectId,
-                  lineage: thread.lineage,
-                  settledOverride: thread.settledOverride,
-                  settledAt: thread.settledAt,
-                  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-                  pullRequests: thread.pullRequests ?? [],
-                })),
-                Effect.tap((thread) =>
-                  Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
+          for (const [index, row] of rows.entries()) {
+            const digest = NodeCrypto.createHash("sha256").update(row.payload_json).digest("hex");
+            const cached = decodedPullRequestThreads.get(row.thread_id);
+            if (cached?.digest === digest) {
+              cacheHits++;
+              threads[index] = cached.thread;
+              continue;
+            }
+            misses.push({
+              index,
+              threadId: row.thread_id,
+              digest,
+              payloadJson: row.payload_json,
+            });
+          }
+          if (misses.length > 0) {
+            yield* Effect.forEach(
+              misses,
+              (item) =>
+                decodeThreadPayload(item.payloadJson).pipe(
+                  Effect.map((decoded): ProjectionThreadPullRequests => ({
+                    id: decoded.id,
+                    projectId: decoded.projectId,
+                    lineage: decoded.lineage,
+                    settledOverride: decoded.settledOverride,
+                    settledAt: decoded.settledAt,
+                    ...(decoded.handoff === undefined ? {} : { handoff: decoded.handoff }),
+                    pullRequests: decoded.pullRequests ?? [],
+                  })),
+                  Effect.tap((thread) =>
+                    Effect.sync(() => {
+                      decodedPullRequestThreads.set(item.threadId, {
+                        digest: item.digest,
+                        thread,
+                      });
+                      threads[item.index] = thread;
+                    }),
                   ),
                 ),
-              );
-            }),
-          );
+              { discard: true },
+            );
+          }
           yield* Effect.annotateCurrentSpan({
             "orchestration_v2.projection_row_count": rows.length,
             "orchestration_v2.decode_cache_hit_count": cacheHits,
             "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
-          if (threadId === undefined) {
+          if (threadId === undefined && options?.watchedOnly !== true) {
             pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
               new Set(rows.map((row) => row.thread_id));
             for (const id of decodedPullRequestThreads.keys()) {
