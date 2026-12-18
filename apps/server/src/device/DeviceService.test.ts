@@ -1551,6 +1551,300 @@ describe("agent session release on close", () => {
   );
 });
 
+describe("open and close lifecycle races", () => {
+  const hostId = LOCAL_DEVICE_HOST_ID;
+  const makeBootedHost = (
+    deviceIds: ReadonlyArray<string>,
+    options?: {
+      readonly onAttach?: Effect.Effect<void>;
+      readonly getCurrent?: (
+        ready: DeviceHost.DeviceHostReady,
+      ) => DeviceHost.DeviceHostReady | null;
+      readonly shutdownFails?: (deviceId: string) => boolean;
+      readonly onReleaseAgentSession?: (name: string, deviceId: string) => void;
+    },
+  ) => {
+    const http = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            new URL(request.url).pathname === "/api/devices"
+              ? {
+                  emulators: [],
+                  simulators: deviceIds.map((id) => ({
+                    id,
+                    name: id,
+                    platform: "ios",
+                    version: "iOS 18",
+                    booted: true,
+                    physical: false,
+                  })),
+                }
+              : { ok: true },
+          ),
+        ),
+      ),
+    );
+    const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
+    const baseOps = makeDeviceHubOperations({
+      hostId,
+      origin: "http://device.test",
+      http,
+      run,
+      platformAvailable: () => Effect.succeed(true),
+    });
+    const ready: DeviceHost.DeviceHostReady = {
+      nodePath: process.execPath,
+      hub: { origin: "http://device.test" },
+      devices: {
+        ...baseOps,
+        attach: (device) => options?.onAttach ?? baseOps.attach(device),
+        shutdown: (device) =>
+          options?.shutdownFails?.(device.id)
+            ? Effect.fail(
+                new DeviceOperationError({
+                  operation: "shutdown",
+                  reason: "hub_rejected",
+                  cause: "shutdown failed",
+                }),
+              )
+            : baseOps.shutdown(device),
+      },
+      helpers: { serveSimAxSettings: null, serveSimCli: null },
+      run,
+      ...(options?.onReleaseAgentSession
+        ? {
+            releaseAgentSession: (name: string, deviceId: string) =>
+              Effect.sync(() => {
+                options.onReleaseAgentSession?.(name, deviceId);
+              }),
+          }
+        : {}),
+    };
+    const host: DeviceHost.DeviceHost["Service"] = {
+      id: hostId,
+      label: "This machine",
+      summary: Effect.succeed({
+        id: hostId,
+        kind: "local",
+        label: "Simulator host",
+        platforms: [{ platform: "ios", available: true }],
+        hubInstalled: true,
+        agentDeviceInstalled: false,
+      }),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+      ensureReady: () => Effect.succeed(ready),
+      ensureAgentReady: () => Effect.die("Agent access is not used in this test"),
+      current: Effect.sync(() => (options?.getCurrent ? options.getCurrent(ready) : ready)),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+    return { host, ready };
+  };
+
+  it.effect.each(["removed", "replaced"] as const)(
+    "rejects open when host is %s before open acquires the lifecycle lock",
+    (change) =>
+      Effect.gen(function* () {
+        const enteredAttach = yield* Deferred.make<void>();
+        const proceedAttach = yield* Deferred.make<void>();
+        const passedOuterCheck = yield* Deferred.make<void>();
+        const locked = yield* Deferred.make<void>();
+        let afterAttach = false;
+        let signaledOuterCheck = false;
+        const { host } = makeBootedHost(["sim-1"], {
+          onAttach: Deferred.succeed(enteredAttach, undefined).pipe(
+            Effect.andThen(Deferred.await(proceedAttach)),
+          ),
+        });
+        const { host: replacement } = makeBootedHost(["sim-1"]);
+        class ObservedHosts extends Map<string, DeviceHost.DeviceHost["Service"]> {
+          override get(key: string) {
+            const value = super.get(key);
+            if (afterAttach && !signaledOuterCheck && key === hostId) {
+              signaledOuterCheck = true;
+              Deferred.doneUnsafe(passedOuterCheck, Exit.void);
+            }
+            return value;
+          }
+        }
+        const hosts = new ObservedHosts([[hostId, host]]);
+        const service = yield* DeviceService.makeWithHosts(hosts).pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+        const opening = yield* service
+          .open({ threadId: ThreadId.make("open-race"), deviceId: "sim-1", platform: "ios" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(enteredAttach);
+        const reconciling = yield* service
+          .withLifecycleLock(
+            Effect.gen(function* () {
+              yield* Deferred.succeed(locked, undefined);
+              yield* Deferred.await(passedOuterCheck);
+              if (change === "removed") hosts.delete(hostId);
+              else hosts.set(hostId, replacement);
+              yield* service.refreshHosts;
+            }),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(locked);
+        afterAttach = true;
+        yield* Deferred.succeed(proceedAttach, undefined);
+        yield* Fiber.join(reconciling);
+        const error = yield* Effect.flip(Fiber.join(opening));
+        expect(error._tag).toBe("DeviceHostUnavailableError");
+        expect((yield* service.state).sessions).toEqual([]);
+      }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+  );
+
+  it.effect(
+    "keeps session, launcher, and agentClaims intact when close({ shutdown: true }) finds the host unavailable",
+    () =>
+      Effect.gen(function* () {
+        let online = true;
+        const agentReleases: string[] = [];
+        const launchers = new Set<string>();
+        const released: string[] = [];
+        const { host } = makeBootedHost(["sim-1"], {
+          getCurrent: (ready) => (online ? ready : null),
+          onReleaseAgentSession: (name) => {
+            agentReleases.push(name);
+          },
+        });
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([[hostId, host]]),
+          undefined,
+          undefined,
+          undefined,
+          {
+            bind: ({ session }) =>
+              Effect.sync(() => {
+                launchers.add(session);
+                return session;
+              }),
+            prune: (live) =>
+              Effect.sync(() => {
+                for (const session of launchers) if (!live.has(session)) launchers.delete(session);
+              }),
+            release: (launcher) =>
+              Effect.sync(() => {
+                released.push(launcher);
+              }),
+          },
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        const owner = ThreadId.make("owner");
+        const other = ThreadId.make("other");
+        const session = yield* service.open({
+          threadId: owner,
+          deviceId: "sim-1",
+          platform: "ios",
+        });
+        yield* service.agentLauncher({
+          threadId: owner,
+          hostId,
+          deviceId: "sim-1",
+          targetArgs: [],
+        });
+        const launcherName = yield* agentDeviceSession(owner, hostId, "sim-1").pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+        expect(launchers).toEqual(new Set([launcherName]));
+        expect(
+          (yield* service.agentClaims({ threadId: other, hostId, deviceId: "sim-1" })).map(
+            (claim) => claim.threadId,
+          ),
+        ).toEqual([owner]);
+
+        online = false;
+        const error = yield* Effect.flip(
+          service.close({ threadId: owner, deviceId: "sim-1", shutdown: true }),
+        );
+        expect(error._tag).toBe("DeviceHostUnavailableError");
+        expect(agentReleases).toEqual([]);
+        expect(released).toEqual([]);
+        expect(launchers).toEqual(new Set([launcherName]));
+        expect((yield* service.state).sessions).toEqual([session]);
+        expect(
+          (yield* service.agentClaims({ threadId: other, hostId, deviceId: "sim-1" })).map(
+            (claim) => claim.threadId,
+          ),
+        ).toEqual([owner]);
+
+        online = true;
+        yield* service.close({ threadId: owner, deviceId: "sim-1", shutdown: true });
+        expect((yield* service.state).sessions).toEqual([]);
+        expect(agentReleases).toEqual([launcherName]);
+        expect(released).toEqual([launcherName]);
+        expect(launchers).toEqual(new Set());
+      }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+  );
+
+  it.effect(
+    "retires a shut-down device when a later device fails shutdown in close({ shutdown: true })",
+    () =>
+      Effect.gen(function* () {
+        const launchers = new Set<string>();
+        const released: string[] = [];
+        const { host } = makeBootedHost(["sim-1", "sim-2"], {
+          shutdownFails: (deviceId) => deviceId === "sim-2",
+        });
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([[hostId, host]]),
+          undefined,
+          undefined,
+          undefined,
+          {
+            bind: ({ session }) =>
+              Effect.sync(() => {
+                launchers.add(session);
+                return session;
+              }),
+            prune: (live) =>
+              Effect.sync(() => {
+                for (const session of launchers) if (!live.has(session)) launchers.delete(session);
+              }),
+            release: (launcher) =>
+              Effect.sync(() => {
+                released.push(launcher);
+              }),
+          },
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        const owner = ThreadId.make("owner");
+        const other = ThreadId.make("other");
+        yield* service.open({ threadId: owner, deviceId: "sim-1", platform: "ios" });
+        yield* service.open({ threadId: owner, deviceId: "sim-2", platform: "ios" });
+        yield* service.agentLauncher({
+          threadId: owner,
+          hostId,
+          deviceId: "sim-1",
+          targetArgs: [],
+        });
+        yield* service.agentLauncher({
+          threadId: owner,
+          hostId,
+          deviceId: "sim-2",
+          targetArgs: [],
+        });
+        const sim1Launcher = yield* agentDeviceSession(owner, hostId, "sim-1").pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+        const sim2Launcher = yield* agentDeviceSession(owner, hostId, "sim-2").pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+
+        const exit = yield* Effect.exit(service.close({ threadId: owner, shutdown: true }));
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect((yield* service.state).sessions.map((entry) => entry.deviceId)).toEqual(["sim-2"]);
+        expect(released).toEqual([sim1Launcher, sim2Launcher]);
+        expect(launchers).toEqual(new Set([sim2Launcher]));
+        expect(yield* service.agentClaims({ threadId: other, hostId, deviceId: "sim-1" })).toEqual(
+          [],
+        );
+      }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+  );
+});
+
 describe("locating a device id across hosts", () => {
   const threadId = ThreadId.make("thread-locate");
   const thisMachine = { id: LOCAL_DEVICE_HOST_ID, label: "This machine" };
