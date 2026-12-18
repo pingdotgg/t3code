@@ -1937,8 +1937,7 @@ export class GhosttyTerminalSurface {
     this.canvas.style.cursor = link ? "pointer" : "";
     if (unchanged) return;
     this.hoveredLink = link;
-    // Repaint both underlines, including any intermediate moves before
-    // the next frame. Output and geometry changes still dirty their own rows.
+    // Accumulate until the next frame: several hover moves can land before it paints.
     for (const range of [previous?.range, link?.range]) {
       if (!range) continue;
       for (let y = range.start.y; y <= range.end.y; y += 1) this.hoverRows.add(y);
