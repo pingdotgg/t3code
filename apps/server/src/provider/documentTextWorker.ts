@@ -80,8 +80,12 @@ const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
   "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
 ]);
-const IMAGE_PATH =
-  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+// The whole text is one image file name or path.
+const IMAGE_FILE = /^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+const IMAGE_PATH = new RegExp(
+  String.raw`^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|${IMAGE_FILE.source}`,
+  "iu",
+);
 const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
@@ -1556,7 +1560,7 @@ function xml(
       const description = labels
         .map((child) => child.children.filter((part) => typeof part === "string").join(""))
         // A picture's file name is not its description, such as PowerPoint's descr kept by Impress.
-        .filter((label) => !IMAGE_PATH.test(label.trim()))
+        .filter((label) => !IMAGE_FILE.test(label.trim()))
         .join(" ")
         .replaceAll(/\s+/g, " ")
         .trim();

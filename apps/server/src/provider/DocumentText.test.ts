@@ -944,6 +944,8 @@ describe("DocumentText", () => {
           "<draw:frame><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame>" +
           frame("photo.png") +
           frame("Weekly deliveries rose from 22 to 31") +
+          frame("File: Proposed budget for next year") +
+          frame("/orders returns the current customer’s orders") +
           "</draw:page></office:presentation></office:body></office:document-content>",
       });
       const path = NodePath.join(config.attachmentsDir, "picture-file-name.odp");
@@ -951,6 +953,8 @@ describe("DocumentText", () => {
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".odp"));
       expect(extracted).toContain("Quarterly results");
       expect(extracted).toContain("Weekly deliveries rose from 22 to 31");
+      expect(extracted).toContain("File: Proposed budget for next year");
+      expect(extracted).toContain("/orders returns the current customer’s orders");
       expect(extracted).not.toContain("photo.png");
     }).pipe(Effect.provide(layer)),
   );
