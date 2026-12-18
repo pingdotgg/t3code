@@ -11,7 +11,8 @@ Share a single thread with a teammate in their browser—no account required. Gu
 2. Choose what the guest can do:
    - **Can view** (the default): they watch the thread and cannot send anything.
    - **Full access**: they send messages to the agent (queued behind a running turn), stop turns, and answer the agent's questions and approvals, as you would. The agent runs on your machine with the thread's permission mode, so share full access only with someone you trust with that machine.
-3. Send the copied link to one person (works in one browser and expires after 24 hours).
+3. On desktop and web you can also pick **Run on** to move the thread to a [linked machine](./remote-access.md) first. The link is made on that machine only after the move succeeds; if the move fails, no link is made anywhere.
+4. Send the copied link to one person (works in one browser and expires after 24 hours).
 
 Messages from a full-access guest show their name, and the agent is told they came from a guest. Only you can change who the thread is shared with, its machine, or its permissions. To change what a guest can do, create a new link.
 

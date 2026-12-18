@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommandResult,
@@ -16,15 +17,18 @@ import {
   type ThreadGuestShare,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, plural, part, Var } from "gt-react";
 import { CheckIcon, CopyIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import { Atom } from "effect/reactivity";
 
+import { readLinkState } from "~/cloud/linkEnvironmentAtoms";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -43,11 +47,14 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { guestShareDialog } from "./guestShareDialogState";
 
 const NO_THREAD = Atom.make(null);
@@ -67,13 +74,19 @@ export function GuestShareDialogHost() {
   const close = () => guestShareDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
+      <GuestShareDialog
+        threadRef={request.threadRef}
+        onClose={close}
+        onMovePending={(pending) => guestShareDialog.hold(request, pending)}
+        onMoved={(destination) => guestShareDialog.retain(request, destination)}
+      />
     </DialogWindow>
   );
 }
 
 type CreateState =
   | { readonly status: "idle" }
+  | { readonly status: "moving"; readonly machine: string }
   | { readonly status: "creating" }
   | {
       readonly status: "created";
@@ -83,23 +96,33 @@ type CreateState =
     }
   | { readonly status: "failed"; readonly message: string };
 
+/** The machine picker's value for the machine the thread is on now. */
+const HERE = "here";
+
 function GuestShareDialog({
   threadRef,
   onClose,
+  onMovePending,
+  onMoved,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
+  readonly onMovePending?: (pending: boolean) => void;
+  readonly onMoved?: (destination: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const activeShare = useThreadGuestShare(threadRef);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
+  const canMove = useAtomValue(canMoveThreadsAtom(threadRef.environmentId));
   // The server asks this of a full-access link too: its guest runs the thread's agent.
   const canGrantFull = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const readDestination = useAtomCommand(readLinkState, { reportFailure: false });
+  const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "guest link",
@@ -109,7 +132,22 @@ function GuestShareDialog({
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [access, setAccess] = useState<GuestShareAccess>("view");
-  const busy = state.status === "creating";
+  const [machine, setMachine] = useState<string>(HERE);
+  // Asked only when this client can move the thread; each read asks every linked machine.
+  const targets = useEnvironmentQuery(
+    canMove
+      ? threadHandoffEnvironment.options({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : null,
+  );
+  const machines = (targets.data?.options ?? []).filter(
+    (option) => option.reason === null && !option.projectSelectionRequired,
+  );
+  const target =
+    machine === HERE ? undefined : machines.find((option) => option.environmentId === machine);
+  const busy = state.status === "moving" || state.status === "creating";
 
   /** What a failed command reports, or null when it was interrupted and nothing is shown. */
   const failureText = (result: AtomCommandResult<unknown, unknown>, fallback: string) => {
@@ -132,9 +170,77 @@ function GuestShareDialog({
     return null;
   };
 
+  // A link is made only where the thread ends up: after a move that succeeded, on that machine.
+  // A move that fails or is still under way makes no link, here or there.
   const create = async () => {
-    const failure = await issueLink(threadRef.environmentId, threadRef.threadId);
-    if (failure !== null) showFailure(failureText(failure, gt`Could not create a guest link.`));
+    const couldNotCreate = gt`Could not create a guest link.`;
+    if (machine === HERE) {
+      const failure = await issueLink(threadRef.environmentId, threadRef.threadId);
+      if (failure !== null) showFailure(failureText(failure, couldNotCreate));
+      return;
+    }
+    if (
+      target === undefined ||
+      !appAtomRegistry.get(canShareWithGuestAtom(target.environmentId)) ||
+      !appAtomRegistry.get(
+        serverEnvironment.createGuestShare.permissionAtom(target.environmentId, {
+          threadId: threadRef.threadId,
+          access,
+        }),
+      )
+    ) {
+      showFailure(couldNotCreate);
+      return;
+    }
+    const machineLabel = target.label;
+    setState({ status: "moving", machine: machineLabel });
+    const link = await readDestination({ target: { environmentId: target.environmentId } });
+    if (link._tag !== "Success") {
+      showFailure(failureText(link, couldNotCreate));
+      return;
+    }
+    if (
+      !link.value?.tunnelHostname ||
+      link.value.linkRevoked ||
+      link.value.reachability?.status === "unreachable"
+    ) {
+      showFailure(gt`${{ environment: machineLabel }}'s T3 Connect is offline`);
+      return;
+    }
+    // Moving the thread triggers a route navigation to the destination; hold the dialog open
+    // across the handoff so the owner still sees the one-time link created there.
+    onMovePending?.(true);
+    const handoff = await startHandoff({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        environmentId: target.environmentId,
+      },
+    });
+    if (handoff._tag !== "Success") {
+      onMovePending?.(false);
+      showFailure(
+        failureText(handoff, gt`Could not move the thread to ${{ machine: machineLabel }}.`),
+      );
+      return;
+    }
+    if (handoff.value.state !== "departed") {
+      onMovePending?.(false);
+      showFailure(
+        gt`The thread has not finished moving to ${{ machine: machineLabel }}, so no link was made. Share it from there once it arrives.`,
+      );
+      return;
+    }
+    onMoved?.(scopeThreadRef(handoff.value.environmentId, handoff.value.threadId));
+    onMovePending?.(false);
+    const failure = await issueLink(handoff.value.environmentId, handoff.value.threadId);
+    if (failure === null) return;
+    const reason = failureText(failure, couldNotCreate);
+    showFailure(
+      reason === null
+        ? null
+        : gt`The thread moved to ${{ machine: machineLabel }}, but no link was made there: ${{ reason }}`,
+    );
   };
 
   return (
@@ -227,6 +333,46 @@ function GuestShareDialog({
                     </AlertDescription>
                   </Alert>
                 ) : null}
+                {machines.length > 0 || machine !== HERE ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">
+                      <T context="machine the shared thread runs on">Run on</T>
+                    </span>
+                    <Select
+                      value={machine}
+                      disabled={busy}
+                      onValueChange={(value) => {
+                        if (value) setMachine(value);
+                      }}
+                    >
+                      <SelectTrigger size="sm" aria-label={gt`Machine the thread runs on`}>
+                        <SelectValue>
+                          {machine === HERE ? (
+                            gt`This machine`
+                          ) : (
+                            <Var>{target?.label ?? machine}</Var>
+                          )}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value={HERE}>{gt`This machine`}</SelectItem>
+                        {machines.map((option) => (
+                          <SelectItem key={option.environmentId} value={option.environmentId}>
+                            <Var>{option.label}</Var>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {target !== undefined ? (
+                      <p className="text-muted-foreground text-xs">
+                        <T>
+                          The thread moves there first, with its code, and this copy becomes
+                          read-only. The link is made there only once the move succeeds.
+                        </T>
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
                 <p className="text-muted-foreground text-sm">
                   {activeShare !== null
                     ? gt`A new link ends the current one.`
@@ -251,8 +397,18 @@ function GuestShareDialog({
               <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
                 <T>Cancel</T>
               </Button>
-              <Button size="sm" onClick={() => void create()} disabled={!canCreate || busy}>
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
+              <Button
+                size="sm"
+                onClick={() => void create()}
+                disabled={!canCreate || busy || (machine !== HERE && !target)}
+              >
+                {state.status === "moving"
+                  ? gt`Moving to ${{ machine: state.machine }}...`
+                  : state.status === "creating"
+                    ? gt`Creating...`
+                    : machine === HERE
+                      ? gt`Create link`
+                      : gt`Move and create link`}
               </Button>
             </>
           )}
