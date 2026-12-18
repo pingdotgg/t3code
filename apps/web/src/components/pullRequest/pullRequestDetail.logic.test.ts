@@ -52,7 +52,6 @@ import {
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
-import { pullRequestChecksState } from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -138,23 +137,6 @@ describe("pull request primary control", () => {
     expect(resolvePullRequestPrimaryControl({ ...open, checksState: "failing" })).toBe(
       "enable-auto-merge",
     );
-  });
-
-  // regression: #59261 Forgejo merge queue check reporting `warning` offered direct merge
-  it("keeps auto-merge while a required check has finished without passing", () => {
-    const checks: ReadonlyArray<PullRequestCheck> = [
-      { name: "ci/test", status: "success", description: null, url: null, required: true },
-      {
-        name: "gitea-mq",
-        status: "neutral",
-        description: "Waiting to be queued for merge",
-        url: null,
-        required: true,
-      },
-    ];
-    expect(
-      resolvePullRequestPrimaryControl({ ...open, checksState: pullRequestChecksState(checks) }),
-    ).toBe("enable-auto-merge");
   });
 });
 

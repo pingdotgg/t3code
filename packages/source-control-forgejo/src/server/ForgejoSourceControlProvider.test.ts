@@ -196,6 +196,33 @@ it.effect.each([
     ),
 );
 
+// regression: #59261 a merge queue's required `warning` offered direct merge
+it.effect("keeps a required check in warning pending and an optional one neutral", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required]),
+      [
+        ["ci/required-build", "pending", true],
+        ["ci/optional-lint", "neutral", undefined],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: ["ci/required-*"],
+        }),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "warning" })),
+      ),
+    ),
+  ),
+);
+
 it.effect.each([
   ["wildcard alternative", "ci/{required-*,gate}"],
   ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],

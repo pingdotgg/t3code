@@ -33,10 +33,7 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  isUnsatisfiedRequiredCheck,
-  type PullRequestReviewOutcome,
-} from "./pullRequestDetail.logic";
+import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
@@ -334,7 +331,6 @@ export function pullRequestChecksState(
   const statuses = new Set(checks.map((check) => check.status));
   if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
-  if (checks.some(isUnsatisfiedRequiredCheck)) return "pending";
   return statuses.has("success") ? "passing" : null;
 }
 

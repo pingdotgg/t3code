@@ -324,11 +324,6 @@ export function isPullRequestConflicting(
 
 export type PullRequestChecksState = "none" | "pending" | "failing" | "passing";
 
-// Forgejo blocks merging on a required context in `warning`, which reads as `neutral`.
-// GitHub lets a required neutral check through, but its auto-merge then merges at once.
-export const isUnsatisfiedRequiredCheck = (check: PullRequestCheck) =>
-  check.required === true && check.status === "neutral";
-
 export function classifyPullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState {
@@ -336,14 +331,7 @@ export function classifyPullRequestChecks(
   if (checks.some((check) => check.status === "failure" || check.status === "cancelled")) {
     return "failing";
   }
-  if (
-    checks.some(
-      (check) =>
-        check.status === "pending" ||
-        check.status === "action-required" ||
-        isUnsatisfiedRequiredCheck(check),
-    )
-  ) {
+  if (checks.some((check) => check.status === "pending" || check.status === "action-required")) {
     return "pending";
   }
   return "passing";
