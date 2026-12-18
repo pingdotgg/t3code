@@ -150,7 +150,9 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED)
     throw new Error("Cannot enable release compile cache");
   const files = NodeFS.readdirSync(dist);
-  const cli = files.find((file) => /^binCli-.*\.mjs$/.test(file));
+  const clis = files.filter((file) => /^binCli-.*\.mjs$/.test(file));
+  if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
+  const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
   const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
   if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
