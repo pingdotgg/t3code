@@ -6926,3 +6926,23 @@ it.effect(
       );
     }),
 );
+
+it.effect("pollsChecks is true only for providers with check reads and no live event stream", () =>
+  Effect.gen(function* () {
+    const forgejo = fakePullRequestProvider("forgejo", {
+      getChangeRequestChecks: () => Effect.succeed({ state: "open", checks: [] }),
+    });
+    const github = fakePullRequestProvider("github", {
+      changeRequestEvents: () => Stream.never,
+      getChangeRequestChecks: () => Effect.succeed({ state: "open", checks: [] }),
+    });
+    const noChecks = fakePullRequestProvider("custom", {});
+    const service = yield* makeService({
+      projects: [],
+      providers: [forgejo, github, noChecks],
+    });
+    assert.isTrue(service.pollsChecks(SourceControlProviderKind.make("forgejo")));
+    assert.isFalse(service.pollsChecks(SourceControlProviderKind.make("github")));
+    assert.isFalse(service.pollsChecks(SourceControlProviderKind.make("custom")));
+  }),
+);
