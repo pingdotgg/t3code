@@ -71,18 +71,17 @@ function choose(state: SwitcherOpen, index: number): SwitcherResult {
   return { state: null, switchTo: key };
 }
 
-/** A key-down while the list is open. The list lasts while Ctrl is held, as it was opened. */
 export function switcherKeyEvent(
   press: {
     readonly key: string;
-    readonly ctrlKey: boolean;
+    readonly modifierHeld: boolean;
     readonly shiftKey: boolean;
   },
   command: KeybindingCommand | null,
 ): SwitcherEvent | null {
   if (press.key === "Escape") return { type: "cancel" };
-  // Ctrl's key-up was missed, such as when it was released over another window.
-  if (!press.ctrlKey) return { type: "commit" };
+  // The modifier's key-up can be missed when released over another window.
+  if (!press.modifierHeld) return { type: "commit" };
   if (command === "thread.recent.next") return { type: "tab", backwards: false };
   if (command === "thread.recent.previous") return { type: "tab", backwards: true };
   if (press.key === "Tab") return { type: "tab", backwards: press.shiftKey };

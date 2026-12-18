@@ -71,7 +71,7 @@ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Ma
 
 interface SwitcherView {
   readonly open: SwitcherOpen;
-  // Read once, when the switcher opens.
+  readonly modifier: "Control" | "Meta";
   readonly now: string;
 }
 
@@ -119,8 +119,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
-    view = result.state === null ? null : { open: result.state, now };
+  const apply = (result: SwitcherResult, { modifier, now }: Omit<SwitcherView, "open">) => {
+    view = result.state === null ? null : { open: result.state, modifier, now };
     setRecentThreadSwitcherOpen(view !== null);
     for (const listener of listeners) listener();
     if (view === null) {
@@ -135,7 +135,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const dispatch: Dispatch = (event) => {
-    if (view !== null) apply(updateSwitcher(view.open, event));
+    if (view !== null) apply(updateSwitcher(view.open, event), view);
   };
 
   const readList = (backwards: boolean) => {
@@ -155,6 +155,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (view === null) return false;
     takeEvent(event);
     const command = resolveShortcutCommand(event, registry.get(primaryServerKeybindingsAtom), {
       matchCommand: (candidate) =>
@@ -164,7 +165,14 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
         editableFocus: isEditableFocused(event.target),
       }),
     });
-    const switcherEvent = switcherKeyEvent(event, command);
+    const switcherEvent = switcherKeyEvent(
+      {
+        key: event.key,
+        shiftKey: event.shiftKey,
+        modifierHeld: event.getModifierState(view.modifier),
+      },
+      command,
+    );
     if (switcherEvent !== null) dispatch(switcherEvent);
     return true;
   };
@@ -173,13 +181,17 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
     takeEvent(event);
     const list = readList(backwards);
-    // Only Ctrl is held for the list; any other binding switches at once.
-    if (!event.ctrlKey) {
+    const modifier = event.ctrlKey
+      ? "Control"
+      : event.metaKey && isMacPlatform(navigator.platform)
+        ? "Meta"
+        : null;
+    if (modifier === null) {
       const target = tapTarget(list.keys, list.options);
       if (target !== null) navigateTo(target);
       return;
     }
-    apply(openSwitcher(list.keys, list.options), new Date().toISOString());
+    apply(openSwitcher(list.keys, list.options), { modifier, now: new Date().toISOString() });
     if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
@@ -188,7 +200,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
-    if (event.key === "Control") dispatch({ type: "commit" });
+    if (event.key === view?.modifier) dispatch({ type: "commit" });
   };
   const onBlur = () => dispatch({ type: "cancel" });
   // Once shown, the list's own backdrop takes outside presses.
@@ -271,7 +283,8 @@ function RecentThreadList(props: {
   readonly liveRegion: HTMLElement | null;
   readonly dispatch: Dispatch;
 }) {
-  const { open } = props.view;
+  const { open, modifier } = props.view;
+  const releaseKey = modifier === "Meta" ? "⌘" : isMacPlatform(navigator.platform) ? "⌃" : "Ctrl";
   const headingId = useId();
   const { projectByKey } = useProjectLookups();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
@@ -323,7 +336,7 @@ function RecentThreadList(props: {
         <CommandFooter>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
             <KbdGroup>
-              <Kbd>{isMacPlatform(navigator.platform) ? "⌃" : "Ctrl"}</Kbd>
+              <Kbd>{releaseKey}</Kbd>
               <span>
                 <T>Release to open</T>
               </span>
@@ -389,7 +402,7 @@ function RecentThreadRow(props: {
       aria-label={spoken}
       className="flex cursor-default select-none items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
       onClick={() => dispatch({ type: "choose", index })}
-      // On macOS a primary click with Ctrl held, as the list is, is a context menu.
+      // On macOS a primary click with Ctrl held opens a context menu.
       onContextMenu={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
