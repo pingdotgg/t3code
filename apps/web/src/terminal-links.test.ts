@@ -16,15 +16,6 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
-  it("links the whole compiler include location even with a spaced path", () => {
-    expect(
-      extractTerminalLinks("In file included from release src/main.c:1:").map((link) => link.text),
-    ).toEqual(["release src/main.c:1"]);
-    expect(
-      extractTerminalLinks("                 from ./first dir/path.h:17,").map((link) => link.text),
-    ).toEqual(["./first dir/path.h:17"]);
-  });
-
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
     "finds Windows path %s",
     (text) => {
@@ -285,6 +276,8 @@ describe("extractTerminalLinks", () => {
     ["In file included from main.c:1:", "main.c:1", 22],
     ["In file included from b.h:1,", "b.h:1", 22],
     ["                 from main.c:1:", "main.c:1", 22],
+    ["In file included from release src/main.c:1:", "release src/main.c:1", 22],
+    ["                 from ./first dir/path.h:17,", "./first dir/path.h:17", 22],
   ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
