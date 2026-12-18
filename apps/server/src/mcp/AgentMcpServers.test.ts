@@ -156,7 +156,12 @@ it.effect("lists a server several agents share once, with each file", () =>
     );
   }).pipe(
     Effect.scoped,
-    Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
   ),
 );
 
