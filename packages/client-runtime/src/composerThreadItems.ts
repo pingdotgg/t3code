@@ -13,7 +13,7 @@ import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearc
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const COMPOSER_THREAD_RESULT_LIMIT = 5;
+export const COMPOSER_THREAD_RESULT_LIMIT = 5;
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
@@ -75,6 +75,7 @@ export function matchComposerThreadItems(
     query: string;
     /** Recency is measured against this time. */
     now: number;
+    limit?: number;
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
@@ -102,7 +103,7 @@ export function matchComposerThreadItems(
       picks: false,
     }),
   )
-    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
+    .slice(0, input.limit ?? COMPOSER_THREAD_RESULT_LIMIT)
     .map(({ item: shell }) => {
       const machine =
         shell.environmentId === input.environmentId

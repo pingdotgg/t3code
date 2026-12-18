@@ -4,10 +4,12 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  COMPOSER_THREAD_RESULT_LIMIT,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
@@ -219,21 +221,40 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
-  const items = ((): ComposerCommandItem[] => {
+  // Late thread search and file results only add rows below the shown ones, so the row the
+  // keyboard targets (arrowed to, or the top row) stays put and Enter inserts it.
+  const rankedThreadItems = isPathTrigger
+    ? matchComposerThreadItems(
+        {
+          shells: environmentThreadShells,
+          environmentId,
+          linkedEnvironments,
+          excludeThreadId: activeThreadId,
+          query: pathTriggerQuery,
+          now,
+          limit: Number.POSITIVE_INFINITY,
+        },
+        messages,
+      )
+    : [];
+  const [shownThreadOrder, setShownThreadOrder] = useState<ShownOrder | null>(null);
+  const threadOrder = nextShownOrder(
+    shownThreadOrder,
+    pathTriggerQuery,
+    rankedThreadItems.map((item) => item.id),
+    COMPOSER_THREAD_RESULT_LIMIT,
+  );
+  if (threadOrder !== shownThreadOrder) setShownThreadOrder(threadOrder);
+  const threadItemById = new Map(rankedThreadItems.map((item) => [item.id, item]));
+  const threadItems = threadOrder.keys
+    .slice(0, threadOrder.shown)
+    .flatMap((id) => threadItemById.get(id) ?? []);
+
+  const rankedItems = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
-        ...matchComposerThreadItems(
-          {
-            shells: environmentThreadShells,
-            environmentId,
-            linkedEnvironments,
-            excludeThreadId: activeThreadId,
-            query: composerTrigger.query,
-            now,
-          },
-          messages,
-        ),
+        ...threadItems,
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
@@ -437,6 +458,18 @@ export function useComposerMenuItems({
     }
     return [];
   })();
+  const [shownPathOrder, setShownPathOrder] = useState<ShownOrder | null>(null);
+  const pathOrder = nextShownOrder(
+    shownPathOrder,
+    pathTriggerQuery,
+    isPathTrigger ? rankedItems.map((item) => item.id) : [],
+    Number.POSITIVE_INFINITY,
+  );
+  if (pathOrder !== shownPathOrder) setShownPathOrder(pathOrder);
+  const rankedItemById = new Map(rankedItems.map((item) => [item.id, item]));
+  const items = isPathTrigger
+    ? pathOrder.keys.flatMap((id) => rankedItemById.get(id) ?? [])
+    : rankedItems;
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
