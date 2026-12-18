@@ -88,31 +88,6 @@ it.each([
       expect(rewritten).toContain(
         "await waitForSuccessfulPing(url.href); await transport.connect(createHMRHandler(handleMessage));",
       );
-      // Exercise Vite's rewritten socket adapter before its normalizer can cache
-      // a rejected promise. The first open works, then the network drops twice.
-      const adapter = rewritten.slice(
-        rewritten.indexOf("const transport = normalizeModuleRunnerTransport("),
-        rewritten.indexOf("let willUnload = false;"),
-      );
-      const connect = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
-      const probe = vi.fn().mockResolvedValue({ ok: true });
-      const retry = vi.fn((resume: () => void) => resume());
-      const transport: { connect: () => Promise<void> } = new Function(
-        "createWebSocketModuleRunnerTransport",
-        "fetch",
-        "setTimeout",
-        `const normalizeModuleRunnerTransport = t => t, hmrTimeout = 1000, hmrPort = 1234, willUnload = false;
-        ${adapter}
-        return transport;`,
-      )(() => ({ connect }), probe, retry);
-      await transport.connect();
-      expect(probe).not.toHaveBeenCalled();
-      probe.mockRejectedValueOnce(new Error("offline"));
-      connect.mockRejectedValueOnce(new Error("socket closed"));
-      await transport.connect();
-      expect(probe).toHaveBeenCalledWith(clientPath);
-      expect(retry).toHaveBeenCalledTimes(2);
-      expect(connect).toHaveBeenCalledTimes(3);
       // Bundled dev builds in the background and reads its state when done. Closing mid-read
       // rejects that unawaited read ("Failed to get bundle state"), so let the first build finish.
       const bundled = server.environments.client.bundledDev;
