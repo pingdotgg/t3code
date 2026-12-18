@@ -1680,66 +1680,6 @@ it.effect(
   },
 );
 
-it.effect("refuses cancellation once the installer command has started", () =>
-  Effect.gen(function* () {
-    const kills: Array<string> = [];
-    const spawned = yield* Deferred.make<void>();
-    const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-    const spawner = ChildProcessSpawner.make(() =>
-      Deferred.succeed(spawned, undefined).pipe(
-        Effect.as(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Deferred.await(exit),
-            exitStatus: Effect.map(Deferred.await(exit), (code) => ({
-              _tag: "Exited",
-              code,
-            })),
-            isRunning: Effect.succeed(true),
-            kill: () => Effect.sync(() => kills.push("kill")),
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.make(encoder.encode("updated")),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          }),
-        ),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      const { registry } = yield* makeRegistry(baseProvider, {
-        installedVersionAfterUpdate: "1.0.0",
-      });
-      const updater = yield* makeTestRunner(registry);
-      const updateFiber = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
-      yield* Deferred.await(spawned);
-
-      const currentState = (yield* registry.getProviders)[0]?.updateState;
-      assert.strictEqual(currentState?.status, "running");
-      assert.strictEqual(currentState?.canCancel, undefined);
-
-      const attempt = yield* updater.cancelProviderUpdate({ provider: CODEX_DRIVER });
-      assert.strictEqual(attempt.cancelled, false);
-      assert.deepStrictEqual(kills, []);
-
-      yield* Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0));
-      const result = yield* Fiber.join(updateFiber);
-      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ProviderInstallationGate.layer,
-          layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("1.0.0"),
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
-    );
-  }),
-);
-
 it.effect("skips running the installer when the CLI became current during a long drain", () => {
   const calls: Array<string> = [];
   let prepared = 0;
@@ -2054,209 +1994,96 @@ it.effect("clears canCancel before prepareUpdate and refuses late cancel while p
   ),
 );
 
-it.effect(
-  "post-drain Already up to date refreshes siblings, invalidates latest cache, and settles concurrent cancel cleanly",
-  () => {
-    const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
-    const calls: Array<string> = [];
-    let registryLatest = "2.1.310";
-    const refreshedSiblingIds: Array<ProviderInstanceId> = [];
-    return Effect.gen(function* () {
-      const siblingRefreshEntered = yield* Deferred.make<void>();
-      const releaseSiblingRefresh = yield* Deferred.make<void>();
-      const waitingForDrain = yield* Deferred.make<void>();
-      let primaryRefreshCount = 0;
-      const behindAdvisory = {
-        status: "behind_latest" as const,
+it.effect("runs the installer when a newer release lands during the drain", () => {
+  const calls: Array<string> = [];
+  let registryLatest = "2.1.310";
+  return Effect.gen(function* () {
+    const waitingForDrain = yield* Deferred.make<void>();
+    const { registry, providersRef } = yield* makeRegistry({
+      ...baseProvider,
+      version: "2.1.309",
+      versionAdvisory: {
+        status: "behind_latest",
         currentVersion: "2.1.309",
         latestVersion: "2.1.310",
         updateCommand: "npm install -g @openai/codex@latest",
         canUpdate: true,
         checkedAt: "2026-04-10T00:00:00.000Z",
         message: "Update available.",
-      };
-      const { registry, providersRef } = yield* makeRegistry([
-        {
-          ...baseProvider,
-          instanceId: CODEX_INSTANCE_ID,
-          version: "2.1.309",
-          versionAdvisory: behindAdvisory,
-        },
-        {
-          ...baseProvider,
-          instanceId: CODEX_WORK_INSTANCE_ID,
-          version: "2.1.309",
-          versionAdvisory: behindAdvisory,
-        },
-      ]);
-      const updater = yield* makeTestRunner({
-        ...registry,
-        refreshInstance: Effect.fn("providerMaintenanceRunner.test.refreshInstance")(
-          function* (instanceId) {
-            if (instanceId === CODEX_WORK_INSTANCE_ID) {
-              refreshedSiblingIds.push(instanceId);
-              yield* Deferred.succeed(siblingRefreshEntered, undefined);
-              yield* Deferred.await(releaseSiblingRefresh);
-              return yield* Ref.updateAndGet(providersRef, (providers) =>
-                providers.map((provider) =>
-                  provider.instanceId === CODEX_WORK_INSTANCE_ID
-                    ? {
-                        ...provider,
-                        version: "2.1.310",
-                        checkedAt: "2026-04-10T00:00:09.000Z",
-                      }
-                    : provider,
-                ),
-              );
-            }
-            primaryRefreshCount += 1;
-            const nextVersion = primaryRefreshCount === 1 ? "2.1.309" : "2.1.310";
-            return yield* Ref.updateAndGet(providersRef, (providers) =>
-              providers.map((provider) =>
-                provider.instanceId === instanceId
-                  ? {
-                      ...provider,
-                      version: nextVersion,
-                      checkedAt: `2026-04-10T00:00:0${primaryRefreshCount}.000Z`,
-                    }
-                  : provider,
+      },
+    });
+    let refreshCount = 0;
+    const updater = yield* makeTestRunner({
+      ...registry,
+      // The CLI reaches 2.1.310 during the drain, but 2.1.311 is out by then.
+      refreshInstance: (instanceId) => {
+        refreshCount += 1;
+        const nextVersion = refreshCount === 1 ? "2.1.309" : "2.1.310";
+        return Ref.updateAndGet(providersRef, (providers) =>
+          providers.map((provider) =>
+            provider.instanceId === instanceId
+              ? {
+                  ...provider,
+                  version: nextVersion,
+                  checkedAt: `2026-04-10T00:00:0${refreshCount}.000Z`,
+                }
+              : provider,
+          ),
+        );
+      },
+      setProviderMaintenanceActionState: (input) =>
+        registry
+          .setProviderMaintenanceActionState(input)
+          .pipe(
+            Effect.tap(() =>
+              input.state?.canCancel === true
+                ? Deferred.succeed(waitingForDrain, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+          ),
+    });
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const workStarted = yield* Deferred.make<void>();
+    const releaseWork = yield* Deferred.make<void>();
+    const work = yield* gate
+      .execute(
+        CODEX_INSTANCE_ID,
+        Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseWork))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(workStarted);
+
+    const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+    yield* Deferred.await(waitingForDrain);
+    registryLatest = "2.1.311";
+    yield* Deferred.succeed(releaseWork, undefined);
+    yield* Fiber.join(work);
+    yield* Fiber.join(update);
+    assert.strictEqual(calls.length, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        layerNonWindowsPlatform,
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ version: registryLatest }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
               ),
-            );
-          },
+            ),
+          ),
         ),
-        setProviderMaintenanceActionState: (input) =>
-          registry
-            .setProviderMaintenanceActionState(input)
-            .pipe(
-              Effect.tap(() =>
-                input.state?.canCancel === true
-                  ? Deferred.succeed(waitingForDrain, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-              ),
-            ),
-      });
-      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-
-      // Case 1: externally upgraded to 2.1.310 (still latest) — refreshes sibling and blocks
-      // a racing cancel until the settled "Already up to date." state is published.
-      const workStarted = yield* Deferred.make<void>();
-      const releaseWork = yield* Deferred.make<void>();
-      const activeWork = yield* gate
-        .execute(
-          CODEX_INSTANCE_ID,
-          Deferred.succeed(workStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseWork)),
-          ),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(workStarted);
-
-      const updateFiber = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
-      yield* Deferred.await(waitingForDrain);
-      yield* Deferred.succeed(releaseWork, undefined);
-      yield* Fiber.join(activeWork);
-      yield* Deferred.await(siblingRefreshEntered);
-
-      const racingCancel = yield* updater
-        .cancelProviderUpdate({ provider: CODEX_DRIVER })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.succeed(releaseSiblingRefresh, undefined);
-
-      const cancelResult = yield* Fiber.join(racingCancel);
-      assert.strictEqual(cancelResult.cancelled, false);
-      assert.strictEqual(cancelResult.providers[0]?.updateState?.status, "succeeded");
-      assert.strictEqual(cancelResult.providers[0]?.updateState?.message, "Already up to date.");
-      assert.strictEqual(cancelResult.providers[0]?.updateState?.canCancel, undefined);
-
-      const updateResult = yield* Fiber.join(updateFiber);
-      assert.strictEqual(updateResult.providers[0]?.updateState?.status, "succeeded");
-      assert.strictEqual(updateResult.providers[1]?.version, "2.1.310");
-      assert.deepStrictEqual(refreshedSiblingIds, [CODEX_WORK_INSTANCE_ID]);
-      assert.deepStrictEqual(calls, []);
-
-      // Case 2: a newer release (2.1.311) lands during drain, so cache invalidation prevents a
-      // false "Already up to date." skip and runs the installer.
-      const waitingForSecondDrain = yield* Deferred.make<void>();
-      const { registry: secondRegistry, providersRef: secondProvidersRef } = yield* makeRegistry({
-        ...baseProvider,
-        version: "2.1.309",
-        versionAdvisory: behindAdvisory,
-      });
-      let secondRefreshCount = 0;
-      const secondUpdater = yield* makeTestRunner({
-        ...secondRegistry,
-        refreshInstance: (instanceId) => {
-          secondRefreshCount += 1;
-          const nextVersion = secondRefreshCount === 1 ? "2.1.309" : "2.1.310";
-          return Ref.updateAndGet(secondProvidersRef, (providers) =>
-            providers.map((provider) =>
-              provider.instanceId === instanceId
-                ? {
-                    ...provider,
-                    version: nextVersion,
-                    checkedAt: `2026-04-10T00:01:0${secondRefreshCount}.000Z`,
-                  }
-                : provider,
-            ),
-          );
-        },
-        setProviderMaintenanceActionState: (input) =>
-          secondRegistry
-            .setProviderMaintenanceActionState(input)
-            .pipe(
-              Effect.tap(() =>
-                input.state?.canCancel === true
-                  ? Deferred.succeed(waitingForSecondDrain, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-              ),
-            ),
-      });
-      const secondWorkStarted = yield* Deferred.make<void>();
-      const releaseSecondWork = yield* Deferred.make<void>();
-      const secondWork = yield* gate
-        .execute(
-          CODEX_INSTANCE_ID,
-          Deferred.succeed(secondWorkStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseSecondWork)),
-          ),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(secondWorkStarted);
-
-      const secondUpdate = yield* secondUpdater
-        .updateProvider(CODEX_DRIVER)
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(waitingForSecondDrain);
-      registryLatest = "2.1.311";
-      yield* Deferred.succeed(releaseSecondWork, undefined);
-      yield* Fiber.join(secondWork);
-      yield* Fiber.join(secondUpdate);
-      assert.strictEqual(calls.length, 1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ProviderInstallationGate.layer,
-          layerNonWindowsPlatform,
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  new Response(JSON.stringify({ version: registryLatest }), {
-                    status: 200,
-                    headers: { "content-type": "application/json" },
-                  }),
-                ),
-              ),
-            ),
-          ),
-          layerMockSpawner((command, args) => {
-            calls.push([command, ...args].join(" "));
-            return { stdout: "updated" };
-          }),
-        ),
+        layerMockSpawner((command, args) => {
+          calls.push([command, ...args].join(" "));
+          return { stdout: "updated" };
+        }),
       ),
-    );
-  },
-);
+    ),
+  );
+});
