@@ -146,18 +146,25 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
         : (diagram.message ?? gt`The diagram could not be rendered.`);
   const svg =
     diagram?.status === "ready"
-      ? mermaidSvgForNative(diagram.svg, {
-          "--pele-bg": textStyle.codeBlockBackgroundColor,
-          "--pele-fg": textStyle.color,
-          "--pele-muted": themeColorWithAlpha(textStyle.color, 0.65),
-          "--pele-line": themeColorWithAlpha(textStyle.color, 0.55),
-          "--pele-surface": themeColorWithAlpha(textStyle.color, 0.06),
-          "--pele-surface-alt": themeColorWithAlpha(textStyle.color, 0.12),
-          "--pele-border": themeColorWithAlpha(textStyle.color, 0.28),
-          "--pele-accent": textStyle.linkColor,
-          "--pele-font": DIAGRAM_FONT,
-          "--pele-font-mono": textStyle.monoFontFamily,
-        })
+      ? mermaidSvgForNative(
+          diagram.svg,
+          {
+            "--pele-bg": textStyle.codeBlockBackgroundColor,
+            "--pele-fg": textStyle.color,
+            "--pele-muted": themeColorWithAlpha(textStyle.color, 0.65),
+            "--pele-line": themeColorWithAlpha(textStyle.color, 0.55),
+            "--pele-surface": themeColorWithAlpha(textStyle.color, 0.06),
+            "--pele-surface-alt": themeColorWithAlpha(textStyle.color, 0.12),
+            "--pele-border": themeColorWithAlpha(textStyle.color, 0.28),
+            "--pele-accent": textStyle.linkColor,
+            "--pele-font": DIAGRAM_FONT,
+            "--pele-font-mono": textStyle.monoFontFamily,
+          },
+          {
+            // iOS fuses katakana like ビル into ㌱ at ligature level 2; "none" selects level 1 (keeps fi).
+            disableLigatures: Platform.OS === "ios",
+          },
+        )
       : null;
   const exportXml =
     expansion?.status === "exporting" && svg
