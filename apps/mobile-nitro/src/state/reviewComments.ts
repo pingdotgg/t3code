@@ -74,20 +74,23 @@ function inFlightCount(key: string): number {
 function mergePendingComments(
   saved: ReadonlyArray<PendingReviewComment>,
   current: ReadonlyArray<PendingReviewComment>,
+  reserved: number,
 ): ReadonlyArray<PendingReviewComment> {
   if (saved.length === 0) return current;
-  if (current.length === 0) return saved;
-  const retainedSaved = saved.filter(
-    (item) =>
-      !current.some(
-        ({ record }) =>
-          record.contextId === item.record.contextId ||
-          (item.record.pullRequest !== undefined &&
-            record.pullRequest?.url === item.record.pullRequest.url &&
-            record.filePath === item.record.filePath),
-      ),
-  );
-  const keepSaved = Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - current.length);
+  const retainedSaved =
+    current.length === 0
+      ? saved
+      : saved.filter(
+          (item) =>
+            !current.some(
+              ({ record }) =>
+                record.contextId === item.record.contextId ||
+                (item.record.pullRequest !== undefined &&
+                  record.pullRequest?.url === item.record.pullRequest.url &&
+                  record.filePath === item.record.filePath),
+            ),
+        );
+  const keepSaved = Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - current.length - reserved);
   const prefix =
     keepSaved === 0 ? EMPTY : retainedSaved.slice(Math.max(0, retainedSaved.length - keepSaved));
   return [...prefix, ...current];
@@ -109,7 +112,9 @@ function load(): Promise<void> {
             reference: formatComposerContextReference(record),
             record,
           }));
-          next[key] = mergePendingComments(saved, current[key] ?? EMPTY);
+          const merged = mergePendingComments(saved, current[key] ?? EMPTY, inFlightCount(key));
+          if (merged.length === 0) continue;
+          next[key] = merged;
           changed = true;
         }
       }
