@@ -353,7 +353,8 @@ export function buildReviewSubmission(input: {
       ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
       ...end,
     };
-    // Send one thread per GitHub position, including the start of a multi-line range.
+    // GitHub answers 500 when one review holds two comments at the same position, so drafts
+    // sharing a position (range start included) are sent as one comment.
     const key = JSON.stringify(anchor);
     const previous = comments.get(key);
     const body = previous === undefined ? comment.body : `${previous.body}\n\n${comment.body}`;
