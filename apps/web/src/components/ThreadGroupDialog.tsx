@@ -3,10 +3,6 @@ import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  createListedThreadGroupsCache,
-  listedThreadGroups,
-} from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -15,6 +11,7 @@ import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -77,9 +74,9 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
 export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
   if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
     return null;
-  return listedThreadGroups(filterVisibleThreadListThreads(readThreadShells())).filter((group) =>
-    threads.some((thread) => thread.group?.id !== group.id),
-  );
+  return appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
 }
 
 /**
@@ -122,9 +119,6 @@ const visibleThreadsAtom = Atom.make((get) =>
   }),
 );
 
-const readListedThreadGroups = createListedThreadGroupsCache();
-const listedThreadGroupsAtom = Atom.make((get) => readListedThreadGroups(get(visibleThreadsAtom)));
-
 const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
   Atom.make(
     (get) => get(visibleThreadsAtom).filter((thread) => thread.group?.id === groupId).length,
@@ -134,7 +128,9 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const groups = useAtomValue(
-    request.kind === "add" ? listedThreadGroupsAtom : EMPTY_THREAD_GROUPS_ATOM,
+    request.kind === "add"
+      ? environmentThreadShells.listedThreadGroupsAtom
+      : EMPTY_THREAD_GROUPS_ATOM,
   );
   const memberCount = useAtomValue(
     request.kind === "rename"
