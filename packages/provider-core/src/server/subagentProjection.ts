@@ -125,6 +125,8 @@ export function makeSubagentConversationArtifacts(input: {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly workflowScript?: boolean;
+  /** The child ended its turn on this assistant reply. */
+  readonly finalAnswer?: boolean | undefined;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
 }): {
@@ -184,6 +186,7 @@ export function makeSubagentConversationArtifacts(input: {
       : {
           ...base,
           type: "assistant_message",
+          ...(input.finalAnswer === true ? { phase: "final_answer" as const } : {}),
           streaming: false,
         };
   return { message, turnItem };

@@ -1221,6 +1221,76 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
 
+  // regression: #59247
+  it("only attributes a delivered message to the parent when another conversation sent it", () => {
+    const notice = (step_index: number, sender: string, body: string) => ({
+      step_index,
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T09:38:14Z sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${body}\n</SYSTEM_MESSAGE>`,
+    });
+    const background = (step_index: number, name: string, args: Record<string, string>) => [
+      { step_index, type: "PLANNER_RESPONSE", status: "DONE", tool_calls: [{ name, args }] },
+      {
+        step_index: step_index + 1,
+        type: "GENERIC",
+        status: "RUNNING",
+        content: `Created At: 2026-12-18T09:38:00Z\nTool is running as a background task with task id: ${CHILD}/task-${step_index + 1}\nTask Description: ${name}`,
+      },
+    ];
+    const finished = (task: string, output: string) =>
+      `Task id "${CHILD}/${task}" finished with result:\nDuration: 15s\n${output}`;
+    const transcript = [
+      ...background(1, "run_command", { CommandLine: '"swift test"' }),
+      ...background(3, "run_command", { CommandLine: '"sleep 900"' }),
+      ...background(5, "schedule", { Prompt: '"Check the build"' }),
+      notice(
+        7,
+        `${CHILD}/task-2`,
+        finished("task-2", "Command exited with code 1.\nOutput:\nCommand exited with code 0."),
+      ),
+      notice(
+        8,
+        `${CHILD}/task-4`,
+        `Task id "${CHILD}/task-4" was canceled with result:\nTool execution was canceled`,
+      ),
+      { step_index: 9, type: "PLANNER_RESPONSE", status: "DONE", content: "The tests fail." },
+      notice(10, `${CHILD}/task-6`, "Check the build"),
+      notice(11, `${CHILD}/task-99`, finished("task-99", "Command exited with code 0.")),
+      notice(12, "system", "[swarm] new board message #2"),
+      notice(13, ROOT, `Is sender=${CHILD}/task-2 done?`),
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const delivered = transcriptToSubagentEntries(transcript, { prompt: "Run the tests" }).flatMap(
+      (entry) =>
+        entry.kind === "notification"
+          ? [
+              [
+                entry.notification.source.kind,
+                entry.notification.outcome,
+                entry.notification.summary,
+              ],
+            ]
+          : entry.kind === "user_message"
+            ? [[entry.kind, entry.text]]
+            : entry.kind === "assistant_message"
+              ? [[entry.kind, entry.text, entry.finalAnswer]]
+              : [],
+    );
+    expect(delivered).toEqual([
+      ["command", "failed", 'Command "swift test" failed (exit 1)'],
+      ["command", "cancelled", 'Command "sleep 900" was stopped'],
+      // Clients fold earlier replies in a thread without runs unless they are final answers.
+      ["assistant_message", "The tests fail.", true],
+      ["background_task", "updated", "Background task updated"],
+      ["background_task", "completed", "Background task finished"],
+      ["system", "updated", "[swarm] new board message #2"],
+      ["user_message", `Is sender=${CHILD}/task-2 done?`],
+    ]);
+  });
+
   it.effect(
     "reads detached agy 1.5 and direct childSessionId transcripts via readAntigravitySubagentTranscript",
     () =>
