@@ -51,6 +51,7 @@ import { cn } from "~/lib/utils";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
@@ -516,7 +517,7 @@ export function AttachmentFilePreview(props: {
       </p>
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
         {unsupported ? (
-          unsupported.message
+          previewFailureText(unsupported, messages)
         ) : extension ? (
           <T>
             Save it to open in an app that supports <Var>{extension}</Var> files.

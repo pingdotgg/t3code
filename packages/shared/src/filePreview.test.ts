@@ -349,9 +349,15 @@ describe("attachment preview classification", () => {
     expect(decodeFilePreviewText(new Uint8Array([0, 65, 0, 66])).text).toBe("AB");
   });
   it("rejects binary and invalid UTF-8 data", () => {
-    expect(() => decodeFilePreviewText(new Uint8Array([1, 2, 3, 4]))).toThrow("binary");
-    expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow("binary");
-    expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow("UTF-8");
+    expect(() => decodeFilePreviewText(new Uint8Array([1, 2, 3, 4]))).toThrow(
+      expect.objectContaining({ code: "text-binary" }),
+    );
+    expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow(
+      expect.objectContaining({ code: "text-binary" }),
+    );
+    expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow(
+      expect.objectContaining({ code: "text-not-utf8" }),
+    );
   });
   it("decodes a GBK source file instead of rejecting it", () => {
     const gbk = new Uint8Array([

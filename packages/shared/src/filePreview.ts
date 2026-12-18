@@ -187,7 +187,7 @@ export function officePreviewKind(file: {
 
 export class FilePreviewDecodeError extends Schema.TaggedError<FilePreviewDecodeError>()(
   "FilePreviewDecodeError",
-  { message: Schema.String },
+  { code: Schema.Literals(["text-binary", "text-not-utf8"]) },
 ) {}
 
 export const isFilePreviewDecodeError = Schema.is(FilePreviewDecodeError);
@@ -241,9 +241,7 @@ function decodeBoundedText(bytes: Uint8Array, truncated: boolean) {
     detector.push(bytes);
     return decode(detector.encoding());
   } catch {
-    throw new FilePreviewDecodeError({
-      message: "This file is not UTF-8 text. Open it in another app to view its contents.",
-    });
+    throw new FilePreviewDecodeError({ code: "text-not-utf8" });
   }
 }
 
@@ -252,9 +250,7 @@ export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);
   if (text === null || text.includes("\0"))
-    throw new FilePreviewDecodeError({
-      message: "This file contains binary data and cannot be shown as text.",
-    });
+    throw new FilePreviewDecodeError({ code: "text-binary" });
   return { text, truncated: isTruncated };
 }
 

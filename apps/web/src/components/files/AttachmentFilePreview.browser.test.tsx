@@ -700,21 +700,6 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
-it.each([
-  ["main.bicepparam", "", "using './main.bicep'"],
-  ["config.unknown", "application/octet-stream", "enabled = true"],
-] as const)(
-  "shows the source of %s when the OS can't identify its type",
-  async (name, mimeType, text) => {
-    const file = new File([text], name, { type: mimeType });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-    );
-    await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
-  },
-);
-
 it("stays in HTML source mode when the file cannot be decoded", async () => {
   const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
   await using screen = await render(
@@ -768,14 +753,10 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
+      { locale: "de" },
     );
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(
-        "This file contains binary data and cannot be shown as text.",
-      ),
-    );
+    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
-    expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
 

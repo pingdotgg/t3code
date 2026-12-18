@@ -153,7 +153,7 @@ export function useAttachmentDocument(input: {
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
   const readError = Option.getOrNull(AsyncResult.error(text));
-  const openNative = kind === "text" && isFilePreviewDecodeError(readError?.cause);
+  const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
   const contentError =
     readError && !openNative
       ? (errorDisplayMessage(readError, resolve) ?? resolve(msg("Could not read this file.")))
