@@ -106,6 +106,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,

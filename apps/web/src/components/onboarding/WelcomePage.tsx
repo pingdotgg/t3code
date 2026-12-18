@@ -98,8 +98,7 @@ import {
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
-import { serverEnvironment } from "../../state/server";
-import { reuseProvidersIgnoringCheckedAt } from "../../state/serverProviders.logic";
+import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -515,17 +514,6 @@ interface AgentTerminalSession {
  */
 type WelcomeServerConfig = Pick<ServerConfig, "environment" | "managedPolicy" | "settings">;
 
-const welcomeProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> | null => {
-    const providers = get(serverEnvironment.providersValueAtom(environmentId));
-    if (providers === null) return null;
-    return reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
-      providers,
-    );
-  }).pipe(Atom.withLabel(`web-welcome-providers:${environmentId}`)),
-);
-
 const welcomeServerConfigAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): WelcomeServerConfig | null => {
     const config = get(serverEnvironment.configValueAtom(environmentId));
@@ -560,7 +548,7 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: WelcomeServe
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.
 function useWelcomeAgents(environmentId: EnvironmentId) {
-  const providers = useAtomValue(welcomeProvidersAtom(environmentId));
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
   const serverConfig = useAtomValue(welcomeServerConfigAtom(environmentId));
   const managedPolicy = serverConfig?.managedPolicy;
   return {
@@ -2145,7 +2133,7 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
 };
 // The scan reads only agents that are turned on, so name only those.
 function useImportSourcesLabel(environmentId: EnvironmentId) {
-  const providers = useAtomValue(welcomeProvidersAtom(environmentId));
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
   const sources = AgentSessionSource.literals.filter((source) =>
     providers?.some((provider) => provider.enabled && provider.driver === source),
   );

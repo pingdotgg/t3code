@@ -81,6 +81,7 @@ vi.mock(import("../../state/server"), async (original) => {
   type Target = { input: { instanceId: string } };
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,
