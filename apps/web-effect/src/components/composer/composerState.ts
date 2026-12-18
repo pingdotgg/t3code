@@ -626,6 +626,8 @@ export const ComposerModel = Schema.Struct({
   mobileViewport: Schema.Boolean,
   /** apps/web's useHasSoftwareKeyboard: a touch-first browser, never the desktop app. */
   softwareKeyboard: Schema.Boolean,
+  /** The primary pointer is coarse, as `(pointer: coarse)` reports. */
+  coarsePointer: Schema.Boolean,
   /**
    * apps/web's citation comment editor: the quote at `start` in the draft, the comment being
    * written, and the spaces a fresh Cite added, which Cancel takes out with the quote.

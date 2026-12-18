@@ -2237,13 +2237,17 @@ it.effect("holding Command while a turn runs flips Send to the alternate action"
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
-it.effect("an offered prompt suggestion shows a Tab key that puts it in the prompt", () =>
+it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the prompt", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     // The placeholder is hidden from screen readers, its Tab key with it.
     const use = Locator.text("⇥ Tab");
     yield* play.expect(Locator.text("Run the tests")).toExist();
+    // A mouse click on the hint is aimed at the editor: it focuses the prompt and keeps the offer.
     yield* play.click(use);
+    yield* play.expect(HtmlLocator.label("Message")).toBeFocused();
+    yield* play.expect(use).toExist();
+    yield* play.fire(use, "click", { pointerType: "touch" });
     yield* play.expect(use).toBeAbsent();
     yield* play.expect(Locator.text("Run the tests")).toExist();
   }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),

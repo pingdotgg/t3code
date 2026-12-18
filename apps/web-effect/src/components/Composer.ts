@@ -8283,6 +8283,7 @@ export const ComposerNoDeps = ComposerDef.make({
       promptFocused: false,
       mobileViewport: false,
       softwareKeyboard: false,
+      coarsePointer: false,
       citationComment: null,
       citationAnchor: null,
       contextDetails: null,
@@ -9718,9 +9719,9 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.mobileViewport === mobile ? $.model : $.evolve({ mobileViewport: mobile }),
     ChangedPrimaryPointer: ($, { coarse }) => {
       const softwareKeyboard = coarse && !isElectron;
-      return $.model.softwareKeyboard === softwareKeyboard
+      return $.model.softwareKeyboard === softwareKeyboard && $.model.coarsePointer === coarse
         ? $.model
-        : $.evolve({ softwareKeyboard });
+        : $.evolve({ softwareKeyboard, coarsePointer: coarse });
     },
     PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
     ArrivedQuestion: ($, { requestId, stored }) => {
@@ -11579,7 +11580,13 @@ export const ComposerNoDeps = ComposerDef.make({
                                   "pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
                                 )
                                 .on("pointerdown", () => undefined, { preventDefault: "always" })
-                                .on("click", ComposerMessage.AcceptedPromptSuggestion())
+                                // A mouse click here is usually aimed at the editor; inserting an
+                                // agent-facing reply stays a deliberate Tab or tap.
+                                .on("click", ({ pointerType }) =>
+                                  pointerType === "mouse" && !model.coarsePointer
+                                    ? ComposerMessage.PressedRestingPrompt()
+                                    : ComposerMessage.AcceptedPromptSuggestion(),
+                                )
                                 .children(
                                   h.span
                                     .class("pointer-coarse:hidden")
