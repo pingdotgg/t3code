@@ -48,9 +48,16 @@ import { TimestampFormat } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
+  formatComposerContextHref,
   isAttachmentOnlyBootstrapPrompt,
+  markdownLinkExclusionRanges,
   replaceComposerContextReferences,
+  toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  pastedSecretReferenceFiles,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -933,6 +940,29 @@ const fileQuoteAnchorId = (rowId: string, contextId: string) =>
   `file-quote-${rowId}-${contextId}`.replace(/[^\w-]/g, "_");
 
 /**
+ * apps/web UserMessageBody: a saved key's file reference shows as its lock chip, by name. Only the
+ * shown copy changes; a copy of the chip carries the whole reference.
+ */
+function withSavedKeyChips(text: string) {
+  const secrets = pastedSecretReferenceFiles(text);
+  const chips = new Map<string, string>();
+  if (secrets.length === 0) return { text, chips };
+  const excluded = markdownLinkExclusionRanges(text);
+  let shown = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    if (excluded.some((range) => range.start <= start && start < range.end)) continue;
+    const contextId = toComposerContextId(`secret-${index}`);
+    chips.set(contextId, text.slice(start, end));
+    shown =
+      shown.slice(0, start) +
+      `[${name}](${formatComposerContextHref("secret", contextId)})` +
+      shown.slice(end);
+  }
+  return { text: shown, chips };
+}
+
+/**
  * apps/web splitUserMessageFileQuotes: a file quote leaves the message's text and shows as a card
  * under it, with the space after it when nothing else separates the text around it.
  */
@@ -1266,7 +1296,8 @@ function renderUserMessage(
     ? m(msg`Automation`)
     : (row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`));
   const contextById = new Map(row.context.map((chip) => [chip.id, chip]));
-  const fileQuotes = splitFileQuotes(row.text, contextById);
+  const savedKeys = withSavedKeyChips(row.text);
+  const fileQuotes = splitFileQuotes(savedKeys.text, contextById);
   const attachmentOf = (contextId: string) => {
     const chip = contextById.get(contextId);
     return (chip?.kind === "file" || chip?.kind === "image") && chip.attachmentId !== null
@@ -1434,6 +1465,20 @@ function renderUserMessage(
 
   // apps/web renderContextReference: how each context reference draws in the markdown.
   const chipView = (contextId: string, label: string): MarkdownContextChip => {
+    const savedKey = savedKeys.chips.get(contextId);
+    if (savedKey !== undefined) {
+      return {
+        contextId,
+        kind: "neutral",
+        icon: "lock",
+        fileIcon: null,
+        title: secretRequestPrivacyNote({ delivery: "file" }, m),
+        ariaLabel: null,
+        pressable: false,
+        hidden: false,
+        copyMarkdown: savedKey,
+      };
+    }
     const chip = contextById.get(contextId);
     const plain = {
       contextId,
@@ -1529,7 +1574,7 @@ function renderUserMessage(
   };
   const contextChips = [
     ...new Map(
-      collectComposerContextReferences(row.text).map((occurrence) => [
+      collectComposerContextReferences(savedKeys.text).map((occurrence) => [
         occurrence.contextId,
         chipView(occurrence.contextId, occurrence.label),
       ]),

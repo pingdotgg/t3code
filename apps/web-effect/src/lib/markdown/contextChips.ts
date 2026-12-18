@@ -7,6 +7,7 @@ import {
   createElement,
   File as FileIcon,
   Film,
+  Lock,
   Image as ImageIcon,
   MessageCircle,
   MessagesSquare,
@@ -46,6 +47,8 @@ export const MarkdownContextChip = Schema.Struct({
   pullRequest: Schema.optional(PullRequestContextMetadata),
   /** apps/web's ThreadContextChip: the thread a rest shows the card of. */
   thread: Schema.optional(Schema.Struct({ environmentId: Schema.String, threadId: Schema.String })),
+  /** What a copy of the chip carries in place of its link, as a saved key's full reference. */
+  copyMarkdown: Schema.optional(Schema.String),
 });
 export type MarkdownContextChip = typeof MarkdownContextChip.Type;
 
@@ -62,6 +65,7 @@ const ICONS: Readonly<Record<string, IconNode>> = {
   video: Video,
   film: Film,
   paperclip: Paperclip,
+  lock: Lock,
   unresolved: CircleDashed,
   ...PULL_REQUEST_CHIP_ICONS,
 };
@@ -80,7 +84,13 @@ function chipIcon(chip: MarkdownContextChip): Element {
     }
   }
   const node = ICONS[chip.fileIcon === null ? chip.icon : "file"] ?? FileIcon;
-  return createElement(node, { width: "14", height: "14", "aria-hidden": "true" });
+  return createElement(node, {
+    width: "14",
+    height: "14",
+    "aria-hidden": "true",
+    // apps/web's SavedSecretChip draws its lock green.
+    ...(chip.icon === "lock" ? { class: "text-success" } : {}),
+  });
 }
 
 /** A thread chip or link whose rest shows the thread's card; an empty machine is the message's. */
@@ -117,7 +127,7 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
     element.dataset.slot = "context-chip";
     element.dataset.threadFindIgnore = "";
     element.dataset.contextKind = chip.kind;
-    element.dataset.markdownCopy = `${image ? "!" : ""}[${label}](${href})`;
+    element.dataset.markdownCopy = chip.copyMarkdown ?? `${image ? "!" : ""}[${label}](${href})`;
     if (chip.pressable) element.dataset.contextChip = chip.contextId;
     if (chip.pullRequest !== undefined) element.dataset.pullRequestChip = chip.contextId;
     if (chip.thread !== undefined) markThreadChip(element, chip.thread);
