@@ -50,6 +50,17 @@ const LOGIN_SHELL_ENV_NAMES = [
   "JAVA_HOME",
   "T3CODE_FEATURE_FLAGS",
 ] as const;
+// Claude Code's Azure Foundry setup lives in the shell profile, which a launch
+// without a shell (the desktop's WSL backend, a service) never reads.
+const CLAUDE_FOUNDRY_ENV_NAMES = [
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "ANTHROPIC_FOUNDRY_RESOURCE",
+  "ANTHROPIC_FOUNDRY_BASE_URL",
+  "ANTHROPIC_FOUNDRY_API_KEY",
+  "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+  "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+] as const;
+const STARTUP_SHELL_ENV_NAMES = [...LOGIN_SHELL_ENV_NAMES, ...CLAUDE_FOUNDRY_ENV_NAMES] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
 
@@ -66,7 +77,7 @@ function readSlowLoginShellEnvironment(
   shell: string,
   execFile: PosixShellProbeExecFile,
 ): Partial<Record<string, string>> {
-  return readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES, (file, args, options) =>
+  return readEnvironmentFromLoginShell(shell, STARTUP_SHELL_ENV_NAMES, (file, args, options) =>
     execFile(file, args, {
       ...options,
       timeout: SLOW_LOGIN_SHELL_TIMEOUT_MS,
@@ -126,7 +137,7 @@ function hydratePosixPath(
   let waitedForSlowShell = false;
   for (const shell of listLoginShellCandidates(platform, env.SHELL)) {
     try {
-      shellEnvironment = readEnvironmentFromLoginShell(shell, LOGIN_SHELL_ENV_NAMES, execFile);
+      shellEnvironment = readEnvironmentFromLoginShell(shell, STARTUP_SHELL_ENV_NAMES, execFile);
     } catch (error) {
       logPathHydrationWarning(`Failed to read PATH from login shell ${shell}.`, error);
       // A profile can be slow only while the machine boots. Wait for it once,
@@ -151,6 +162,16 @@ function hydratePosixPath(
   const launchctlPath =
     platform === "darwin" && !shellEnvironment.PATH ? readPathFromLaunchctl(execFile) : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
+  // All or nothing: a key the launch inherited is never paired with the profile's endpoint.
+  if (
+    shellEnvironment.CLAUDE_CODE_USE_FOUNDRY &&
+    CLAUDE_FOUNDRY_ENV_NAMES.every((name) => env[name] === undefined)
+  ) {
+    for (const name of CLAUDE_FOUNDRY_ENV_NAMES) {
+      const value = shellEnvironment[name];
+      if (value) env[name] = value;
+    }
+  }
   if (!shellEnvironment.PATH && !launchctlPath) {
     const withCliDirs = mergePathEntries(
       env.PATH,
