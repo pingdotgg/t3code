@@ -118,6 +118,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     showFloatingBot: Effect.succeed("none"),
     hideFloatingBot: Effect.void,
     resizeFloatingBot: () => Effect.void,
+    floatingBotContentSize: Effect.succeedNone,
     setFloatingBotShortcut: () => Effect.succeed(true),
     zoomMain: (direction) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),

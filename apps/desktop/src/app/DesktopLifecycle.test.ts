@@ -111,6 +111,7 @@ function layerDesktopWindow(
     showFloatingBot: Effect.succeed("none" as const),
     hideFloatingBot: Effect.void,
     resizeFloatingBot: () => Effect.void,
+    floatingBotContentSize: Effect.succeedNone,
     setFloatingBotShortcut: () => Effect.succeed(true),
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,

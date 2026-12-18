@@ -3129,18 +3129,34 @@ html[data-floating-bot-window="true"] body {
     }
   }
 
+  /*
+   * The feed's box overscans its visible edges, so a bubble's shadow fades out there instead of
+   * being cut. FloatingBotFeed moves the four stops as it scrolls; the native glass gets the same.
+   */
   .floating-bot-feed {
+    --floating-bot-feed-overscan: 6px;
+    margin: calc(var(--floating-bot-feed-overscan) * -1) -12px;
+    padding: var(--floating-bot-feed-overscan) 12px;
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
+    --floating-bot-feed-mask: linear-gradient(
+      to bottom,
+      transparent
+        max(0px, calc(var(--floating-bot-feed-overscan) + var(--floating-bot-fade-in-start, 0px))),
+      black calc(var(--floating-bot-feed-overscan) + var(--floating-bot-fade-in-end, 0px)),
+      black calc(100% - var(--floating-bot-feed-overscan) + var(--floating-bot-fade-out-start, 0px)),
+      transparent
+        min(
+          100%,
+          calc(100% - var(--floating-bot-feed-overscan) + var(--floating-bot-fade-out-end, 0px))
+        )
+    );
+    -webkit-mask-image: var(--floating-bot-feed-mask);
+    mask-image: var(--floating-bot-feed-mask);
   }
 
   .floating-bot-feed:hover {
     scrollbar-color: var(--app-scrollbar-thumb) transparent;
-  }
-
-  .floating-bot-feed-masked {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 24px, black 100%);
-    mask-image: linear-gradient(to bottom, transparent 0px, black 24px, black 100%);
   }
 
   /* Compact 12px HUD typography scale for decoupled floating bot Markdown bubbles. */

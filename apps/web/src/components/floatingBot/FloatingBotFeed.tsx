@@ -24,6 +24,11 @@ import {
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  computeFloatingBotFeedFade,
+  floatingBotFeedMaskProperties,
+  type FloatingBotFeedFade,
+} from "../../lib/floatingBotSpring";
 import { observeResize } from "../../lib/observeResize";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
@@ -89,20 +94,19 @@ export function FloatingBotFeed({
   open,
   desktopPanel,
   optimisticMessages,
-  scrollRef,
   onPruneOptimisticMessages,
   onOpenMain,
-  onFadeTopChange,
+  fadeRef,
   onGeometryChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
-  readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly onPruneOptimisticMessages: (messageIds: ReadonlyArray<string>) => void;
   readonly onOpenMain: () => void;
-  readonly onFadeTopChange: (fadeTopActive: boolean) => void;
+  /** The fade the feed currently shows, for the host to mirror onto the native glass. */
+  readonly fadeRef: RefObject<FloatingBotFeedFade>;
   readonly onGeometryChange: () => void;
 }) {
   const gt = useGT();
@@ -117,6 +121,7 @@ export function FloatingBotFeed({
     reportFailure: false,
   });
 
+  const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -127,9 +132,9 @@ export function FloatingBotFeed({
   const previousLoadingRef = useRef(false);
   const lastLoadBubbleCountRef = useRef(0);
   const lastLoadFirstIdRef = useRef<string | null>(null);
-  const lastFadeTopRef = useRef(false);
+  const appliedFadeRef = useRef<FloatingBotFeedFade | null>(null);
 
-  const [fadeTopActive, setFadeTopActive] = useState(false);
+  const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
 
   const bubbles = deriveFloatingBotBubbles({
@@ -189,11 +194,17 @@ export function FloatingBotFeed({
       scroller.scrollHeight - scroller.clientHeight > 60;
     setShowJumpLatest((current) => (current === nextJump ? current : nextJump));
 
-    const nextFade = scroller.scrollTop > 4;
-    if (nextFade !== lastFadeTopRef.current) {
-      lastFadeTopRef.current = nextFade;
-      setFadeTopActive(nextFade);
-      onFadeTopChange(nextFade);
+    const nextScrolled = scroller.scrollTop > 4;
+    setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
+
+    const fade = computeFloatingBotFeedFade({ scrollTop: scroller.scrollTop, distanceFromBottom });
+    const applied = appliedFadeRef.current;
+    if (applied === null || applied.top !== fade.top || applied.bottom !== fade.bottom) {
+      appliedFadeRef.current = fade;
+      fadeRef.current = fade;
+      for (const [name, value] of floatingBotFeedMaskProperties(fade)) {
+        scroller.style.setProperty(name, value);
+      }
     }
   });
 
@@ -433,7 +444,10 @@ export function FloatingBotFeed({
   };
 
   return (
-    <div className="pointer-events-none relative flex min-h-0 flex-1 flex-col">
+    <div
+      data-floating-bot-feed-viewport=""
+      className="pointer-events-none relative flex min-h-0 flex-1 flex-col"
+    >
       <div
         ref={scrollRef}
         data-slot="floating-bot-feed"
@@ -442,15 +456,14 @@ export function FloatingBotFeed({
         onPointerDown={handlePointerDown}
         className={cn(
           "floating-bot-feed flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text",
-          desktopPanel || fadeTopActive || showJumpLatest
+          desktopPanel || scrolledFromTop || showJumpLatest
             ? "pointer-events-auto"
             : "pointer-events-none",
-          fadeTopActive && "floating-bot-feed-masked",
         )}
       >
         <div
           ref={contentRef}
-          className="pointer-events-auto mt-auto flex min-h-0 flex-col gap-1.5 pt-2 pb-1"
+          className="pointer-events-auto mt-auto flex shrink-0 flex-col gap-1.5 pt-2 pb-1"
         >
           <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 

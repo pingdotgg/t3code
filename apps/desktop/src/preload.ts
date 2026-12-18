@@ -157,20 +157,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowFloatingBot: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_FLOATING_BOT_CHANNEL, name),
   showFloatingBot: () => ipcRenderer.invoke(IpcChannels.SHOW_FLOATING_BOT_CHANNEL),
   hideFloatingBot: () => ipcRenderer.invoke(IpcChannels.HIDE_FLOATING_BOT_CHANNEL),
-  resizeFloatingBot: (height) =>
-    ipcRenderer.invoke(IpcChannels.RESIZE_FLOATING_BOT_CHANNEL, height),
+  resizeFloatingBot: (size) => ipcRenderer.invoke(IpcChannels.RESIZE_FLOATING_BOT_CHANNEL, size),
   setFloatingBotFrame: (frame) =>
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_FRAME_CHANNEL, frame),
   setFloatingBotIgnoreMouseEvents: (ignore) =>
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, ignore),
-  setFloatingBotDrag: (active) =>
-    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_DRAG_CHANNEL, active),
+  setFloatingBotGesture: (gesture) =>
+    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_GESTURE_CHANNEL, gesture),
+  getFloatingBotContentSize: () =>
+    ipcRenderer.invoke(IpcChannels.GET_FLOATING_BOT_CONTENT_SIZE_CHANNEL),
   setFloatingBotShortcut: (accelerator) =>
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
-  onFloatingBotToggle: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on(IpcChannels.FLOATING_BOT_TOGGLE_CHANNEL, handler);
-    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_TOGGLE_CHANNEL, handler);
+  onBotShortcut: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
+      if (target === "pane" || target === "floating") listener(target);
+    };
+    ipcRenderer.on(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
   },
   onFloatingBotBlur: (listener) => {
     const handler = () => listener();

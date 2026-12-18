@@ -239,6 +239,7 @@ function layerPool(
           showFloatingBot: Effect.succeed("none"),
           hideFloatingBot: Effect.void,
           resizeFloatingBot: () => Effect.void,
+          floatingBotContentSize: Effect.succeedNone,
           setFloatingBotShortcut: () => Effect.succeed(true),
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),

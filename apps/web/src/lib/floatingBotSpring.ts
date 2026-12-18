@@ -1,4 +1,6 @@
 import type {
+  FloatingBotContentSize,
+  FloatingBotFeedMask,
   FloatingBotGlassFrame,
   FloatingBotGlassRect,
   FloatingBotInteractiveRect,
@@ -8,10 +10,77 @@ import type {
 
 import { effectiveShortcutsForCommand } from "../keybindings";
 
-export const FLOATING_BOT_PANEL_WIDTH = 404;
-export const FLOATING_BOT_COMPACT_PANEL_HEIGHT = 348;
-export const FLOATING_BOT_EXPANDED_PANEL_HEIGHT = 584;
-export const FLOATING_BOT_FADE_TOP_PX = 24;
+const FLOATING_BOT_EXPANDED_CONTENT_HEIGHT = 572;
+const FLOATING_BOT_EXPANDED_EXTRA_HEIGHT = 236;
+
+/** Expanding grows the size the user chose by a fixed step, up to at least the expanded preset. */
+export function floatingBotTargetContentSize(
+  size: FloatingBotContentSize,
+  expanded: boolean,
+): FloatingBotContentSize {
+  if (!expanded) return size;
+  return {
+    width: size.width,
+    height: Math.max(
+      FLOATING_BOT_EXPANDED_CONTENT_HEIGHT,
+      size.height + FLOATING_BOT_EXPANDED_EXTRA_HEIGHT,
+    ),
+  };
+}
+
+/**
+ * The feed fades out over `top`/`bottom` px inside its edges once content scrolls past them. At
+ * rest nothing crosses an edge, so the fade sits outside it instead (`bleed`), where it only
+ * softens the shadows of the nearest bubbles rather than cutting them at the edge.
+ */
+const FLOATING_BOT_FEED_FADE = { top: 28, bottom: 16, bleedTop: 14, bleedBottom: 22 } as const;
+const FLOATING_BOT_FEED_CULL_MARGIN = 48;
+
+export interface FloatingBotFeedFade {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export const NO_FLOATING_BOT_FEED_FADE: FloatingBotFeedFade = { top: 0, bottom: 0 };
+
+export function computeFloatingBotFeedFade(input: {
+  readonly scrollTop: number;
+  readonly distanceFromBottom: number;
+}): FloatingBotFeedFade {
+  return {
+    top: Math.min(FLOATING_BOT_FEED_FADE.top, Math.max(0, input.scrollTop)),
+    bottom: Math.min(FLOATING_BOT_FEED_FADE.bottom, Math.max(0, input.distanceFromBottom)),
+  };
+}
+
+function computeFloatingBotFeedMask(
+  viewportTop: number,
+  viewportBottom: number,
+  fade: FloatingBotFeedFade,
+): FloatingBotFeedMask {
+  return {
+    fadeInStart:
+      viewportTop - FLOATING_BOT_FEED_FADE.bleedTop * (1 - fade.top / FLOATING_BOT_FEED_FADE.top),
+    fadeInEnd: viewportTop + fade.top,
+    fadeOutStart: viewportBottom - fade.bottom,
+    fadeOutEnd:
+      viewportBottom +
+      FLOATING_BOT_FEED_FADE.bleedBottom * (1 - fade.bottom / FLOATING_BOT_FEED_FADE.bottom),
+  };
+}
+
+/** The same fade as CSS custom properties for `.floating-bot-feed`, relative to its own edges. */
+export function floatingBotFeedMaskProperties(
+  fade: FloatingBotFeedFade,
+): ReadonlyArray<readonly [name: string, value: string]> {
+  const mask = computeFloatingBotFeedMask(0, 0, fade);
+  return [
+    ["--floating-bot-fade-in-start", `${mask.fadeInStart.toFixed(2)}px`],
+    ["--floating-bot-fade-in-end", `${mask.fadeInEnd.toFixed(2)}px`],
+    ["--floating-bot-fade-out-start", `${mask.fadeOutStart.toFixed(2)}px`],
+    ["--floating-bot-fade-out-end", `${mask.fadeOutEnd.toFixed(2)}px`],
+  ];
+}
 
 export interface SpringState {
   x: number;
@@ -92,29 +161,37 @@ export interface FloatingBotMeasuredElement {
   readonly role: "header" | "bubble" | "pending" | "composer";
 }
 
-export interface FloatingBotScrollClip {
+export interface FloatingBotFeedClip {
   readonly top: number;
   readonly bottom: number;
-  readonly fadeTopActive: boolean;
+  readonly fade: FloatingBotFeedFade;
 }
 
 const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 
+export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFrame {
+  return { rects: [], feedRects: [], feedMask: null, interactiveRect: null, isDark };
+}
+
 export function buildFloatingBotGlassFrame(input: {
   readonly elements: ReadonlyArray<FloatingBotMeasuredElement>;
-  readonly scrollClip: FloatingBotScrollClip | null;
+  readonly feedClip: FloatingBotFeedClip | null;
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
   const openOpacity = Math.max(0, Math.min(1, input.openOpacity));
-  if (openOpacity <= 0.005) {
-    return { rects: [], interactiveRect: null, isDark: input.isDark };
-  }
+  if (openOpacity <= 0.005) return emptyFloatingBotGlassFrame(input.isDark);
 
-  // Prioritize fixed chrome (header, composer, pending cards) ahead of scrolling bubbles,
-  // and keep bubbles newest-to-oldest so dense expanded threads never lose composer glass.
-  const chromeRects: FloatingBotGlassRect[] = [];
-  const bubbleRects: FloatingBotGlassRect[] = [];
+  const feedClip = input.feedClip;
+  const feedMask =
+    feedClip === null
+      ? null
+      : computeFloatingBotFeedMask(feedClip.top, feedClip.bottom, feedClip.fade);
+
+  // Fixed chrome (header, composer, pending cards) always gets glass; bubbles follow newest
+  // first, so a dense thread loses glass on its oldest visible bubbles and never on the composer.
+  const rects: FloatingBotGlassRect[] = [];
+  const feedRects: FloatingBotGlassRect[] = [];
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -122,54 +199,44 @@ export function buildFloatingBotGlassFrame(input: {
 
   for (const el of input.elements) {
     if (el.width <= 0.5 || el.height <= 0.5) continue;
-    let top = el.y;
-    let bottom = el.y + el.height;
-    let elementOpacity = el.opacity ?? 1;
+    const opacity = Math.max(0, Math.min(1, (el.opacity ?? 1) * openOpacity));
+    if (opacity <= 0.005) continue;
 
-    if (el.role === "bubble" && input.scrollClip !== null) {
-      top = Math.max(top, input.scrollClip.top);
-      bottom = Math.min(bottom, input.scrollClip.bottom);
-      const visibleHeight = bottom - top;
-      if (visibleHeight < 4) continue;
-      if (input.scrollClip.fadeTopActive) {
-        const distIntoFade = bottom - input.scrollClip.top;
-        if (distIntoFade < FLOATING_BOT_FADE_TOP_PX) {
-          elementOpacity *= Math.max(0, distIntoFade / FLOATING_BOT_FADE_TOP_PX);
-        }
+    const inFeed = el.role === "bubble" && feedClip !== null && feedMask !== null;
+    let visibleTop = el.y;
+    let visibleBottom = el.y + el.height;
+    if (inFeed) {
+      // A bubble this far outside the fade has no visible glass or shadow left.
+      if (
+        visibleBottom <= feedMask.fadeInStart - FLOATING_BOT_FEED_CULL_MARGIN ||
+        visibleTop >= feedMask.fadeOutEnd + FLOATING_BOT_FEED_CULL_MARGIN
+      ) {
+        continue;
       }
+      visibleTop = Math.max(visibleTop, feedClip.top);
+      visibleBottom = Math.min(visibleBottom, feedClip.bottom);
     }
 
-    const finalHeight = bottom - top;
-    const finalOpacity = Math.max(0, Math.min(1, elementOpacity * openOpacity));
-    if (finalHeight < 2 || finalOpacity <= 0.005) continue;
-
-    const glassRect: FloatingBotGlassRect = {
+    (inFeed ? feedRects : rects).push({
       x: el.x,
-      y: top,
+      y: el.y,
       width: el.width,
-      height: finalHeight,
+      height: el.height,
       cornerRadius: el.cornerRadius,
-      opacity: finalOpacity,
-    };
-
-    if (el.role === "bubble") {
-      bubbleRects.push(glassRect);
-    } else {
-      chromeRects.push(glassRect);
-    }
+      opacity,
+    });
 
     // Exclude the top floating header pill from the lower interactive envelope so empty air
     // between the header pill and a short 1-2 bubble chat remains click-through to apps behind.
-    if (el.role !== "header") {
+    if (el.role !== "header" && visibleBottom > visibleTop) {
       if (el.x < minX) minX = el.x;
-      if (top < minY) minY = top;
+      if (visibleTop < minY) minY = visibleTop;
       if (el.x + el.width > maxX) maxX = el.x + el.width;
-      if (bottom > maxY) maxY = bottom;
+      if (visibleBottom > maxY) maxY = visibleBottom;
     }
   }
 
-  bubbleRects.reverse();
-  const rects = [...chromeRects, ...bubbleRects].slice(0, MAX_FLOATING_BOT_GLASS_RECTS);
+  feedRects.reverse();
 
   const interactiveRect: FloatingBotInteractiveRect | null =
     Number.isFinite(minX) && maxX > minX && maxY > minY
@@ -177,7 +244,9 @@ export function buildFloatingBotGlassFrame(input: {
       : null;
 
   return {
-    rects,
+    rects: rects.slice(0, MAX_FLOATING_BOT_GLASS_RECTS),
+    feedRects: feedRects.slice(0, Math.max(0, MAX_FLOATING_BOT_GLASS_RECTS - rects.length)),
+    feedMask,
     interactiveRect,
     isDark: input.isDark,
   };

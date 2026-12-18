@@ -1,19 +1,22 @@
-import type {
-  FloatingBotGlassFrame,
-  FloatingBotGlassRect,
-  FloatingBotInteractiveRect,
-  FloatingBotNativeGlassKind,
+import {
+  FLOATING_BOT_CONTENT_INSETS,
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  FLOATING_BOT_MIN_CONTENT_SIZE,
+  type FloatingBotContentSize,
+  type FloatingBotFeedMask,
+  type FloatingBotGlassFrame,
+  type FloatingBotGlassRect,
+  type FloatingBotInteractiveRect,
+  type FloatingBotNativeGlassKind,
+  type FloatingBotResizeEdge,
 } from "@t3tools/contracts";
 import type * as Electron from "electron";
 
-export const FLOATING_BOT_PANEL_WIDTH = 404;
-export const FLOATING_BOT_COMPACT_PANEL_HEIGHT = 348;
-export const FLOATING_BOT_EXPANDED_PANEL_HEIGHT = 584;
-const FLOATING_BOT_MIN_PANEL_HEIGHT = 220;
-const FLOATING_BOT_MAX_PANEL_HEIGHT = 760;
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
 const MAX_FLOATING_BOT_GLASS_RECTS = 40;
+const INSET_WIDTH = FLOATING_BOT_CONTENT_INSETS.left + FLOATING_BOT_CONTENT_INSETS.right;
+const INSET_HEIGHT = FLOATING_BOT_CONTENT_INSETS.top + FLOATING_BOT_CONTENT_INSETS.bottom;
 
 export type FloatingBotResizeAnchor = "top" | "bottom";
 
@@ -22,9 +25,14 @@ export interface FloatingBotResizedBounds {
   readonly anchor: FloatingBotResizeAnchor;
 }
 
+export interface FloatingBotViewSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
-  readonly updateFrame: (frame: FloatingBotGlassFrame, contentHeight: number) => void;
+  readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
   readonly dispose: () => void;
 }
@@ -41,22 +49,60 @@ export interface FloatingBotRect {
   readonly height: number;
 }
 
-function clampFloatingBotPanelHeight(height: number, workAreaHeight: number): number {
-  const maxAllowed = Math.max(1, Math.min(FLOATING_BOT_MAX_PANEL_HEIGHT, workAreaHeight));
-  const minAllowed = Math.min(FLOATING_BOT_MIN_PANEL_HEIGHT, maxAllowed);
-  const safeHeight = Number.isFinite(height) ? height : FLOATING_BOT_COMPACT_PANEL_HEIGHT;
-  return Math.round(Math.min(maxAllowed, Math.max(minAllowed, safeHeight)));
+/**
+ * The area the panel may cover on a display: its work area grown by the transparent window
+ * margin, so the islands themselves can reach every edge of the work area.
+ */
+export function floatingBotPlacementArea(workArea: FloatingBotRect): FloatingBotRect {
+  return {
+    x: workArea.x - FLOATING_BOT_CONTENT_INSETS.left,
+    y: workArea.y - FLOATING_BOT_CONTENT_INSETS.top,
+    width: workArea.width + INSET_WIDTH,
+    height: workArea.height + INSET_HEIGHT,
+  };
+}
+
+function clampPanelDimension(value: number, min: number, max: number, fallback: number): number {
+  const maxAllowed = Math.max(1, max);
+  const minAllowed = Math.min(min, maxAllowed);
+  const safe = Number.isFinite(value) ? value : fallback;
+  return Math.round(Math.min(maxAllowed, Math.max(minAllowed, safe)));
+}
+
+/** The window size for a content size: the margin added, kept between the minimum and the area. */
+export function floatingBotPanelSize(
+  content: FloatingBotContentSize,
+  area: FloatingBotRect,
+): FloatingBotViewSize {
+  return {
+    width: clampPanelDimension(
+      content.width + INSET_WIDTH,
+      FLOATING_BOT_MIN_CONTENT_SIZE.width + INSET_WIDTH,
+      area.width,
+      FLOATING_BOT_DEFAULT_CONTENT_SIZE.width + INSET_WIDTH,
+    ),
+    height: clampPanelDimension(
+      content.height + INSET_HEIGHT,
+      FLOATING_BOT_MIN_CONTENT_SIZE.height + INSET_HEIGHT,
+      area.height,
+      FLOATING_BOT_DEFAULT_CONTENT_SIZE.height + INSET_HEIGHT,
+    ),
+  };
+}
+
+export function floatingBotContentSize(panel: FloatingBotViewSize): FloatingBotContentSize {
+  return { width: panel.width - INSET_WIDTH, height: panel.height - INSET_HEIGHT };
 }
 
 export function clampFloatingBotPosition(
   position: FloatingBotPoint,
-  panelSize: { readonly width: number; readonly height: number },
-  workArea: FloatingBotRect,
+  panelSize: FloatingBotViewSize,
+  area: FloatingBotRect,
 ): FloatingBotPoint {
-  const minX = workArea.x;
-  const maxX = Math.max(minX, workArea.x + workArea.width - panelSize.width);
-  const minY = workArea.y;
-  const maxY = Math.max(minY, workArea.y + workArea.height - panelSize.height);
+  const minX = area.x;
+  const maxX = Math.max(minX, area.x + area.width - panelSize.width);
+  const minY = area.y;
+  const maxY = Math.max(minY, area.y + area.height - panelSize.height);
   return {
     x: Math.round(Math.min(Math.max(position.x, minX), maxX)),
     y: Math.round(Math.min(Math.max(position.y, minY), maxY)),
@@ -64,56 +110,54 @@ export function clampFloatingBotPosition(
 }
 
 export function computeFloatingBotPanelBounds(
-  workArea: FloatingBotRect,
-  rememberedOffset?: FloatingBotPoint,
-  panelHeight = FLOATING_BOT_COMPACT_PANEL_HEIGHT,
+  area: FloatingBotRect,
+  rememberedOffset: FloatingBotPoint | undefined,
+  content: FloatingBotContentSize,
 ): FloatingBotRect {
-  const width = Math.min(FLOATING_BOT_PANEL_WIDTH, workArea.width);
-  const height = clampFloatingBotPanelHeight(panelHeight, workArea.height);
+  const { width, height } = floatingBotPanelSize(content, area);
   const defaultPosition = {
-    x: workArea.x + Math.round((workArea.width - width) / 2),
-    y: workArea.y + workArea.height - height - FLOATING_BOT_BOTTOM_MARGIN,
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + area.height - height - FLOATING_BOT_BOTTOM_MARGIN,
   };
   const desired =
     rememberedOffset === undefined
       ? defaultPosition
-      : { x: workArea.x + rememberedOffset.x, y: workArea.y + rememberedOffset.y };
-  const clamped = clampFloatingBotPosition(desired, { width, height }, workArea);
+      : { x: area.x + rememberedOffset.x, y: area.y + rememberedOffset.y };
+  const clamped = clampFloatingBotPosition(desired, { width, height }, area);
   return { x: clamped.x, y: clamped.y, width, height };
 }
 
 /**
- * Resizes the tight-fit panel while anchoring symmetrically to available screen space:
- * growing expands upward from the composer when room exists, or downward when parked near
- * the macOS menu bar; shrinking reuses the remembered expansion anchor so expand→collapse
- * never ratchets upward on shorter displays.
+ * Resizes the panel while anchoring symmetrically to available screen space: growing expands
+ * upward from the composer when room exists, or downward when parked near the macOS menu bar;
+ * shrinking reuses the remembered expansion anchor so expand→collapse never ratchets upward on
+ * shorter displays.
  */
 export function computeFloatingBotResizedBounds(
   currentBounds: FloatingBotRect,
-  targetHeight: number,
-  workArea: FloatingBotRect,
+  content: FloatingBotContentSize,
+  area: FloatingBotRect,
   preferredAnchor: FloatingBotResizeAnchor | null = null,
 ): FloatingBotResizedBounds {
-  const width = Math.min(currentBounds.width, workArea.width);
-  const height = clampFloatingBotPanelHeight(targetHeight, workArea.height);
+  const { width, height } = floatingBotPanelSize(content, area);
   const delta = height - currentBounds.height;
-  const workAreaBottom = workArea.y + workArea.height;
-  const topGap = Math.max(0, currentBounds.y - workArea.y);
-  const bottomGap = Math.max(0, workAreaBottom - (currentBounds.y + currentBounds.height));
+  const areaBottom = area.y + area.height;
+  const topGap = Math.max(0, currentBounds.y - area.y);
+  const bottomGap = Math.max(0, areaBottom - (currentBounds.y + currentBounds.height));
 
   let desiredY = currentBounds.y;
   let anchor: FloatingBotResizeAnchor = preferredAnchor ?? (topGap <= bottomGap ? "top" : "bottom");
 
   if (delta > 0) {
-    if (currentBounds.y - delta >= workArea.y) {
+    if (currentBounds.y - delta >= area.y) {
       desiredY = currentBounds.y - delta;
       anchor = "bottom";
-    } else if (currentBounds.y + height <= workAreaBottom) {
+    } else if (currentBounds.y + height <= areaBottom) {
       desiredY = currentBounds.y;
       anchor = "top";
     } else {
       anchor = topGap <= bottomGap ? "top" : "bottom";
-      desiredY = anchor === "top" ? workArea.y : workAreaBottom - height;
+      desiredY = anchor === "top" ? area.y : areaBottom - height;
     }
   } else if (delta < 0) {
     anchor = preferredAnchor ?? (topGap <= bottomGap ? "top" : "bottom");
@@ -123,7 +167,7 @@ export function computeFloatingBotResizedBounds(
   const clamped = clampFloatingBotPosition(
     { x: currentBounds.x, y: desiredY },
     { width, height },
-    workArea,
+    area,
   );
   return {
     bounds: { x: clamped.x, y: clamped.y, width, height },
@@ -135,13 +179,13 @@ export function computeFloatingBotDraggedPosition(
   startCursor: FloatingBotPoint,
   currentCursor: FloatingBotPoint,
   startBounds: FloatingBotRect,
-  activeWorkArea: FloatingBotRect,
-  allWorkAreas: ReadonlyArray<FloatingBotRect> = [activeWorkArea],
+  activeArea: FloatingBotRect,
+  allAreas: ReadonlyArray<FloatingBotRect> = [activeArea],
 ): FloatingBotPoint {
-  const workAreas = allWorkAreas.length > 0 ? allWorkAreas : [activeWorkArea];
-  let minX = workAreas[0]!.x;
-  let maxRight = workAreas[0]!.x + workAreas[0]!.width;
-  for (const area of workAreas) {
+  const areas = allAreas.length > 0 ? allAreas : [activeArea];
+  let minX = areas[0]!.x;
+  let maxRight = areas[0]!.x + areas[0]!.width;
+  for (const area of areas) {
     if (area.x < minX) minX = area.x;
     const right = area.x + area.width;
     if (right > maxRight) maxRight = right;
@@ -150,10 +194,10 @@ export function computeFloatingBotDraggedPosition(
   const rawX = startBounds.x + (currentCursor.x - startCursor.x);
   const clampedX = Math.round(Math.min(Math.max(rawX, minX), maxX));
 
-  const overlapping = workAreas.filter(
+  const overlapping = areas.filter(
     (area) => area.x < clampedX + startBounds.width && area.x + area.width > clampedX,
   );
-  const verticalAreas = overlapping.length > 0 ? overlapping : [activeWorkArea];
+  const verticalAreas = overlapping.length > 0 ? overlapping : [activeArea];
   let topMostY = verticalAreas[0]!.y;
   let bottomMostY = verticalAreas[0]!.y + verticalAreas[0]!.height;
   for (const area of verticalAreas) {
@@ -168,6 +212,52 @@ export function computeFloatingBotDraggedPosition(
     x: clampedX,
     y: Math.round(Math.min(Math.max(rawY, minY), maxY)),
   };
+}
+
+/**
+ * Moves the dragged edges with the cursor and leaves the opposite edges where they were. An edge
+ * stops at the minimum size and at the area's border, but never jumps back inside an area the
+ * panel already overhung when the drag began.
+ */
+export function computeFloatingBotEdgeResizedBounds(input: {
+  readonly edge: FloatingBotResizeEdge;
+  readonly startCursor: FloatingBotPoint;
+  readonly currentCursor: FloatingBotPoint;
+  readonly startBounds: FloatingBotRect;
+  readonly area: FloatingBotRect;
+}): FloatingBotRect {
+  const { edge, startBounds, area } = input;
+  const deltaX = input.currentCursor.x - input.startCursor.x;
+  const deltaY = input.currentCursor.y - input.startCursor.y;
+  const minWidth = FLOATING_BOT_MIN_CONTENT_SIZE.width + INSET_WIDTH;
+  const minHeight = FLOATING_BOT_MIN_CONTENT_SIZE.height + INSET_HEIGHT;
+  let left = startBounds.x;
+  let top = startBounds.y;
+  let right = startBounds.x + startBounds.width;
+  let bottom = startBounds.y + startBounds.height;
+
+  if (edge.includes("w")) {
+    left = Math.max(Math.min(area.x, left), Math.min(left + deltaX, right - minWidth));
+  }
+  if (edge.includes("e")) {
+    right = Math.min(
+      Math.max(area.x + area.width, right),
+      Math.max(right + deltaX, left + minWidth),
+    );
+  }
+  if (edge.includes("n")) {
+    top = Math.max(Math.min(area.y, top), Math.min(top + deltaY, bottom - minHeight));
+  }
+  if (edge.includes("s")) {
+    bottom = Math.min(
+      Math.max(area.y + area.height, bottom),
+      Math.max(bottom + deltaY, top + minHeight),
+    );
+  }
+
+  const x = Math.round(left);
+  const y = Math.round(top);
+  return { x, y, width: Math.round(right) - x, height: Math.round(bottom) - y };
 }
 
 function pointInsideRect(
@@ -223,22 +313,47 @@ export function toAppKitViewRect(
   };
 }
 
+/**
+ * Stop positions (0–1) of the feed's mask gradient, in the order the gradient runs. The colors
+ * are always clear, clear, opaque, opaque, clear, clear. An unflipped layer runs bottom to top.
+ */
+export function floatingBotFeedMaskLocations(
+  mask: FloatingBotFeedMask,
+  viewHeight: number,
+  isFlipped: boolean,
+): ReadonlyArray<number> {
+  if (!(viewHeight > 0)) return [0, 0, 0, 1, 1, 1];
+  const toLocation = (y: number) => {
+    const fraction = Math.min(1, Math.max(0, y / viewHeight));
+    return isFlipped ? fraction : 1 - fraction;
+  };
+  const stops = [
+    toLocation(mask.fadeInStart),
+    toLocation(mask.fadeInEnd),
+    toLocation(mask.fadeOutStart),
+    toLocation(mask.fadeOutEnd),
+  ];
+  if (!isFlipped) stops.reverse();
+  let previous = 0;
+  const ordered = stops.map((stop) => {
+    previous = Math.max(previous, stop);
+    return previous;
+  });
+  return [0, ...ordered, 1];
+}
+
+function parseFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function parseInteractiveRect(raw: unknown): FloatingBotInteractiveRect | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
-  const { x, y, width, height } = value;
-  if (
-    typeof x !== "number" ||
-    !Number.isFinite(x) ||
-    typeof y !== "number" ||
-    !Number.isFinite(y) ||
-    typeof width !== "number" ||
-    !Number.isFinite(width) ||
-    typeof height !== "number" ||
-    !Number.isFinite(height)
-  ) {
-    return null;
-  }
+  const x = parseFiniteNumber(value.x);
+  const y = parseFiniteNumber(value.y);
+  const width = parseFiniteNumber(value.width);
+  const height = parseFiniteNumber(value.height);
+  if (x === null || y === null || width === null || height === null) return null;
   return {
     x,
     y,
@@ -251,15 +366,9 @@ function parseGlassRect(raw: unknown): FloatingBotGlassRect | null {
   const base = parseInteractiveRect(raw);
   if (base === null) return null;
   const value = raw as Record<string, unknown>;
-  const { cornerRadius, opacity } = value;
-  if (
-    typeof cornerRadius !== "number" ||
-    !Number.isFinite(cornerRadius) ||
-    typeof opacity !== "number" ||
-    !Number.isFinite(opacity)
-  ) {
-    return null;
-  }
+  const cornerRadius = parseFiniteNumber(value.cornerRadius);
+  const opacity = parseFiniteNumber(value.opacity);
+  if (cornerRadius === null || opacity === null) return null;
   return {
     ...base,
     cornerRadius: Math.max(0, cornerRadius),
@@ -267,17 +376,43 @@ function parseGlassRect(raw: unknown): FloatingBotGlassRect | null {
   };
 }
 
+function parseGlassRects(raw: unknown): ReadonlyArray<FloatingBotGlassRect> | null {
+  if (!Array.isArray(raw)) return null;
+  const rects: FloatingBotGlassRect[] = [];
+  const limit = Math.min(raw.length, MAX_FLOATING_BOT_GLASS_RECTS);
+  for (let index = 0; index < limit; index += 1) {
+    const parsed = parseGlassRect(raw[index]);
+    if (parsed === null) return null;
+    rects.push(parsed);
+  }
+  return rects;
+}
+
+function parseFeedMask(raw: unknown): FloatingBotFeedMask | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  const fadeInStart = parseFiniteNumber(value.fadeInStart);
+  const fadeInEnd = parseFiniteNumber(value.fadeInEnd);
+  const fadeOutStart = parseFiniteNumber(value.fadeOutStart);
+  const fadeOutEnd = parseFiniteNumber(value.fadeOutEnd);
+  if (fadeInStart === null || fadeInEnd === null || fadeOutStart === null || fadeOutEnd === null) {
+    return null;
+  }
+  return { fadeInStart, fadeInEnd, fadeOutStart, fadeOutEnd };
+}
+
 export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
-  if (!Array.isArray(value.rects) || typeof value.isDark !== "boolean") return null;
+  if (typeof value.isDark !== "boolean") return null;
+  const rects = parseGlassRects(value.rects);
+  const feedRects = parseGlassRects(value.feedRects);
+  if (rects === null || feedRects === null) return null;
 
-  const rects: FloatingBotGlassRect[] = [];
-  const limit = Math.min(value.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
-  for (let index = 0; index < limit; index += 1) {
-    const parsed = parseGlassRect(value.rects[index]);
-    if (parsed === null) return null;
-    rects.push(parsed);
+  let feedMask: FloatingBotFeedMask | null = null;
+  if (value.feedMask !== null && value.feedMask !== undefined) {
+    feedMask = parseFeedMask(value.feedMask);
+    if (feedMask === null) return null;
   }
 
   let interactiveRect: FloatingBotInteractiveRect | null = null;
@@ -288,6 +423,8 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
 
   return {
     rects,
+    feedRects,
+    feedMask,
     interactiveRect,
     isDark: value.isDark,
   };
@@ -304,6 +441,7 @@ interface MacObjcRuntime {
   readonly msgSendPtr: (target: unknown, sel: unknown) => unknown;
   readonly msgSendPtr1: (target: unknown, sel: unknown, arg1: unknown) => unknown;
   readonly msgSendPtrCStr: (target: unknown, sel: unknown, arg1: string) => unknown;
+  readonly msgSendPtrDouble: (target: unknown, sel: unknown, arg1: number) => unknown;
   readonly msgSendPtrRect: (target: unknown, sel: unknown, rect: CGRectValue) => unknown;
   readonly msgSendBool: (target: unknown, sel: unknown) => boolean;
   readonly msgSendUInt64: (target: unknown, sel: unknown) => number | bigint;
@@ -324,7 +462,9 @@ interface MacObjcRuntime {
   readonly decodeViewPointer: (handle: Buffer) => unknown;
 }
 
+const NS_WINDOW_ABOVE = 1;
 const NS_WINDOW_BELOW = -1;
+const NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE = 2n | 16n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
@@ -364,6 +504,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         msgSendPtr: objc.func("void* objc_msgSend(void* target, void* sel)"),
         msgSendPtr1: objc.func("void* objc_msgSend(void* target, void* sel, void* arg1)"),
         msgSendPtrCStr: objc.func("void* objc_msgSend(void* target, void* sel, const char* arg1)"),
+        msgSendPtrDouble: objc.func("void* objc_msgSend(void* target, void* sel, double arg1)"),
         msgSendPtrRect: objc.func(
           "void* objc_msgSend(void* target, void* sel, T3FloatingBotCGRect rect)",
         ),
@@ -416,9 +557,13 @@ export async function attachFloatingBotNativeGlass(
 
     const nsColorClass = rt.objcGetClass("NSColor");
     const nsStringClass = rt.objcGetClass("NSString");
+    const nsNumberClass = rt.objcGetClass("NSNumber");
+    const nsMutableArrayClass = rt.objcGetClass("NSMutableArray");
+    const nsViewClass = rt.objcGetClass("NSView");
     const nsAppearanceClass = rt.objcGetClass("NSAppearance");
     const nsEventClass = rt.objcGetClass("NSEvent");
     const caTransactionClass = rt.objcGetClass("CATransaction");
+    const caGradientLayerClass = rt.objcGetClass("CAGradientLayer");
     const glassClass = rt.objcGetClass("NSGlassEffectView");
     const visualClass = rt.objcGetClass("NSVisualEffectView");
 
@@ -438,11 +583,72 @@ export async function attachFloatingBotNativeGlass(
     }
 
     const viewClass = glassClass ?? visualClass;
-    if (!viewClass) return makeNoopGlass("none");
+    if (
+      !viewClass ||
+      !nsViewClass ||
+      !nsColorClass ||
+      !nsNumberClass ||
+      !nsMutableArrayClass ||
+      !caGradientLayerClass
+    ) {
+      return makeNoopGlass("none");
+    }
     const kind: FloatingBotNativeGlassKind = glassClass ? "liquid" : "vibrancy";
 
     const zeroRect: CGRectValue = { origin: { x: 0, y: 0 }, size: { width: 0, height: 0 } };
     const isFlipped = rt.msgSendBool(contentView, rt.sel("isFlipped"));
+
+    // The bubbles live in one container whose layer mask fades them out at the feed's edges.
+    // A mask on an ancestor layer applies to the glass material and to its shadow alike.
+    const feedContainer = rt.msgSendPtrRect(
+      rt.msgSendPtr(nsViewClass, rt.sel("alloc")),
+      rt.sel("initWithFrame:"),
+      zeroRect,
+    );
+    if (!feedContainer) return makeNoopGlass("none");
+    rt.msgSendVoidBool(feedContainer, rt.sel("setWantsLayer:"), true);
+    rt.msgSendVoidUInt64(
+      feedContainer,
+      rt.sel("setAutoresizingMask:"),
+      NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE,
+    );
+    rt.msgSendVoidBool(feedContainer, rt.sel("setHidden:"), true);
+    rt.msgSendAddSubview(
+      contentView,
+      rt.sel("addSubview:positioned:relativeTo:"),
+      feedContainer,
+      NS_WINDOW_BELOW,
+      null,
+    );
+    const feedIsFlipped = rt.msgSendBool(feedContainer, rt.sel("isFlipped"));
+    const feedLayer = rt.msgSendPtr(feedContainer, rt.sel("layer"));
+    const feedMaskLayer = rt.msgSendPtr(caGradientLayerClass, rt.sel("layer"));
+    const opaqueColor = rt.msgSendPtr(
+      rt.msgSendPtr(nsColorClass, rt.sel("blackColor")),
+      rt.sel("CGColor"),
+    );
+    const clearMaskColor = rt.msgSendPtr(
+      rt.msgSendPtr(nsColorClass, rt.sel("clearColor")),
+      rt.sel("CGColor"),
+    );
+    if (!feedLayer || !feedMaskLayer || !opaqueColor || !clearMaskColor) {
+      rt.msgSendVoid(feedContainer, rt.sel("removeFromSuperview"));
+      rt.msgSendVoid(feedContainer, rt.sel("release"));
+      return makeNoopGlass("none");
+    }
+    const maskColors = rt.msgSendPtr(nsMutableArrayClass, rt.sel("array"));
+    for (const color of [
+      clearMaskColor,
+      clearMaskColor,
+      opaqueColor,
+      opaqueColor,
+      clearMaskColor,
+      clearMaskColor,
+    ]) {
+      rt.msgSendVoidPtr(maskColors, rt.sel("addObject:"), color);
+    }
+    rt.msgSendVoidPtr(feedMaskLayer, rt.sel("setColors:"), maskColors);
+    rt.msgSendVoidPtr(feedLayer, rt.sel("setMask:"), feedMaskLayer);
 
     const resolveAppearance = (isDark: boolean): unknown => {
       if (!nsAppearanceClass || !nsStringClass) return null;
@@ -455,7 +661,7 @@ export async function attachFloatingBotNativeGlass(
       return rt.msgSendPtr1(nsAppearanceClass, rt.sel("appearanceNamed:"), name);
     };
 
-    const createGlassView = (appearance: unknown): unknown => {
+    const createGlassView = (appearance: unknown, inFeed: boolean): unknown => {
       const allocated = rt.msgSendPtr(viewClass, rt.sel("alloc"));
       const glassView = rt.msgSendPtrRect(allocated, rt.sel("initWithFrame:"), zeroRect);
       if (!glassView) return null;
@@ -491,41 +697,130 @@ export async function attachFloatingBotNativeGlass(
         rt.msgSendVoidPtr(glassView, rt.sel("setAppearance:"), appearance);
       }
 
-      rt.msgSendAddSubview(
-        contentView,
-        rt.sel("addSubview:positioned:relativeTo:"),
-        glassView,
-        NS_WINDOW_BELOW,
-        null,
-      );
+      if (inFeed) {
+        rt.msgSendVoidPtr(feedContainer, rt.sel("addSubview:"), glassView);
+      } else {
+        // Chrome sits right above the feed container, which stays below the web contents.
+        rt.msgSendAddSubview(
+          contentView,
+          rt.sel("addSubview:positioned:relativeTo:"),
+          glassView,
+          NS_WINDOW_ABOVE,
+          feedContainer,
+        );
+      }
       return glassView;
     };
 
-    const initialView = createGlassView(null);
-    if (!initialView) return makeNoopGlass("none");
-    const glassPool: unknown[] = [initialView];
+    const firstChromeView = createGlassView(null, false);
+    if (!firstChromeView) {
+      rt.msgSendVoid(feedContainer, rt.sel("removeFromSuperview"));
+      rt.msgSendVoid(feedContainer, rt.sel("release"));
+      return makeNoopGlass("none");
+    }
+    const chromePool: unknown[] = [firstChromeView];
+    const feedPool: unknown[] = [];
 
     let lastIsDark: boolean | null = null;
+    let lastMaskKey = "";
     let disposed = false;
+
+    const growPool = (pool: unknown[], needed: number, appearance: unknown, inFeed: boolean) => {
+      while (pool.length < needed) {
+        const created = createGlassView(appearance, inFeed);
+        if (!created) break;
+        pool.push(created);
+      }
+    };
+
+    const applyRects = (
+      pool: ReadonlyArray<unknown>,
+      rects: ReadonlyArray<FloatingBotGlassRect>,
+      needed: number,
+      viewHeight: number,
+      viewIsFlipped: boolean,
+      appearance: unknown,
+    ) => {
+      for (let index = 0; index < pool.length; index += 1) {
+        const view = pool[index]!;
+        if (appearance) {
+          rt.msgSendVoidPtr(view, rt.sel("setAppearance:"), appearance);
+        }
+        const rectInput = index < needed ? rects[index] : undefined;
+        if (
+          rectInput === undefined ||
+          rectInput.width <= 0.5 ||
+          rectInput.height <= 0.5 ||
+          rectInput.opacity <= 0.005
+        ) {
+          rt.msgSendVoidDouble(view, rt.sel("setAlphaValue:"), 0);
+          rt.msgSendVoidBool(view, rt.sel("setHidden:"), true);
+          continue;
+        }
+
+        const rect = toAppKitViewRect(rectInput, viewHeight, viewIsFlipped);
+        const safeRadius = Math.min(rectInput.cornerRadius, rect.width / 2, rect.height / 2);
+        rt.msgSendVoidBool(view, rt.sel("setHidden:"), false);
+        rt.msgSendVoidRect(view, rt.sel("setFrame:"), {
+          origin: { x: rect.x, y: rect.y },
+          size: { width: rect.width, height: rect.height },
+        });
+        rt.msgSendVoidDouble(view, rt.sel("setAlphaValue:"), rectInput.opacity);
+        if (kind === "liquid") {
+          rt.msgSendVoidDouble(view, rt.sel("setCornerRadius:"), safeRadius);
+        } else {
+          const layer = rt.msgSendPtr(view, rt.sel("layer"));
+          if (layer) {
+            rt.msgSendVoidBool(layer, rt.sel("setMasksToBounds:"), true);
+            rt.msgSendVoidDouble(layer, rt.sel("setCornerRadius:"), safeRadius);
+          }
+        }
+      }
+    };
+
+    const applyFeedMask = (mask: FloatingBotFeedMask, viewSize: FloatingBotViewSize) => {
+      const locations = floatingBotFeedMaskLocations(mask, viewSize.height, feedIsFlipped);
+      const maskKey = `${viewSize.width}x${viewSize.height}:${locations.join(",")}`;
+      if (maskKey === lastMaskKey) return;
+      lastMaskKey = maskKey;
+      const bounds: CGRectValue = {
+        origin: { x: 0, y: 0 },
+        size: { width: viewSize.width, height: viewSize.height },
+      };
+      rt.msgSendVoidRect(feedContainer, rt.sel("setFrame:"), bounds);
+      rt.msgSendVoidRect(feedMaskLayer, rt.sel("setFrame:"), bounds);
+      const values = rt.msgSendPtr(nsMutableArrayClass, rt.sel("array"));
+      for (const location of locations) {
+        rt.msgSendVoidPtr(
+          values,
+          rt.sel("addObject:"),
+          rt.msgSendPtrDouble(nsNumberClass, rt.sel("numberWithDouble:"), location),
+        );
+      }
+      rt.msgSendVoidPtr(feedMaskLayer, rt.sel("setLocations:"), values);
+    };
 
     return {
       kind,
-      updateFrame: (frame, contentHeight) => {
+      updateFrame: (frame, viewSize) => {
         if (disposed || window.isDestroyed()) return;
         const appearanceChanged = frame.isDark !== lastIsDark;
-        const needed = Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
+        const chromeNeeded = Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
+        const feedVisible = frame.feedMask !== null && frame.feedRects.length > 0;
+        const feedNeeded = feedVisible
+          ? Math.min(frame.feedRects.length, MAX_FLOATING_BOT_GLASS_RECTS)
+          : 0;
         // Resolve autoreleased NSAppearance fresh within the current runloop turn rather than caching raw pointers.
         const appearance =
-          appearanceChanged || glassPool.length < needed ? resolveAppearance(frame.isDark) : null;
+          appearanceChanged || chromePool.length < chromeNeeded || feedPool.length < feedNeeded
+            ? resolveAppearance(frame.isDark)
+            : null;
         if (appearanceChanged) {
           lastIsDark = frame.isDark;
         }
 
-        while (glassPool.length < needed) {
-          const created = createGlassView(appearance);
-          if (!created) break;
-          glassPool.push(created);
-        }
+        growPool(chromePool, chromeNeeded, appearance, false);
+        growPool(feedPool, feedNeeded, appearance, true);
 
         if (caTransactionClass) {
           rt.msgSendVoid(caTransactionClass, rt.sel("begin"));
@@ -533,41 +828,27 @@ export async function attachFloatingBotNativeGlass(
         }
 
         try {
-          for (let index = 0; index < glassPool.length; index += 1) {
-            const view = glassPool[index]!;
-            if (appearanceChanged && appearance) {
-              rt.msgSendVoidPtr(view, rt.sel("setAppearance:"), appearance);
-            }
-            const rectInput = index < needed ? frame.rects[index] : undefined;
-            if (
-              rectInput === undefined ||
-              rectInput.width <= 0.5 ||
-              rectInput.height <= 0.5 ||
-              rectInput.opacity <= 0.005
-            ) {
-              rt.msgSendVoidDouble(view, rt.sel("setAlphaValue:"), 0);
-              rt.msgSendVoidBool(view, rt.sel("setHidden:"), true);
-              continue;
-            }
-
-            const rect = toAppKitViewRect(rectInput, contentHeight, isFlipped);
-            const safeRadius = Math.min(rectInput.cornerRadius, rect.width / 2, rect.height / 2);
-            rt.msgSendVoidBool(view, rt.sel("setHidden:"), false);
-            rt.msgSendVoidRect(view, rt.sel("setFrame:"), {
-              origin: { x: rect.x, y: rect.y },
-              size: { width: rect.width, height: rect.height },
-            });
-            rt.msgSendVoidDouble(view, rt.sel("setAlphaValue:"), rectInput.opacity);
-            if (kind === "liquid") {
-              rt.msgSendVoidDouble(view, rt.sel("setCornerRadius:"), safeRadius);
-            } else {
-              const layer = rt.msgSendPtr(view, rt.sel("layer"));
-              if (layer) {
-                rt.msgSendVoidBool(layer, rt.sel("setMasksToBounds:"), true);
-                rt.msgSendVoidDouble(layer, rt.sel("setCornerRadius:"), safeRadius);
-              }
-            }
+          const changedAppearance = appearanceChanged ? appearance : null;
+          applyRects(
+            chromePool,
+            frame.rects,
+            chromeNeeded,
+            viewSize.height,
+            isFlipped,
+            changedAppearance,
+          );
+          rt.msgSendVoidBool(feedContainer, rt.sel("setHidden:"), !feedVisible);
+          if (frame.feedMask !== null && feedVisible) {
+            applyFeedMask(frame.feedMask, viewSize);
           }
+          applyRects(
+            feedPool,
+            frame.feedRects,
+            feedNeeded,
+            viewSize.height,
+            feedIsFlipped,
+            changedAppearance,
+          );
         } finally {
           if (caTransactionClass) {
             rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
@@ -586,7 +867,7 @@ export async function attachFloatingBotNativeGlass(
       dispose: () => {
         if (disposed) return;
         disposed = true;
-        for (const view of glassPool) {
+        for (const view of [...chromePool, ...feedPool, feedContainer]) {
           try {
             rt.msgSendVoid(view, rt.sel("removeFromSuperview"));
             rt.msgSendVoid(view, rt.sel("release"));
@@ -594,7 +875,8 @@ export async function attachFloatingBotNativeGlass(
             // Window teardown may already have released native views.
           }
         }
-        glassPool.length = 0;
+        chromePool.length = 0;
+        feedPool.length = 0;
       },
     };
   } catch {
