@@ -108,6 +108,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
+  // An older server rejects "auto" when it saves the setting.
+  const offersAutoWorkspace =
+    targets.length > 0 &&
+    targets.every(
+      (candidate) =>
+        environments.find((environment) => environment.environmentId === candidate.environmentId)
+          ?.serverConfig?.environment.capabilities.autoWorktree === true,
+    );
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
@@ -262,7 +270,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           <SelectPopup align="end" alignItemWithTrigger={false}>
             <SelectItem value="local">{resolveEnvModeLabel("local", m)}</SelectItem>
             <SelectItem value="worktree">{resolveEnvModeLabel("worktree", m)}</SelectItem>
-            <SelectItem value="auto">{resolveEnvModeLabel("auto", m)}</SelectItem>
+            {offersAutoWorkspace ? (
+              <SelectItem value="auto">{resolveEnvModeLabel("auto", m)}</SelectItem>
+            ) : null}
           </SelectPopup>
         </Select>
       }
