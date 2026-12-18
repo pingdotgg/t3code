@@ -14,6 +14,11 @@ const tooLarge = new ThreadHandoffError({
   message: "The No project folder exceeds the move limit of 50 MiB or 10,000 entries.",
 });
 
+const unsupported = new ThreadHandoffError({
+  reason: "refused",
+  message: "A No project move cannot include Git repositories, links or special files.",
+});
+
 export const pack = Effect.fn("HandoffScratch.pack")(
   function* (root: string, folder: string | null, outDir: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -57,10 +62,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         )
           continue;
         if (name.toLowerCase() === ".git" || (!directory && type !== "File")) {
-          return yield* new ThreadHandoffError({
-            reason: "refused",
-            message: "A No project move cannot include Git repositories, links or special files.",
-          });
+          return yield* unsupported;
         }
         if (directory) pending.push({ dir: relative, rules: ignored });
         else bytes += Number((yield* fs.lstat(path.join(folder, relative))).size);
@@ -69,10 +71,25 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       }
     }
     const bundlePath = path.join(outDir, "scratch.tar");
+    let refused = false;
     yield* Effect.tryPromise({
       try: () =>
         Tar.create(
-          { cwd: folder, file: bundlePath, noDirRecurse: true, portable: true, strict: true },
+          {
+            cwd: folder,
+            file: bundlePath,
+            noDirRecurse: true,
+            portable: true,
+            strict: true,
+            // Check tar's own stat before its async packer queues hardlinks, which can stall forever.
+            filter: (_, stat) => {
+              if ("isFile" in stat && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1))) {
+                return true;
+              }
+              refused = true;
+              return false;
+            },
+          },
           paths,
         ),
       catch: (cause) =>
@@ -82,6 +99,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
           cause,
         }),
     });
+    if (refused) return yield* unsupported;
     const bundleBytes = Number((yield* fs.stat(bundlePath)).size);
     if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
     return { bundlePath, bundleBytes };
