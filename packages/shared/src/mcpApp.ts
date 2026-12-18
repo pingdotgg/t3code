@@ -255,24 +255,9 @@ export function injectMcpAppCookieBootstrap(html: string): string {
   return insertAfterMcpAppPrefix(html, bootstrap);
 }
 
-/** Opaque documents throw on localStorage reads; provide a per-document in-memory fallback instead. */
+/** Opaque documents throw on localStorage reads; give each document an in-memory Storage instead. */
 export function injectMcpAppLocalStorageBootstrap(html: string): string {
-  const bootstrap = `<script>(function(){
-try{void window.localStorage;}catch(error){
-if(!error||error.name!=="SecurityError")return;
-var entries=new Map();
-var storage=Object.create(typeof window.Storage==="function"&&window.Storage.prototype?window.Storage.prototype:Object.prototype);
-Object.defineProperties(storage,{
-length:{configurable:true,get:function(){return entries.size;}},
-clear:{configurable:true,writable:true,value:function(){entries.clear();}},
-getItem:{configurable:true,writable:true,value:function(key){var name=String(key);return entries.has(name)?entries.get(name):null;}},
-key:{configurable:true,writable:true,value:function(index){var position=index>>>0;return position<entries.size?Array.from(entries.keys())[position]:null;}},
-removeItem:{configurable:true,writable:true,value:function(key){entries.delete(String(key));}},
-setItem:{configurable:true,writable:true,value:function(key,value){entries.set(String(key),String(value));}}
-});
-Object.defineProperty(window,"localStorage",{configurable:true,enumerable:true,get:function(){return storage;}});
-}
-})();</script>`;
+  const bootstrap = `<script>(function(){try{void window.localStorage;}catch(error){if(!error||error.name!=="SecurityError")return;var entries=new Map();var method=function(value){return {configurable:true,writable:true,value:value};};var storage=Object.create(typeof Storage==="function"?Storage.prototype:Object.prototype,{length:{configurable:true,get:function(){return entries.size;}},getItem:method(function(key){key=String(key);return entries.has(key)?entries.get(key):null;}),setItem:method(function(key,value){entries.set(String(key),String(value));}),removeItem:method(function(key){entries.delete(String(key));}),clear:method(function(){entries.clear();}),key:method(function(index){return Array.from(entries.keys())[index>>>0]??null;})});Object.defineProperty(window,"localStorage",{configurable:true,enumerable:true,get:function(){return storage;}});}})();</script>`;
   return insertAfterMcpAppPrefix(html, bootstrap);
 }
 
