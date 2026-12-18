@@ -3,8 +3,8 @@ internal import UIKit
 
 /// apps/mobile's swipe-dismissed toast (components/ui/Toast.tsx on iOS): a 28 pt glass capsule
 /// with a checkmark, a semibold footnote message and a compact action button, 8 pt above the
-/// host screen's bottom safe area, which already clears the tab bar. A sidebar toast stays inside
-/// the sidebar column, above its bottom search.
+/// visible tab bar. Beside the iPhone Duo's rail it ends level with the rail's tabs instead. A
+/// sidebar toast stays inside the sidebar column, above its bottom search.
 @MainActor
 final class ToastView: UIVisualEffectView {
   private static weak var current: ToastView?
@@ -23,15 +23,13 @@ final class ToastView: UIVisualEffectView {
     // apps/mobile's deviceType "phone": the Duo and iPad use even 20 pt insets.
     let phone = host.traitCollection.userInterfaceIdiom == .phone && !ComposeTab.isDuoDevice
     let resting = toast.bottomAnchor.constraint(
-      equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+      equalTo: host.topAnchor, constant: restingBottom(in: host))
     resting.priority = .defaultHigh
     var constraints = [
       toast.leadingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.leadingAnchor, constant: phone ? 29 : 20),
       toast.trailingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: phone ? -23 : -20),
-      toast.bottomAnchor.constraint(
-        lessThanOrEqualTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8),
       resting,
     ]
     // iOS 26's glass toolbar (the Duo sidebar's search) floats over the safe area instead of
@@ -51,6 +49,26 @@ final class ToastView: UIVisualEffectView {
       toast.transform = .identity
     }
     UIAccessibility.post(notification: .announcement, argument: message)
+  }
+
+  /// The toast's bottom edge in host points: 8 pt above T3's floating tab bar, which the host's
+  /// safe area doesn't include, or level with the tab platter beside the iPhone Duo's rail.
+  private static func restingBottom(in host: UIView) -> CGFloat {
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      switch host.traitCollection.verticalBarEdge {
+      case .leading, .trailing:
+        // Where the composer and the Duo list's search field end too.
+        return host.bounds.maxY
+          - host.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
+      default:
+        break
+      }
+    }
+    #endif
+    let safeBottom = host.bounds.maxY - host.safeAreaInsets.bottom - 8
+    guard let barTop = ComposeTab.floatingBarTop(in: host) else { return safeBottom }
+    return min(safeBottom, barTop - 8)
   }
 
   /// Where a visible search capsule in the lower half of the host starts, in host points. UIKit
