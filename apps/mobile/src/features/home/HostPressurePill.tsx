@@ -340,7 +340,7 @@ function HostPressureAgentRow(props: {
             ? undefined
             : props.onOpenThread({ environmentId: props.environmentId, threadId })
         }
-        className="min-w-0 flex-1 active:opacity-70"
+        className="min-h-[44px] min-w-0 flex-1 justify-center active:opacity-70"
       >
         <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
           {name}
@@ -353,12 +353,11 @@ function HostPressureAgentRow(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Move ${{ name }} to another machine`}
-          hitSlop={8}
           onPress={() => {
             collapseWarning();
             navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId });
           }}
-          className="active:opacity-70"
+          className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-70"
         >
           <AppText textRole="footnote" className="font-t3-medium text-foreground">
             {gt`Move`}
@@ -370,7 +369,6 @@ function HostPressureAgentRow(props: {
           accessibilityRole="button"
           accessibilityLabel={gt`Force stop ${{ name }}`}
           disabled={stopping}
-          hitSlop={8}
           onPress={() => {
             // The server targets the active run, else the latest that started, and refuses a
             // stale id as superseded. Binding it means a run started while the dialog was open
@@ -386,7 +384,7 @@ function HostPressureAgentRow(props: {
               onConfirm: () => void forceStop(threadId, runId),
             });
           }}
-          className={`active:opacity-70 ${stopping ? "opacity-50" : ""}`}
+          className={`min-h-[44px] justify-center active:opacity-70 ${stopping ? "opacity-50" : ""}`}
         >
           <AppText textRole="footnote" className="font-t3-medium text-danger-foreground">
             {stopping ? gt`Stopping...` : gt`Force stop`}

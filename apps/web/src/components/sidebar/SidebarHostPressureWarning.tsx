@@ -34,7 +34,7 @@ import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadH
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
@@ -276,9 +276,12 @@ function HostPressureAgentRow(props: {
         {hostPressureAgentUsage(gt, props.agent, props.rankedBy)}
       </span>
       {threadRef !== null && canMove ? (
-        <InlineButton tone="muted" onClick={() => openThreadHandoffDialog(threadRef)}>
+        <PopoverClose
+          render={<InlineButton tone="muted" />}
+          onClick={() => openThreadHandoffDialog(threadRef)}
+        >
           <T>Move</T>
-        </InlineButton>
+        </PopoverClose>
       ) : null}
       {threadId !== null && forceStop.canForceStop ? (
         <InlineButton

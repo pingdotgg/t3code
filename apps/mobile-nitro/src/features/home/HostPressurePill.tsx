@@ -438,6 +438,7 @@ function HostPressureAgentRow(props: {
       </Text>
       {threadId !== null && canMove ? (
         <Pressable
+          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
           onPress={() => {
             collapseWarning();
             navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId });
