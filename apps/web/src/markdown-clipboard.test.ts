@@ -6,7 +6,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "./markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
 import { markdownTree } from "./markdown/wordsHast";
@@ -488,6 +488,21 @@ describe("copying a table as HTML", () => {
 });
 
 describe("copying a table as CSV", () => {
+  it("keeps a footnote number apart from the value it annotates", () => {
+    const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Qty")))),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("12"), new FakeElement("SUP").append(ref.append(new FakeText("1"))))),
+      ),
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Qty\n12[1]");
+    expect(serializeTableElementToHtml(table).includes(">12[1]</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\n12[1]")).toBe(true);
+    expect(serializeTableElementToMarkdown(table).includes("| 12[^1] |")).toBe(true);
+  });
+
   const row = (...cells: FakeElement[]) => new FakeElement("TR").append(...cells);
   const td = (...children: Array<FakeElement | FakeText>) =>
     new FakeElement("TD").append(...children);
