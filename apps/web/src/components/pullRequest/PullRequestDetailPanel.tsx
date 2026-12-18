@@ -87,6 +87,7 @@ import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import {
+  changeRequestMediaHost,
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -357,13 +358,13 @@ function pullRequestMarkdownContext(
   repository: string | null,
   threadRef: ScopedThreadRef | null,
 ) {
+  const changeRequest = provider === null || url === null ? null : { provider, url };
   return {
-    extensions: pullRequestMarkdownExtensions(
-      provider === null || url === null ? null : { provider, url },
-    ),
+    extensions: pullRequestMarkdownExtensions(changeRequest),
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    host: changeRequestMediaHost(changeRequest) ?? null,
   };
 }
 
