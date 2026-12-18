@@ -1025,16 +1025,41 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
   };
   const present = (slot: Slot<SidebarMessage>) =>
     slot !== null && slot !== undefined && slot !== false;
+  const outlineEnd = (["pullRequest", "agents"] as const).flatMap((id) =>
+    shown.filter((token) => token.id === id),
+  );
+  const joinedLine = withoutStraySpacers([
+    ...CARD_LINES.filter((line) => line !== titleLine).flatMap((line) => traits(layout[line])),
+    ...outlineEnd,
+  ]);
+  // In the row layout an end sits right after a spacer, or after a title stretching on a line
+  // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
+  const sitsRight = (token: SidebarRowToken) => {
+    const line = CARD_LINES.map((name) => layout[name]).find((tokens) => tokens.includes(token));
+    const before = (line ?? []).slice(0, line?.indexOf(token) ?? 0);
+    return (
+      before.some((item) => item.id === "spacer") ||
+      (before.some((item) => item.id === "title") &&
+        !(line ?? []).some((item) => item.id === "spacer"))
+    );
+  };
+  // The provider icon decides, or the pull request when it is the only end item that draws.
+  const endLead = outlineEnd.filter((token) => present(node(token))).at(-1);
+  const underTitleLine =
+    endLead !== undefined &&
+    sitsRight(endLead) &&
+    !joinedLine.some((token) => token.id === "spacer")
+      ? [
+          ...joinedLine.slice(0, -outlineEnd.length),
+          { id: "spacer", form: null, key: "outline-end-spacer" } satisfies SidebarRowToken,
+          ...outlineEnd,
+        ]
+      : joinedLine;
   const lines = resolveSidebarRowLines({
     lines: {
       top: [],
       middle: traits(layout[titleLine]),
-      bottom: withoutStraySpacers([
-        ...CARD_LINES.filter((line) => line !== titleLine).flatMap((line) => traits(layout[line])),
-        ...(["pullRequest", "agents"] as const).flatMap((id) =>
-          shown.filter((token) => token.id === id),
-        ),
-      ]),
+      bottom: underTitleLine,
     },
     titleLine: "middle",
     keepLines: ["bottom"],
