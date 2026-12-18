@@ -220,6 +220,20 @@ function LabsSettingsContent(
             onToggle: setClient({ sidebarThreadGroupTint: !client.sidebarThreadGroupTint }),
           }),
         }),
+        Settings.Row(h, {
+          id: "broadcast-mode",
+          title: settingTitle("broadcast-mode", m),
+          description: m(
+            msg(
+              "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.broadcastMode,
+            label: settingTitle("broadcast-mode", m),
+            onToggle: setClient({ broadcastMode: !client.broadcastMode }),
+          }),
+        }),
         isElectron
           ? Settings.Row(h, {
               id: "thread-popout-windows",

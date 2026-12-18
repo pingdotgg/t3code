@@ -317,6 +317,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
+    id: "broadcast-mode",
+    title: msg("Broadcast mode"),
+    to: "labs",
+    searchTerms: [msg("streaming screen sharing privacy secrets")],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "chat",

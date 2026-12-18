@@ -399,7 +399,8 @@ export const ConnectAgentView = Html.component({
                 .attr("autocomplete", "one-time-code")
                 .attr("autocapitalize", "none")
                 .attr("spellcheck", "false")
-                .attr("placeholder", m(msg("Paste a code"))),
+                .attr("placeholder", m(msg("Paste a code")))
+                .attr("data-broadcast-field", ""),
               h.p
                 .class("text-xs text-muted-foreground")
                 .children(

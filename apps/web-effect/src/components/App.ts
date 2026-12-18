@@ -193,6 +193,7 @@ import {
 } from "./device/agentOpenedDevices.ts";
 import { deviceTabId } from "./device/deviceTarget.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
+import { APP_NAME } from "../lib/appName.ts";
 
 export { AppMessage, AppModel, AppProps };
 
@@ -207,9 +208,6 @@ const visitTracker = (model: AppState) => {
     Stream.unwrap(Effect.map(T3Server.T3Server, (server) => server.trackThreadVisit(active))),
   );
 };
-
-// The page's own name (index.html), which every window title ends with.
-const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
 /** apps/web's resolveWindowTitleThreadStatus: what the open thread is doing, if it needs saying. */
 const windowTitleThreadStatus = (
@@ -236,6 +234,8 @@ const windowTitleThreadStatus = (
 
 /** apps/web's document title: the open thread and its project, or the app alone. */
 const documentTitle = (model: AppState) => {
+  // apps/web: a broadcast shows no thread or project names in the window title.
+  if (model.broadcastMode) return APP_NAME;
   const active = activeThreadOf(model);
   const context = active === null ? null : threadContextOf(model, active);
   const project = context?.project ?? null;
