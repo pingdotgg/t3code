@@ -177,13 +177,14 @@ function relayClock(clock: Clock.Clock) {
       if (!correction) return local;
       const drift = local - ticks - correction.originNs;
       if (drift <= -SECOND_NS || drift >= SECOND_NS) {
-        // A forward jump that leaves the clock skewed can be sleep with paused monotonic time.
-        if (
-          drift < 0n ||
-          (drift >= correction.offsetNs - SECOND_NS && drift <= correction.maxOffsetNs)
-        ) {
+        if (drift >= correction.offsetNs - SECOND_NS && drift <= correction.maxOffsetNs) {
           correction = undefined;
           return local;
+        }
+        // Sleep can explain a forward jump, but a backward step changes the remaining skew.
+        if (drift < 0n) {
+          correction.offsetNs -= drift;
+          correction.maxOffsetNs -= drift;
         }
         correction.originNs = local - ticks;
       }
