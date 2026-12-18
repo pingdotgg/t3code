@@ -18523,13 +18523,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
         if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
-          const { run, providerThread } = yield* projectionStore
-            .getRunningTurnContext(command.threadId)
-            .pipe(mapDispatchError(command));
-          // Git work can take long enough for the caller's turn to end or be stopped.
+          const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+            runStatuses: ["preparing", "starting", "running", "waiting"],
+          });
+          const run = runs[0];
+          // A late workspace change would detach the replacement run's session.
+          if (run !== undefined && run.id !== command.continuation.resumeRunId) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Another run took over the thread during the worktree handoff.",
+            });
+          }
           if (
-            run?.id !== command.continuation.resumeRunId ||
-            providerThread === undefined ||
+            run?.status !== "running" ||
+            run.providerThreadId === null ||
             (yield* stopReachedRun(command, command.threadId, run.id))
           ) {
             continuation = undefined;

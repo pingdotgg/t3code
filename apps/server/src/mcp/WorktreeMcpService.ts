@@ -4,6 +4,7 @@ import {
   type TaskFolderError,
   MessageId,
   type ProjectId,
+  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
@@ -39,6 +40,7 @@ export class WorktreeMcpService extends Context.Service<
     readonly handoff: (
       scope: McpInvocationScope,
       input: WorktreeMcpHandoffInput,
+      activeRunId: RunId | null,
     ) => Effect.Effect<WorktreeMcpHandoffResult, WorktreeMcpFailure>;
     readonly status: (
       scope: McpInvocationScope,
@@ -162,6 +164,7 @@ const make = Effect.gen(function* () {
   const performHandoff = Effect.fn("WorktreeMcpService.performHandoff")(function* (
     scope: McpThreadInvocationScope,
     input: WorktreeMcpHandoffInput,
+    resumeRunId: RunId | null,
   ) {
     const alreadyInWorktree = (worktreePath: string) =>
       failure(
@@ -179,12 +182,6 @@ const make = Effect.gen(function* () {
         `Thread '${scope.thread.threadId}' is archived and cannot be handed off to a worktree.`,
       );
     }
-    const resumeRunId =
-      input.continuationPrompt === undefined
-        ? (yield* threadManagement
-            .getThreadShell(scope.thread.threadId)
-            .pipe(asOperationFailed("Unable to read the calling turn")))?.activeRunId
-        : undefined;
 
     const project = yield* loadProject(scope, projection.thread.projectId);
     const projectCwd = project.workspaceRoot;
@@ -405,7 +402,7 @@ const make = Effect.gen(function* () {
                       text: input.continuationPrompt,
                     },
                   }
-                : resumeRunId == null
+                : resumeRunId === null
                   ? {}
                   : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
@@ -503,7 +500,7 @@ const make = Effect.gen(function* () {
   });
 
   const handoff: WorktreeMcpService["Service"]["handoff"] = Effect.fn("WorktreeMcpService.handoff")(
-    function* (callerScope, input) {
+    function* (callerScope, input, activeRunId) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
       // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
@@ -518,7 +515,7 @@ const make = Effect.gen(function* () {
             );
           }
           handoffThreadsInFlight.add(scope.thread.threadId);
-          return restore(performHandoff(scope, input)).pipe(
+          return restore(performHandoff(scope, input, activeRunId)).pipe(
             Effect.ensuring(
               Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId)),
             ),
