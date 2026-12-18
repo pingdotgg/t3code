@@ -567,16 +567,18 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       while (true) {
         if (stopped || connectionScope !== scope) return;
         yield* Effect.sleep(delay);
-        const result = yield* lock
-          .withPermit(
-            Effect.suspend(() => (stopped || ready ? Effect.void : connect().pipe(Effect.asVoid))),
-          )
-          .pipe(Effect.result);
-        if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
-        if (connectionScope && connectionScope !== scope)
-          yield* Scope.close(connectionScope, Exit.void);
-        connectionScope = scope;
+        const failed = yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (stopped || ready !== null || connectionScope !== scope) return false;
+            const result = yield* connect().pipe(Effect.asVoid, Effect.result);
+            if (result._tag === "Success") return false;
+            if (stopped || ready !== null || connectionScope !== null) return false;
+            connectionScope = scope;
+            yield* onStatus("failed", result.failure.message);
+            return true;
+          }),
+        );
+        if (!failed) return;
         delay = Math.min(delay * 2, 30000);
       }
     }).pipe(Effect.forkIn(parentScope));
