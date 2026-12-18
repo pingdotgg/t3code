@@ -118,10 +118,16 @@ export function cachedTestTasks(
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
   const packages = new Map<string, Array<string>>();
+  const owners = new Map<string, string>();
   for (const file of sorted) {
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     const entries = packages.get(directory) ?? [];
     entries.push(file);
