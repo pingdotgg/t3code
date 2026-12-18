@@ -296,6 +296,42 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
+    ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
+    ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+  ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
+    expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
+  });
+
+  it.each([
+    ["==12==    at 0x401136: f (src/w.c:3)", "src/w.c:3", 26],
+    [
+      "==12==    by 0x48D2A1B: ??? (in /usr/lib/x86_64-linux-gnu/libc.so.6)",
+      "/usr/lib/x86_64-linux-gnu/libc.so.6",
+      32,
+    ],
+  ])("keeps the single link of the valgrind frame in %j", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    "==12== ERROR SUMMARY: 1 errors from 1 contexts (suppressed: 0 from 0)",
+    "==12== Invalid read of size 4",
+    "==12==    at 0x4018D5: g (w.c)",
+    "==12==    by 0x401136: f (w.c:3",
+  ])("leaves the other valgrind line %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
+
   it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
     expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
   });
