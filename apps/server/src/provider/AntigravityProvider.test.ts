@@ -687,6 +687,46 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("gives a model first seen in a live session an active thinking level (#59476)", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      const thinking = {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const models = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-helium", name: "Gemini Helium" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      yield* harness.provider.onSessionStarted(
+        { ...started, sessionSetupResult: { sessionId: "s", configOptions: [models, thinking] } },
+        "/workspace",
+      );
+      // A thread opens on the newly released model without choosing a level; agy reports its default.
+      yield* harness.provider.onConfigOptionsUpdated([
+        { ...models, currentValue: "gemini-helium" },
+        thinking,
+      ]);
+
+      const helium = (yield* harness.provider.snapshot.getSnapshot).models.find(
+        (model) => model.slug === "gemini-helium",
+      );
+      expect(helium?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+        id: "thought_level",
+        currentValue: "high",
+      });
+    }),
+  );
+
   it.effect("retains known account metadata when a local health check fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
