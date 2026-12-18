@@ -865,14 +865,18 @@ describe("DocumentText", () => {
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
+              // Impress saves an inserted formula as an object frame; its MathML is in its own folder.
+              '<draw:frame xmlns:xlink="http://www.w3.org/1999/xlink"><draw:object xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><loext:p xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"/></draw:object><draw:image xlink:href="./ObjectReplacements/Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>' +
               '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
               '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
+            "Object 1/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m c^2</annotation></semantics></math>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\nE=m c^2\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
-          absent: ["Hidden draft"],
+          absent: ["Hidden draft", "StarMath"],
         },
         {
           ext: "epub",
@@ -1037,6 +1041,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
+            NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
