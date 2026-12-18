@@ -85,9 +85,8 @@ it.each([
       expect(rewritten).toContain(`new URL("${target.href}")`);
       expect(rewritten).toContain("const directSocketHost = socketHost;");
       expect(rewritten).toContain("clearInterval(pingIntervalId); onDisconnection();");
-      expect(rewritten).toContain(
-        "await waitForSuccessfulPing(url.href); await transport.connect(createHMRHandler(handleMessage));",
-      );
+      expect(rewritten).not.toContain("await waitForSuccessfulPing(url.href)");
+      expect(rewritten).toContain("await transport.connect(createHMRHandler(handleMessage));");
       // Exercise Vite's rewritten socket adapter before its normalizer can cache
       // a rejected promise. The first open works, then the network drops twice.
       const adapter = rewritten.slice(

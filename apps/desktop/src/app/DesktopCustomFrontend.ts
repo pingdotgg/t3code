@@ -19,7 +19,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 type Selection = DesktopAppSettings.CustomFrontend;
 type FrontendInput = { readonly server: string } | { readonly directory: string };
 export type CustomFrontendSource =
-  | (Required<ProxySource> & { documentUnavailable?: boolean })
+  | (Required<ProxySource> & { watchVersion?: number; loadFailure?: "document" | "script" })
   | { readonly assetDirectory: string };
 
 export class DesktopCustomFrontend extends Context.Service<
@@ -134,8 +134,12 @@ const make = Effect.gen(function* () {
           "identity" in next.source &&
           current.identity.instance === next.source.identity.instance
         ) {
-          // In-flight document requests still report their result on this source.
-          if (current.documentUnavailable) yield* reload;
+          current.watchVersion = (current.watchVersion ?? 0) + 1;
+          if (current.loadFailure === "document") yield* reload;
+          else if (current.loadFailure === "script") {
+            delete current.loadFailure;
+            yield* window.runMainContentsCommand("reloadIfBooting");
+          }
           return;
         }
         current = next.source;

@@ -32,14 +32,14 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronDialog from "./ElectronDialog.ts";
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
-const reload = vi.fn<() => void>();
+const reload = vi.fn<(command: DesktopWindow.MainWindowContentsCommand) => void>();
 
 const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
   DesktopCustomFrontend.layer.pipe(
     Layer.provideMerge(settings),
     Layer.provideMerge(
       Layer.mock(DesktopWindow.DesktopWindow, {
-        runMainContentsCommand: () => Effect.sync(reload),
+        runMainContentsCommand: (command) => Effect.sync(() => reload(command)),
       }),
     ),
     Layer.provideMerge(
@@ -246,6 +246,11 @@ describe("ElectronProtocol", () => {
         }
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
+        const document = () =>
+          Effect.promise(() =>
+            handler!(new Request("t3code://app/", { headers: { accept: "text/html" } })),
+          );
+        assert.equal((yield* document()).status, 200);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
         const reconnect = Effect.promise(async () => {
@@ -276,15 +281,28 @@ describe("ElectronProtocol", () => {
         yield* reconnect;
         assert.equal(reload.mock.calls.length, 1);
         response.resolve(new Response(null, { status: 503 }));
-        const unavailable = yield* Effect.promise(() => pending);
+        assert.equal((yield* Effect.promise(() => pending)).status, 200);
+        assert.equal(reload.mock.calls.length, 1);
+
+        netFetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        const unavailable = yield* document();
         assert.include(yield* Effect.promise(() => unavailable.text()), "Try again");
         yield* reconnect;
+        assert.deepEqual(reload.mock.calls.at(-1), ["forceReload"]);
         assert.equal(reload.mock.calls.length, 2);
+
+        assert.equal((yield* document()).status, 200);
+        netFetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        assert.equal((yield* request("/src/bootstrap.ts")).status, 503);
+        yield* reconnect;
+        assert.deepEqual(reload.mock.calls.at(-1), ["reloadIfBooting"]);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 3);
 
         // A Vite restart: the same checkout key answers with a new instance.
         instance = "vite-2";
         yield* reconnect;
-        assert.equal(reload.mock.calls.length, 3);
+        assert.equal(reload.mock.calls.length, 4);
         assert.equal(changed.mock.calls.length, 1);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
