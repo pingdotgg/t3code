@@ -204,6 +204,9 @@ describe("GuestPage", () => {
     await using screen = await render(<GuestPage />, { container });
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
+    // The owner wrote the message; screen readers must not tell the guest it was theirs.
+    await expect.element(screen.getByRole("heading", { name: "Owner" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "You", exact: true }).elements()).toHaveLength(0);
     // A finished turn folds its work, as it does for the owner; the command is inside.
     await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
     await expect.element(screen.getByText("vp run check:changed")).toBeVisible();
