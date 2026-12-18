@@ -517,6 +517,29 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  it.effect("seeds the profile's own MCP OAuth tokens from the standalone CLI once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const userTokens = path.join(userHome, ".gemini", "antigravity-cli", "mcp_oauth_tokens.json");
+      const profileTokens = path.join(profileDirectory, "antigravity-acp", "mcp_oauth_tokens.json");
+      yield* fs.makeDirectory(path.dirname(userTokens), { recursive: true });
+      yield* fs.writeFileString(userTokens, "user tokens");
+
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* fs.readFileString(profileTokens)).toBe("user tokens");
+
+      yield* fs.writeFileString(profileTokens, "profile tokens");
+      yield* fs.writeFileString(userTokens, "rotated user tokens");
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* fs.readFileString(profileTokens)).toBe("profile tokens");
+      expect(yield* fs.readFileString(userTokens)).toBe("rotated user tokens");
+    }),
+  );
+
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
