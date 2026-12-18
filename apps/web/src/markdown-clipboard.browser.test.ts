@@ -1,9 +1,12 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
+  serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
+import { markdownTree } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -64,6 +67,38 @@ describe("restoring pasted Markdown links", () => {
 });
 
 describe("copying rendered links", () => {
+  it.each(["+", "", "-", " + ", "/", ","])(
+    "keeps both email destinations around %j in a copied table",
+    (separator) => {
+      const root = document.createElement("div");
+      const render = (markdown: string) => {
+        root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+      };
+      render(`| Team |\n| --- |\n| <ops@example.com>${separator}<admin@example.com> |`);
+      const copied = serializeTableElementToMarkdown(root.querySelector("table")!);
+      render(copied);
+      expect([...root.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
+        "mailto:ops@example.com",
+        "mailto:admin@example.com",
+      ]);
+    },
+  );
+
+  it("keeps a trailing domain-like suffix outside a copied table email link", () => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+    };
+    render("| Team |\n| --- |\n| <admin@example.com>.team |");
+    const copied = serializeTableElementToMarkdown(root.querySelector("table")!);
+    render(copied);
+    const cell = root.querySelector("td");
+    expect(cell?.textContent).toBe("admin@example.com.team");
+    expect([...cell!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
+      "mailto:admin@example.com",
+    ]);
+  });
+
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
     const container = document.createElement("div");
     container.innerHTML =
