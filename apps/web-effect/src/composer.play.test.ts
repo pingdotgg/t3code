@@ -3148,6 +3148,13 @@ it.effect(
             HtmlLocator.role("button", { name: "Secure or remove pending keys before sending." }),
           )
           .toBeDisabled();
+        yield* play.press("s", { meta: true });
+        yield* play
+          .expect(Locator.text("Secure or remove pending keys before stashing."))
+          .toExist();
+        yield* play
+          .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
+          .toBeAbsent();
         yield* play.click(HtmlLocator.role("button", { name: "Secure key" }));
         yield* play.expect(HtmlLocator.role("button", { name: "Secure key" })).toBeAbsent();
         yield* play
@@ -3161,6 +3168,13 @@ it.effect(
         assert.deepStrictEqual(yield* Ref.get(calls), [
           { _tag: "storePastedSecret", threadId: ThreadId.make("thread-1") },
         ]);
+        // The saved key's file is on this machine, so its stash entry restores only here.
+        yield* play.press("s", { meta: true });
+        yield* play
+          .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
+          .toExist();
+        const [entry] = yield* (yield* ComposerApi.ComposerApi).listStash;
+        assert.strictEqual(entry?.secretEnvironmentId, memoryEnvironmentId);
       }).pipe(
         Effect.provide(
           LayersFixtures.makeTestWith(

@@ -956,16 +956,24 @@ class ReadDraftImage extends Command.Service<ReadDraftImage>()("t3/ComposerReadD
 }
 
 class SaveStash extends Command.Service<SaveStash>()("t3/ComposerSaveStash", {
-  args: { draft: StoredDraft, context: Schema.optional(DraftContext) },
+  args: {
+    draft: StoredDraft,
+    context: Schema.optional(DraftContext),
+    secretEnvironmentId: Schema.optional(EnvironmentId),
+  },
   success: ComposerMessage,
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ draft, context }) =>
+      return ({ draft, context, secretEnvironmentId }) =>
         api
-          .saveStash(context === undefined ? draft : { ...draft, context })
+          .saveStash({
+            ...draft,
+            ...(context === undefined ? {} : { context }),
+            ...(secretEnvironmentId === undefined ? {} : { secretEnvironmentId }),
+          })
           .pipe(Effect.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })));
     }),
   );
@@ -8068,6 +8076,18 @@ const stashDraft = ($: ComposerStep) => {
   if ($.model.previewFilesPending || $.model.skillTextRead !== null) {
     return previewFilesPendingNotice($, "stash");
   }
+  if ($.reads.pendingKeys.length > 0) {
+    return $.send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-stash-pending-keys",
+        variant: "info",
+        title: messagesFor($.reads.i18n.locale)(
+          msg("Secure or remove pending keys before stashing."),
+        ),
+      }),
+    );
+  }
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash", stashHighlight: null }) : $.model;
@@ -8092,7 +8112,16 @@ const stashDraft = ($: ComposerStep) => {
       reattach: [],
       pending: (list) => list.filter((entry) => !stashed.has(entry.id)),
     })
-    .run(SaveStash.make(context === null ? { draft } : { draft, context }));
+    .run(
+      SaveStash.make({
+        draft,
+        ...(context === null ? {} : { context }),
+        // apps/web: saved keys' files are on this machine, so the entry restores only here.
+        ...(pastedSecretReferenceFiles(text).length > 0
+          ? { secretEnvironmentId: $.props.environmentId }
+          : {}),
+      }),
+    );
 };
 
 const draftContextOf = (
@@ -10273,6 +10302,21 @@ export const ComposerNoDeps = ComposerDef.make({
     RestoredStash: ($, { id, mentionsReadable }) => {
       const entry = $.model.stash.find((e) => e.id === id);
       if (!entry) return $.model;
+      if (
+        entry.secretEnvironmentId !== undefined &&
+        entry.secretEnvironmentId !== $.props.environmentId
+      ) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-stash-secret-environment",
+            variant: "error",
+            title: m(msg("Stashed files belong to another environment")),
+            description: m(msg("Restore this prompt in the environment that received its files.")),
+          }),
+        );
+      }
       // apps/web: restoring drops a thread this machine cannot read, so a stash naming another
       // machine's threads restores only where those threads can be read.
       const foreign = [
@@ -10320,6 +10364,9 @@ export const ComposerNoDeps = ComposerDef.make({
               draftFiles($.model, $.model.draft),
             ),
             ...(context === null ? {} : { context }),
+            ...(pastedSecretReferenceFiles($.model.draft).length > 0
+              ? { secretEnvironmentId: $.props.environmentId }
+              : {}),
           }),
         );
       }

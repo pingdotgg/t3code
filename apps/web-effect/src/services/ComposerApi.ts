@@ -356,6 +356,7 @@ export class ComposerApi extends Context.Service<
       readonly previews?: Readonly<Record<string, string>> | undefined;
       readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
       readonly context?: DraftContext | undefined;
+      readonly secretEnvironmentId?: EnvironmentId | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /**
@@ -1193,6 +1194,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
   readonly previews?: Readonly<Record<string, string>> | undefined;
   readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
   readonly context?: DraftContext | undefined;
+  readonly secretEnvironmentId?: EnvironmentId | undefined;
 }) {
   const id = yield* nextId("stash");
   const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -1204,6 +1206,9 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
     ...(input.previews === undefined ? {} : { previews: { ...input.previews } }),
     ...(input.files === undefined ? {} : { files: [...input.files] }),
     ...(input.context === undefined ? {} : { context: input.context }),
+    ...(input.secretEnvironmentId === undefined
+      ? {}
+      : { secretEnvironmentId: input.secretEnvironmentId }),
   };
 });
 
