@@ -125,4 +125,15 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("name the host app first, because the ACP agent's own system prompt claims it is standalone", () => {
+    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const injected = t3AcpPromptWithInstructions({ prompt: "Hi.", state });
+    assert.match(injected, /^<t3_code_instructions>\nYou are running as an agent inside T3 Code/);
+    // An unchanged state still skips the whole block, identity included.
+    assert.equal(
+      t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
+      "Again.",
+    );
+  });
 });
