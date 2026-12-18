@@ -131,11 +131,11 @@ export function EpubNarration(props: {
     <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1">
       <Button size="sm-touch" variant="outline" onClick={toggle}>
         {playing ? <PauseIcon /> : <HeadphonesIcon />}
-        {playing ? gt("Pause narration") : gt("Read aloud")}
+        {playing ? gt`Pause narration` : gt`Read aloud`}
       </Button>
       {failed ? (
         <span role="status" className="text-xs">
-          {gt("Could not play narration.")}
+          {gt`Could not play narration.`}
         </span>
       ) : null}
       <audio

@@ -13,7 +13,7 @@ import {
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
-import { requestWorkspaceFocus } from "../lib/workspaceFocus";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
@@ -84,6 +84,13 @@ export function AppRouteModal({
         if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
           return eventDetails.cancel();
         }
+        // Some IMEs cancel composition with an Escape that reports keyCode 229.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.isComposing || eventDetails.event.keyCode === 229)
+        ) {
+          return eventDetails.cancel();
+        }
         // Esc from a layer outside Base UI (Clerk's modals) is that layer's to handle.
         const target = eventDetails.event.target;
         if (
@@ -135,7 +142,12 @@ export function AppRouteModal({
             finalFocus={(closeType) => {
               const keyboardClose =
                 closeType === "keyboard" || closeReasonRef.current === "imperative-action";
-              if (!keyboardClose || !opener?.isConnected) return false;
+              if (!keyboardClose) return false;
+              if (!opener?.isConnected || opener === document.body) {
+                // Dismissing a popup on open can remove its focused control.
+                requestWorkspaceContentFocus();
+                return false;
+              }
               if (!opener.closest("[inert]")) return opener;
               // The thread behind the modal stays inert until the route closes, so its area
               // takes focus once it is usable again.
@@ -174,7 +186,7 @@ export function AppRouteModalClose() {
     <SharedTooltipTrigger
       render={
         <DialogPrimitive.Close
-          aria-label={gt("Close")}
+          aria-label={gt`Close`}
           render={<Button size="icon-sm" variant="ghost" />}
         />
       }

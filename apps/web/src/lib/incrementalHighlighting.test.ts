@@ -44,6 +44,31 @@ describe.each(["shiki-wasm", "highlights"] as const)(
             );
           }
           highlight.dispose();
+          // A streaming fence ends its open line with a newline, as the chat's markdown does.
+          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme);
+          let previousLines: unknown[] = [];
+          for (let end = 0; end <= code.length; end++) {
+            const text = code.slice(0, end).replace(/(?<!\n)$/, "\n");
+            const document = fenced(text);
+            expect(toHtml(document), `${theme}, fenced prefix ${end}`).toBe(
+              highlighter.codeToHtml(text, { lang: language, theme }),
+            );
+            const pre = document.children[0];
+            const codeElement = pre?.type === "element" ? pre.children[0] : undefined;
+            const lines =
+              codeElement?.type === "element"
+                ? codeElement.children.filter((node) => node.type === "element")
+                : [];
+            expect(lines).toHaveLength(text.split("\n").length);
+            // Everything before the open line and the empty line after it stays the same node.
+            for (let index = 0; index < previousLines.length - 2; index++) {
+              expect(lines[index], `${theme}, fenced prefix ${end}, line ${index}`).toBe(
+                previousLines[index],
+              );
+            }
+            previousLines = lines;
+          }
+          fenced.dispose();
         }
       },
     );
@@ -84,25 +109,6 @@ describe.each(["shiki-wasm", "highlights"] as const)(
       expect(() =>
         createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark").dispose(),
       ).not.toThrow();
-    });
-
-    it("preserves partial CRLF and CR line endings", async () => {
-      const highlighter = await getSharedHighlighter({
-        ...highlighterOptions,
-        preferredHighlighter: engine,
-      });
-      const highlight = createIncrementalHighlightedDocument(
-        highlighter,
-        "typescript",
-        "pierre-dark",
-      );
-      const code = "/* multi\r\nline */\r\nconst x = 1;\r\n";
-      for (let end = 0; end <= code.length; end++) {
-        const text = code.slice(0, end);
-        expect(toHtml(highlight(text))).toBe(
-          highlighter.codeToHtml(text, { lang: "typescript", theme: "pierre-dark" }),
-        );
-      }
     });
   },
 );

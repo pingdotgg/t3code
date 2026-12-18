@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - This developer command reads local credential files.
+// oxlint-disable effecttsgo/node-builtin-import -- This developer command reads local credential files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Effect from "effect/Effect";

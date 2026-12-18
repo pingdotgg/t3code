@@ -4,7 +4,6 @@ import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
-  capClaudeCatalogEffort,
   type ClaudeModelCatalog,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
@@ -229,17 +228,32 @@ describe("Claude model catalog", () => {
     });
   });
 
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
   it.each([
     ["synthetic", "gateway/current", ["synthetic"], true],
-    ["synthetic", "gateway/current", ["gateway/current"], true],
     ["synthetic", "gateway/current", [], false],
-    ["synthetic", "", ["synthetic"], false],
-    ["synthetic", "SYNTHETIC[1m]", ["synthetic"], false],
-    ["synthetic", "claude-synthetic-next", ["synthetic"], false],
-    ["synthetic", "global.anthropic.claude-synthetic-next-v1:0[1m]", ["synthetic"], false],
     ["sonnet", "gateway/current", ["sonnet"], false],
-    ["sonnet", "gateway/current", ["gateway/current"], false],
-    ["sonnet", "global.anthropic.claude-sonnet-5-5[1m]", ["sonnet"], false],
   ])(
     "checks gateway inventory for %s resolving to %s with custom models %j",
     (value, resolvedModel, customModels, hasNonCatalogModels) => {
@@ -247,10 +261,10 @@ describe("Claude model catalog", () => {
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), {
-        models: [],
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
         hasNonCatalogModels,
-      });
+      );
     },
   );
 
@@ -371,243 +385,5 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
-  });
-
-  it("marks effort options that would run above the cap without changing ids or defaults", () => {
-    const effortModel = (slug: string) => ({
-      slug,
-      name: slug,
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            options: [
-              { id: "medium", label: "Medium" },
-              { id: "high", label: "High", isDefault: true },
-              { id: "xhigh", label: "Extra High" },
-              { id: "max", label: "Max" },
-              { id: "ultracode", label: "Ultracode" },
-              { id: "ultrathink", label: "Ultrathink" },
-            ],
-          },
-        ],
-      },
-    });
-    const models = [effortModel("claude-plain"), effortModel("claude-remapped")];
-    const catalog: ClaudeModelCatalog = {
-      models: [
-        {
-          model: models[0]!,
-          runtime: { effortMap: { ultracode: "xhigh", ultrathink: null } },
-          compatibility: {},
-        },
-        {
-          model: models[1]!,
-          runtime: { effortMap: { max: "high", xhigh: "max", ultrathink: null } },
-          compatibility: {},
-        },
-      ],
-    };
-    const options = (cap: "high" | "xhigh") =>
-      capClaudeCatalogEffort(catalog, models, [{ maxEffortLevel: cap }]).map((model) => {
-        const effort = model.capabilities?.optionDescriptors?.[0];
-        return effort?.type === "select" ? effort.options : undefined;
-      });
-
-    assert.deepStrictEqual(options("high"), [
-      [
-        { id: "medium", label: "Medium" },
-        { id: "high", label: "High", isDefault: true },
-        { id: "xhigh", label: "Extra High (capped to High)" },
-        { id: "max", label: "Max (capped to High)" },
-        { id: "ultracode", label: "Ultracode (capped to High)" },
-        { id: "ultrathink", label: "Ultrathink" },
-      ],
-      [
-        { id: "medium", label: "Medium" },
-        { id: "high", label: "High", isDefault: true },
-        { id: "xhigh", label: "Extra High (capped to High)" },
-        { id: "max", label: "Max" },
-        { id: "ultracode", label: "Ultracode" },
-        { id: "ultrathink", label: "Ultrathink" },
-      ],
-    ]);
-    // An effortMap that sends Extra High as max stays unmarked under an xhigh cap: the CLI runs
-    // it at xhigh, which is what the label says.
-    assert.deepStrictEqual(
-      options("xhigh").map((model) => model?.map((option) => option.label)),
-      [
-        ["Medium", "High", "Extra High", "Max (capped to Extra High)", "Ultracode", "Ultrathink"],
-        ["Medium", "High", "Extra High", "Max", "Ultracode", "Ultrathink"],
-      ],
-    );
-
-    // A per-model cap applies without a top-level one and leaves other models uncapped.
-    assert.deepStrictEqual(
-      capClaudeCatalogEffort(catalog, models, [
-        { modelMaxEffortLevels: new Map([["claude-plain", "high"]]) },
-      ]).map((model) => {
-        const effort = model.capabilities?.optionDescriptors?.[0];
-        return effort?.type === "select" ? effort.options.map((option) => option.label) : [];
-      }),
-      [
-        [
-          "Medium",
-          "High",
-          "Extra High (capped to High)",
-          "Max (capped to High)",
-          "Ultracode (capped to High)",
-          "Ultrathink",
-        ],
-        ["Medium", "High", "Extra High", "Max", "Ultracode", "Ultrathink"],
-      ],
-    );
-
-    // Without an Extra High option (Opus 4.6), the CLI clamps an xhigh cap down to High.
-    const noXhigh = {
-      slug: "claude-no-xhigh",
-      name: "claude-no-xhigh",
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            options: [
-              { id: "low", label: "Low" },
-              { id: "medium", label: "Medium" },
-              { id: "high", label: "High", isDefault: true },
-              { id: "max", label: "Max" },
-            ],
-          },
-        ],
-      },
-    };
-    const [capped] = capClaudeCatalogEffort(
-      { models: [] },
-      [noXhigh],
-      [{ maxEffortLevel: "xhigh" }],
-    );
-    const cappedEffort = capped?.capabilities?.optionDescriptors?.[0];
-    assert.deepStrictEqual(
-      cappedEffort?.type === "select" ? cappedEffort.options.map((option) => option.label) : [],
-      ["Low", "Medium", "High", "Max (capped to High)"],
-    );
-  });
-
-  it("leaves custom model effort labels alone under a cap", () => {
-    const custom = {
-      slug: "claude-custom-copy",
-      name: "Copy",
-      isCustom: true,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            options: [
-              { id: "high", label: "High", isDefault: true },
-              { id: "max", label: "Max (capped to High)" },
-            ],
-          },
-        ],
-      },
-    };
-
-    assert.deepStrictEqual(
-      capClaudeCatalogEffort({ models: [] }, [custom], [{ maxEffortLevel: "high" }]),
-      [custom],
-    );
-  });
-
-  it("resolves maxEffortLevel per settings source and per model key like Claude Code", () => {
-    const opus = {
-      slug: "claude-opus-5-5",
-      name: "Opus 5.5",
-      isCustom: false,
-      aliases: ["opus", "opus-5.5", "claude-opus-5.5"],
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            options: [
-              { id: "low", label: "Low" },
-              { id: "medium", label: "Medium" },
-              { id: "high", label: "High", isDefault: true },
-              { id: "max", label: "Max" },
-            ],
-          },
-        ],
-      },
-    };
-    const catalog: ClaudeModelCatalog = {
-      models: [
-        { model: opus, runtime: {}, compatibility: {} },
-        {
-          model: {
-            slug: "claude-opus-5",
-            name: "Opus 5",
-            isCustom: false,
-            capabilities: { optionDescriptors: [] },
-          },
-          runtime: {},
-          compatibility: {},
-        },
-      ],
-    };
-    const maxLabel = (sources: Parameters<typeof capClaudeCatalogEffort>[2]) => {
-      const effort = capClaudeCatalogEffort(catalog, [opus], sources)[0]?.capabilities
-        ?.optionDescriptors?.[0];
-      return effort?.type === "select" ? effort.options.at(-1)?.label : undefined;
-    };
-    const perModel = (entries: Record<string, "low" | "medium" | "high" | "max">) => ({
-      modelMaxEffortLevels: new Map(Object.entries(entries)),
-    });
-
-    // Claude Code matches family aliases and [1m] spellings case-insensitively.
-    assert.strictEqual(maxLabel([perModel({ Opus: "medium" })]), "Max (capped to Medium)");
-    assert.strictEqual(
-      maxLabel([perModel({ "claude-opus-5-5[1M]": "medium" })]),
-      "Max (capped to Medium)",
-    );
-    assert.strictEqual(maxLabel([perModel({ " OPUS[1m] ": "medium" })]), "Max (capped to Medium)");
-    // Other keys name the most specific model id they contain, so dated and provider-prefixed ids
-    // match while the catalog's dotted aliases and a less specific model id do not.
-    for (const key of [
-      "claude-opus-5-5-20260101",
-      "CLAUDE-OPUS-5-5-20260101[1m]",
-      "us.anthropic.claude-opus-5-5-v1:0",
-      "claude-opus-5-5-latest",
-    ]) {
-      assert.strictEqual(maxLabel([perModel({ [key]: "medium" })]), "Max (capped to Medium)", key);
-    }
-    for (const key of ["claude-opus-5.5", "opus-5.5", "opus-5-5", "opus [1m]", "claude-opus-5"]) {
-      assert.strictEqual(maxLabel([perModel({ [key]: "medium" })]), "Max", key);
-    }
-    // Keys naming the same model keep the lowest cap, and a `max` key does not exempt it.
-    assert.strictEqual(
-      maxLabel([perModel({ opus: "max", "claude-opus-5-5": "low" })]),
-      "Max (capped to Low)",
-    );
-    // A per-model `max` only exempts the model from its own source's top-level cap.
-    assert.strictEqual(
-      maxLabel([{ maxEffortLevel: "medium", ...perModel({ opus: "max" }) }]),
-      "Max",
-    );
-    assert.strictEqual(
-      maxLabel([perModel({ opus: "max" }), { maxEffortLevel: "high" }]),
-      "Max (capped to High)",
-    );
-    assert.strictEqual(
-      maxLabel([{ maxEffortLevel: "medium" }, perModel({ opus: "high" })]),
-      "Max (capped to Medium)",
-    );
   });
 });

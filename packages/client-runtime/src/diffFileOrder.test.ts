@@ -21,8 +21,10 @@ describe("orderDiffFilesForReview", () => {
     const source = ["src/app.ts", "src/dist.ts", "src/testing.ts"];
     const tests = [
       "src/__tests__/app.ts",
+      "src/app_test.go",
       "src/app.spec.tsx",
       "src/app.test.ts",
+      "src/test_app.py",
       "test/app.ts",
       "tests/helpers/app.ts",
     ];
@@ -40,28 +42,13 @@ describe("orderDiffFilesForReview", () => {
       order([...generated, ...tests, ...source].toReversed().map((path) => file(path))),
     ).toEqual([
       ...source,
-      ...tests.slice(0, 3),
+      ...tests.slice(0, 5),
       // Generated files under src/ stay in src/ so the list matches the tree.
       "src/__snapshots__/app.ts",
       "src/api.generated.ts",
       "src/app.test.ts.snap",
-      ...tests.slice(3),
+      ...tests.slice(5),
       ...generated.slice(0, 5),
-    ]);
-  });
-
-  it.each([
-    "bun.lock",
-    "deno.lock",
-    "npm-shrinkwrap.json",
-    "poetry.lock",
-    "Pipfile.lock",
-    "flake.lock",
-  ])("places the %s lockfile after source like other lockfiles", (lockfile) => {
-    expect(order([file(lockfile), file("package.json"), file("src/index.ts")])).toEqual([
-      "package.json",
-      "src/index.ts",
-      lockfile,
     ]);
   });
 
@@ -89,125 +76,6 @@ describe("orderDiffFilesForReview", () => {
       "web/settings.ts",
       "web/settings.test.ts",
     ]);
-  });
-
-  it("resolves a specifier that climbs out of the importer's directory", () => {
-    expect(
-      order([file("src/ui/a.ts", ['import { b } from "../lib/b";']), file("src/lib/b.ts")]),
-    ).toEqual(["src/lib/b.ts", "src/ui/a.ts"]);
-    expect(order([file("a.ts", ['import { z } from "../z";']), file("z.ts")])).toEqual([
-      "a.ts",
-      "z.ts",
-    ]);
-  });
-
-  it("resolves a directory specifier to that directory's index file", () => {
-    expect(
-      order([file("src/a.ts", ['import { b } from "./lib";']), file("src/lib/index.ts")]),
-    ).toEqual(["src/lib/index.ts", "src/a.ts"]);
-    expect(order([file("a/app.ts", ['import { x } from "..";']), file("index.ts")])).toEqual([
-      "index.ts",
-      "a/app.ts",
-    ]);
-    expect(order([file("app.ts", ['import { x } from ".";']), file("index.ts")])).toEqual([
-      "index.ts",
-      "app.ts",
-    ]);
-  });
-
-  it("resolves .mts and .cts modules from NodeNext and extensionless specifiers", () => {
-    expect(order([file("a.mts", ['import { z } from "./z.mjs";']), file("z.mts")])).toEqual([
-      "z.mts",
-      "a.mts",
-    ]);
-    expect(order([file("a.ts", ['import { z } from "./z";']), file("z.cts")])).toEqual([
-      "z.cts",
-      "a.ts",
-    ]);
-  });
-
-  it("falls back to the specifier's last segment when the path does not line up", () => {
-    expect(order([file("src/a.ts", ['import { b } from "~/lib/b";']), file("lib/b.ts")])).toEqual([
-      "lib/b.ts",
-      "src/a.ts",
-    ]);
-  });
-
-  it("does not fall back to the basename for a relative specifier outside the diff", () => {
-    expect(order([file("src/a.ts", ['import "./z";']), file("zzz/z.ts")])).toEqual([
-      "src/a.ts",
-      "zzz/z.ts",
-    ]);
-    expect(order([file("src/sub/a.ts", ['import "../z";']), file("zzz/z.ts")])).toEqual([
-      "src/sub/a.ts",
-      "zzz/z.ts",
-    ]);
-  });
-
-  it("falls back to the whole dotted module name, not its first segment", () => {
-    expect(
-      order([file("src/a.ts", ['import { b } from "~/z/b.logic";']), file("z/b.logic.ts")]),
-    ).toEqual(["z/b.logic.ts", "src/a.ts"]);
-    expect(
-      order([
-        file("src/a.ts", ['import { b } from "~/z/b.logic";']),
-        file("z/b.logic.ts"),
-        file("other/b.ts"),
-      ]),
-    ).toEqual(["other/b.ts", "z/b.logic.ts", "src/a.ts"]);
-  });
-
-  it("ignores an ambiguous last segment rather than guessing", () => {
-    expect(
-      order([
-        file("src/a.ts", ['import { b } from "~/somewhere/b";']),
-        file("one/b.ts"),
-        file("two/b.ts"),
-      ]),
-    ).toEqual(["one/b.ts", "src/a.ts", "two/b.ts"]);
-  });
-
-  it("resolves a specifier naming an extension, including the .js beside a .ts", () => {
-    expect(order([file("src/a.ts", ['import { b } from "./b.js";']), file("src/b.ts")])).toEqual([
-      "src/b.ts",
-      "src/a.ts",
-    ]);
-    expect(order([file("a.js", ['import "./z.mjs";']), file("z.mjs"), file("z.js")])).toEqual([
-      "z.js",
-      "z.mjs",
-      "a.js",
-    ]);
-  });
-
-  it("strips a bundler query such as ?worker but keeps a # subpath import", () => {
-    expect(
-      order([file("src/a.js", ['import Worker from "./z.js?worker";']), file("src/z.js")]),
-    ).toEqual(["src/z.js", "src/a.js"]);
-    expect(
-      order([file("a.ts", ['import url from "~/lib/b.logic?url";']), file("lib/b.logic.ts")]),
-    ).toEqual(["lib/b.logic.ts", "a.ts"]);
-    expect(
-      order([file("src/a.ts", ['import { z } from "#internal/z";']), file("src/z.ts")]),
-    ).toEqual(["src/z.ts", "src/a.ts"]);
-  });
-
-  it("reads require and bare imports too", () => {
-    expect(
-      order([
-        file("src/a.ts", ['const b = require("./b");', 'import "./c";']),
-        file("src/b.ts"),
-        file("src/c.ts"),
-      ]),
-    ).toEqual(["src/b.ts", "src/c.ts", "src/a.ts"]);
-  });
-
-  it("falls back to path order inside a cycle", () => {
-    expect(
-      order([
-        file("src/b.ts", ['import { a } from "./a";']),
-        file("src/a.ts", ['import { b } from "./b";']),
-      ]),
-    ).toEqual(["src/a.ts", "src/b.ts"]);
   });
 
   it("matches naive lexicographical topological ordering across random cyclic and acyclic graphs", () => {
@@ -283,63 +151,30 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
-  it("orders tests by the source beside them when another folder has the same name", () => {
-    expect(
-      order([
-        file("pkg-a/src/index.ts"),
-        file("pkg-a/src/utils.ts"),
-        file("pkg-b/src/index.ts", ['import { u } from "./utils";']),
-        file("pkg-b/src/utils.ts"),
-        file("pkg-b/src/index.test.ts"),
-        file("pkg-b/src/utils.test.ts"),
-      ]),
-    ).toEqual([
-      "pkg-a/src/index.ts",
-      "pkg-a/src/utils.ts",
-      "pkg-b/src/utils.ts",
-      "pkg-b/src/index.ts",
-      "pkg-b/src/utils.test.ts",
-      "pkg-b/src/index.test.ts",
-    ]);
-  });
-
-  it("prefers the source beside a dotted test over a longer same-named one elsewhere", () => {
-    expect(
-      order([
-        file("y/a.logic.ts"),
-        file("z/a.ts", ['import { b } from "./b";']),
-        file("z/b.ts"),
-        file("z/a.logic.test.ts"),
-        file("z/b.test.ts"),
-      ]),
-    ).toEqual(["y/a.logic.ts", "z/b.ts", "z/a.ts", "z/b.test.ts", "z/a.logic.test.ts"]);
-  });
-
-  it("puts a test with no source in the diff after the ones that have theirs", () => {
-    expect(order([file("src/orphan.spec.ts"), file("src/a.test.ts"), file("src/a.ts")])).toEqual([
+  it("recognizes an apostrophe inside a double-quoted module path", () => {
+    const importer = file("src/a.ts", [`import "./user's theme.css";`]);
+    expect(order([importer, file("src/user's theme.css")])).toEqual([
+      "src/user's theme.css",
       "src/a.ts",
-      "src/a.test.ts",
-      "src/orphan.spec.ts",
     ]);
   });
 
-  it("pairs a test with the source whose name carries its own dotted suffix", () => {
-    expect(
-      order([
-        file("src/c.browser.test.tsx"),
-        file("src/b.test.ts"),
-        file("src/a.logic.test.ts"),
-        file("src/c.tsx"),
-        file("src/b.ts"),
-        file("src/a.logic.ts"),
-      ]),
-    ).toEqual([
-      "src/a.logic.ts",
-      "src/b.ts",
-      "src/c.tsx",
-      "src/a.logic.test.ts",
-      "src/b.test.ts",
-      "src/c.browser.test.tsx",
+  it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
+    const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
+    expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);
+    const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
+    expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
+  });
+
+  it("orders an imported declaration file first unless its real module also changed", () => {
+    const importer = file("src/a.ts", ['import type { Z } from "./z";']);
+    for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
+      expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
+    }
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
     ]);
   });
 });

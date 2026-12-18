@@ -27,10 +27,11 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
       const splitString = /^(?:-S|--split-string=)(.+)$/.exec(word)?.[1];
       if (splitString) words[index] = splitString;
       else if (word.startsWith("-") || word.includes("="))
-        index += /^(?:-[uCP]|--unset|--chdir)$/.test(word) ? 2 : 1;
+        index += /^(?:-[iv0]*[uaCP]|--argv0|--unset|--chdir)$/.test(word) ? 2 : 1;
       else break;
     }
-    interpreter = words[index] ?? "";
+    const program = words[index] ?? "";
+    interpreter = program.slice(program.lastIndexOf("/") + 1);
   }
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
   if (/\b(?:node|nodejs)\b/.test(interpreter)) return "text/javascript";

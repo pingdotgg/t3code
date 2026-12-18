@@ -21,6 +21,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
   url: string;
@@ -99,7 +100,7 @@ export function PreviewChromeRow({
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
       >
-        <div className="flex items-center gap-0.5" role="group" aria-label={gt("Navigation")}>
+        <div className="flex items-center gap-0.5" role="group" aria-label={gt`Navigation`}>
           <SharedTooltipTrigger
             render={
               <Button
@@ -107,7 +108,7 @@ export function PreviewChromeRow({
                 size="icon-xs"
                 onClick={canGoBack ? onBack : NOOP}
                 disabled={!canGoBack}
-                aria-label={gt("Back", { $context: "browser navigation" })}
+                aria-label={gt({ context: "browser navigation" })`Back`}
                 type="button"
               />
             }
@@ -126,7 +127,7 @@ export function PreviewChromeRow({
                 size="icon-xs"
                 onClick={canGoForward ? onForward : NOOP}
                 disabled={!canGoForward}
-                aria-label={gt("Forward", { $context: "browser navigation" })}
+                aria-label={gt({ context: "browser navigation" })`Forward`}
                 type="button"
               />
             }
@@ -145,13 +146,11 @@ export function PreviewChromeRow({
                 size="icon-xs"
                 onClick={refreshDisabled ? NOOP : loading ? onStopLoading : onRefresh}
                 disabled={refreshDisabled}
-                aria-label={
-                  loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")
-                }
+                aria-label={loading ? gt({ context: "stop loading the page" })`Stop` : gt`Refresh`}
                 type="button"
               />
             }
-            label={loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")}
+            label={loading ? gt({ context: "stop loading the page" })`Stop` : gt`Refresh`}
           >
             <RefreshIcon refreshing={loading} />
           </SharedTooltipTrigger>
@@ -188,8 +187,8 @@ export function PreviewChromeRow({
                       inputRef.current?.blur();
                     }
                   }}
-                  placeholder={gt("Search or enter URL")}
-                  aria-label={gt("Search or enter URL")}
+                  placeholder={gt`Search or enter URL`}
+                  aria-label={gt`Search or enter URL`}
                   data-workspace-focus-default
                   spellCheck={false}
                   disabled={inputDisabled}
@@ -209,7 +208,7 @@ export function PreviewChromeRow({
                       variant="ghost"
                       size="icon-xs"
                       onClick={onOpenInBrowser}
-                      aria-label={gt("Open in system browser")}
+                      aria-label={gt`Open in system browser`}
                       type="button"
                     />
                   }
@@ -234,7 +233,7 @@ export function PreviewChromeRow({
                 size="icon-xs"
                 onClick={onPickElement}
                 disabled={pickDisabled}
-                aria-label={pickActive ? gt("Cancel annotation") : gt("Annotate preview")}
+                aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"
               />
@@ -243,8 +242,8 @@ export function PreviewChromeRow({
               pickDisabled && pickDisabledReason
                 ? pickDisabledReason
                 : pickActive
-                  ? gt("Cancel annotation (Esc)")
-                  : gt("Annotate elements, regions, and drawings")
+                  ? gt`Cancel annotation (Esc)`
+                  : gt`Annotate elements, regions, and drawings`
             }
           >
             <MousePointerClick className={cn(pickActive && "text-primary")} />
@@ -257,13 +256,13 @@ export function PreviewChromeRow({
                 variant={recording ? "secondary" : "ghost"}
                 size="icon-xs"
                 onClick={(event) => onCapture(event.shiftKey)}
-                aria-label={recording ? gt("Stop recording") : gt("Capture screenshot")}
+                aria-label={recording ? gt`Stop recording` : gt`Capture screenshot`}
                 type="button"
                 className="relative"
                 disabled={captureDisabled}
               />
             }
-            label={recording ? gt("Stop recording") : gt("Screenshot · Shift-click to record")}
+            label={recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`}
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (
@@ -277,16 +276,20 @@ export function PreviewChromeRow({
               <Button
                 variant={pictureInPicture ? "secondary" : "ghost"}
                 size="icon-xs"
+                onPointerEnter={
+                  pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer
+                }
+                onFocus={pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer}
                 onClick={onPictureInPicture}
                 aria-label={
-                  pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")
+                  pictureInPicture ? gt`Close floating preview` : gt`Float preview over chat`
                 }
                 aria-pressed={pictureInPicture ? "true" : "false"}
                 type="button"
                 disabled={pictureInPictureDisabled}
               />
             }
-            label={pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
+            label={pictureInPicture ? gt`Close floating preview` : gt`Float preview over chat`}
           >
             <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
           </SharedTooltipTrigger>

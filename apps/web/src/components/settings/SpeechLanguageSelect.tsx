@@ -41,15 +41,15 @@ export function SpeechLanguageSelect({
       )
     : preference;
   const effectiveLabel =
-    resolved === "auto" ? (automaticLabel ?? gt("Auto-detect")) : languageLabel(resolved, locale);
+    resolved === "auto" ? (automaticLabel ?? gt`Auto-detect`) : languageLabel(resolved, locale);
   const unavailable =
     preference !== "auto" && preference !== resolved
-      ? gt("{language} unavailable", { language: languageLabel(preference, locale) })
+      ? gt`${{ language: languageLabel(preference, locale) }} unavailable`
       : null;
   const label = unavailable
-    ? gt("{language} ({unavailable})", { language: effectiveLabel, unavailable })
+    ? gt`${{ language: effectiveLabel }} (${{ unavailable }})`
     : preference === "auto" && resolved !== "auto"
-      ? gt("Auto ({language})", { language: effectiveLabel })
+      ? gt`Auto (${{ language: effectiveLabel }})`
       : effectiveLabel;
   return (
     <Select
@@ -59,12 +59,12 @@ export function SpeechLanguageSelect({
         if (value) void updateClientSettings({ speechLanguage: value });
       }}
     >
-      <SelectTrigger size="sm" aria-label={gt("Transcription language")} className="max-w-64">
+      <SelectTrigger size="sm" aria-label={gt`Transcription language`} className="max-w-64">
         <SelectValue>{label}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         <SelectItem value="auto">
-          {gt("Auto", { $context: "automatic language detection" })}
+          {gt({ context: "automatic language detection" })`Auto`}
         </SelectItem>
         {unavailable ? (
           <SelectItem value={preference} disabled>
