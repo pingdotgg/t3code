@@ -1,5 +1,9 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a short, stable profile name needs a synchronous hash of the home path.
+import * as NodeCrypto from "node:crypto";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -34,6 +38,8 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly homeDirectory: string;
+    readonly baseDir: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
@@ -42,7 +48,24 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
-    const destinationPath = path.join(input.appDataDirectory, names.current);
+    // Electron's single-instance lock and IndexedDB lock are per profile, so an instance with its
+    // own T3CODE_HOME needs its own profile. The default home keeps the original profile.
+    // Windows paths are case-insensitive: C:\work and c:\work must share one profile.
+    const normalize = (directory: string) =>
+      input.platform === "win32" ? path.resolve(directory).toLowerCase() : path.resolve(directory);
+    const baseDir = normalize(input.baseDir);
+    const homeLabel = path
+      .basename(baseDir)
+      .replace(/^\.+/, "")
+      .replace(/[^\w.-]+/g, "_")
+      // Folder names cap at 255 bytes; the hash still separates homes after the cut.
+      .slice(0, 32);
+    const homeHash = NodeCrypto.createHash("sha256").update(baseDir).digest("hex").slice(0, 8);
+    const profileSuffix =
+      input.isDevelopment || baseDir === normalize(path.join(input.homeDirectory, ".t3"))
+        ? ""
+        : `-${homeLabel}-${homeHash}`;
+    const destinationPath = path.join(input.appDataDirectory, `${names.current}${profileSuffix}`);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
       fs
@@ -59,11 +82,15 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");
     if (yield* inspect(destinationState)) return destinationPath;
-    const legacyState = path.join(legacyPath, "Local State");
-    const sourceState = (yield* inspect(legacyState))
-      ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
-    if (!(yield* inspect(sourceState))) return destinationPath;
+    // A custom home's saved secrets were encrypted with the shared t3code-v2 profile's key.
+    const sourceCandidates = [
+      ...(profileSuffix ? [path.join(input.appDataDirectory, names.current)] : []),
+      legacyPath,
+      path.join(input.appDataDirectory, "t3code"),
+    ].map((directory) => path.join(directory, "Local State"));
+    const foundState = yield* Effect.findFirst(sourceCandidates, inspect);
+    if (Option.isNone(foundState)) return destinationPath;
+    const sourceState = foundState.value;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs
       .readFileString(sourceState)
