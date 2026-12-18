@@ -25,16 +25,8 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 
   func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
     if child === beforeChild { return }
-    if view.insertManagedChild(child.view, below: beforeChild.view) {
-      child.parentReference = self
-    }
-  }
-
-  func removeChild(child: any HybridViewSpec) throws {
-    view.removeManagedChild(child.view)
-    if child.parentReference === self {
-      child.parentReference = nil
-    }
+    view.insertManagedChild(child.view, below: beforeChild.view)
+    child.parentReference = self
   }
 }
 
@@ -42,12 +34,9 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// keyboard's own animation block, and frame by frame during interactive dismissal, so whatever
 /// `layoutSubviews` changes moves with the keyboard.
 final class KeyboardInsetHostView: UIView {
-  private struct WeakView {
-    weak var view: UIView?
-  }
-
   private let tracker = UIView()
-  private var managedChildren: [WeakView] = []
+  /// The renderer's children in its order; UIKit may add views of its own beside them.
+  private var managedChildren: [UIView] = []
   private var appliedInset: CGFloat = 0
   private var appliedIndicatorInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
@@ -79,47 +68,26 @@ final class KeyboardInsetHostView: UIView {
   }
 
   func appendManagedChild(_ child: UIView) {
+    managedChildren.removeAll { $0 === child }
     addSubview(child)
-    managedChildren.removeAll { $0.view == nil || $0.view === child }
-    managedChildren.append(WeakView(view: child))
+    managedChildren.append(child)
     setNeedsLayout()
   }
 
-  @discardableResult
-  func insertManagedChild(_ child: UIView, below sibling: UIView) -> Bool {
-    guard child !== sibling,
-      sibling.superview === self,
-      managedChildren.contains(where: { $0.view === sibling })
-    else { return false }
+  func insertManagedChild(_ child: UIView, below sibling: UIView) {
+    managedChildren.removeAll { $0 === child }
     insertSubview(child, belowSubview: sibling)
-    guard child.superview === self else { return false }
-    managedChildren.removeAll { $0.view == nil || $0.view === child }
-    guard let index = managedChildren.firstIndex(where: { $0.view === sibling }) else {
-      return false
-    }
-    managedChildren.insert(WeakView(view: child), at: index)
+    let index = managedChildren.firstIndex { $0 === sibling } ?? managedChildren.endIndex
+    managedChildren.insert(child, at: index)
     setNeedsLayout()
-    return true
   }
 
-  func removeManagedChild(_ child: UIView) {
-    let wasManaged = managedChildren.contains { $0.view === child }
-    managedChildren.removeAll { $0.view == nil || $0.view === child }
-    if child.superview === self {
-      child.removeFromSuperview()
-    }
-    if wasManaged {
-      setNeedsLayout()
-    }
-  }
-
+  // Every way a child leaves (the renderer's removeChild, or a move to another parent) passes here.
   override func willRemoveSubview(_ subview: UIView) {
     super.willRemoveSubview(subview)
-    let wasManaged = managedChildren.contains { $0.view === subview }
-    if wasManaged {
-      managedChildren.removeAll { $0.view == nil || $0.view === subview }
-      setNeedsLayout()
-    }
+    guard managedChildren.contains(where: { $0 === subview }) else { return }
+    managedChildren.removeAll { $0 === subview }
+    setNeedsLayout()
   }
 
   override init(frame: CGRect) {
@@ -180,9 +148,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    // Track only Nitro-managed children so UIKit-inserted subviews cannot displace the composer
-    // as the last child.
-    let children = managedChildren.compactMap(\.view).filter { $0.superview === self }
+    let children = managedChildren
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
