@@ -1,5 +1,5 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import { useRef, useState, type MouseEvent } from "react";
+import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -18,26 +18,26 @@ import { observeResize } from "~/lib/observeResize";
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
-function onMouseButtonsReleased(onRelease: () => void): () => void {
+function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () => void {
+  const view = target.ownerDocument.defaultView ?? window;
   const check = (event: globalThis.MouseEvent) => {
     if (event.buttons !== 0) return;
     stop();
     onRelease();
   };
   const stop = () => {
-    window.removeEventListener("mouseup", check);
-    window.removeEventListener("mousemove", check);
+    view.removeEventListener("mouseup", check);
+    view.removeEventListener("mousemove", check);
   };
-  window.addEventListener("mouseup", check);
-  window.addEventListener("mousemove", check);
+  view.addEventListener("mouseup", check);
+  view.addEventListener("mousemove", check);
   return stop;
 }
 
 export function TimelineMinimap({
+  ref,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
-  currentIndex,
-  atEnd,
   items,
   stripMap,
   onWheel,
@@ -45,8 +45,11 @@ export function TimelineMinimap({
 }: {
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
-  currentIndex: number | null;
-  atEnd: boolean;
+  ref: Ref<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
@@ -54,6 +57,9 @@ export function TimelineMinimap({
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
+  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
@@ -89,6 +95,15 @@ export function TimelineMinimap({
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
   const nextItem =
     resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+  useImperativeHandle(ref, () => ({
+    setCurrentIndex,
+    setAtEnd,
+    step: (direction) => {
+      const item = direction === "previous" ? previousItem : nextItem;
+      if (item) onSelect(item);
+      return item !== null;
+    },
+  }));
 
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
@@ -119,7 +134,7 @@ export function TimelineMinimap({
 
   const moveActiveIndex = (delta: number) => {
     setActiveIndex((current) => {
-      const base = current ?? 0;
+      const base = current ?? resolvedCurrentIndex ?? 0;
       return Math.max(0, Math.min(items.length - 1, base + delta));
     });
   };
@@ -147,17 +162,17 @@ export function TimelineMinimap({
             hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
-          onMouseDown={() => {
+          onMouseDown={(event) => {
             if (pressedOnStripRef.current) return;
             pressedOnStripRef.current = true;
-            onMouseButtonsReleased(() => {
+            onMouseButtonsReleased(event.currentTarget, () => {
               pressedOnStripRef.current = false;
             });
           }}
           onMouseMove={(event) => {
             if (event.buttons === 0 || pressedOnStripRef.current || passThrough) return;
             setPassThrough(true);
-            onMouseButtonsReleased(() => setPassThrough(false));
+            onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
           style={{
             height: resolveTimelineMinimapHeightStyle(items.length),
@@ -178,12 +193,15 @@ export function TimelineMinimap({
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onBlur={() => setActiveIndex(null)}
             onClick={(event) => {
-              const nextIndex = resolveActiveIndexFromPointer(event);
+              const withoutPointer = event.detail === 0;
+              const nextIndex = withoutPointer
+                ? (resolvedActiveIndex ?? resolvedCurrentIndex ?? 0)
+                : resolveActiveIndexFromPointer(event);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
               if (selectedItem) {
                 onSelect(selectedItem);
               }
-              event.currentTarget.blur();
+              if (!withoutPointer) event.currentTarget.blur();
             }}
             onFocus={() => setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0)}
             // Capture so Escape dismisses the preview before embedded side-chat bubble listeners.
@@ -207,11 +225,6 @@ export function TimelineMinimap({
               } else if (event.key === "End") {
                 event.preventDefault();
                 setActiveIndex(items.length - 1);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                if (activeItem) {
-                  onSelect(activeItem);
-                }
               }
             }}
             onMouseLeave={() => setActiveIndex(null)}

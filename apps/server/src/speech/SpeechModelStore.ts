@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,7 +19,13 @@ import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
-type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256">;
+/** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
+export type ModelFile = Pick<
+  SpeechModel,
+  "id" | "filename" | "revision" | "size" | "sha256" | "superseded"
+> & {
+  readonly url?: string;
+};
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
   "SpeechModelDownloadError",
@@ -56,12 +62,12 @@ export class SpeechModelStore extends Context.Service<
     >;
     /**
      * Installs catalog files already on this machine as symlinks, never copies.
-     * `source` is a file or a folder to search; returns the ids it installed.
+     * `source` is a file or a folder to search; returns the files it installed.
      */
     readonly link: (
       models: ReadonlyArray<ModelFile>,
       source: string,
-    ) => Effect.Effect<ReadonlyArray<string>, PlatformError>;
+    ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError>;
     /** The outside file a linked model points at. */
     readonly linkedFrom: (model: ModelFile) => Effect.Effect<string | undefined>;
     /** Removes T3 Code's file or link; a linked file itself is left in place. */
@@ -71,7 +77,7 @@ export class SpeechModelStore extends Context.Service<
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =
-  /\.gguf\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
+  /\.(?:gguf|tar\.gz|zip)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
 const LINK_SEARCH_DEPTH = 5;
 const LINK_SEARCH_ENTRIES = 5_000;
@@ -91,7 +97,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
     }
   }
-  const modelPath = (model: ModelFile) => path.join(directory, model.filename);
+  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]
@@ -111,15 +117,19 @@ const make = Effect.gen(function* () {
       model.filename,
     ),
     ...appDataDirectories.map((appData) =>
-      path.join(appData, "com.pais.handy", "models", model.filename),
+      path.join(appData, "com.pais.handy", "models", path.basename(model.filename)),
     ),
   ];
   // Files whose digest failed, by identity, so status polls stop calling them ready.
   const corrupt = new Map<string, string>();
 
+  // An installed file may be the current one or one an earlier catalog shipped; its size tells which.
+  const fileVersion = (model: ModelFile, size: number) =>
+    [model, ...(model.superseded ?? [])].find((version) => version.size === size);
+
   const identity = (model: ModelFile, info: FileSystem.File.Info) =>
     [
-      model.sha256,
+      fileVersion(model, Number(info.size))?.sha256,
       info.size,
       Option.getOrUndefined(info.mtime)?.getTime(),
       info.dev,
@@ -131,17 +141,17 @@ const make = Effect.gen(function* () {
   const expectedFile = (model: ModelFile, file: string) =>
     statFile(file).pipe(
       Effect.map((info) =>
-        info?.type === "File" && Number(info.size) === model.size ? info : undefined,
+        info?.type === "File" && fileVersion(model, Number(info.size)) ? info : undefined,
       ),
     );
 
   const digestMatches = Effect.fn("SpeechModelStore.digest")(
-    function* (model: ModelFile, file: string) {
+    function* (sha256: string, file: string) {
       const hash = NodeCrypto.createHash("sha256");
       yield* fs
         .stream(file)
         .pipe(Stream.runForEach((chunk) => Effect.sync(() => void hash.update(chunk))));
-      return hash.digest("hex") === model.sha256;
+      return hash.digest("hex") === sha256;
     },
     Effect.orElseSucceed(() => false),
   );
@@ -161,7 +171,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => undefined));
     if (recorded === marker) return file;
     onVerificationStart?.();
-    const valid = yield* digestMatches(model, file);
+    const valid = yield* digestMatches(fileVersion(model, Number(info.size))!.sha256, file);
     if (!valid) corrupt.set(file, marker);
     const current = yield* expectedFile(model, file);
     if (!valid || !current || identity(model, current) !== marker) return undefined;
@@ -251,16 +261,17 @@ const make = Effect.gen(function* () {
           ? literal
           : yield* resolve(source.trim());
       yield* fs.makeDirectory(directory, { recursive: true });
-      const linked: string[] = [];
+      // By file, since several files can come from one repository.
+      const linked = new Set<ModelFile>();
       for (const { file, size } of yield* filesUnder(root)) {
         for (const model of models) {
-          if (model.size !== size || linked.includes(model.id)) continue;
+          if (model.size !== size || linked.has(model)) continue;
           const finalPath = modelPath(model);
           // Pointing at T3 Code's own model folder must not replace a file with a link to itself.
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
           if (yield* verifiedPath(model, finalPath)) continue;
           const hashed = yield* expectedFile(model, file);
-          if (!hashed || !(yield* digestMatches(model, file))) continue;
+          if (!hashed || !(yield* digestMatches(model.sha256, file))) continue;
           // Staged then renamed, so a failed link never removes the file already installed.
           const staged = `${finalPath}.${yield* random.uuidV4()}.part`;
           // Windows grants symlinks only to privileged accounts; a hard link also shares the bytes.
@@ -284,10 +295,10 @@ const make = Effect.gen(function* () {
           yield* fs
             .writeFileString(`${finalPath}.verified`, marker, { mode: 0o600 })
             .pipe(Effect.ignore);
-          linked.push(model.id);
+          linked.add(model);
         }
       }
-      return linked;
+      return [...linked];
     },
   );
 
@@ -303,7 +314,9 @@ const make = Effect.gen(function* () {
       }
       // A fixed name lets a later download, or one after a restart, resume the bytes received.
       const partialPath = `${finalPath}.part`;
-      const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
+      const url =
+        model.url ??
+        `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
       return yield* Effect.gen(function* () {
         // Transport and disk failures resume from the partial file; a bad response does not.
         // Only attempts that receive nothing count against the budget.
@@ -331,7 +344,7 @@ const make = Effect.gen(function* () {
         }
         progress.onVerificationStart?.();
         const complete = yield* expectedFile(model, partialPath);
-        if (!complete || !(yield* digestMatches(model, partialPath)))
+        if (!complete || !(yield* digestMatches(model.sha256, partialPath)))
           return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
         yield* fs.rename(partialPath, finalPath);
         yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);

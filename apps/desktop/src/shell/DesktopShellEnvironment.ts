@@ -6,8 +6,10 @@ import {
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
+  readWindowsRegistryPath,
   setWindowsPath,
   windowsEnvironmentValueCommand,
+  WindowsPathRegistry,
 } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -33,7 +35,7 @@ type EnvironmentPatch = Record<string, string>;
 
 interface ProbeBudget {
   readonly timeout: Duration.Duration;
-  // One longer wait for the first login shell that times out.
+  // Spent on candidates until one times out; the rest get `timeout`.
   readonly slowTimeout?: Duration.Duration;
   readonly terminateGrace: Duration.Duration;
 }
@@ -289,7 +291,7 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   readonly shell?: boolean;
 }): Effect.fn.Return<
   string,
-  DesktopShellEnvironmentCommandTimeoutError,
+  DesktopShellEnvironmentCommandError | DesktopShellEnvironmentCommandTimeoutError,
   ChildProcessSpawner.ChildProcessSpawner
 > {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -321,6 +323,11 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
           cause,
         }),
     ),
+    // A shell that cannot start yields nothing; one that ran and failed is reported to the caller.
+    Effect.catchTags({
+      DesktopShellEnvironmentCommandError: (error) =>
+        logShellEnvironmentCommandError(error).pipe(Effect.as(["", 0] as const)),
+    }),
     Effect.filterOrFail(
       ([, exitCode]) => exitCode === 0,
       ([, exitCode]) =>
@@ -332,10 +339,6 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
         }),
     ),
     Effect.map(([stdout]) => stdout),
-    Effect.catchTags({
-      DesktopShellEnvironmentCommandError: (error) =>
-        logShellEnvironmentCommandError(error).pipe(Effect.as("")),
-    }),
     Effect.forkDetach,
   );
   const output = yield* Fiber.join(fiber).pipe(
@@ -355,11 +358,17 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   });
 });
 
-const orEmptyOnTimeout = <R>(
-  effect: Effect.Effect<string, DesktopShellEnvironmentCommandTimeoutError, R>,
+const orEmptyOnFailure = <R>(
+  effect: Effect.Effect<
+    string,
+    DesktopShellEnvironmentCommandError | DesktopShellEnvironmentCommandTimeoutError,
+    R
+  >,
 ): Effect.Effect<string, never, R> =>
   effect.pipe(
     Effect.catchTags({
+      DesktopShellEnvironmentCommandError: (error) =>
+        logShellEnvironmentCommandError(error).pipe(Effect.as("")),
       DesktopShellEnvironmentCommandTimeoutError: (error) =>
         logShellEnvironmentCommandError(error).pipe(Effect.as("")),
     }),
@@ -385,7 +394,13 @@ const readLoginShellEnvironment = (
         env,
         timeout,
         terminateGrace,
-      }).pipe(Effect.map((output) => extractEnvironment(output, names)));
+      }).pipe(
+        Effect.catchTags({
+          DesktopShellEnvironmentCommandError: (error) =>
+            logShellEnvironmentCommandError(error).pipe(Effect.as("")),
+        }),
+        Effect.map((output) => extractEnvironment(output, names)),
+      );
 
 const readLaunchctlPath = (env: NodeJS.ProcessEnv) =>
   runCommandOutput({
@@ -394,7 +409,7 @@ const readLaunchctlPath = (env: NodeJS.ProcessEnv) =>
     command: "/bin/launchctl",
     args: ["getenv", "PATH"],
     timeout: LAUNCHCTL_TIMEOUT,
-  }).pipe(orEmptyOnTimeout, Effect.map(trimNonEmpty));
+  }).pipe(orEmptyOnFailure, Effect.map(trimNonEmpty));
 
 const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEnvironment")(
   function* (
@@ -408,6 +423,10 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     ChildProcessSpawner.ChildProcessSpawner
   > {
     if (names.length === 0) return { environment: {}, fromFallback: false };
+    if (!options.loadProfile && names.length === 1 && names[0] === "PATH") {
+      const PATH = yield* readWindowsRegistryPath(env);
+      if (PATH !== undefined) return { environment: { PATH }, fromFallback: false };
+    }
 
     const args = [
       "-NoLogo",
@@ -417,33 +436,28 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
       captureWindowsEnvironmentCommand(names),
     ];
 
-    // A missing pwsh fails fast. One that timed out is installed but slow, so a later shell's
+    // A missing pwsh fails fast. One that timed out or failed is installed, so a later shell's
     // answer is only a fallback until pwsh itself answers.
     let fromFallback = false;
     let waitedForSlowShell = false;
     for (const command of WINDOWS_SHELL_CANDIDATES) {
-      const read = (timeout: Duration.Duration) =>
-        runCommandOutput({
-          probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
-          command,
-          args,
-          env,
-          timeout,
-          terminateGrace: budget.terminateGrace,
-        });
-      const output = yield* read(budget.timeout).pipe(
+      const timeout = waitedForSlowShell ? budget.timeout : (budget.slowTimeout ?? budget.timeout);
+      const output = yield* runCommandOutput({
+        probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
+        command,
+        args,
+        env,
+        timeout,
+        terminateGrace: budget.terminateGrace,
+      }).pipe(
         Effect.catchTags({
-          DesktopShellEnvironmentCommandTimeoutError: (error) => {
-            const slowTimeout = waitedForSlowShell ? undefined : budget.slowTimeout;
-            waitedForSlowShell = true;
-            return slowTimeout
-              ? logShellEnvironmentCommandError(error).pipe(Effect.andThen(read(slowTimeout)))
-              : Effect.fail(error);
+          DesktopShellEnvironmentCommandError: (error) => {
+            fromFallback = true;
+            return logShellEnvironmentCommandError(error).pipe(Effect.as(""));
           },
-        }),
-        Effect.catchTags({
           DesktopShellEnvironmentCommandTimeoutError: (error) => {
             fromFallback = true;
+            waitedForSlowShell = true;
             return logShellEnvironmentCommandError(error).pipe(Effect.as(""));
           },
         }),
@@ -518,29 +532,22 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     let answeredBy: string | undefined;
     let waitedForSlowShell = false;
     for (const shell of listLoginShellCandidates(config.platform, config.env.SHELL)) {
-      const read = (timeout: Duration.Duration) =>
-        readLoginShellEnvironment(
+      const { budget } = config;
+      const timeout = waitedForSlowShell ? budget.timeout : (budget.slowTimeout ?? budget.timeout);
+      Object.assign(
+        shellEnvironment,
+        yield* readLoginShellEnvironment(
           shell,
           LOGIN_SHELL_ENV_NAMES,
           config.env,
           timeout,
           config.budget.terminateGrace,
-        );
-      Object.assign(
-        shellEnvironment,
-        yield* read(config.budget.timeout).pipe(
+        ).pipe(
           Effect.catchTags({
             DesktopShellEnvironmentCommandTimeoutError: (error) => {
-              const slowTimeout = waitedForSlowShell ? undefined : config.budget.slowTimeout;
               waitedForSlowShell = true;
-              return logShellEnvironmentCommandError(error).pipe(
-                Effect.andThen(slowTimeout ? read(slowTimeout) : Effect.succeed({})),
-              );
+              return logShellEnvironmentCommandError(error).pipe(Effect.as({}));
             },
-          }),
-          Effect.catchTags({
-            DesktopShellEnvironmentCommandTimeoutError: (error) =>
-              logShellEnvironmentCommandError(error).pipe(Effect.as({})),
           }),
         ),
       );
@@ -693,6 +700,10 @@ const ShellEnvironmentCache = Schema.fromJsonString(
     version: Schema.Literal(1),
     key: Schema.String,
     environment: ShellEnvironmentPatch,
+    // Written while only a fallback shell answered, so a later fallback answer may replace it.
+    fromFallback: Schema.optionalKey(Schema.Literal(true)),
+    // Written from the user's own shell. A cache with neither marker predates both and may be either.
+    fromUserShell: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 const encodeCacheKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -715,12 +726,16 @@ const CACHED_ENV_NAMES = [
   "T3CODE_FEATURE_FLAGS",
 ] as const;
 
+// A fallback's PATH replaces an untrusted cached PATH together with the mise metadata describing it.
+const PATH_ENV_NAMES: ReadonlyArray<string> = ["PATH", "__MISE_DIFF"];
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const windowsPath = yield* WindowsPathRegistry;
   const scope = yield* Scope.Scope;
   const env = process.env;
   const isLinuxAppImage =
@@ -750,6 +765,11 @@ export const make = Effect.gen(function* () {
   const latest = yield* Ref.make<Option.Option<DesktopShellEnvironmentSnapshot>>(Option.none());
   const discovered = yield* Deferred.make<ShellDiscovery>();
   const settledDiscovery = yield* Deferred.make<void>();
+  // The last environment from the user's own shell (or a cache of it), which a fallback must not erase.
+  // `pathTrusted` is false for an unmarked older cache whose PATH a fallback may have written.
+  const trusted = yield* Ref.make<
+    Option.Option<{ readonly patch: ShellEnvironmentPatch; readonly pathTrusted: boolean }>
+  >(Option.none());
   const publish = Effect.fn("desktop.shellEnvironment.publish")(function* (
     patch: ShellEnvironmentPatch,
     discovered = false,
@@ -765,6 +785,10 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(latest, Option.some(message));
     yield* PubSub.publish(changes, message);
   });
+  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
+  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
+  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
+    fromUserShell || (prepared && !awaitsUserShell);
   const probe = Effect.fn("desktop.shellEnvironment.refresh")(
     function* (budget: ProbeBudget) {
       // Refresh from the inherited baseline so removed cached paths and values do not survive.
@@ -775,17 +799,53 @@ export const make = Effect.gen(function* () {
         budget,
       });
       const { prepared } = discovery;
+      const final = settled(discovery);
       stripAppImagePaths(fresh);
-      const patch = Object.fromEntries(
+      const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      if (prepared || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
-      if (prepared) {
-        const cached = Object.fromEntries(
-          CACHED_ENV_NAMES.flatMap((name) => (fresh[name] ? [[name, fresh[name]]] : [])),
+      const kept = final ? Option.none() : yield* Ref.get(trusted);
+      if (final) yield* Ref.set(trusted, Option.some({ patch, pathTrusted: true }));
+      let next = patch;
+      if (Option.isSome(kept) && prepared) {
+        // A fallback only adds to the trusted result: its PATH folders and values that one lacks.
+        const { pathTrusted } = kept.value;
+        const keptValues = Object.entries(kept.value.patch).filter(
+          ([name, value]) => value != null && (pathTrusted || !PATH_ENV_NAMES.includes(name)),
         );
+        const path = mergePaths(environment.platform, [
+          pathTrusted ? nonEmptyPath(kept.value.patch.PATH) : Option.none(),
+          nonEmptyPath(patch.PATH),
+        ]);
+        next = {
+          ...patch,
+          ...Object.fromEntries(keptValues),
+          ...(Option.isSome(path) ? { PATH: path.value } : {}),
+        };
+        yield* publish(next, prepared);
+      } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
+        yield* publish(patch, prepared);
+      }
+      if (prepared && (Option.isNone(kept) || !kept.value.pathTrusted)) {
+        const cached = Object.fromEntries(
+          CACHED_ENV_NAMES.flatMap((name) => {
+            const value = next[name];
+            return value ? [[name, value]] : [];
+          }),
+        );
+        // An older cache's other values stay unmarked, so they survive until the user's shell answers.
+        const marker = discovery.fromUserShell
+          ? { fromUserShell: true as const }
+          : Option.isSome(kept)
+            ? {}
+            : { fromFallback: true as const };
         const persist = Effect.gen(function* () {
-          const encoded = yield* encodeCache({ version: 1, key, environment: cached });
+          const encoded = yield* encodeCache({
+            version: 1,
+            key,
+            environment: cached,
+            ...marker,
+          });
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.writeFileString(cachePath + ".tmp", encoded, { mode: 0o600 });
           yield* fileSystem.rename(cachePath + ".tmp", cachePath);
@@ -798,11 +858,8 @@ export const make = Effect.gen(function* () {
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(WindowsPathRegistry, windowsPath),
   );
-  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
-  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
-  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
-    fromUserShell || (prepared && !awaitsUserShell);
   const refresh = probe(STARTUP_PROBE).pipe(
     Effect.onExit((exit) => Deferred.done(discovered, exit)),
     Effect.flatMap((discovery) =>
@@ -847,11 +904,16 @@ export const make = Effect.gen(function* () {
           );
         }
         applyShellEnvironment(baseline, cached, environment.platform);
-        yield* publish(
-          Object.fromEntries(
-            Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
-          ),
+        const restored: ShellEnvironmentPatch = Object.fromEntries(
+          Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
         );
+        if (!cache.value.fromFallback) {
+          // An older unmarked cache may hold a fallback shell's PATH, which a later fallback
+          // answer must be able to replace.
+          const pathTrusted = Boolean(cache.value.fromUserShell);
+          yield* Ref.set(trusted, Option.some({ patch: restored, pathTrusted }));
+        }
+        yield* publish(restored);
       }
       yield* Effect.forkIn(refresh, scope);
       return true;
