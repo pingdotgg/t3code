@@ -24,6 +24,8 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
+  rewriteAcpSkillMentions,
+  slashInvokedAcpSkillNames,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -320,6 +322,19 @@ describe("ACP Registry probe", () => {
         },
       ],
     });
+  });
+
+  it("sends skills advertised as plain ACP commands as slash commands", () => {
+    const names = slashInvokedAcpSkillNames([
+      { name: "$dollar-skill", description: "", _meta: { type: "skill" } },
+      { name: "loop", description: "", _meta: { type: "skill" } },
+      { name: "full-send", description: "", _meta: { "cognition.ai/category": "Skills" } },
+      { name: "review", description: "" },
+    ]);
+    expect([...names]).toEqual(["loop", "full-send"]);
+    expect(
+      rewriteAcpSkillMentions("$loop and $full-send, not $dollar-skill or $review", names),
+    ).toBe("/loop and /full-send, not $dollar-skill or $review");
   });
 
   it.effect("preserves edge whitespace in native session directory paths", () =>

@@ -19,6 +19,8 @@ export {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
+  rewriteAcpSkillMentions,
+  slashInvokedAcpSkillNames,
   type AcpRegistryAvailableCommands,
   type AcpRegistryLiveConfiguration,
 } from "./server/probe.ts";

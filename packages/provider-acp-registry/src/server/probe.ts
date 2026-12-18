@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
@@ -303,6 +304,32 @@ function acpRegistryAdvertisesModelCatalog(
   );
 }
 
+// Agents mark skills on plain commands through `_meta`; there is no ACP field for it.
+function isAcpSkillCommand(command: EffectAcpSchema.AvailableCommand): boolean {
+  return command._meta?.["cognition.ai/category"] === "Skills" || command._meta?.type === "skill";
+}
+
+/** Skills advertised as plain commands; ACP runs those from `/name`, not T3's `$name`. */
+export function slashInvokedAcpSkillNames(
+  commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+): ReadonlySet<string> {
+  return new Set(
+    commands.flatMap((command) => {
+      const name = boundedOpaqueValue(command.name, MAX_ID_LENGTH);
+      return name !== undefined && !name.startsWith("$") && isAcpSkillCommand(command)
+        ? [name]
+        : [];
+    }),
+  );
+}
+
+export function rewriteAcpSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
+  if (skillNames.size === 0) return text;
+  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
+    skillNames.has(name) ? `${prefix}/${name}` : match,
+  );
+}
+
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
 ): AcpRegistryAvailableCommands {
@@ -318,7 +345,7 @@ export function normalizeAcpRegistryCommands(
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
     const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+    if (isDollarSkill || isAcpSkillCommand(command)) {
       const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
