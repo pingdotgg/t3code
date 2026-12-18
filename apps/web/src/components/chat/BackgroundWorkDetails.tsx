@@ -370,7 +370,8 @@ function BackgroundWorkDetailsContent(
                               ? { threadId: task.sourceThreadId ?? item.threadId, itemId: item.id }
                               : null,
                         }}
-                        awaited={task.awaited === true}
+                        // A lone task's line above already shows its quiet-output hint.
+                        awaited={task.awaited === true && props.tasks.length > 1}
                         startedAtMs={
                           item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null
                         }
