@@ -11,6 +11,7 @@ describe("PR attachments", () => {
       children: [
         { type: "image", url: uri, alt: "Screenshot" },
         { type: "image", url: uri, alt: "Duplicate" },
+        { type: "image", url: "https://drop.example.com/embed.mp4", alt: "Demo" },
       ],
     } as MarkdownNode;
     const media = splitPullRequestBody(
@@ -19,6 +20,7 @@ describe("PR attachments", () => {
     );
     expect(pullRequestDescriptionContent(document, media).attachments).toEqual([
       { uri, caption: "Screenshot", kind: "image" },
+      { uri: "https://drop.example.com/embed.mp4", caption: "Demo", kind: "video" },
       { uri: "https://drop.example.com/demo.mp4", caption: "Video", kind: "video" },
       {
         uri: "https://github.com/user-attachments/assets/123-abc",

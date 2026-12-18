@@ -19,6 +19,18 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
 });
 
 describe("markdownParts", () => {
+  it("splits out a video whose line ends in a size block, which stays text", () => {
+    const video = "![Demo](https://example.org/demo.mp4)";
+    expect(markdownParts(`${video}{width=640 height=360}\nAfter`)).toEqual([
+      { kind: "image", line: 0, image: { alt: "Demo", url: "https://example.org/demo.mp4" } },
+      { kind: "markdown", line: 0, text: "{width=640 height=360}\nAfter" },
+    ]);
+    const image = "![Shot](https://example.org/shot.png){width=640}";
+    expect(markdownParts(image)).toEqual([{ kind: "markdown", line: 0, text: image }]);
+    const prose = `${video} {not a size block}`;
+    expect(markdownParts(prose)).toEqual([{ kind: "markdown", line: 0, text: prose }]);
+  });
+
   it("splits out images alone on a line, but not ones in code or lists", () => {
     const markdown = [
       "Before",

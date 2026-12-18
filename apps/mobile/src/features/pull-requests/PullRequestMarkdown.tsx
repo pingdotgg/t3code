@@ -1,4 +1,5 @@
 import {
+  isMarkdownVideoEmbed,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
@@ -258,9 +259,14 @@ function PullRequestMarkdownContent(props: {
     else void openPullRequest(href);
   };
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
-  const renderImage: MarkdownImageRenderer = (image) => (
-    <MarkdownImage href={resolveMediaUrl(image.href)} alt={image.alt} onPreview={setPreview} />
-  );
+  const renderImage: MarkdownImageRenderer = (image) => {
+    const href = resolveMediaUrl(image.href);
+    return isMarkdownVideoEmbed(href) ? (
+      <PullRequestMedia url={href} kind="video" {...(image.alt ? { caption: image.alt } : {})} />
+    ) : (
+      <MarkdownImage href={href} alt={image.alt} onPreview={setPreview} />
+    );
+  };
   const styles = useMarkdownPreviewStyles();
   return (
     <FilePreviewGallery value={props.gallery}>

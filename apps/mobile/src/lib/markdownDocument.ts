@@ -10,6 +10,7 @@ import {
   isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { isSizedVideoEmbed } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -663,12 +664,20 @@ function markdownWithImageParagraphs(markdown: string): string {
       if (!isImage(child) || start === undefined || end === undefined) return;
       const before = source.slice(blockStart, start);
       const after = source.slice(end, blockEnd);
-      const ownsLine = /(?:^|\r|\n)[ \t]*$/.test(before) && /^[ \t]*\\?(?:\r\n?|\n|$)/.test(after);
+      const startsLine = /(?:^|\r|\n)[ \t]*$/.test(before);
+      // A size block after a video is text, which would make the video an inline image.
+      const sized =
+        startsLine &&
+        child.type === "image" &&
+        isSizedVideoEmbed(child.url, /^[^\r\n]*/.exec(after)![0]);
+      if (sized) split(end, "");
+      const ownsLine = sized || (startsLine && /^[ \t]*\\?(?:\r\n?|\n|$)/.test(after));
       if (before.trim() && (ownsLine || (trailingStart !== undefined && index >= trailingStart))) {
         const gap = /[ \t]*(?:\\?(?:\r\n?|\n)[ \t]*)?$/.exec(before)![0];
         split(start - gap.length, gap);
       }
-      if (ownsLine && after.trim()) split(end, /^[ \t]*\\?(?:\r\n?|\n)[ \t]*/.exec(after)![0]);
+      if (ownsLine && !sized && after.trim())
+        split(end, /^[ \t]*\\?(?:\r\n?|\n)[ \t]*/.exec(after)![0]);
     });
   }
   return applyMarkdownEdits(

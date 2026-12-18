@@ -1,5 +1,6 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
+import { isSizedVideoEmbed } from "@t3tools/shared/mediaPreview";
 import {
   decodeMarkdownString,
   extractInlineCodeSpans,
@@ -628,7 +629,12 @@ function findLineImages(
 function splitParagraphLineImages(
   line: string,
   definitions: ReadonlyMap<string, string>,
-): { readonly prefix: string; readonly images: ReadonlyArray<MarkdownImage> } | null {
+): {
+  readonly prefix: string;
+  readonly images: ReadonlyArray<MarkdownImage>;
+  /** The size block after a video alone on its line, which stays text below it. */
+  readonly suffix?: string;
+} | null {
   if (!line.includes("![") && !/<img\b/i.test(line)) return null;
   if (BLOCK_PREFIX.test(line)) return null;
 
@@ -637,7 +643,14 @@ function splitParagraphLineImages(
 
   // Ensure nothing non-whitespace (other than a trailing Markdown hard-break `\`) follows the last image.
   const tail = line.slice(tokens.at(-1)!.end);
-  if (!/^[ \t]*\\?[ \t]*\r?$/.test(tail)) return null;
+  if (!/^[ \t]*\\?[ \t]*\r?$/.test(tail)) {
+    const only = tokens.length === 1 ? tokens[0]! : null;
+    return only !== null &&
+      line.slice(0, only.start).trim() === "" &&
+      isSizedVideoEmbed(only.image.url, tail)
+      ? { prefix: "", images: [only.image], suffix: tail }
+      : null;
+  }
 
   // Walk backwards from the last image to collect all contiguous trailing images on the line.
   let firstTrailing = tokens.length - 1;
@@ -726,6 +739,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
             ...(slot > 0 ? { slot } : {}),
             image,
           });
+        }
+        if (split.suffix !== undefined) {
+          start = index;
+          lines.push(split.suffix);
         }
         continue;
       }

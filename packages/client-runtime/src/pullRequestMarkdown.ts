@@ -1,5 +1,6 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
@@ -272,6 +273,14 @@ function attachmentFromLine(
   return label ? { url, media, label } : { url, media };
 }
 
+/**
+ * Whether a Markdown image (`![demo](https://example.com/demo.mp4)`) names a video. The web's
+ * image renderer plays these, so the mobile image renderers ask before drawing an image.
+ */
+export function isMarkdownVideoEmbed(url: string): boolean {
+  return /^(?:https?:)?\/\//iu.test(url) && mediaKindFromPath(url) === "video";
+}
+
 export function makePullRequestMediaKindAtom(
   fetchMedia: (
     url: string,
@@ -375,6 +384,57 @@ function mediaTableAt(
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
   return { end, rows: hasMedia ? rows : null };
+}
+
+// A row written with both outer pipes. A backtick or backslash may hide a pipe from the split
+// below, so a table with either is left to the Markdown parser. So is an indented row: it may
+// belong to a list item, which lifting the table would cut in two.
+const PIPE_ROW_PATTERN = /^\|([^`\\]*)\|[ \t]*\r?$/u;
+// A header cell becomes a document of its own, where `# Before` or `- iOS` would open a block.
+const PIPE_HEADER_CELL_PATTERN = /^(?!\d+[.)](?:\s|$))[\p{L}\p{N}]/u;
+const PIPE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/u;
+
+/**
+ * A Markdown pipe table standing on its own at `start` whose body holds nothing but media, as
+ * rows of the same shape an HTML media table gives. A table with any other body cell keeps the
+ * Markdown table renderer, which that data needs.
+ */
+function pipeMediaTableAt(
+  lines: ReadonlyArray<string>,
+  start: number,
+  startOffset: number,
+): { end: number; rows: TableRows } | null {
+  if (start > 0 && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) return null;
+  const columns = PIPE_ROW_PATTERN.exec(lines[start]!)?.[1]!.split("|").length;
+  const delimiters = PIPE_ROW_PATTERN.exec(lines[start + 1] ?? "")?.[1]!.split("|");
+  if (columns === undefined || delimiters?.length !== columns) return null;
+  if (!delimiters.every((cell) => PIPE_DELIMITER_CELL_PATTERN.test(cell))) return null;
+  const rows: PullRequestBodyTableCell[][] = [];
+  let hasMedia = false;
+  let end = start;
+  for (let offset = startOffset; end < lines.length; offset += lines[end]!.length + 1, end += 1) {
+    const line = lines[end]!;
+    if (BLANK_LINE_PATTERN.test(line)) break;
+    if (end === start + 1) continue;
+    const cells = PIPE_ROW_PATTERN.exec(line)?.[1]!.split("|");
+    if (cells?.length !== columns || end - start >= TABLE_MAX_LINES) return null;
+    const row: PullRequestBodyTableCell[] = [];
+    let cellOffset = offset + 1;
+    for (const cell of cells) {
+      const text = cell.trim();
+      const media = end > start && text.length > 0;
+      if (media && attachmentFromLine(text) === null) return null;
+      if (end === start && text.length > 0 && !PIPE_HEADER_CELL_PATTERN.test(text)) return null;
+      hasMedia ||= media;
+      row.push({
+        header: end === start,
+        segments: splitBodyAt(text, cellOffset + cell.indexOf(text)),
+      });
+      cellOffset += cell.length + 1;
+    }
+    rows.push(row);
+  }
+  return hasMedia ? { end: end - 1, rows } : null;
 }
 
 /**
@@ -611,6 +671,14 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         for (; index < table.end; index += 1) lineStart += lines[index]!.length + 1;
         continue;
       }
+    }
+
+    const pipeTable = line.startsWith("|") ? pipeMediaTableAt(lines, index, lineStart) : null;
+    if (pipeTable !== null) {
+      flushMarkdown();
+      segments.push({ id: `table:${segments.length}`, kind: "table", rows: pipeTable.rows });
+      for (; index < pipeTable.end; index += 1) lineStart += lines[index]!.length + 1;
+      continue;
     }
 
     const bareAttachment = attachmentFromLine(line);

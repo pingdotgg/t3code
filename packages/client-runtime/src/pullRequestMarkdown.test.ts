@@ -7,6 +7,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import {
+  isMarkdownVideoEmbed,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -482,6 +483,63 @@ describe("media tables", () => {
       ],
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
+  });
+
+  it("lifts a pipe table whose body is only media, and leaves any other pipe table alone", () => {
+    const ios = "https://example.com/ios.mp4";
+    const android = "https://example.com/android.mp4";
+    const segments = split(
+      `Intro\n\n| iOS | Android |\n| --- | :-: |\n| ${ios} | ${android} |\n\nOutro`,
+    );
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
+    const table = segments[1]!;
+    if (table.kind !== "table") throw new Error("expected a table segment");
+    expect(table.rows).toEqual([
+      [
+        {
+          header: true,
+          segments: [{ id: "markdown:0", kind: "markdown", text: "iOS", sourceOffset: 9 }],
+        },
+        {
+          header: true,
+          segments: [{ id: "markdown:0", kind: "markdown", text: "Android", sourceOffset: 15 }],
+        },
+      ],
+      [
+        {
+          header: false,
+          segments: [{ id: "attachment:0", kind: "attachment", url: ios, media: "video" }],
+        },
+        {
+          header: false,
+          segments: [{ id: "attachment:0", kind: "attachment", url: android, media: "video" }],
+        },
+      ],
+    ]);
+
+    for (const body of [
+      `| Demo | Score |\n| --- | ---: |\n| ${ios} | 12 |`,
+      `| Demo | Note |\n| --- | --- |\n| ${ios} | \`a|b\` |`,
+      `Text\n| iOS |\n| --- |\n| ${ios} |`,
+      `| # Before |\n| --- |\n| ${ios} |`,
+      `1. Check demo\n\n   | Demo |\n   | --- |\n   | ${ios} |\n\n1. Verify result`,
+      `| iOS |\n| --- |\n| ${ios} |\ntrailing`,
+      `| iOS | Android |\n| --- |\n| ${ios} |`,
+    ]) {
+      expect(split(body)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+      ]);
+    }
+  });
+});
+
+describe("isMarkdownVideoEmbed", () => {
+  it("names a video by the path of a web URL only", () => {
+    expect(isMarkdownVideoEmbed("https://example.com/demo.mp4?raw=1#t=2")).toBe(true);
+    expect(isMarkdownVideoEmbed("//example.com/demo.MOV")).toBe(true);
+    expect(isMarkdownVideoEmbed("https://example.com/shot.png")).toBe(false);
+    expect(isMarkdownVideoEmbed("https://example.com/report?file=demo.mp4")).toBe(false);
+    expect(isMarkdownVideoEmbed("docs/demo.mp4")).toBe(false);
   });
 });
 

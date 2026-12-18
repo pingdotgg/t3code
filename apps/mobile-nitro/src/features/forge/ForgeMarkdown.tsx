@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliases,
+  isMarkdownVideoEmbed,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -229,6 +230,27 @@ function ForgeMediaAttachment(props: {
   );
 }
 
+/** A Markdown image that names a video, sized like the inline image it stands in for. */
+function ForgeInlineVideo(props: {
+  readonly url: string;
+  readonly alt: string;
+  readonly location: ForgeMediaLocation | null;
+}) {
+  const width = Math.max(160, useTimelineEmbedWidth() - 16);
+  return (
+    <View layout={{ width }}>
+      <ForgeMediaAttachment
+        url={props.url}
+        kind="video"
+        {...(props.alt ? { caption: props.alt } : {})}
+        location={props.location}
+        gallery={[]}
+        galleryIndex={undefined}
+      />
+    </View>
+  );
+}
+
 function collectGalleryItems(
   segments: ReadonlyArray<PullRequestBodySegment>,
   location: ForgeMediaLocation | null,
@@ -305,15 +327,18 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
   const renderImage = useCallback(
-    (image: MarkdownImage) => (
-      <ForgeInlineImage
-        url={image.url}
-        alt={image.alt}
-        location={location}
-        gallery={gallery.items}
-        galleryIndex={forgeGalleryIndex(gallery, image.url)}
-      />
-    ),
+    (image: MarkdownImage) =>
+      isMarkdownVideoEmbed(image.url) ? (
+        <ForgeInlineVideo url={image.url} alt={image.alt} location={location} />
+      ) : (
+        <ForgeInlineImage
+          url={image.url}
+          alt={image.alt}
+          location={location}
+          gallery={gallery.items}
+          galleryIndex={forgeGalleryIndex(gallery, image.url)}
+        />
+      ),
     [location, gallery],
   );
 

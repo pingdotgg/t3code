@@ -120,6 +120,22 @@ export function mediaKindFromPath(path: string): "image" | "video" | "audio" | n
       : "image";
 }
 
+const VIDEO_EMBED_SIZE_PATTERN =
+  /^\{[ \t]*(?:width|height)=[\w.%]+(?:[ \t]+(?:width|height)=[\w.%]+)*[ \t]*\}[ \t]*\r?$/iu;
+
+/**
+ * Whether `rest`, the remainder of the line after a Markdown image of `url`, is only the size
+ * block some forges accept there (`![demo](demo.mp4){width=640 height=360}`). No client reads
+ * the block, so it stays text; the video before it is still an embed standing on its own.
+ */
+export function isSizedVideoEmbed(url: string, rest: string): boolean {
+  return (
+    rest.startsWith("{") &&
+    VIDEO_EMBED_SIZE_PATTERN.test(rest) &&
+    mediaKindFromPath(url) === "video"
+  );
+}
+
 export function isWorkspaceImagePreviewPath(path: string): boolean {
   const literalPath = path.toLowerCase();
   return WORKSPACE_IMAGE_PREVIEW_EXTENSIONS.some((extension) => literalPath.endsWith(extension));
