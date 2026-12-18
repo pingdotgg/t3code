@@ -31,6 +31,7 @@ import {
   filterVisibleThreadListThreads,
   layoutThreadGroupSection,
   layoutThreadListRowMenuActions,
+  listsAsSettled,
   partitionThreadList,
   threadGroupHeadingsEqual,
   withThreadGroupHeadings,
@@ -305,7 +306,7 @@ export function getThreadListOrderedSection(input: {
   const threads = visible.filter((thread) => {
     const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
-      thread.settledOverride === "settled" &&
+      listsAsSettled(thread) &&
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
     return (
       resolveThreadListSection({ snoozed, settled, pinned: thread.pinnedAt != null }) ===

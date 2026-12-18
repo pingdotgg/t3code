@@ -62,5 +62,16 @@ describe("partitionThreadList", () => {
     });
 
     expect(partition.activeThreads.map((thread) => thread.id)).toEqual(["thread-here"]);
+    expect(partition.settledThreads).toEqual([copy]);
+
+    const unsettled = { ...copy, settledOverride: "active" as const };
+    const pinned = { ...copy, pinnedAt: "2026-04-10T11:00:00.000Z" };
+    const kept = partitionThreadList({
+      threads: [unsettled, { ...pinned, id: ThreadId.make("thread-pinned") }],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+    expect(kept.activeThreads).toEqual([unsettled]);
+    expect(kept.pinnedThreads.map((thread) => thread.id)).toEqual(["thread-pinned"]);
+    expect(kept.settledThreads).toEqual([]);
   });
 });

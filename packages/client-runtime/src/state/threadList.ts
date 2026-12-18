@@ -116,6 +116,22 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   );
 }
 
+/**
+ * Whether lists show a thread as settled. A moved thread's copy that nobody settled, un-settled
+ * or pinned counts: the conversation continues on another machine, and the copy cannot tell
+ * whether it was settled there once that machine is out of reach.
+ */
+export function listsAsSettled(
+  thread: Pick<EnvironmentThreadShell, "handoff" | "pinnedAt" | "settledOverride">,
+): boolean {
+  return (
+    thread.settledOverride === "settled" ||
+    (thread.settledOverride == null &&
+      thread.pinnedAt == null &&
+      thread.handoff?.state === "departed")
+  );
+}
+
 export function resolveThreadListSection(input: {
   readonly snoozed: boolean;
   readonly settled: boolean;
@@ -230,7 +246,7 @@ export function partitionThreadList<T extends PartitionableThread>(
       continue;
     }
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
-    const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
+    const isSettled = listsAsSettled(thread) && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
     const section = resolveThreadListSection({
       snoozed: isSnoozed,
