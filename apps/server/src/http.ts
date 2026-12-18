@@ -533,6 +533,7 @@ const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatfor
         );
       });
     }
+    encodings?.set(algorithm, compressed);
     const vary = response.headers.vary;
     const varyHasEncoding = vary?.toLowerCase().includes("accept-encoding") === true;
     const etag = response.headers.etag;
@@ -1132,41 +1133,56 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       });
     }
 
-    const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
-    if (opened.file === null && request.method !== "HEAD") {
-      const fileSystem = yield* FileSystem.FileSystem;
-      // Complete fallback reads before success headers; stream errors arrive too late for a 500.
-      const bytes = yield* fileSystem.readFile(filePath);
-      const info = yield* fileSystem.stat(filePath);
-      return HttpServerResponse.uint8Array(bytes, {
-        headers: {
-          "Cache-Control": cacheControl,
-          ...(isHtml ? SPA_FRAME_HEADERS : {}),
-          ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
-        },
-        contentType,
-      });
-    }
-    // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
-    // HEAD still passes through compression, which selects headers without reading the stream.
-    const response = HttpServerResponse.stream(
-      opened.file === null ? Stream.empty : streamStaticFile(opened.file, fileInfo.size),
-      {
-        headers,
-        contentType,
-        contentLength: Number(fileInfo.size),
-      },
-    );
-    if (immutable && !config.devUrl && request.method === "GET" && etag) {
-      const version = `${etag}:${Option.getOrUndefined(fileInfo.ino)}`;
+    const withEncodingCache = (
+      response: HttpServerResponse.HttpServerResponse,
+      info: FileSystem.File.Info,
+    ) => {
+      const etag = validators(info).ETag;
+      if (!immutable || config.devUrl || request.method !== "GET" || !etag) return response;
+      const version = `${etag}:${Option.getOrUndefined(info.ino)}`;
       let entry = cache.get(relativePath);
       if (entry?.version !== version) {
         entry = { version, encodings: new Map() };
         cache.set(relativePath, entry);
       }
       assetEncodings.set(response.body, entry.encodings);
+      return response;
+    };
+
+    const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+    if (opened.file === null && request.method !== "HEAD") {
+      const fileSystem = yield* FileSystem.FileSystem;
+      // Complete fallback reads before success headers; stream errors arrive too late for a 500.
+      const bytes = yield* fileSystem.readFile(filePath);
+      const info = {
+        ...(yield* fileSystem.stat(filePath)),
+        size: ByteSize.bytes(bytes.byteLength),
+      };
+      return withEncodingCache(
+        HttpServerResponse.uint8Array(bytes, {
+          headers: {
+            "Cache-Control": cacheControl,
+            ...(isHtml ? SPA_FRAME_HEADERS : {}),
+            ...validators(info),
+          },
+          contentType,
+        }),
+        info,
+      );
     }
-    return response;
+    // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
+    // HEAD still passes through compression, which selects headers without reading the stream.
+    return withEncodingCache(
+      HttpServerResponse.stream(
+        opened.file === null ? Stream.empty : streamStaticFile(opened.file, fileInfo.size),
+        {
+          headers,
+          contentType,
+          contentLength: Number(fileInfo.size),
+        },
+      ),
+      fileInfo,
+    );
   },
   Effect.catchTags({
     PlatformError: () =>

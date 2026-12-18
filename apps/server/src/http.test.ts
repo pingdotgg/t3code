@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { describe } from "vite-plus/test";
+import { describe, vi } from "vite-plus/test";
 import * as NodeUtil from "node:util";
+import * as NodeModule from "node:module";
 import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -617,12 +618,22 @@ it.layer(
       const filePath = path.join(staticDir, "app.txt");
       const body = "packaged asset";
       yield* fs.writeFileString(filePath, body);
+      const asset = "assets/app-12345678.js";
+      const assetPath = path.join(staticDir, asset);
+      const assetBody = "export const value = 1;\n".repeat(350);
+      yield* fs.makeDirectory(path.join(staticDir, "assets"));
+      yield* fs.makeDirectory(path.join(staticDir, ".vite"));
+      yield* fs.writeFileString(
+        path.join(staticDir, ".vite", "manifest.json"),
+        JSON.stringify({ app: { file: asset } }),
+      );
+      yield* fs.writeFileString(assetPath, assetBody);
       let reads = 0;
       // Electron asar files can be statted and read even when opening a handle fails.
       const fileSystem = FileSystem.FileSystem.of({
         ...fs,
         open: (candidate, options) =>
-          candidate === filePath
+          candidate === filePath || candidate === assetPath
             ? Effect.fail(
                 PlatformError.systemError({
                   _tag: "NotFound",
@@ -657,6 +668,23 @@ it.layer(
       expect(unchanged.status).toBe(304);
       expect(yield* unchanged.text).toBe("");
       expect(reads).toBe(readsAfterGet);
+
+      // Small bodies compress synchronously, below the platform hook; ESM bindings follow the spy once synced.
+      const zlib: typeof NodeZlib = NodeModule.createRequire(import.meta.url)("node:zlib");
+      const gzipSync = vi.spyOn(zlib, "gzipSync");
+      NodeModule.syncBuiltinESMExports();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          gzipSync.mockRestore();
+          NodeModule.syncBuiltinESMExports();
+        }),
+      );
+      for (let i = 0; i < 2; i++) {
+        const response = yield* request("/" + asset, { headers: { "accept-encoding": "gzip" } });
+        expect(response.headers["content-encoding"]).toBe("gzip");
+        expect(yield* response.text).toBe(assetBody);
+      }
+      expect(gzipSync).toHaveBeenCalledOnce();
     }),
   );
 
