@@ -53,7 +53,7 @@ export function RecentSearchList(props: {
             accessibilityRole="button"
             accessibilityLabel={query}
             onPress={() => props.onSelect(query)}
-            className="active:bg-surface-hover"
+            className="active:bg-row-hover"
             style={{
               flexDirection: "row",
               alignItems: "center",
