@@ -1265,6 +1265,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
   /** Whether the draft holds attachments, uploaded or on their way, as its host is told. */
   ReportedAttachments: { present: Schema.Boolean },
+  /** Whether the draft names saved API keys, as its host is told. */
+  ReportedSavedKeys: { present: Schema.Boolean },
   /** This draft's composer came back while its detached recording still runs, and takes it. */
   /** `raw`: the recording attaches to the draft, as apps/web's attachRecording. */
   AdoptedVoice: { draftHadText: Schema.Boolean, raw: Schema.Boolean },
@@ -1417,6 +1419,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   ChangedFreshSession: { armed: Schema.Boolean },
   /** apps/web's composerHasAttachments: the draft came to hold attachments, or no longer does. */
   ChangedAttachments: { present: Schema.Boolean },
+  /** The draft came to name saved API keys, whose files keep it on this machine, or no longer does. */
+  ChangedSavedKeys: { present: Schema.Boolean },
   SubmittedPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

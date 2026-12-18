@@ -424,6 +424,8 @@ export const NewThreadModel = Schema.Struct({
   machineCheck: Schema.Literals(["checking", "failed", "done"]),
   /** apps/web's composerHasAttachments, which keep a draft on the machine they went up to. */
   composerHasAttachments: Schema.optional(Schema.Boolean),
+  /** The draft names saved API keys, whose files keep it on this machine (apps/web's machineLocked). */
+  composerHasSavedKeys: Schema.optional(Schema.Boolean),
   /**
    * A send waiting on apps/web's refresh before sending: the machines are checked again, and a
    * move to another one waits for that machine's project to load (`moving`).
@@ -480,6 +482,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ElapsedMachineCheckInterval: {},
   FocusedWindow: {},
   ChangedComposerAttachments: { present: Schema.Boolean },
+  ChangedComposerSavedKeys: { present: Schema.Boolean },
   CheckedMachines: {
     environmentId: Schema.NullOr(EnvironmentId),
     failed: Schema.Boolean,
@@ -1588,6 +1591,7 @@ const offersAutoBalance = (
   const project = projectOf(model, props, facts);
   return (
     balancing?.enabled === true &&
+    model.composerHasSavedKeys !== true &&
     model.draftId !== null &&
     !isScratchDraft(model, project, facts) &&
     projectEnvironments(props, project, false).length > 1
@@ -1619,7 +1623,7 @@ const needsLoadBalancingOf = (
   props: NewThreadProps,
   facts: EnvironmentFacts,
   balancing: LoadBalancing | null,
-  attached = model.composerHasAttachments === true,
+  attached = model.composerHasAttachments === true || model.composerHasSavedKeys === true,
 ) => {
   const balanced = model.loadBalancedEnvironmentId;
   // Only connected machines are listed, so one left behind may leave the project on one machine
@@ -2331,6 +2335,12 @@ export const NewThreadViewNoDeps = Html.component({
   update: {
     // A machine picked by hand ends load balancing for the draft (apps/web's "manual").
     SelectedEnvironment: ($, { environmentId }) => {
+      if (
+        $.model.composerHasSavedKeys === true &&
+        environmentId !== $.model.selectedEnvironmentId
+      ) {
+        return $.evolve({ picker: "none" });
+      }
       const manual = {
         environmentSelection: "manual" as const,
         loadBalancedEnvironmentId: null,
@@ -2348,8 +2358,12 @@ export const NewThreadViewNoDeps = Html.component({
             ...manual,
           });
     },
+    // Saved keys' files are on this machine: the draft moves only to its other projects.
     SelectedProject: ($, { project }) =>
-      $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null }),
+      $.model.composerHasSavedKeys === true &&
+      project.environmentId !== $.model.selectedEnvironmentId
+        ? $.evolve({ picker: "none" })
+        : $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null }),
     // apps/web's onAutoEnvironment, once the draft's attachments are read.
     PickedAutoEnvironment: ($) => {
       const facts = environmentFactsOf($.queries);
@@ -2418,6 +2432,10 @@ export const NewThreadViewNoDeps = Html.component({
       ($.model.composerHasAttachments === true) === present
         ? $.model
         : $.evolve({ composerHasAttachments: present }),
+    ChangedComposerSavedKeys: ($, { present }) =>
+      ($.model.composerHasSavedKeys === true) === present
+        ? $.model
+        : $.evolve({ composerHasSavedKeys: present }),
     CheckedMachines: ($, { environmentId, failed, forSend }) => {
       const facts = environmentFactsOf($.queries);
       const option =
@@ -3330,8 +3348,11 @@ export const NewThreadViewNoDeps = Html.component({
       environmentOptions,
       Option.getOrElse(AsyncResult.value(h.queries.cloneAccess), () => []),
     );
-    // A project on one machine still gets the picker when it can be added to another.
-    const canPickEnvironment = environmentOptions.length > 1 || addTargets.length > 0;
+    // A project on one machine still gets the picker when it can be added to another. Saved keys'
+    // files keep the draft on its machine (apps/web's machineLocked).
+    const canPickEnvironment =
+      model.composerHasSavedKeys !== true &&
+      (environmentOptions.length > 1 || addTargets.length > 0);
     // apps/web's shouldShowEnvironmentIndicator: a choice, or a machine other than this one.
     const showEnvironmentIndicator =
       canPickEnvironment || (activeOption !== undefined && !activeOption.isPrimary);
@@ -4968,6 +4989,10 @@ export const NewThreadViewNoDeps = Html.component({
                           return NewThreadMessage.HandledComposerRequest({ seq: event.seq });
                         case "ChangedAttachments":
                           return NewThreadMessage.ChangedComposerAttachments({
+                            present: event.present,
+                          });
+                        case "ChangedSavedKeys":
+                          return NewThreadMessage.ChangedComposerSavedKeys({
                             present: event.present,
                           });
                         case "RequestedStop":

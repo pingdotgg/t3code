@@ -651,6 +651,48 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect("a draft naming saved API keys stays on their machine, as apps/web (#57906)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [
+          { ...project("app", "/workspace/app"), repositoryIdentity: sameRepository },
+          {
+            ...project("remote-app", "/srv/app"),
+            environmentId: remoteEnvironmentId,
+            repositoryIdentity: sameRepository,
+          },
+        ],
+        environments: [
+          { environmentId: memoryEnvironmentId, label: "Local" },
+          { environmentId: remoteEnvironmentId, label: "Build box" },
+        ],
+        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder);
+      s.send(NewThreadMessage.ChangedComposerSavedKeys({ present: true }))
+        .send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
+        .send(
+          NewThreadMessage.SelectedProject({
+            project: {
+              environmentId: remoteEnvironmentId,
+              projectId: ProjectId.make("remote-app"),
+            },
+          }),
+        );
+      assert.deepStrictEqual(
+        [s.model.selectedEnvironmentId, s.model.selectedProjectId],
+        [memoryEnvironmentId, ProjectId.make("app")],
+      );
+    }),
+  );
+
   it.effect("keeps a draft's terminal and right panel under its thread, which it starts as", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("draft-thread");

@@ -10494,6 +10494,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedVoiceTranscript: ($, { text, target }) => receiveVoiceTranscript($, text, target),
     ReportedAttachments: ($, { present }) => $.emit(ComposerEvents.ChangedAttachments({ present })),
+    ReportedSavedKeys: ($, { present }) => $.emit(ComposerEvents.ChangedSavedKeys({ present })),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
@@ -11503,6 +11504,12 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceShown(model) && voiceOwnerSubscription(model, props),
       Subscription.make("attachments-present", String(holdsAttachments(model)), (present) =>
         Stream.succeed(ComposerMessage.ReportedAttachments({ present: present === "true" })),
+      ),
+      Subscription.make(
+        "saved-keys-present",
+        String(pastedSecretReferenceFiles(model.draft).length > 0),
+        (present) =>
+          Stream.succeed(ComposerMessage.ReportedSavedKeys({ present: present === "true" })),
       ),
       // apps/web: a draft keeps its recording and transcription when its composer leaves, takes
       // the recording back on return, and receives a transcript that lands meanwhile.
