@@ -170,11 +170,12 @@ describe("sidebar collision detection", () => {
   it.each([
     { name: "the last member, still on its own row", source: "g2", at: -7, over: "g2" },
     { name: "the last member, past the line", source: "g2", at: 4, over: "end" },
-    { name: "the row below, still under the line", source: "p", at: 12, over: "p" },
+    { name: "the row below, nearer its own place", source: "p", at: 12, over: "p" },
+    { name: "the row below, nearer the last member", source: "p", at: 9, over: "end" },
     { name: "the row below, on the last member's lower half", source: "p", at: -12, over: "end" },
     { name: "the row below, on the last member's upper half", source: "p", at: -24, over: "g2" },
     { name: "a member, on the label under the group", source: "g1", at: 10, over: "end" },
-  ])("gives a group's end line no room on the side of $name", ({ source, at, over }) => {
+  ])("places a group's end line for $name", ({ source, at, over }) => {
     const member = (key: string): SidebarListItem => ({
       kind: "thread",
       key,

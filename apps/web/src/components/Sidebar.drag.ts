@@ -35,8 +35,9 @@ const endsSection = (item: SidebarListItem) =>
 
 /**
  * A group's end line has no height, and nearest-centre gives it room on both sides. That would
- * move a row whose centre is still on the side it started from, the last member itself included.
- * So the line only has room past it: half a member row on the far side from where the drag began.
+ * move a row sooner than a row with no line next to it moves. So the line has room on one side:
+ * half a member row past it, on the far side from where the drag began. From below it starts
+ * where the last member is nearer than the row under it, which is where that row moved before.
  */
 function groupEndOver(
   items: readonly SidebarListItem[],
@@ -60,12 +61,18 @@ function groupEndOver(
   const lastRect = last && rects.get(sidebarListItemId(last));
   if (!last || line === undefined || !lastRect) return nearest;
   const below = from > end;
-  const past = (collisionRect.top + collisionRect.height / 2 - line) * (below ? -1 : 1);
-  if (end !== index) return past < lastRect.height / 2 ? sidebarListItemId(items[end]!) : nearest;
-  if (past >= 0) return nearest;
-  if (!below) return sidebarListItemId(last);
+  const y = collisionRect.top + collisionRect.height / 2;
+  if (end !== index) {
+    const past = (y - line) * (below ? -1 : 1);
+    return past < lastRect.height / 2 ? sidebarListItemId(items[end]!) : nearest;
+  }
+  if (!below) return y < line ? sidebarListItemId(last) : nearest;
   const next = items.slice(end + 1).find((item) => rects.has(sidebarListItemId(item)));
-  return next ? sidebarListItemId(next) : nearest;
+  const nextRect = next && rects.get(sidebarListItemId(next));
+  if (!next || !nextRect) return nearest;
+  const middle = (rect: { top: number; height: number }) => rect.top + rect.height / 2;
+  const start = Math.max(line, (middle(lastRect) + middle(nextRect)) / 2);
+  return y > start ? sidebarListItemId(next) : nearest;
 }
 
 /**
