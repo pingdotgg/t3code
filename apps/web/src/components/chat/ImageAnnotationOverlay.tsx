@@ -16,6 +16,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
+import { isPressMove } from "~/lib/pressPointer";
 
 type AnnotationTool = "draw" | "erase";
 
@@ -48,6 +49,7 @@ interface DrawnStroke {
 
 interface ActiveStroke {
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly color: string;
   readonly width: number;
   readonly geometry: StrokeGeometry;
@@ -244,6 +246,7 @@ export function ImageAnnotationOverlay({
     layer.appendChild(group);
     activeStrokeRef.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       color: strokeColor,
       width,
       geometry: startStroke({ x, y }),
@@ -256,7 +259,7 @@ export function ImageAnnotationOverlay({
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active || !isPressMove(active, event)) return;
     const { x, y } = toViewPoint(event);
     const closedPath = addStrokePoint(active.geometry, { x, y });
     if (closedPath) {
