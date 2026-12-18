@@ -26,11 +26,7 @@ import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
-import {
-  isProcessAlive,
-  readPersistedServerRuntimeState,
-  recordedOnOtherMachine,
-} from "../serverRuntimeState.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { baseDirFlag, devUrlFlag } from "./serverFlags.ts";
@@ -271,10 +267,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
     // A killed container can leave a record whose PID is now ours or an unrelated process's.
     // Lock-aware records are live only while their owner still holds the lock.
-    // Another machine's PID means nothing here; the lock refuses that start and names the machine.
     if (
       Option.isSome(runtime) &&
-      (yield* recordedOnOtherMachine(runtime.value)) === undefined &&
       runtime.value.pid > 0 &&
       runtime.value.pid !== process.pid &&
       isProcessAlive(runtime.value.pid) &&

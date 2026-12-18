@@ -39,9 +39,8 @@ import {
   type PersistedServerRuntimeState,
   isProcessAlive,
   readPersistedServerRuntimeState,
-  recordedOnOtherMachine,
 } from "../serverRuntimeState.ts";
-import { isServerOwnershipHeld } from "../serverOwnership.ts";
+import { otherMachineOwner } from "../serverOwnership.ts";
 import {
   buildPairingUrl,
   isLoopbackHost,
@@ -318,14 +317,10 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
       if (Option.isNone(state)) {
         continue;
       }
-      // Its PID and loopback origin mean nothing here; only the shared lock shows it still runs.
-      const hostname = yield* recordedOnOtherMachine(state.value);
-      if (hostname !== undefined) {
-        if (isServerOwnershipHeld(statePath)) ownedElsewhere ??= { hostname, baseDir };
-        continue;
-      }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
       if (!isProcessAlive(state.value.pid)) {
+        const hostname = yield* otherMachineOwner(statePath);
+        if (hostname !== undefined) ownedElsewhere ??= { hostname, baseDir };
         continue;
       }
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);

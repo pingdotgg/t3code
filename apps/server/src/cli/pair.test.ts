@@ -415,19 +415,29 @@ describe("t3 pair", () => {
         });
         yield* persistServerRuntimeState({
           path: statePath,
-          state: { ...state, hostname: "machine-a" },
+          state: { ...state, hostname: "machine-a", pid: 4_194_305 },
         });
         yield* ServerOwnership.holdServerOwnershipLock(statePath);
-
-        const error = yield* provideCliTestLayers(
+        const pairError = provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
+        ).pipe(
+          Effect.map((error) =>
+            String(
+              typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
+            ),
+          ),
         );
 
-        const rendered = String(
-          typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
-        );
+        const rendered = yield* pairError;
         assert.include(rendered, "A T3 Code server on machine-a owns");
         assert.notInclude(rendered, "No running T3 Code server found.");
+
+        // A live pid here is this machine's own server, even after its hostname changed.
+        yield* persistServerRuntimeState({
+          path: statePath,
+          state: { ...state, hostname: "machine-a" },
+        });
+        assert.notInclude(yield* pairError, "machine-a");
       }).pipe(Effect.scoped),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

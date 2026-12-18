@@ -13,7 +13,8 @@ import { Command } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { serviceCommand } from "./service.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
+import { otherBaseDirError, serviceCommand } from "./service.ts";
 
 const status = {
   supported: true,
@@ -102,6 +103,34 @@ it.layer(layerTest)("service commands", (it) => {
         expect(error).toMatchObject(expected);
         expect(installOptions).toEqual([]);
       }),
+  );
+
+  // regression: #34060 a shared $HOME shares the unit with the machine whose server runs it.
+  it.effect("does not advise uninstalling a service another machine's server runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const installedBaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-shared-" });
+      const statePath = `${installedBaseDir}/userdata/server-runtime.json`;
+      yield* fs.makeDirectory(`${installedBaseDir}/userdata`);
+      yield* fs.writeFileString(
+        statePath,
+        JSON.stringify({
+          version: 1,
+          pid: 4_194_305,
+          hostname: "machine-a",
+          port: 3773,
+          origin: "http://127.0.0.1:3773",
+          startedAt: "2026-06-20T00:00:00.000Z",
+        }),
+      );
+      const unowned = yield* otherBaseDirError({ installedBaseDir, baseDir: "/srv/other" });
+      expect(unowned.message).toContain("t3 service uninstall");
+
+      yield* ServerOwnership.holdServerOwnershipLock(statePath);
+      const shared = yield* otherBaseDirError({ installedBaseDir, baseDir: "/srv/other" });
+      expect(shared.message).toContain("whose server runs on machine-a");
+      expect(shared.message).not.toContain("uninstall");
+    }),
   );
 
   it.effect.each([

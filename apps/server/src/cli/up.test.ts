@@ -17,6 +17,9 @@ import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -56,6 +59,15 @@ it.each([
 ])("$label", ({ setup, flags, expected }) => {
   expect(planRoutes(setup, flags)).toEqual(expected);
 });
+
+// A pid not alive on this machine, written by a server on another one.
+const RUNTIME_RECORD = {
+  version: 1,
+  pid: 4_194_305,
+  port: 3773,
+  origin: "http://127.0.0.1:3773",
+  startedAt: "2026-06-20T00:00:00.000Z",
+};
 
 const SERVICE = {
   supported: true,
@@ -147,7 +159,10 @@ it.layer(
     readonly installFails?: boolean;
     readonly restartFails?: boolean;
     readonly fails?: boolean;
+    readonly failsWith?: string;
     readonly reportStatus?: boolean;
+    /** Another machine's server holds this home's ownership lock, as with a shared $HOME. */
+    readonly ownedElsewhere?: boolean;
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
     /** Lines the run prints, with `<baseDir>` standing for the test's home. */
@@ -243,6 +258,17 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "a home another machine's server owns is left alone",
+      installed: true,
+      ownedElsewhere: true,
+      failsWith: "A T3 Code server on machine-a already owns",
+      env: "T3CODE_LAN=true\n",
+      args: ["--no-lan"],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=true\n",
+    },
+    {
       label: "the old default is kept",
       installed: true,
       env: "",
@@ -256,6 +282,20 @@ it.layer(
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.ownedElsewhere === true) {
+        const { dbPath, serverRuntimeStatePath: statePath } = yield* ServerConfig.deriveServerPaths(
+          baseDir,
+          undefined,
+        );
+        yield* fs.makeDirectory(`${baseDir}/userdata`);
+        // The owner has migrated the database, so the CLI opens it without the lock.
+        yield* Effect.scoped(Layer.build(SqlitePersistence.layerFromPath(dbPath)));
+        yield* fs.writeFileString(
+          statePath,
+          JSON.stringify({ ...RUNTIME_RECORD, hostname: "machine-a" }),
+        );
+        yield* ServerOwnership.holdServerOwnershipLock(statePath);
+      }
       let installs = 0;
       let restarts = 0;
       const status = {
@@ -330,8 +370,13 @@ it.layer(
         expect(JSON.parse(lines.join("\n"))).toMatchObject(input.json);
       }
       expect(exit._tag).toBe(
-        input.restartFails === true || input.fails === true ? "Failure" : "Success",
+        input.restartFails === true || input.fails === true || input.failsWith !== undefined
+          ? "Failure"
+          : "Success",
       );
+      if (input.failsWith !== undefined && exit._tag === "Failure") {
+        expect(Cause.pretty(exit.cause)).toContain(input.failsWith);
+      }
       expect({ installs, restarts }).toEqual({
         installs: input.installs,
         restarts: input.restarts,

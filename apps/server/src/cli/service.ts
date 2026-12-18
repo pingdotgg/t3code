@@ -16,6 +16,7 @@ import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { otherMachineOwner } from "../serverOwnership.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
@@ -120,6 +121,22 @@ export const writeServiceEnv = Effect.fn("cli.service.write_env")(function* (
   yield* fs.writeFileString(current.path, next);
 });
 
+// A shared $HOME (NFS) shares the unit too, so it may be the service of the machine whose server runs it.
+export const otherBaseDirError = Effect.fn("cli.service.otherBaseDirError")(function* (input: {
+  readonly installedBaseDir: string;
+  readonly baseDir: string;
+}) {
+  const { serverRuntimeStatePath } = yield* ServerConfig.deriveServerPaths(
+    input.installedBaseDir,
+    undefined,
+  );
+  const ownerHostname = yield* otherMachineOwner(serverRuntimeStatePath);
+  return new BootService.BootServiceOtherBaseDirError({
+    ...input,
+    ...(ownerHostname === undefined ? {} : { ownerHostname }),
+  });
+});
+
 export const reconcileService = Effect.fn("cli.service.reconcile")(function* (options?: {
   readonly allowDowngrade?: boolean;
   readonly start?: boolean;
@@ -130,7 +147,7 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   const status = yield* service.status;
   // Before the downgrade check, which reads this home's state, not the service's.
   if (status.otherBaseDir !== undefined) {
-    return yield* yield* BootService.otherBaseDirError({
+    return yield* yield* otherBaseDirError({
       installedBaseDir: status.otherBaseDir,
       baseDir,
     });

@@ -202,14 +202,19 @@ describe("server ownership", () => {
       const owner = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
         Effect.provideService(HostProcess.Hostname, "machine-a"),
       );
-      yield* owner.publish(state);
-      const refused = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+      const refuse = ServerOwnership.acquireServerOwnership(statePath).pipe(
         Effect.provideService(HostProcess.Hostname, "machine-b"),
         Effect.flip,
       );
+      // The recorded pid is not alive on this machine.
+      yield* owner.publish({ ...state, pid: 4_194_305 });
+      const refused = yield* refuse;
       assert.equal(refused._tag, "ServerAlreadyRunningError");
       assert.include(refused.message, "server on machine-a");
       assert.notInclude(refused.message, "Stop that server");
+      // A live pid here is this machine's own server, even after its hostname changed.
+      yield* owner.publish(state);
+      assert.notInclude((yield* refuse).message, "machine-a");
     }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
   );
 

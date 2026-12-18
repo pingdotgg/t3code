@@ -262,16 +262,11 @@ const openOwnershipLock = (stateDir: string) =>
 
 // The lock spans every machine sharing this home; only the holder's record says which one it is on.
 const nameHolderMachine = (statePath: string) => (error: ServerAlreadyRunningError) =>
-  readPersistedServerRuntimeState(statePath).pipe(
-    Effect.flatMap((state) =>
-      Option.isSome(state) ? recordedOnOtherMachine(state.value) : Effect.undefined,
-    ),
-    Effect.flatMap((hostname) =>
-      Effect.fail(
-        hostname === undefined
-          ? error
-          : new ServerAlreadyRunningError({ stateDir: error.stateDir, hostname }),
-      ),
+  Effect.flatMap(otherMachineOwner(statePath), (hostname) =>
+    Effect.fail(
+      hostname === undefined
+        ? error
+        : new ServerAlreadyRunningError({ stateDir: error.stateDir, hostname }),
     ),
   );
 
@@ -279,6 +274,18 @@ const openOwnershipLockFor = (statePath: string) =>
   openOwnershipLock(NodePath.dirname(statePath)).pipe(
     Effect.catchTags({ ServerAlreadyRunningError: nameHolderMachine(statePath) }),
   );
+
+/**
+ * The machine whose server holds this home's lock, when that is not this machine.
+ * A hostname can change under a running server, so it counts only when the recorded
+ * pid is not alive here.
+ */
+export const otherMachineOwner = Effect.fn("otherMachineOwner")(function* (statePath: string) {
+  const state = yield* readPersistedServerRuntimeState(statePath);
+  if (Option.isNone(state) || isProcessAlive(state.value.pid)) return undefined;
+  const hostname = yield* recordedOnOtherMachine(state.value);
+  return hostname !== undefined && isServerOwnershipHeld(statePath) ? hostname : undefined;
+});
 
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
 export const isServerOwnershipHeld = (statePath: string): boolean => {

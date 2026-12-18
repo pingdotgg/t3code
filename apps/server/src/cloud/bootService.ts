@@ -19,7 +19,6 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { readPersistedServerRuntimeState, recordedOnOtherMachine } from "../serverRuntimeState.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -763,24 +762,6 @@ export class BootServiceOtherBaseDirError extends Schema.TaggedError<BootService
   }
 }
 
-// A shared $HOME (NFS) shares the unit too, so it may be another machine's service.
-export const otherBaseDirError = Effect.fn("cloud.boot_service.otherBaseDirError")(
-  function* (input: { readonly installedBaseDir: string; readonly baseDir: string }) {
-    const { serverRuntimeStatePath } = yield* ServerConfig.deriveServerPaths(
-      input.installedBaseDir,
-      undefined,
-    );
-    const record = yield* readPersistedServerRuntimeState(serverRuntimeStatePath);
-    const ownerHostname = Option.isSome(record)
-      ? yield* recordedOnOtherMachine(record.value)
-      : undefined;
-    return new BootServiceOtherBaseDirError({
-      ...input,
-      ...(ownerHostname === undefined ? {} : { ownerHostname }),
-    });
-  },
-);
-
 export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootServiceBaseDirUnsupportedError>()(
   "BootServiceBaseDirUnsupportedError",
   { baseDir: Schema.String },
@@ -1389,10 +1370,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         ? yield* otherBaseDirOf(existingUnit.value)
         : undefined;
       if (installedBaseDir !== undefined) {
-        return yield* yield* otherBaseDirError({ installedBaseDir, baseDir: input.baseDir }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-        );
+        return yield* new BootServiceOtherBaseDirError({
+          installedBaseDir,
+          baseDir: input.baseDir,
+        });
       }
     });
     yield* refuseOtherBaseDir;

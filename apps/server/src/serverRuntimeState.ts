@@ -219,12 +219,6 @@ export const readLiveServerRuntimeState = Effect.fn(
   "serverRuntimeState.readLiveServerRuntimeState",
 )((path: string) =>
   readPersistedServerRuntimeState(path).pipe(
-    Effect.flatMap((state) =>
-      Option.isSome(state) && isProcessAlive(state.value.pid)
-        ? Effect.map(recordedOnOtherMachine(state.value), (other) =>
-            other === undefined ? state : Option.none(),
-          )
-        : Effect.succeed(Option.none<PersistedServerRuntimeState>()),
-    ),
+    Effect.map(Option.filter((state) => isProcessAlive(state.pid))),
   ),
 );

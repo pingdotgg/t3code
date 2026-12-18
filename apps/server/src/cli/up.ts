@@ -19,6 +19,7 @@ import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
   connectSubcommands,
@@ -242,7 +243,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly yes: boolean;
   readonly headless: boolean;
 }) {
-  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const { baseDir, stateDir, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
   const connectHooks = yield* UpConnectHooks;
   const baseDirArgs = Option.match(flags.baseDir, {
@@ -253,9 +254,20 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const before = yield* readSetup();
   // Before any question or write: install would refuse only after both.
   if (before.service.otherBaseDir !== undefined) {
-    return yield* yield* BootService.otherBaseDirError({
+    return yield* yield* CliService.otherBaseDirError({
       installedBaseDir: before.service.otherBaseDir,
       baseDir,
+    });
+  }
+  // With a shared $HOME this home's service files are also the owning machine's.
+  const owner = yield* ServerOwnership.otherMachineOwner(serverRuntimeStatePath);
+  if (owner !== undefined) {
+    return yield* new CliError.UserError({
+      cause: "owned-elsewhere",
+      userMessage: new ServerOwnership.ServerAlreadyRunningError({
+        stateDir,
+        hostname: owner,
+      }).message,
     });
   }
   if (before.connect === null && Option.getOrElse(flags.connect, () => false)) {
