@@ -32,6 +32,7 @@ import {
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
 import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
+import * as CodexManagedTokenProtocol from "../../provider/CodexManagedTokenProtocol.ts";
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
@@ -8918,7 +8919,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
-          const resume = client.raw.request("thread/resume", { threadId, ...params });
+          const resume = client.raw.request("thread/resume", {
+            threadId,
+            ...params,
+            // A thread saved on another provider resumes on it with no credentials and 401s every
+            // turn. Naming ours makes Codex refuse the resume, so the turn recovers in a new thread.
+            ...(adapterOptions.resolveRuntime === undefined
+              ? {}
+              : { modelProvider: CodexManagedTokenProtocol.MODEL_PROVIDER_ID }),
+          });
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
