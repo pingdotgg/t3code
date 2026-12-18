@@ -3937,6 +3937,45 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("counts live transcripts while the evicted scan cache cannot be read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 18));
+        await NodeFSP.writeFile(deleted, claudeLine(2, 5, "claude-fable-5", "session-2"));
+      });
+      let cacheUnreadable = false;
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithScanCacheReads(() => !cacheUnreadable);
+        yield* service.readSummary(WINDOW);
+        yield* Effect.promise(() => NodeFSP.rm(deleted));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 23);
+        yield* service.awaitPersisted;
+
+        yield* TestClock.adjust("6 minutes");
+        cacheUnreadable = true;
+        const live = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(live), 18);
+        assert.strictEqual(live.sources[0]?.status, "partial");
+        yield* service.awaitPersisted;
+
+        // The read without the saved history was not written over it.
+        cacheUnreadable = false;
+        const reloaded = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(reloaded), 23);
+        assert.strictEqual(reloaded.sources[0]?.status, "ok");
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 23);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-idle-live-test", home, settings })),
+      );
+    }),
+  );
+
   it.effect("keeps another window's saved summary when reloaded files are unchanged", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));

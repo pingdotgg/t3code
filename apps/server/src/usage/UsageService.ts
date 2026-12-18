@@ -2004,8 +2004,9 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    // A failed reload leaves the saved files untouched: transcript sources report partial below
-    // instead of a total that lacks the saved history, and the other sources are still read.
+    // A failed reload leaves the saved files untouched. Live transcripts are still scanned and
+    // counted, their sources report partial because deleted transcripts' usage is missing, and
+    // what was scanned merges with the saved files once they load.
     const savedHistoryUnread = yield* ensureScanCacheLoaded.pipe(
       Effect.as(false),
       Effect.catch((cause) =>
@@ -2056,6 +2057,7 @@ export const make = Effect.gen(function* () {
       const allTranscriptDirs = resolved.dirs.flatMap((source) => source.transcriptDirs);
       const fromMemory =
         provisional &&
+        !savedHistoryUnread &&
         resolved.dirs.length > 0 &&
         new Set(allTranscriptDirs).size === allTranscriptDirs.length &&
         resolved.dirs.every(
@@ -2081,7 +2083,7 @@ export const make = Effect.gen(function* () {
                 ? ensureRates(false)
                 : Effect.void,
           collectDirs(
-            savedHistoryUnread ? { ...resolved, dirs: [] } : resolved,
+            resolved,
             windowStartMs,
             settings,
             retentionCutoffMs,
@@ -2094,16 +2096,21 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
-      const unreadTranscripts = (savedHistoryUnread ? resolved.dirs : []).map(
-        ({ format: _format, fileName: _fileName, ...source }): ScannedDir => ({
-          ...source,
-          files: [],
-          status: "partial",
-          message: "Saved usage history could not be read; usage may be incomplete.",
-        }),
-      );
       return {
-        scannedDirs: [...unreadTranscripts, ...collected.scanned],
+        scannedDirs: savedHistoryUnread
+          ? collected.scanned.map((source, index): ScannedDir =>
+              index < resolved.dirs.length
+                ? {
+                    ...source,
+                    files: source.files ?? [],
+                    status: "partial",
+                    message:
+                      source.message ??
+                      "Saved usage history could not be read; usage may be incomplete.",
+                  }
+                : source,
+            )
+          : collected.scanned,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         fromMemory,
         skipsPricing,
