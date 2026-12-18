@@ -34,6 +34,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -369,6 +370,7 @@ const cleanupFixture = (
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+    const threadCommands = yield* ThreadCommandExecutor.make;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -546,6 +548,7 @@ const cleanupFixture = (
         settle: () => Effect.void,
         isPersisted: () => Effect.succeed(false),
       }),
+      Effect.provideService(ThreadCommandExecutor.ThreadCommandExecutor, threadCommands),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
         find: (target: string) => taskFolders.find(target),
@@ -555,6 +558,7 @@ const cleanupFixture = (
     );
     return {
       service: Context.get(context, StorageCleanup.StorageCleanup),
+      threadCommands,
       repo,
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
@@ -962,6 +966,85 @@ describe("checkpoint ref cleanup", () => {
         expect(yield* listRefs()).toEqual(retained.toSorted());
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
+  );
+
+  it.live(
+    "preserves live refs, capture index, and checkpoint rows if a deleted thread is re-imported during cleanup",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const sql = yield* SqlClient.SqlClient;
+          const path = yield* Path.Path;
+          const reimportedId = ThreadId.make("reimported");
+          const deletedId = ThreadId.make("still-deleted");
+          let simulatedReimport = false;
+          let deleteSawLock = false;
+          let threadCommands!: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
+          const fixture = yield* checkpointCleanupFixture().pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) =>
+                Effect.gen(function* () {
+                  const result = yield* git.execute(input);
+                  if (
+                    input.operation === "StorageCleanup.listCheckpointRefs" &&
+                    !simulatedReimport
+                  ) {
+                    simulatedReimport = true;
+                    // Simulate AgentSessionImporter restoring the thread and capturing a new ref
+                    // under the same deterministic scope id before ref deletion acquires its lock.
+                    yield* threadCommands.withLock(
+                      reimportedId,
+                      sql`UPDATE orchestration_v2_projection_threads SET deleted_at = NULL WHERE thread_id = ${reimportedId}`,
+                    );
+                  }
+                  if (input.operation === "StorageCleanup.deleteCheckpointRefs") {
+                    const active = yield* threadCommands.activeKeys;
+                    if (active.includes(deletedId)) deleteSawLock = true;
+                  }
+                  return result;
+                }),
+            }),
+          );
+          threadCommands = fixture.threadCommands;
+          const { service, repo, worktree, command, addThread, listRefs } = fixture;
+          const reimportedRefs = yield* addThread(reimportedId, { deleted: true });
+          const deletedRefs = yield* addThread(deletedId, { deleted: true });
+          const indexRoot = CheckpointCaptureIndex.storeRoot(path, `${repo}/.git`);
+          const captureIndexOf = (ref: string) =>
+            `${indexRoot}/${CheckpointCaptureIndex.scopeDirectoryPrefix(ref.slice(0, ref.lastIndexOf("/") + 1))}cwd`;
+          const reimportedIndex = captureIndexOf(reimportedRefs[0]!);
+          const deletedIndex = captureIndexOf(deletedRefs[0]!);
+          yield* fs.makeDirectory(reimportedIndex, { recursive: true });
+          yield* fs.makeDirectory(deletedIndex, { recursive: true });
+          yield* sql`INSERT INTO orchestration_v2_projection_checkpoints ${sql.insert({
+            checkpoint_id: "checkpoint:reimported",
+            thread_id: reimportedId,
+            scope_id: `scope:${reimportedId}`,
+            node_id: `node:${reimportedId}`,
+            ordinal_within_scope: 0,
+            status: "ready",
+            captured_at: DateTime.formatIso(at(0)),
+            payload_json: "{}",
+          })}`;
+          yield* command(repo, ["worktree", "remove", worktree]);
+          yield* service.runNow;
+          expect(simulatedReimport).toBe(true);
+          expect(yield* listRefs()).toEqual(reimportedRefs.toSorted());
+          expect(yield* fs.exists(reimportedIndex)).toBe(true);
+          expect(yield* fs.exists(deletedIndex)).toBe(false);
+          expect(
+            yield* sql<{ readonly checkpointId: string }>`
+              SELECT checkpoint_id AS "checkpointId"
+              FROM orchestration_v2_projection_checkpoints
+              WHERE thread_id = ${reimportedId}
+            `,
+          ).toHaveLength(1);
+          expect(deleteSawLock).toBe(true);
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 });
 
@@ -3699,6 +3782,84 @@ describe("storage cleanup reports and local file policies", () => {
           ]);
           expect(yield* fs.exists(`${disk}/real/logs/server.log.1`)).toBe(outcome === "kept");
         }),
+      ),
+  );
+  it.live(
+    "keeps a deleted thread's base provider log if it is re-imported before file removal",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const sql = yield* SqlClient.SqlClient;
+          const config = yield* ServerConfig.ServerConfig;
+          const reimportedId = ThreadId.make("reimported-log");
+          const deletedId = ThreadId.make("deleted-log");
+          const reimportedLog = `${config.logsDir}/provider-event.${reimportedId}.log`;
+          const deletedLog = `${config.logsDir}/provider-event.${deletedId}.log`;
+          const rotatedLog = `${config.logsDir}/server.log.1`;
+          const timestamp = DateTime.formatIso(at(0));
+          for (const threadId of [reimportedId, deletedId]) {
+            yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+              thread_id: threadId,
+              project_id: "project-1",
+              title: threadId,
+              default_provider: "codex",
+              runtime_mode: "full-access",
+              interaction_mode: "default",
+              created_at: timestamp,
+              updated_at: timestamp,
+              deleted_at: timestamp,
+              payload_json: JSON.stringify({ worktreePath: null }),
+            })}`;
+          }
+          yield* fs.makeDirectory(config.logsDir, { recursive: true });
+          for (const file of [reimportedLog, deletedLog, rotatedLog]) {
+            yield* fs.writeFileString(file, "log");
+            yield* fs.utimes(file, 1, 1);
+          }
+          let simulatedReimport = false;
+          let removeSawLock = false;
+          let threadCommands!: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
+          const fixture = yield* cleanupFixture(undefined, sql).pipe(
+            Effect.provideService(ServerConfig.ServerConfig, {
+              ...config,
+              providerEventLogPath: `${config.logsDir}/provider-event.log`,
+            }),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              lstat: (target) =>
+                Effect.gen(function* () {
+                  const info = yield* fs.lstat(target);
+                  if (target === reimportedLog && !simulatedReimport) {
+                    simulatedReimport = true;
+                    // Simulate AgentSessionImporter restoring the thread after the initial snapshot.
+                    yield* threadCommands.withLock(
+                      reimportedId,
+                      sql`UPDATE orchestration_v2_projection_threads SET deleted_at = NULL WHERE thread_id = ${reimportedId}`,
+                    );
+                  }
+                  return info;
+                }),
+              remove: (target, options) =>
+                Effect.gen(function* () {
+                  if (target === deletedLog) {
+                    const active = yield* threadCommands.activeKeys;
+                    if (active.includes(deletedId)) removeSawLock = true;
+                  }
+                  return yield* fs.remove(target, options);
+                }),
+            }),
+          );
+          threadCommands = fixture.threadCommands;
+          fixture.disable();
+          fixture.enableFiles();
+          yield* fixture.service.runNow;
+          expect(simulatedReimport).toBe(true);
+          expect(yield* fs.exists(reimportedLog)).toBe(true);
+          expect(yield* fs.exists(deletedLog)).toBe(false);
+          expect(yield* fs.exists(rotatedLog)).toBe(false);
+          expect(removeSawLock).toBe(true);
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );
   it.live("reports git failures without aborting the remaining categories", () =>
