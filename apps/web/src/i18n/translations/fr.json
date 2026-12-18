@@ -23954,5 +23954,10 @@
   "2bc7ed2bb8f3c803": "Le propriétaire voit votre nom et décide si vous pouvez seulement regarder ou aussi participer.",
   "9d2d5e02d7749148": "Arrêter",
   "a1a69764bfe7768f": "Les messages vont directement à l'agent",
-  "f33fe215ffde156c": "Vous pouvez suivre ce fil. Le propriétaire ne vous a pas autorisé à envoyer des messages."
+  "f33fe215ffde156c": "Vous pouvez suivre ce fil. Le propriétaire ne vous a pas autorisé à envoyer des messages.",
+  "20fef5bb07ea591b": "L'agent demande une approbation",
+  "8b17add48e05904e": "L'agent demande une approbation",
+  "7800498c2a9d0972": "Seul le propriétaire peut répondre à cette demande.",
+  "8938d69d147dbe3f": "Refuser",
+  "f26a0fc98ac9d7e7": "Approuver"
 }
