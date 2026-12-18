@@ -23605,5 +23605,11 @@
   "db7510b9fd01d062": "Åsidosättningar",
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
-  "d474542c17ada902": "Lägg till åsidosättning"
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "76d971e4bb0bb02c": "T3 Connect-inloggningen lästes inte in.",
+  "55253b2649fa3c7a": "Den här enhetens T3 Connect-inloggning lästes inte in",
+  "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
+  "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar.",
+  "b32762d16cdfa7a3": "T3 Connect-inloggningen lästes inte in",
+  "1ac67990326d3510": ["Läs in igen för att återansluta till ", ["environment"], "."]
 }

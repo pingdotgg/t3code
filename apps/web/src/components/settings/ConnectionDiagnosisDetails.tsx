@@ -138,11 +138,13 @@ export function ConnectionDiagnosisPanel({
   hostLabel,
   diagnosis,
   onRetry,
+  reloadsToRetry,
   onAddRoute,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
+  readonly reloadsToRetry: boolean;
   readonly onAddRoute: (() => void) | null;
 }) {
   const gt = useGT();
@@ -210,9 +212,20 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="xs" variant="outline" onClick={onRetry}>
-          <T>Retry now</T>
-        </Button>
+        {reloadsToRetry ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => window.location.reload()}
+          >
+            <T>Reload</T>
+          </Button>
+        ) : (
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            <T>Retry now</T>
+          </Button>
+        )}
         <Button
           type="button"
           size="xs"

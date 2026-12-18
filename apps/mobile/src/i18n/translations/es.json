@@ -14546,5 +14546,9 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "76d971e4bb0bb02c": "El inicio de sesión de T3 Connect no se cargó.",
+  "55253b2649fa3c7a": "El inicio de sesión de T3 Connect de este dispositivo no se cargó",
+  "c2ab471c74abf17c": "Recarga o reinicia T3 Code en este dispositivo.",
+  "9e2a4250338e7b0b": "Si sigue sin cargarse, vuelve a iniciar sesión en T3 Connect en Ajustes."
 }

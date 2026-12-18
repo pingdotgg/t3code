@@ -14395,5 +14395,9 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "76d971e4bb0bb02c": "T3 Connect-inloggningen lästes inte in.",
+  "55253b2649fa3c7a": "Den här enhetens T3 Connect-inloggning lästes inte in",
+  "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
+  "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar."
 }

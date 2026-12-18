@@ -14583,5 +14583,9 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "76d971e4bb0bb02c": "Die T3-Connect-Anmeldung wurde nicht geladen.",
+  "55253b2649fa3c7a": "Die T3-Connect-Anmeldung dieses Geräts wurde nicht geladen",
+  "c2ab471c74abf17c": "Lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "9e2a4250338e7b0b": "Wenn sie dann immer noch nicht lädt, melde dich in den Einstellungen erneut bei T3 Connect an."
 }

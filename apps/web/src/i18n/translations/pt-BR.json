@@ -23781,5 +23781,11 @@
   "db7510b9fd01d062": "Substituições",
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
-  "d474542c17ada902": "Adicionar substituição"
+  "d474542c17ada902": "Adicionar substituição",
+  "76d971e4bb0bb02c": "O login do T3 Connect não carregou.",
+  "55253b2649fa3c7a": "O login do T3 Connect deste dispositivo não carregou",
+  "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
+  "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações.",
+  "b32762d16cdfa7a3": "O login do T3 Connect não carregou",
+  "1ac67990326d3510": ["Recarregue para reconectar ", ["environment"], "."]
 }

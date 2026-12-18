@@ -14530,5 +14530,9 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "76d971e4bb0bb02c": "O login do T3 Connect não carregou.",
+  "55253b2649fa3c7a": "O login do T3 Connect deste dispositivo não carregou",
+  "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
+  "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações."
 }

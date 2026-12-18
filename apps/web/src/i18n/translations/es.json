@@ -23772,5 +23772,11 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "76d971e4bb0bb02c": "El inicio de sesión de T3 Connect no se cargó.",
+  "55253b2649fa3c7a": "El inicio de sesión de T3 Connect de este dispositivo no se cargó",
+  "c2ab471c74abf17c": "Recarga o reinicia T3 Code en este dispositivo.",
+  "9e2a4250338e7b0b": "Si sigue sin cargarse, vuelve a iniciar sesión en T3 Connect en Ajustes.",
+  "b32762d16cdfa7a3": "El inicio de sesión de T3 Connect no se cargó",
+  "1ac67990326d3510": ["Recarga para volver a conectar ", ["environment"], "."]
 }
