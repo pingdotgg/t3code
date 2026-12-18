@@ -17,6 +17,9 @@ import { useCommandOutputStreaming } from "./CommandOutputPanel";
 /** Awaited work this quiet gets a hint; dev servers and watchers never do. */
 const STALL_AFTER_MS = 2 * 60_000;
 
+/** Recognizers named after the tool whose output they read. */
+const NAMED_SOURCES = new Set(["docker", "pytest", "tqdm", "curl", "wget", "rsync", "ffmpeg"]);
+
 export interface CommandProgressTarget {
   readonly environmentId: EnvironmentId;
   /** Absent for rows without a command item. */
@@ -104,12 +107,20 @@ function ProgressMeta({ progress }: { readonly progress: OrchestrationV2CommandP
   const gt = useGT();
   const meta = useProgressMeta(progress);
   const failed = progress.counts?.failed;
+  const eta = progress.etaSeconds;
   return (
     <>
       {meta ? <span className="min-w-0 truncate tabular-nums">{meta}</span> : null}
       {failed ? (
         <span className="shrink-0 text-destructive-foreground">{gt`${{ failed }} failed`}</span>
       ) : null}
+      {eta === undefined ? null : (
+        <span className="shrink-0 tabular-nums">
+          {eta < 60
+            ? gt`~${{ seconds: Math.max(1, eta) }}s left`
+            : gt`~${{ minutes: Math.round(eta / 60) }} min left`}
+        </span>
+      )}
     </>
   );
 }
@@ -133,6 +144,10 @@ export function CommandProgressDetail(props: {
   const stall = props.awaited && lastOutputAt !== null;
   if (fraction === undefined && !stall) return null;
   const label = gt`Command progress`;
+  const source =
+    progress?.recognizer && NAMED_SOURCES.has(progress.recognizer)
+      ? progress.recognizer
+      : undefined;
   if (props.layout === "row") {
     return (
       <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", props.className)}>
@@ -156,6 +171,9 @@ export function CommandProgressDetail(props: {
       <div className="flex min-w-0 items-baseline gap-2">
         {fraction === undefined || !progress ? null : <ProgressMeta progress={progress} />}
         {stall ? <StallHint lastOutputAt={lastOutputAt} /> : null}
+        {fraction !== undefined && source ? (
+          <span className="ms-auto shrink-0 text-muted-foreground/60">{gt`from ${{ source }} output`}</span>
+        ) : null}
       </div>
     </div>
   );

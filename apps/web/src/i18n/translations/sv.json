@@ -23611,5 +23611,8 @@
   "5d2069aa44917cb9": ["step ", ["current"], " / ", ["total"], " · ", ["phase"]],
   "f65260dd0e64193e": ["step ", ["current"], " / ", ["total"]],
   "a506e55c6ca5dae5": [["current"], " / ", ["total"], " tests"],
-  "3e6e15365d2ec3c5": "Command progress"
+  "3e6e15365d2ec3c5": "Command progress",
+  "710224d637ad28b7": ["~", ["seconds"], "s left"],
+  "b20a6d61c39c70a3": ["~", ["minutes"], " min left"],
+  "8be5acc138d9fd9e": ["from ", ["source"], " output"]
 }

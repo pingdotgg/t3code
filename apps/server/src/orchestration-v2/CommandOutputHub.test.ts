@@ -260,6 +260,9 @@ layer("CommandOutputHub", (it) => {
         const confirmed = yield* takeFrame(frames);
         assert.equal(confirmed.text, "");
         assert.deepInclude(confirmed.progress, { current: 2, total: 30, recognizer: "generic" });
+        yield* TestClock.adjust("6 seconds");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[5/30] step\n" });
+        assert.equal((yield* takeFrame(frames)).progress?.etaSeconds, 50);
         const live = yield* takeFrame(output);
         assert.isTrue(live.running);
         assert.include(live.text, "[1/30] step");

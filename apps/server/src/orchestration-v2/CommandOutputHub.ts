@@ -50,6 +50,8 @@ const MAX_FINISHED_COMMANDS = 16;
 const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
 /** Progress subscribers are parsed for at most once per interval. */
 const COMMAND_PROGRESS_FRAME_INTERVAL_MS = 1000;
+/** A shorter observation gives a time-left estimate that jumps around. */
+const COMMAND_PROGRESS_MIN_ETA_WINDOW_MS = 5000;
 /** Recognizers read only the end of the screen. */
 const COMMAND_PROGRESS_SCAN_CHARS = 4096;
 
@@ -141,6 +143,9 @@ export const make = Effect.gen(function* () {
       osc94?: Osc94Progress | undefined;
       parsedTail?: TerminalOutputScreenState;
       sample?: CommandProgressSample;
+      /** Where the current climb of `fraction` began; a drop starts a new one. */
+      climb?: { readonly at: number; readonly fraction: number } | undefined;
+      etaSeconds?: number | undefined;
     }
   >();
 
@@ -154,8 +159,26 @@ export const make = Effect.gen(function* () {
       );
       entry.sample = parseCommandProgress(screen, entry.sample, entry.osc94);
       entry.parsedTail = tail;
+      const fraction = entry.sample.progress?.fraction;
+      const climb = entry.climb;
+      entry.etaSeconds = undefined;
+      if (fraction === undefined || climb === undefined || fraction < climb.fraction) {
+        entry.climb = fraction === undefined ? undefined : { at: entry.lastOutputAt, fraction };
+      } else if (
+        fraction > climb.fraction &&
+        fraction < 1 &&
+        entry.lastOutputAt - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS
+      ) {
+        entry.etaSeconds = Math.round(
+          ((1 - fraction) * (entry.lastOutputAt - climb.at)) / (fraction - climb.fraction) / 1000,
+        );
+      }
     }
-    return { ...entry.sample?.progress, quietMs: Math.max(0, now - entry.lastOutputAt) };
+    return {
+      ...entry.sample?.progress,
+      ...(entry.etaSeconds === undefined ? {} : { etaSeconds: entry.etaSeconds }),
+      quietMs: Math.max(0, now - entry.lastOutputAt),
+    };
   };
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
