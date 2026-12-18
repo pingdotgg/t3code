@@ -29,6 +29,25 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   );
 });
 
+it("skips unreferenced footnotes without shifting the source of the following words", () => {
+  const markdown = "Ship on Friday.\n\n[^old]: Ship on Monday.\n\nNotify the team.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("Ship on Friday.\nNotify the team.");
+  expect(speech.sources[speech.text.indexOf("Notify")]).toBe(markdown.indexOf("Notify"));
+});
+
+it("reads only the first definition of each footnote reached from the reply", () => {
+  const markdown = [
+    "Ship on Friday[^date].",
+    "[^old]: Old plan[^unused].",
+    "[^unused]: Monday.",
+    "[^DATE]: Confirmed[^time].",
+    "[^date]: Superseded.",
+    "    [^time]: Noon[^date].",
+  ].join("\n\n");
+  expect(readAloudText(markdown, false)).toBe("Ship on Friday.\nConfirmed.\nNoon.");
+});
+
 it("never reads diagram source, and reads formulas as the words it is given for them", () => {
   const diagram = "Flow:\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nDone.";
   expect(readAloudText(diagram, false)).toBe("Flow:\nDone.");
@@ -204,6 +223,11 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
   expect(spokenWordAt(speech.text, speech.text.indexOf("saw") + 1)).toEqual({
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
+  });
+  const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
+  expect(spokenWordAt(ar, ar.indexOf("نعم"))).toEqual({
+    start: ar.indexOf("نعم"),
+    end: ar.indexOf(" كان"),
   });
 });
 
@@ -462,6 +486,11 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
+  // Audio spans must split at a space: alignment drops a word a span boundary cuts through.
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 30)).toEqual([
+    "هل فشل الاختبار؟نعم كان",
+    "المنفذ مشغولا",
+  ]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -475,6 +504,8 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ["هل فشل الاختبار؟نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ['قال "هل فشل؟" نعم، كان المنفذ مشغولا.', "المنفذ", "نعم"],
     ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
     ["টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"],
     ["श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"],

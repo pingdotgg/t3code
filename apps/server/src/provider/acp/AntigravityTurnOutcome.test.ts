@@ -76,6 +76,10 @@ const MISSING_SIGNATURE_ERROR = errorPayload(
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
 );
+// Trimmed from Antigravity 1.5.31 after one turn read two videos with read_file.
+const MEDIA_BUDGET_ERROR = errorPayload(
+  "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -494,13 +498,17 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
-      // A saved thinking block without a valid signature fails every later prompt.
-      for (const error of [MISSING_SIGNATURE_ERROR, INVALID_SIGNATURE_ERROR]) {
+      // Saved history the harness or the model refuses fails every later prompt.
+      for (const [error, code] of [
+        [MISSING_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
+        [INVALID_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
+        [MEDIA_BUDGET_ERROR, "INLINE_MEDIA_BUDGET_EXCEEDED"],
+      ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, error],
         ]);
-        assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.equal(outcome?.failure.code, code);
         assert.equal(outcome?.threadDisposition, "broken");
       }
       // A completed tool keeps its usage, and the turn still fails.

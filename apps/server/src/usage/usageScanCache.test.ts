@@ -322,7 +322,7 @@ describe("scan cache round trip", () => {
     });
   });
 
-  it("re-parses v20 Grok transcripts and keeps their saved usage", () => {
+  it.each([20, 21])("re-parses v%i Grok transcripts and keeps their saved usage", (version) => {
     const original = cacheWith([
       ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],
     ]);
@@ -331,7 +331,9 @@ describe("scan cache round trip", () => {
       provider: "grok",
     });
     const encoded = parse(makeScanCacheWriter()(original, {}));
-    expect(decodeScanCache({ ...encoded, version: 20 }, TEST_FORMAT_MAP)).toEqual(
+    expect(
+      decodeScanCache({ ...encoded, version, grokTurnFallback: undefined }, TEST_FORMAT_MAP),
+    ).toEqual(
       new Map([
         [
           "/grok/updates.jsonl",

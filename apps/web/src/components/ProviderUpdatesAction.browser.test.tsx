@@ -28,10 +28,20 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-vi.mock(import("~/state/environments"), () => ({
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  useEnvironmentProviders: () => state.providers,
-}));
+vi.mock(import("~/state/environments"), async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("./ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: (() => ({ environments: state.environments })) as never,
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+  };
+});
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {

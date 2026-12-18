@@ -879,11 +879,8 @@ const followVitePlusSystemFirstShim = Effect.fn("followVitePlusSystemFirstShim")
 const followOmarchyAccountDispatcher = Effect.fn("followOmarchyAccountDispatcher")(function* (
   context: ProviderMaintenanceResolutionContext,
 ) {
-  if (
-    !normalizeCommandPath(context.resolvedCommandPath).includes(
-      "/.local/share/omarchy/agent-accounts/bin/",
-    )
-  ) {
+  // Omarchy 4.6.1 moved the dispatchers from ~/.local/share to ~/.local/state; its own scripts match this segment.
+  if (!normalizeCommandPath(context.resolvedCommandPath).includes("/omarchy/agent-accounts/bin/")) {
     return context;
   }
   return yield* resolveNextOnPath(context);

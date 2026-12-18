@@ -31,16 +31,18 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
     });
   }
   // Cache quarter-hour slots to avoid per-record Intl calls; fixed-offset midnight can split slots and needs exact formatting.
+  // UTC midnight always aligns with whole epoch days.
+  const slotMs = timeZone === "UTC" ? 24 * HOUR_MS : QUARTER_HOUR_MS;
   const days = new Map<number, string | null>();
   return (timestampMs) => {
     if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
       return null;
     }
-    const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
+    const slot = Math.floor(timestampMs / slotMs);
     let day = days.get(slot);
     if (day === undefined) {
-      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * QUARTER_HOUR_MS)));
-      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * QUARTER_HOUR_MS - 1)));
+      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * slotMs)));
+      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * slotMs - 1)));
       day = first === last ? first : null;
       days.set(slot, day);
     }

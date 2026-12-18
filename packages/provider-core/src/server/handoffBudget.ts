@@ -140,7 +140,7 @@ export function handoffBudget(input: {
   );
 }
 
-const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
 
 // Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
 export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
