@@ -1790,7 +1790,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
   // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
+  // An end item that draws nothing, such as a missing pull request, has no say.
   const endSitsRight = outlineEnd.some((token) => {
+    if (nodeFor(token) === null) return false;
     const line =
       (["top", "middle", "bottom"] as const)
         .map((name) => props.layout[name])
