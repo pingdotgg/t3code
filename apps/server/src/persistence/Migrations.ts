@@ -455,6 +455,7 @@ const migrationEntries = [
     () => import("./Migrations/149_ProviderThreadNativeIdIndex.ts"),
   ],
   [150, "ScheduledTaskSendMode", () => import("./Migrations/150_ScheduledTaskSendMode.ts")],
+  [151, "ThreadMessageCjkSearch", () => import("./Migrations/151_ThreadMessageCjkSearch.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

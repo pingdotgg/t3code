@@ -130,6 +130,7 @@ describe("V2 preview upgrade", () => {
         [148, "LegacyCommandReceiptsIndex"],
         [149, "ProviderThreadNativeIdIndex"],
         [150, "ScheduledTaskSendMode"],
+        [151, "ThreadMessageCjkSearch"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -303,6 +304,7 @@ describe("V2 preview upgrade", () => {
         [148, "LegacyCommandReceiptsIndex"],
         [149, "ProviderThreadNativeIdIndex"],
         [150, "ScheduledTaskSendMode"],
+        [151, "ThreadMessageCjkSearch"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
