@@ -111,11 +111,15 @@ export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
   readonly capabilities: IssueCapabilities;
 
-  /** The signed-in account, which is what involvement filtering compares against. */
-  readonly getViewer: (input: {
-    readonly cwd: string;
-    readonly host: string;
-  }) => Effect.Effect<string, IssueTrackerError>;
+  /** Run a read under the account chosen for this scope. Its opaque cache key stays on the
+   * server. A null key means no credential could be chosen, so the read must not be shared. */
+  readonly withCredentialScope?: <A, E>(
+    input: Pick<IssueScopeTarget, "host" | "scope">,
+    read: (credential: string | null) => Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E>;
+
+  /** The signed-in account for this scope, which involvement filtering compares against. */
+  readonly getViewer: (input: IssueScopeTarget) => Effect.Effect<string, IssueTrackerError>;
 
   readonly listIssues: (
     input: IssueScopeTarget &

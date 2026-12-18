@@ -48,7 +48,6 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import {
   IssueTrackerError,
   isStandaloneIssueTracker,
-  type IssueInvolvementFilter,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
@@ -69,23 +68,33 @@ const SCOPE_CONCURRENCY = 4;
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
 
-/** Equal by `key` alone, so the cache can run the read it carries on a miss. */
+/** Compare the issue and credential, leaving the lookup out of the cache identity. */
 class DetailRead implements Equal.Equal {
   readonly key: string;
+  readonly credential: string;
   readonly lookup: Effect.Effect<TrackerIssueDetail, IssueError>;
-  constructor(key: string, lookup: Effect.Effect<TrackerIssueDetail, IssueError>) {
+  constructor(key: string, lookup: Effect.Effect<TrackerIssueDetail, IssueError>, credential = "") {
     this.key = key;
+    this.credential = credential;
     this.lookup = lookup;
   }
   [Equal.symbol](that: unknown): boolean {
-    return that instanceof DetailRead && that.key === this.key;
+    return (
+      that instanceof DetailRead && that.key === this.key && that.credential === this.credential
+    );
   }
   [Hash.symbol](): number {
-    return Hash.string(this.key);
+    return Hash.string(`${this.key}\n${this.credential}`);
   }
 }
 
-/** One issue as one tracker account sees it; the host's credential is the server's own. */
+function withCredentialScope<A, E>(
+  project: SupportedProject,
+  read: (credential: string | null) => Effect.Effect<A, E>,
+) {
+  return project.api.withCredentialScope?.(project, read) ?? read("");
+}
+
 function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
   return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
     .map((part) => part.toLowerCase())
@@ -254,8 +263,16 @@ const make = Effect.gen(function* () {
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
   /** After a write, the next read must see it. */
-  const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+  const invalidateDetail = Effect.fnUntraced(function* (project: SupportedProject, key: string) {
+    const issue = detailCacheKey(project, key);
+    if (!project.api.withCredentialScope) {
+      return yield* Cache.invalidate(details, new DetailRead(issue, Effect.never));
+    }
+    // A write changes the issue for every account that can see it.
+    for (const read of yield* Cache.keys(details)) {
+      if (read.key === issue) yield* Cache.invalidate(details, read);
+    }
+  });
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -481,18 +498,28 @@ const make = Effect.gen(function* () {
 
     const involvement = input.involvement ?? "all";
     const sort = input.sort ?? "updated";
-    // Only a narrowed listing compares against the signed-in account; `all` never reads it.
     const viewerRequests = new Map<string, Effect.Effect<string, IssueTrackerError>>();
-    for (const project of involvement === "all" ? [] : scopes.values()) {
-      const key = viewerKey(project);
-      if (viewerRequests.has(key)) continue;
-      const request = yield* Effect.cached(
-        project.api
-          .getViewer({ cwd: project.project.workspaceRoot, host: project.host })
-          .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(key, viewer)))),
+    const filterFor = Effect.fnUntraced(function* (
+      project: SupportedProject,
+      credential: string | null,
+    ) {
+      if (involvement === "all") return { involvement } as const;
+      const host = viewerKey(project);
+      const account = `${host}\n${credential}`;
+      const lookup = yield* Effect.cached(
+        project.api.getViewer({
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          scope: project.scope,
+        }),
       );
-      viewerRequests.set(key, request);
-    }
+      const request = credential === null ? lookup : (viewerRequests.get(account) ?? lookup);
+      if (credential !== null) viewerRequests.set(account, request);
+      const viewer = yield* request;
+      // Like PR listings, keep the first login per host on the wire, never the credential key.
+      if (!viewers.has(host)) viewers.set(host, viewer);
+      return { involvement, viewer } as const;
+    });
 
     // Every project counts once, including worktrees of a scope read once below and forks.
     const counted = new Set<string>();
@@ -517,15 +544,17 @@ const make = Effect.gen(function* () {
     }
     // Accounts of one tracker share its host: the host is unusable only when every account read
     // failed for want of a tool or credential. Otherwise a failure stays its projects' error.
+    const accountKey = (project: SupportedProject) =>
+      project.api.withCredentialScope ? listCursorKey(project) : viewerKey(project);
     const hostAccounts = new Map<string, Set<string>>();
     for (const project of scopes.values()) {
       const accounts = hostAccounts.get(project.host) ?? new Set();
-      hostAccounts.set(project.host, accounts.add(viewerKey(project)));
+      hostAccounts.set(project.host, accounts.add(accountKey(project)));
     }
     const unusable = new Map<string, string>();
     const usable = new Set<string>();
     const recordFailure = (project: SupportedProject, failure: IssueTrackerError) => {
-      if (isTrackerUnusable(failure)) unusable.set(viewerKey(project), trackerDetail(failure));
+      if (isTrackerUnusable(failure)) unusable.set(accountKey(project), trackerDetail(failure));
       else usable.add(project.host);
     };
 
@@ -537,31 +566,26 @@ const make = Effect.gen(function* () {
           // A continuation names the scopes it wants; one not named has nothing to add.
           if (continuing !== undefined && continuing[key] === undefined) return;
           const cursor = continuing?.[key];
-          const filter: Effect.Effect<IssueInvolvementFilter, IssueTrackerError> =
-            involvement === "all"
-              ? Effect.succeed({ involvement })
-              : viewerRequests
-                  .get(viewerKey(project))!
-                  .pipe(Effect.map((viewer) => ({ involvement, viewer })));
-          const page = yield* filter.pipe(
-            Effect.flatMap((filter) =>
-              project.api.listIssues({
-                ...filter,
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                state: input.state,
-                limit,
-                query: input.query,
-                labels: input.labels,
-                assignee: input.assignee,
-                sort,
-                cursor,
-                refresh: input.refresh,
-              }),
+          const page = yield* withCredentialScope(project, (credential) =>
+            filterFor(project, credential).pipe(
+              Effect.flatMap((filter) =>
+                project.api.listIssues({
+                  ...filter,
+                  cwd: project.project.workspaceRoot,
+                  host: project.host,
+                  scope: project.scope,
+                  state: input.state,
+                  limit,
+                  query: input.query,
+                  labels: input.labels,
+                  assignee: input.assignee,
+                  sort,
+                  cursor,
+                  refresh: input.refresh,
+                }),
+              ),
             ),
-            Effect.result,
-          );
+          ).pipe(Effect.result);
           if (page._tag === "Failure") {
             if (cursor !== undefined) nextCursors[key] = cursor;
             recordFailure(project, page.failure);
@@ -664,28 +688,25 @@ const make = Effect.gen(function* () {
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
-  const detail: IssueService["Service"]["detail"] = (input) =>
-    requireProject(input).pipe(
-      Effect.tap((project) =>
-        input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
-      ),
-      Effect.flatMap((project) =>
-        Cache.get(
-          details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
-      ),
-    );
+  const detail: IssueService["Service"]["detail"] = Effect.fnUntraced(function* (input) {
+    const project = yield* requireProject(input);
+    const issue = yield* withCredentialScope(project, (credential) => {
+      const lookup = project.api
+        .getIssue({
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          scope: project.scope,
+          key: input.key,
+        })
+        .pipe(Effect.mapError(toIssueError("detail")));
+      if (credential === null) return lookup;
+      const read = new DetailRead(detailCacheKey(project, input.key), lookup, credential);
+      return input.refresh === true
+        ? Cache.invalidate(details, read).pipe(Effect.andThen(Cache.get(details, read)))
+        : Cache.get(details, read);
+    });
+    return toDetail(project, issue);
+  });
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(

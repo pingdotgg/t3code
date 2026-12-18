@@ -298,6 +298,67 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
+  // regression: #59335 an upstream and a fork can be read as different GitHub users.
+  it.effect("shares viewers and cached issue details only within the chosen account", () =>
+    Effect.gen(function* () {
+      let upstream = "work";
+      let title = "Before";
+      const login = (scope: string) => (scope.startsWith("acme/") ? upstream : "home");
+      const viewers: string[] = [];
+      const fork = project({ id: "fork", repository: "acme/web" });
+      const service = yield* makeService({
+        projects: [
+          {
+            ...fork,
+            repositoryIdentity: {
+              ...fork.repositoryIdentity!,
+              origin: { canonicalKey: "github.com/me/web" },
+            },
+          },
+          project({ id: "api", repository: "acme/api" }),
+        ],
+        trackers: [
+          fakeTracker({
+            withCredentialScope: ({ scope }, read) => read(`private-${login(scope)}`),
+            getViewer: ({ scope }) =>
+              Effect.sync(() => {
+                viewers.push(login(scope));
+                return login(scope);
+              }),
+            listIssues: (input) =>
+              Effect.succeed({
+                items: [issue(input.involvement === "all" ? "all" : input.viewer)],
+                nextCursor: null,
+              }),
+            getIssue: ({ scope, key }) =>
+              Effect.succeed({ ...issue(key), title, viewer: login(scope) }),
+            update: (input) =>
+              Effect.sync(() => {
+                title = input.title!;
+              }),
+          }),
+        ],
+      });
+      const listed = yield* service.list({ state: "open", involvement: "authored" });
+      expect(Object.fromEntries(listed.entries.map((entry) => [entry.scope, entry.key]))).toEqual({
+        "acme/web": "work",
+        "acme/api": "work",
+        "me/web": "home",
+      });
+      expect(viewers.sort()).toEqual(["home", "work"]);
+      expect(Object.keys(listed.viewers)).toEqual(["github.com"]);
+      expect(JSON.stringify(listed)).not.toContain("private-");
+
+      const ref = { projectId: "fork" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "1" };
+      expect((yield* service.detail(ref)).viewer).toBe("work");
+      upstream = "home";
+      expect((yield* service.detail(ref)).viewer).toBe("home");
+      yield* service.update({ ...ref, title: "After" });
+      upstream = "work";
+      expect((yield* service.detail(ref)).title).toBe("After");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reads another repository on the same host but refuses to write to it", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
