@@ -6,7 +6,10 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -50,7 +53,7 @@ class HybridT3WebSocket private constructor(
     for ((name, value) in headers) {
       requestBuilder.header(name, value)
     }
-    socket = sharedClient.newWebSocket(
+    socket = T3AndroidNetwork.webSocketClient.newWebSocket(
       requestBuilder.build(),
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -224,12 +227,34 @@ class HybridT3WebSocket private constructor(
     private const val MAX_PENDING_MESSAGES = 64
     private const val MAX_PENDING_BYTES = 1_048_576
 
-    private val sharedClient: OkHttpClient = OkHttpClient.Builder()
-      .pingInterval(25, TimeUnit.SECONDS)
-      .readTimeout(0, TimeUnit.MILLISECONDS)
-      .build()
-
     override fun constructor(url: String, headers: Map<String, String>) =
       HybridT3WebSocket(url, headers)
+  }
+}
+
+internal object T3AndroidNetwork {
+  private val connectionPool = ConnectionPool(8, 10, TimeUnit.SECONDS)
+
+  // RealWebSocket forces HTTP/1.1 and the pool only reuses connections whose protocols match,
+  // so prefetch must also pin HTTP/1.1 to hand its warm socket to the WebSocket.
+  val webSocketClient: OkHttpClient = OkHttpClient.Builder()
+    .connectionPool(connectionPool)
+    .protocols(listOf(Protocol.HTTP_1_1))
+    .pingInterval(25, TimeUnit.SECONDS)
+    .readTimeout(0, TimeUnit.MILLISECONDS)
+    .build()
+
+  // Separate dispatcher so cancelling in-flight prefetches on network change leaves WebSockets alone.
+  val prefetchClient: OkHttpClient = webSocketClient.newBuilder()
+    .dispatcher(Dispatcher())
+    .pingInterval(0, TimeUnit.MILLISECONDS)
+    .connectTimeout(3, TimeUnit.SECONDS)
+    .readTimeout(3, TimeUnit.SECONDS)
+    .build()
+
+  // Cancels in-flight prefetches and evicts idle pooled connections; live WebSockets are unaffected.
+  fun resetPrefetchNetwork() {
+    prefetchClient.dispatcher.cancelAll()
+    connectionPool.evictAll()
   }
 }
