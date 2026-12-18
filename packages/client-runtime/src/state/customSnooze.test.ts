@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off -- Tests exercise local calendar and elapsed-time snooze input.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { resolveCustomSnooze } from "./threadSettled.ts";
+import { resolveCustomSnooze, resolveSnoozePreset } from "./threadSettled.ts";
 
 const now = new Date(2026, 8, 14, 14, 30);
 
@@ -38,6 +38,18 @@ describe("custom snooze", () => {
         new Date("2027-03-01T00:00:00Z"),
       ),
     ).toBeNull();
+  });
+
+  it("uses the second occurrence of a repeated time once the first has passed", () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    const now = new Date("2027-11-07T01:15:00-05:00");
+    const wake = "2027-11-07T06:30:00.000Z";
+    expect(resolveCustomSnooze({ mode: "date", date: "2027-11-07", time: "01:30" }, now)).toBe(
+      wake,
+    );
+    expect(
+      resolveSnoozePreset({ kind: "at", day: "today", time: "01:30" }, now)?.snoozedUntil,
+    ).toBe(wake);
   });
 
   it("treats duration days as 24 hours across DST", () => {
