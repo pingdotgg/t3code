@@ -279,6 +279,7 @@ export function resolveSendEnvMode(input: {
 
 /** Drivers whose adapter refuses an Auto thread's edits until it has moved to a worktree. */
 const AUTO_WORKTREE_DRIVERS: ReadonlySet<string> = new Set([
+  "antigravity",
   "claudeAgent",
   "codex",
   "opencode",
