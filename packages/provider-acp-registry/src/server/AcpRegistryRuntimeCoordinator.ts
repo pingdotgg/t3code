@@ -460,9 +460,7 @@ const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(urlAuthActionUpdates);
         const current = yield* getUrlAuthActionEntry(instanceId);
         let lastDelivered = current.entry?.revision ?? current.nextRevision;
-        if (current.entry !== undefined) {
-          yield* onUpdate(current.entry.action);
-        }
+        yield* onUpdate(current.entry?.action ?? null);
         yield* Stream.fromSubscription(subscription).pipe(
           Stream.filter(
             (update) => update.instanceId === instanceId && update.revision > lastDelivered,
