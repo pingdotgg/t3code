@@ -52,6 +52,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
+  type VoiceInputSession,
   type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
@@ -84,7 +85,7 @@ function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
   return probe;
 }
 
-// A mic press that granted the local destination is dropped if recording cannot start this soon.
+// A slow status probe may still lead to model setup, but must never start a late recording.
 const GRANT_RESUME_WINDOW_MS = 5_000;
 
 type DraftInput = {
@@ -273,9 +274,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
-    null,
-  );
+  const grantedPressRef = useRef<{
+    readonly owner: string;
+    readonly settle: () => void;
+    readonly setupOnly?: VoiceInputSession;
+  } | null>(null);
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
   const dropGrantedPress = (owner?: string) => {
     const press = grantedPressRef.current;
@@ -601,7 +604,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           const press = { owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
-            if (grantedPressRef.current === press) dropGrantedPress();
+            if (grantedPressRef.current !== press) return;
+            const local = latestRef.current.destinationSession;
+            grantedPressRef.current =
+              local?.key.prepared?.environmentId === environmentId && !local.key.cloudProvider
+                ? { ...press, setupOnly: local }
+                : null;
+            settle();
           }, GRANT_RESUME_WINDOW_MS);
           chooseAudioDestination({ kind: "environment", environmentId });
         });
@@ -611,6 +620,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
+    dropGrantedPress();
     if (!destinationSession) return;
     if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
@@ -684,7 +694,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     const press = grantedPressRef.current;
     if (!press) return;
-    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
+    const canResume =
+      press.owner === input.ownerKey &&
+      !input.disabled &&
+      !rawAudio &&
+      (!press.setupOnly || press.setupOnly === destinationSession);
     // The status probe decides between recording and the model download, so the press waits for it.
     if (
       canResume &&
@@ -692,7 +706,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     )
       return;
     grantedPressRef.current = null;
-    if (canResume) void start().finally(press.settle);
+    if (press.setupOnly) {
+      const value = status?.value;
+      if (
+        canResume &&
+        prepared &&
+        value?.supported &&
+        value.state === "missing-model" &&
+        !voiceInputBlocksSubmission(press.setupOnly.state)
+      ) {
+        const request = ++startRequestRef.current;
+        void loadSetupCatalog(prepared, value.modelId, value.benchmarkTier, request);
+      }
+    } else if (canResume) void start().finally(press.settle);
     else press.settle();
   }, [
     grantId,
@@ -703,6 +729,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.disabled,
     rawAudio,
     start,
+    loadSetupCatalog,
   ]);
 
   const destinationReady =
