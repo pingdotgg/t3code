@@ -19,6 +19,7 @@ export const BUTTON_VARIANTS = [
   "success",
   "glass",
   "media-navigation",
+  "media-action",
   "media-ghost",
   "media-close",
   "overlay",
@@ -85,6 +86,9 @@ const VARIANTS: Record<ButtonVariant, string> = {
   // (`absolute top-1/2 …`); here the caller lays it out.
   "media-navigation":
     "[--control-icon-color:currentColor] border-transparent text-white/90 data-pressed:bg-accent [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent",
+  /** apps/web's borderless action on expanded media: the lightbox's header buttons. */
+  "media-action":
+    "[--control-icon-color:currentColor] border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent",
   /** `ghost` on artwork: white text, a light hover, the default focus ring. */
   "media-ghost":
     "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-white/90 data-pressed:bg-accent [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white",
