@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -97,36 +97,6 @@ describe("nonInterferingTracer", () => {
       expect(text).not.toContain("private.mjs");
     }),
   );
-
-  it.effect("keeps a valid end when monotonic time paused during suspend", () =>
-    Effect.gen(function* () {
-      const ends: Array<[bigint, bigint]> = [];
-      const delegate = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          span.end = (endTime) => void ends.push([options.startTime, endTime]);
-          return span;
-        },
-      });
-      const clock = yield* Clock.Clock;
-      let monotonic = 0n;
-      const time = {
-        monotonicNanos: () => monotonic,
-        now: () => clock.currentTimeNanosUnsafe(),
-        observe: () => {},
-      };
-      yield* TestClock.setTime(Date.UTC(2026, 11, 18, 12));
-      const start = clock.currentTimeNanosUnsafe();
-
-      yield* TestClock.adjust("6 minutes").pipe(
-        Effect.andThen(Effect.sync(() => (monotonic += 50_000_000n))),
-        Effect.withSpan("suspended"),
-        Effect.withTracer(nonInterferingTracer(delegate, time)),
-      );
-
-      expect(ends).toEqual([[start, start + 360_000_000_000n]]);
-    }),
-  );
 });
 
 const testRelay = (isEnabled: () => boolean) =>
@@ -176,17 +146,20 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
   );
 });
 
-it.effect("repairs untimed relay spans and preserves durations on a skewed host", () =>
+it.effect.each([-1, 1])("repairs relay spans across sleep and resync (%i h skew)", (hours) =>
   Effect.gen(function* () {
     const date = "Fri, 18 Dec 2026 12:00:00 GMT";
     const serverMs = Date.parse(date);
-    const localMs = serverMs + 3_600_000;
+    const skewMs = hours * 3_600_000;
+    const localMs = serverMs + skewMs;
+    const clock = yield* Clock.Clock;
+    let wallOffsetMs = skewMs;
     const batches: Array<unknown> = [];
     const capture: typeof fetch = async (_, init) => {
       batches.push(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)));
       return new Response(null, { status: 202, headers: batches.length === 1 ? { date } : {} });
     };
-    yield* TestClock.setTime(localMs);
+    yield* TestClock.setTime(serverMs);
     yield* Effect.gen(function* () {
       const flusher = yield* OtlpExporter.Flusher;
       yield* Effect.void.pipe(
@@ -201,7 +174,15 @@ it.effect("repairs untimed relay spans and preserves durations on a skewed host"
       );
       yield* TestClock.adjust("6 minutes");
       yield* TestClock.adjust("50 millis").pipe(Effect.withSpan("timed"), withRelayClientTracing);
-      yield* TestClock.setTime(serverMs + 360_100);
+      yield* Effect.sync(() => {
+        wallOffsetMs += 360_000;
+      }).pipe(
+        Effect.andThen(TestClock.adjust("50 millis")),
+        Effect.withSpan("suspended"),
+        withRelayClientTracing,
+      );
+      yield* Effect.void.pipe(Effect.withSpan("awake"), withRelayClientTracing);
+      wallOffsetMs -= skewMs;
       yield* TestClock.adjust("50 millis").pipe(
         Effect.withSpan("resynced"),
         withRelayClientTracing,
@@ -218,6 +199,12 @@ it.effect("repairs untimed relay spans and preserves durations on a skewed host"
       Layer.provide(Layer.succeed(FetchHttpClient.Fetch, capture)),
       Layer.build,
       Effect.scoped,
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + wallOffsetMs,
+        currentTimeNanosUnsafe: () =>
+          clock.currentTimeNanosUnsafe() + BigInt(wallOffsetMs) * 1_000_000n,
+      }),
     );
     const span = (name: string, start: number, end: number) => ({
       name,
@@ -232,7 +219,9 @@ it.effect("repairs untimed relay spans and preserves durations on a skewed host"
       batch(span("during-sync", localMs, localMs + 50)),
       batch(
         span("timed", serverMs + 360_050, serverMs + 360_100),
-        span("resynced", serverMs + 360_100, serverMs + 360_150),
+        span("suspended", serverMs + 360_100, serverMs + 720_150),
+        span("awake", serverMs + 720_150, serverMs + 720_150),
+        span("resynced", serverMs + 720_150, serverMs + 720_200),
       ),
     ]);
   }),

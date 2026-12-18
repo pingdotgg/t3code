@@ -120,6 +120,10 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
 const MAX_SKEW_MS = 5 * 60_000;
 const MAX_SKEW_NS = BigInt(MAX_SKEW_MS) * 1_000_000n;
 
+function exceedsSkew(delta: bigint) {
+  return delta > MAX_SKEW_NS || delta < -MAX_SKEW_NS;
+}
+
 /** The default clock uses device time. {@link layer} supplies a clock calibrated from upload responses. */
 export function nonInterferingTracer(
   delegate: Tracer.Tracer,
@@ -131,9 +135,8 @@ export function nonInterferingTracer(
       const ticks = time.monotonicNanos();
       const started = time.now(ticks);
       const originalStart = options.startTime ?? 0n;
-      const skew = started - originalStart;
       const startTime =
-        originalStart <= 0n || skew > MAX_SKEW_NS || skew < -MAX_SKEW_NS ? started : originalStart;
+        originalStart <= 0n || exceedsSkew(started - originalStart) ? started : originalStart;
       const shift = startTime - originalStart;
       const span = delegate.span(
         startTime === options.startTime ? options : { ...options, startTime },
@@ -174,11 +177,14 @@ function relayClock(clock: Clock.Clock) {
     now(ticks: bigint) {
       const local = clock.currentTimeNanosUnsafe();
       if (!correction) return local;
-      // A clock adjustment or sleep can invalidate the offset before the next dated upload.
       const drift = local - ticks - correction.originNs;
-      if (drift > MAX_SKEW_NS || drift < -MAX_SKEW_NS) {
-        correction = undefined;
-        return local;
+      if (exceedsSkew(drift)) {
+        // A forward jump that leaves the clock skewed can be sleep with paused monotonic time.
+        if (drift < 0n || !exceedsSkew(drift - correction.offsetNs)) {
+          correction = undefined;
+          return local;
+        }
+        correction.originNs = local - ticks;
       }
       return local + correction.offsetNs;
     },
