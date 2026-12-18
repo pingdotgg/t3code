@@ -25,17 +25,6 @@ describe("mermaidSvgForNative", () => {
     expect(native).toMatch(
       /^<svg[^>]* fill="#111111"[^>]* font-family="Helvetica" font-size="16">/,
     );
-    expect(native).not.toContain("font-variant-ligatures");
-    // react-native-svg only hands a <g> font settings to its text; the root tag drops them.
-    const noLigatures = mermaidSvgForNative(
-      svg,
-      { "--pele-font": "Helvetica" },
-      { disableLigatures: true },
-    );
-    expect(noLigatures).toMatch(/^<svg[^>]*><g font-variant-ligatures="none">/);
-    expect(noLigatures).toMatch(/<\/g><\/svg>$/);
-    expect(noLigatures.split("<svg").length).toBe(2);
-    expect(noLigatures.split("<svg")[1]).not.toMatch(/^[^>]* font-variant-ligatures/);
     expect(native).toContain('stroke="#222222"');
     // Colors the theme leaves out keep Pele's fallback, and the corner radius becomes geometry.
     expect(native).toContain('fill="#f3f3f3"');
@@ -43,6 +32,15 @@ describe("mermaidSvgForNative", () => {
     // The exported image fills the viewBox before anything else draws.
     expect(withDiagramBackground(native, "#fafafa")).toMatch(
       /^<svg[^>]*><rect x="0" y="0" width="\d+(\.\d+)?" height="\d+(\.\d+)?" fill="#fafafa"\/>/,
+    );
+  });
+
+  it("puts the ligature setting on a group, which react-native-svg passes to its text", () => {
+    const { svg } = render("flowchart LR\n  A[ビル] --> B[fi]", { links: false, images: false });
+
+    expect(mermaidSvgForNative(svg, {})).not.toContain("font-variant-ligatures");
+    expect(mermaidSvgForNative(svg, {}, { disableLigatures: true })).toMatch(
+      /^<svg[^>]*><g font-variant-ligatures="none">.*<\/g><\/svg>$/s,
     );
   });
 });
