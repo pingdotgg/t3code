@@ -132,6 +132,8 @@ function useStopPhase(input: {
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
   const [stopClicked, setStopClicked] = useState(false);
+  // A pending stop that lets the queue send can still be turned into one that holds it.
+  const [stopHoldsQueue, setStopHoldsQueue] = useState(true);
   const [stopRunId, setStopRunId] = useState(runId);
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
@@ -154,19 +156,22 @@ function useStopPhase(input: {
     }
   }, [stopPhase]);
   const requestStop = (clicked: boolean, request?: StopRequest) => {
-    if (!canOperateThread || stopPhase === "pending") return;
+    const holdsQueue = request?.holdQueue !== false;
+    if (!canOperateThread || (stopPhase === "pending" && (stopHoldsQueue || !holdsQueue))) return;
     setStopPhase("pending");
     setStopClicked(clicked);
+    setStopHoldsQueue(holdsQueue);
     onInterrupt(request);
   };
   useImperativeHandle(stopRef, () => ({
     requestStop: (request?: StopRequest) => requestStop(false, request),
   }));
-  return [stopPhase, requestStop] as const;
+  return [stopPhase, requestStop, stopPhase === "pending" && stopHoldsQueue] as const;
 }
 
 function StopGenerationButton({
   stopPhase,
+  isStopDisabled,
   canOperateThread,
   insidePendingAction,
   stopShortcutLabel,
@@ -175,6 +180,7 @@ function StopGenerationButton({
   onStop,
 }: {
   stopPhase: StopPhase;
+  isStopDisabled: boolean;
   canOperateThread: boolean;
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
@@ -183,7 +189,6 @@ function StopGenerationButton({
   onStop: () => void;
 }) {
   const gt = useGT();
-  const isStopDisabled = stopPhase === "pending";
   return (
     <SharedTooltipTrigger
       render={
@@ -240,7 +245,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: (request?: StopRequest) => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, isStopDisabled] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -269,6 +274,7 @@ export function CollapsedComposerStopAction({
     >
       <StopGenerationButton
         stopPhase={stopPhase}
+        isStopDisabled={isStopDisabled}
         canOperateThread={canOperateThread}
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
@@ -316,7 +322,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, isStopDisabled] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -346,6 +352,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <StopGenerationButton
       key="interrupt"
       stopPhase={stopPhase}
+      isStopDisabled={isStopDisabled}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
