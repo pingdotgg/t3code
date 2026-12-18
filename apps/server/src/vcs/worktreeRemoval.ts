@@ -108,6 +108,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly stateDir: string;
   readonly force: boolean;
+  readonly submodulesCheckedForUntrackedFiles?: boolean;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
@@ -275,16 +276,18 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   if (!input.force || marker) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
-    const submodules = refuse("working trees containing submodules cannot be moved or removed");
-    // An unreadable path counts as present, so a doubt refuses.
-    const present = (target: string) =>
-      fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
-    if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
-    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
-    for (const entry of index.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
-      const submodule = entry.slice(entry.indexOf("\t") + 1);
-      if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
+    if (!input.force || !input.submodulesCheckedForUntrackedFiles) {
+      const submodules = refuse("working trees containing submodules cannot be moved or removed");
+      // An unreadable path counts as present, so a doubt refuses.
+      const present = (target: string) =>
+        fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+      if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
+      const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
+      for (const entry of index.split("\0")) {
+        if (!entry.startsWith("160000 ")) continue;
+        const submodule = entry.slice(entry.indexOf("\t") + 1);
+        if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
+      }
     }
     const status = yield* input.execute({
       operation: input.operation,

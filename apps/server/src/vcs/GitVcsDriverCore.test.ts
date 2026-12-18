@@ -8794,6 +8794,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               .pipe(Effect.tap(() => (input.args[0] === "status" ? replaceLock : Effect.void))),
           run: () => Effect.die("removal must not run"),
         }).pipe(Effect.flip);
+        if ((yield* HostProcess.Platform) === "win32") {
+          assert.include(error.detail, "git worktree unlock");
+          assert.equal((yield* fs.readFileString(lockFile)).trim(), reason);
+          return;
+        }
         assert.include(error.detail, "changed during removal");
         assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked user-kept");

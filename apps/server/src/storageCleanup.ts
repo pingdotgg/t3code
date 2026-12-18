@@ -2446,6 +2446,8 @@ const make = Effect.gen(function* () {
               stateDir: config.stateDir,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
+              // A submodule's status.showUntrackedFiles can hide files from the parent status.
+              submodulesCheckedForUntrackedFiles: settings.worktreeKeepWhen !== "tracked-changes",
               allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
               execute: git.execute,
               run: cleanupGit,
