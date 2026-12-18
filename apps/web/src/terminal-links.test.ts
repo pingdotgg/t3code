@@ -1129,6 +1129,18 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["./deploy.fish (line 12): ", "./deploy.fish:12"],
+    ["~/.config/fish/config.fish (line 12): ", "~/.config/fish/config.fish:12"],
+    ["see ./deploy.fish (line 12", "./deploy.fish"],
+  ])("reads the line from fish's parenthesized line after a path in %j", (line, text) => {
+    const path = text.replace(/:\d+$/u, "");
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");
