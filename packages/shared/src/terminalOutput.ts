@@ -548,6 +548,9 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
+  // Cells to delete at the cursor. Each delete rebuilds the line, so deletes add up here until
+  // something reads or changes the line or the cursor.
+  private deleting = 0;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -559,7 +562,21 @@ class Terminal {
     this.saved = screen.saved;
   }
 
+  private applyDeletes(): void {
+    const count = this.deleting;
+    if (count === 0) return;
+    this.deleting = 0;
+    const line = this.lines[this.row]!;
+    const width = lineWidth(line);
+    if (this.col >= width) return;
+    const runs = sliceLine(line, 0, this.col);
+    for (const run of sliceLine(line, this.col + count, width)) pushRun(runs, run);
+    lineWidths.set(runs, width - Math.min(count, width - this.col));
+    this.lines[this.row] = runs;
+  }
+
   write(text: string, insert = false): void {
+    this.applyDeletes();
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -601,6 +618,7 @@ class Terminal {
   }
 
   newline(): void {
+    this.applyDeletes();
     this.row += 1;
     this.col = 0;
     if (this.row === this.lines.length) this.lines.push([]);
@@ -627,6 +645,7 @@ class Terminal {
   }
 
   moveTo(row: number, col: number): void {
+    this.applyDeletes();
     this.row = Math.max(0, Math.min(this.lines.length - 1, row));
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
@@ -649,6 +668,11 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
+    if (final === "P") {
+      this.deleting += count;
+      return;
+    }
+    if ("@bXKMJL".includes(final)) this.applyDeletes();
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
@@ -782,9 +806,10 @@ class Terminal {
 
   private control(code: number): boolean {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
-    else if (code === 0x0d) this.col = 0;
-    else if (code === 0x08) this.col = Math.max(0, this.col - 1);
-    else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
+    else if (code === 0x0d || code === 0x08) {
+      this.applyDeletes();
+      this.col = code === 0x0d ? 0 : Math.max(0, this.col - 1);
+    } else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 
@@ -810,6 +835,12 @@ class Terminal {
 
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    const pending = this.parse(input);
+    this.applyDeletes();
+    return pending;
+  }
+
+  private parse(input: string): string {
     if (
       this.pen === "" &&
       this.saved === null &&
