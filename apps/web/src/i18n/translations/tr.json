@@ -2694,7 +2694,16 @@
   "fa8574804caba656": [["step"], " adımında uyuyor"],
   "2f83677044ff3a39": [["pool"], " için kuyrukta"],
   "9857884318f5d36c": [["run"], " çalıştırıyor"],
-  "b587ba15d20394a8": [["count"], " çalıştırma devam ediyor"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " çalıştırma devam ediyor"],
+        "other": [["count"], " çalıştırma devam ediyor"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Bekliyor",
   "3f4c4394275ba960": [["step"], " bekleniyor"],
   "96e261ec462ae465": "Bitti",
@@ -3102,6 +3111,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' dosyası ", ["size"], " ek boyut sınırını aşıyor."],
+  "b4761d662bed1fc9": "Son yanıttan çatallanamıyor.",
   "7a852a806bf97a90": "Bu hesapla T3 Connect üzerinden o ortama ulaşılamadı.",
   "2cab5cc58b8bf952": "Cihaz aracı sürümleri denetlenmedi.",
   "faf9a54c3da0cfa0": "Cihaz merkezi",
@@ -3458,6 +3468,8 @@
     " kanalına geçişi yeniden denemek için Güncelleme kanalı yanındaki İncele seçeneğini kullanın."
   ],
   "bea831d808c58a30": "Sunucu güncellemesi başarısız oldu:",
+  "806f44c2bf6a1aa6": "T3 Code araçları",
+  "4794fd5ae2302a97": [["count"], " her zaman izinli"],
   "7d58eea9b7b3617b": "Ortam verileri eşitlenemedi.",
   "1f18ce565b54190e": [
     [
@@ -3650,6 +3662,7 @@
     ]
   ],
   "a413c99814db28ad": "Push kancaları onayı",
+  "c28f422543af48ca": "Bu projede her zaman izin ver",
   "a27e1df3756e7612": "Bu deponun push kancaları çalıştırılsın mı?",
   "cd0fd292769f4198": "Kanca dosyası",
   "86fd5e56fce46f08": "Yapılandırılmış kanca",
@@ -3887,11 +3900,19 @@
   "9993eae2878cea04": "Bağlam sıkıştırılıyor",
   "652d49a870f94e28": ["Bağlam sıkıştırıldı ", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "Bağlam sıkıştırıldı",
+  "5ef0f0c490befdec": ["Reddedildi · ", ["label"]],
+  "dd7a0e610bf902ea": ["Durduruldu · ", ["label"]],
+  "9853fc48123a72bc": ["Başarısız · ", ["label"]],
   "72161971be7a78f6": "Komut çalıştırılıyor",
   "0ab0a23e9ef2d537": "Başarısız komut",
   "f1a5c9265c6696b0": "Reddedilen komut",
   "0e2fac3a29f00795": "Durdurulan komut",
   "88a050751d858e0e": "Komut çalıştırıldı",
+  "07376fb60aafbb40": ["Reddedildi · ", ["path"]],
+  "fab434b13ad60559": ["Durduruldu · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " oluşturulamadı"],
+  "ff98175d9ea0ed3b": [["label"], " düzenlenemedi"],
+  "2c35be7a859941f0": [["label"], " oluşturuluyor"],
   "c86bded629290a45": [
     [
       "count",
@@ -3974,7 +3995,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " ve ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " ve ", ["last"]],
   "645318050ff9cf71": "Düşündü",
   "fa44b4c161a9e427": ["Düşündü (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -7855,6 +7875,7 @@
   "58be89b53188dea6": "Bu işlem bu iş parçacığının konuşma geçmişini kalıcı olarak temizler.",
   "2713f967f437f01d": "İş parçacığı silinemedi",
   "2a75a0477e58f02c": ["Projeler: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Projelerde ara",
   "c5411f9b4e5753a8": "Projelerde ara...",
   "a39800db88f2d5c6": [["project"], " için proje ayarları"],
@@ -8360,6 +8381,8 @@
   "455a49ba1fb24aef": "Yeni Terminal",
   "cbbd08753f9cc234": ["Terminali Kapat (", ["shortcut"], ")"],
   "c058cbab7f260701": "Terminali Kapat",
+  "f438fadd0a448d3c": ["Terminali Gizle (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Terminali Gizle",
   "9b1326a11cfe3308": "Bu iş parçacığı için henüz terminal oturumu yok.",
   "f49a87f1d9610d58": "Bir worktree iş parçacığı başladığında ve klasörü geri yüklendiğinde çalışır",
   "98afc858aabb8604": "Bir iş parçacığının worktree'si kaldırıldığında çalışır",
@@ -9348,10 +9371,13 @@
   "d3287679a6193a80": "Çalışıyor",
   "2188eee8f81b0f51": "Alt ajanı aç",
   "b90e87f4b7125237": "Ayrıntılar",
-  "16dc67f5429d8bae": "Arka plan çalışması",
+  "d95c0ec500affcbd": "Gizle",
+  "a3a757da09429992": "Arka plan işleri",
   "cd4d7b3556bc9fdf": "Yapıştırılan görselin kopyalanması henüz tamamlanmadı. Birazdan tekrar yapıştırın.",
   "3a630343c380cc91": "Terminal çıktısı bir soru yanıtına eklenemez.",
   "f18898795b277134": "Önce soruyu yanıtlayın veya kapatın, ardından sohbete ekleyin.",
+  "f375755981ab2e2b": "Göndermeden önce yinelenen anahtar adlarını düzeltin.",
+  "32137d14e14a2f21": "Göndermeden önce bekleyen anahtarları güvenceye alın veya kaldırın.",
   "8178a60ae9696668": "Soru yanıtlarıyla dosya göndermek için bu sunucuyu güncelleyin",
   "ed9c6eb7c5321dcf": "Kesintiye uğrayan dosyayı yeniden ekleyin veya kaldırın",
   "9c1fd8d1616cfe23": "Kesintiye uğrayan dosyaları yeniden ekleyin veya kaldırın",
@@ -9373,6 +9399,8 @@
   "bbe74fb72b580e54": "Klasör eklenemedi",
   "3d8f1885a3a44cc6": "Klasörlere yalnızca bu bilgisayarda çalışan bir sunucuda başvurulabilir",
   "06b27eebdd3f33be": "Klasör seçici açılamadı",
+  "107939c6a1f8b95e": "Bu yanıt bir seçim gerektirir. Yanıtladıktan sonra taslağınızdaki yapıştırılmış anahtarları gözden geçirin.",
+  "ceb38970ff933095": "Tüm anahtarlar güvenceye alınamadı. Tekrar deneyin.",
   "e09777ac514010b6": "İş parçacığı bağlamı yükleniyor…",
   "479375e8d537cea3": [
     [
@@ -9405,6 +9433,8 @@
   "dda50387fe076103": "İş parçacığı başlatmak için yukarıdan bir proje seçin",
   "94722bcbd8fb621e": "Mesaj göndermek için Ayarlar'da bir sağlayıcı etkinleştirin",
   "aa043d5d3cbc027c": "Önerilen istemi kullan",
+  "6f4555929091e289": "Anahtarı güvenceye al",
+  "c26bcadea290b1d5": ["Tümünü güvenceye al (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     {
       "i": 1,
@@ -10160,6 +10190,11 @@
   "c49793ad30124210": "Paneli büyüt",
   "624adfca6a962529": ["Panel boyutunu geri yükle (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Paneli büyüt (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Anahtar adı",
+  "0754bbb9be3c7dbc": "Olduğu gibi yapıştır",
+  "9b20df3e21a3d401": "Yeniden adlandır",
+  "8cbef9d49220e19b": "Yinelenen anahtar adı",
+  "8322e484448eb9c1": "Mevcut olanı değiştir",
   "6235ffd3f9e6e53e": "Plan kopyalanırken Pano API'si kullanılamadı.",
   "b2087513c8c98673": "Plan panoya kopyalanamadı.",
   "4ec45d8f95fdcfe2": "Plan kopyalanamadı",
@@ -10299,6 +10334,7 @@
   "9d4dd7d1d3c2c1bf": "Sorunlar kullanılamıyor",
   "c9036646186708d6": "Sorunlara göz atmak için bu ortamın T3 Code sunucusunu güncelleyin.",
   "d11234c744676a1e": [["label"], " göster"],
+  "fe7cbb7c366db384": "Gönderirseniz tam anahtar taslağınızda ve sohbet geçmişinizde görünecektir.",
   "993dcd04611f9571": "Güvenli kaydet",
   "c4e024a0269050de": ["\"", ["title"], "\" yan sohbeti silinsin mi?"],
   "a64b88f40d61fcbb": "Bu işlem konuşma geçmişini kalıcı olarak temizler.",
@@ -10467,7 +10503,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "İşlemler boş CPU veya disk bekliyor, bu nedenle ajanlar yavaş çalışıyor.",
   "74e11fa4858279e7": "Bellek",
   "1c528b5b00db717f": [["available"], " kullanılabilir"],
   "2a38ecc77815d9a8": "Sistem bellek boşaltırken ajanlar beklemeye devam ediyor.",
@@ -11293,6 +11328,8 @@
   "8adb8d5bf0dd8021": "Makine yükü",
   "65ffeb57c792abf4": "Soy ağacı ve yan sohbetler",
   "be81ceabbb653b72": [["label"], " düzenleniyor"],
+  "0f8f5455c3cd666f": [["label"], " oluşturuldu"],
+  "e33b2780c2056117": [["label"], " düzenlendi"],
   "42f51f3ddf0d05fa": ["Web'de ", ["label"], " aranıyor"],
   "d5e49858274cf431": [["label"], " aranıyor"],
   "d68b45e475008816": [["text"], " İş parçacığında daha fazlası var."],
@@ -11400,6 +11437,7 @@
   "9b9e4718603d7ee4": "Bu iş parçacığı için yanıt modelini değiştir",
   "7622fc5f36567f48": "Yeni bir yan sohbette yan soru sor",
   "fc03ea4f0b8998b7": "/side ile aynı",
+  "18617c48ad63b6fb": "Son yanıttan çatalla",
   "cdba0f49a3696806": "Yeni bir oturum başlat; önceki mesajlar görünür kalır",
   "5b64e8bec77304dd": "Sağlayıcı komutunu çalıştır",
   "e9be2b28ba668425": [["scope"], " becerisi"],
@@ -11475,6 +11513,7 @@
   "742ce4cd7cd769fd": "Bazı ekler geri yüklenmedi",
   "6ca648b265e746d8": "Saklanan kayıt geri gelebilir",
   "989a6088ad746efc": "Tarayıcı depolaması silme işlemini reddetti, bu nedenle bu istem yeniden yüklemeden sonra tekrar görünebilir.",
+  "fca93266dde179b4": "Saklamadan önce bekleyen anahtarları güvenceye alın veya kaldırın.",
   "b345a9b725d6628f": "Öğesi çözümlendikten sonra tekrar saklayın.",
   "eb62502ae9bd9efb": "Yapıştırılan bir görsel hâlâ sıkıştırılıyor.",
   "007822d7fd32df98": "Sıkıştırma bittikten sonra tekrar saklayın.",
@@ -12295,6 +12334,7 @@
   "56d3f4a265db57b9": "Yenileniyor…",
   "17b6d4a362afabc4": "Dosyaları yenile",
   "3e7ac644de5ef747": "Dosyalarda ara",
+  "fa7de5b27d4622aa": "Yeni sekmede aç",
   "c505637f45050dc1": "Önizlemeyi aç",
   "9b06e8601b5b3727": "Bahsetmeyi kopyala",
   "b0e67819483ba238": "Bahsetme kopyalanamadı",
@@ -12624,6 +12664,7 @@
   "df5572b5037fcc00": "Bu bağlantının süresi doldu",
   "b9c414af6d2a3ed0": "Sahibi bu iş parçacığını paylaşmayı durdurdu.",
   "f6edcb17e2af24fe": "Adınız",
+  "04251538afa1eaf4": "Sahip",
   "f5506b73a24c8877": "Siz",
   "9133aab202ae40be": ["Model: ", ["model"]],
   "d850daf1b6b2ef12": "Eklenen dosyalar",
@@ -13691,6 +13732,12 @@
     " ",
     "etkinliği yüklenemedi"
   ],
+  "8ee720af9d54a762": "Önizleme kullanılamıyor",
+  "21143872c444ccc5": "Yapıtlar yüklenemedi",
+  "8a1f9bbe21d7c3c8": "Önceki",
+  "5eb8c8980296dbfb": "İleri",
+  "c317fa79a76d4963": "Kaynak",
+  "552a619e54d5a384": "Bu revizyon için yapıt yok",
   "92bb23bf0e906311": ["Bu dal, ", ["baseBranch"], " dalının gerisinde."],
   "03183bdbc98d63e5": [
     [
@@ -14074,6 +14121,7 @@
   "024ec064a9f0b185": "Rehber",
   "74e3163daa24f352": "Zaman çizelgesi",
   "260d3f90ee2189e8": "Kod",
+  "fbbc0fcfaa7c13a2": "Yapıtlar",
   "2b93a48530141456": "Checkout komutu kopyalanamadı",
   "3024842038c65a19": [
     [
@@ -15311,6 +15359,7 @@
   "7b11edc242a29002": "İnceleniyor",
   "5fdab46eb9ca236f": "Oluşturulan",
   "bfe64d19a9ab2aa8": "Birleştirme hazırlığı",
+  "414c9ade40857df8": "Numara",
   "b6edb2d330721604": "Beni bekliyor",
   "331f9006b4859f9c": "Önce en yeni",
   "982b7558f3bba684": "Önce en eski",
@@ -15764,8 +15813,11 @@
   "8945d4f46f6f548f": "Efor görünümünü varsayılana sıfırla",
   "ed11c79aa6b8865d": "Efor görünümü",
   "09e3374ce6e149d0": "Sözcük (varsayılan)",
+  "45b09710cf223ed7": "Algılanan e-postaları, IP adreslerini ve API anahtarlarını ekranda gizleyin. Bazı ayrıntılar yine de görünebilir. Gönderilen ve kopyalanan metinler değişmez.",
   "b39959839820cb3f": "Mesajlarda ve Markdown önizlemelerinde $x^2$ veya \\[x^2\\] gibi LaTeX matematik ifadelerini biçimlendirin. Yazma alanı, TeX kaynağını düzenlenebilir tutar.",
   "fbf55f7b88a7ed01": "Matematik işlemeyi varsayılana sıfırla",
+  "a81738c75c1f0847": "Yayın modu",
+  "2b918a120ee107fa": "yayın ekran paylaşımı gizlilik sırlar",
   "742e09370bcf1022": "Matematik ifadelerini işle",
   "d63c0bde4186681f": "Panellerin ne kadar hızlı açılıp kapanacağını ayarlayın.",
   "a7bf434e6b31c8fd": "Panel animasyon süresi",
@@ -16165,6 +16217,25 @@
     "Yeni bir terminalde önce ",
     ["path"],
     " konumundaki başka bir t3 çalışır. T3 Code'unkini kullanmak için onu kaldırın."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "WSL (",
+    ["distro"],
+    ") içindeki herhangi bir terminalden T3 Code CLI'ını `t3` olarak çalıştırın."
+  ],
+  "985671631c3dd1db": [
+    "WSL (",
+    ["distro"],
+    ") içinde ",
+    ["path"],
+    " konumuna kuruldu. Kullanmak için yeni bir WSL terminali açın."
+  ],
+  "b5de56eab5cea1d8": [
+    "WSL (",
+    ["distro"],
+    ") içinde ",
+    ["path"],
+    " konumuna kuruldu ancak bu konum henüz PATH değişkeninizde değil. `t3` komutunu çalıştırmak için klasörünü PATH'e ekleyin."
   ],
   "003d296d65c98d09": "Herhangi bir terminalden T3 Code CLI'ını `t3` olarak çalıştırın.",
   "497204e7b2dfae2d": [["path"], " konumuna yüklendi. Kullanmak için yeni bir terminal açın."],
@@ -17365,6 +17436,9 @@
   "7e162f5e585f704e": "İş Parçacığı: Durdur",
   "fc6b079f314157b8": "İş Parçacığı: Önceki",
   "1c49865d3474a6fc": "İş Parçacığı: Sonraki",
+  "b81f5fc9003057ee": "İş Parçacığı: Önceki Tur",
+  "173fd40dfa216f55": "İş Parçacığı: Sonraki Tur",
+  "30d79ff11cedf981": "İş Parçacığı: Okundu/Okunmadı Değiştir",
   "f3d8f81de0f3f663": "İş Parçacığı: Sonuçlandır",
   "81af34b9e2bb4ed7": "İş Parçacığı: Sabitle",
   "8298dd9ebe225f36": "İş Parçacığı: Başlığı Yeniden Oluştur",
@@ -19020,6 +19094,8 @@
   "b885cead8901c361": "Ekran okuyucu pencere başlığı",
   "6e01051c277edcf0": "Yanıt akışı",
   "bcc780e6b128c078": "Sağlayıcı güncelleme denetimleri",
+  "43ce31475247915b": "Sağlayıcı CLI'larını otomatik güncelle",
+  "f1dda22dd1fee9bf": "Hiçbir ajan çalışmıyorken daha yeni sağlayıcı CLI'larını kurun. Sağlayıcı güncelleme denetimlerini gerektirir; sabitlenmiş veya elle kurulmuş CLI'lara dokunulmaz.",
   "57f49234792f5ab8": "Yeniden başlatmalardan sonra iş parçacıklarına devam et",
   "786cf46a0c226dc5": "Arka plan etkinliği",
   "ed2b58aa84b4ca1c": "Ajanlar çalışırken uyanık tut",
@@ -20586,7 +20662,10 @@
   "c8d5543577ecec87": "İş parçacığı başlığı talimatlarını varsayılana sıfırla",
   "4a1a459e284d0d3e": "Başlıkları birkaç kelimeyle sınırlayın. Ana konuyla başlayın.",
   "66029954dc3532cb": "MCP sunucuları",
-  "c5f83d20a9dc96d6": "MCP sunucuları tüm ortam için geçerlidir. Bunları değiştirmek için Tüm projeler'i seçin.",
+  "1ed037385c0ab77b": "Bu projenin sunucuları",
+  "c05d6d0dace18dc4": "Bunlara yalnızca bu projede çalışan ajanlar erişir.",
+  "a9a28873cfcc18bd": "Bu sunucular tüm ortam için geçerlidir. Bunları değiştirmek için Tüm projeler'i seçin.",
+  "87fb3f6be3f8e816": [["tool"], " için onayı geri al"],
   "f0636125267e255b": [["server"], " oturumu kapatılamadı"],
   "7f29049c25857579": [["server"], " oturumu kapatıldı"],
   "50c4ca8304c74866": [["server"], " kaldırılamadı"],
@@ -20622,8 +20701,10 @@
   "56f2dbd498ad43c7": "Oturum açma durumunu denetlemek için ulaşılamadı.",
   "6e26e63dc5feafca": "Üstbilgiler kullanır",
   "f32721eb9465ffc3": "Burada ayarlanan üstbilgileri kullanır. Her ajan bunu alır.",
+  "2c61b7165fa9c4bb": "Burada ayarlanan üstbilgileri kullanır. Bu projedeki her ajan buna erişir.",
   "599789f783e8fee1": "Oturum açma yok",
   "9eac33b5dfe37339": "Oturum açma gerektirmez. Her ajan bunu alır.",
+  "c81395b5770debd2": "Oturum açma gerektirmez. Bu projedeki her ajan buna erişir.",
   "df44fd2648fe2216": "Bu makinede çalışır; ajanlar bunu kendileri başlatır.",
   "9707bea3eb79cb1a": "Başka bir makineye düz HTTP; T3 Code ona oturum bilgisi göndermez.",
   "87f474254f5564fe": "Ayarlarda kapalı.",
@@ -20750,6 +20831,7 @@
   "635dac88b4f0e978": [["name"], " indirmesini iptal et"],
   "0387aace40c65bee": [["name"], " dosyanızı kullanmayı bırakın; dosya diskte kalır"],
   "d810ec7c6078968a": [["name"], " sil"],
+  "929573e3cfc82ae9": "Aynı anda yalnızca bir model indirilebilir veya değiştirilebilir. Mevcut işlemin bitmesini bekleyip tekrar deneyin.",
   "07eef13e9bd59a25": "Virgülle ayırarak sözcükler ekleyin",
   "79bd76f73cb78738": [["label"], " içine bir sözcük veya ifade ekleyin"],
   "77c7740b0f77268b": [["term"], " için diğer ad"],
@@ -21346,11 +21428,14 @@
   "c153f5c952ec25fd": [["count"], " makine ilgi gerektiriyor"],
   "dbf65348c52b51c2": [["count"], " makinede bellek düşük"],
   "a7bebb258ce00a08": [["count"], " makinede disk alanı neredeyse doldu"],
+  "5941295d99a5750d": [["count"], " makinede disk G/Ç beklemesi var"],
   "363c45212a7c270b": [["count"], " makine aşırı yüklü"],
   "a5f1381358ff85c4": "Bellek düşük",
   "17cd422cc04c96ad": [["name"], " makinesinde bellek düşük"],
   "73c1c19ec2b2398d": "Disk alanı neredeyse doldu",
   "ac73cf5a2fe2e009": [["name"], " makinesinde disk alanı neredeyse doldu"],
+  "761dcc4ab9495a43": "Disk G/Ç beklemeleri",
+  "7a223883fd320bba": [["name"], " üzerinde disk G/Ç beklemeleri"],
   "d931ea4a823c5243": "Makine aşırı yüklü",
   "20de429f218cecde": [["name"], " aşırı yüklü"],
   "cc68f10e6c5a1150": "Sistem bellek boşaltırken ajanlar beklemeye devam eder, bu yüzden yanıt vermeyi durdurabilirler. En büyük ajanı durdurmak diğerlerine yardımcı olur.",
@@ -21360,8 +21445,8 @@
     ["free"],
     " boş alan kaldı. Alan dolduğunda ajanlar başarısız olur. Artık ihtiyacınız olmayan worktree'leri kaldırın."
   ],
-  "79c1175191d93fb9": "İşler çoğu zaman boş CPU bekler, bu yüzden ajanlar ve derlemeler yavaş çalışır.",
-  "a6932d527b6e3772": "İşler çoğu zaman disk okuma ve yazmalarını bekler, bu yüzden ajanlar yavaş çalışır.",
+  "a2ef71d438eccb33": "Bazı görevler boş CPU bekliyor.",
+  "17fa2f20e4ca5c3f": "Bazı görevler disk okuma veya yazmalarını bekliyor.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -22143,6 +22228,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Ortamları filtrele",
   "05df841368f3c7ec": "Bazı ortamlar kullanımı bildiremedi",
   "d66fb5526257009b": "Taranıyor…",
   "9e0cde6ba449c59f": "Hazır",
@@ -23035,6 +23121,9 @@
   "dad537d19fd2b20d": [["total"], " alanın ", ["free"], " kadarı boş"],
   "5e392fe6184a9cfd": ["%", ["percent"], " kullanıldı"],
   "41301931ddd142c7": [["total"], " alanın ", ["used"], " kadarı kullanıldı, ", ["free"], " boş"],
+  "1e8399e4f616e26d": "Disk G/Ç",
+  "e8b1eff0331c7115": "Yüksek bekleme süresi",
+  "4c87b38125336ea7": "Artmış bekleme süresi",
   "8c4d63afc3ec27fc": "Disk alanı azalıyor",
   "efe351f7ec99eea8": "Bu yanıt okunamadı.",
   "15dd6ee655517763": "Konuşma sürdürülemedi.",
@@ -23472,5 +23561,138 @@
         "stopped": "T3 araçlarını arama durduruldu"
       }
     ]
-  ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez ayarlandı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez ayarlandı"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez ayarlanmaya çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez ayarlanmaya çalışıldı"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ları ", ["count"], " kez listelendi"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez listelendi"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ları ", ["count"], " kez listelenmeye çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez listelenmeye çalışıldı"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez silindi"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez silindi"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez silinmeye çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez silinmeye çalışıldı"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Ana Ekran widget'ı",
+  "f50e3d0a2b067ba7": "Ana Ekran widget'ları bu platformda desteklenmiyor. T3 Code telefon uygulamasının bir sonraki sürümü bu widget'ı ekleyebilir.",
+  "a0a40e4f3b7652dd": [["label"], " girişleri"],
+  "6bfbb7478e35f0f6": "sözlük",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        " üzerinden"
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Yetenek talimatları eklenemedi. Eksiksiz ve okunabilir bir yerel yetenek dosyası seçin.",
+  "c626556267b04869": "Dikte gönderilmedi. Özgün taslaktaki anahtarları güvenceye alın veya kaldırın, ardından tekrar gönderin.",
+  "215ec8bfe5df602c": "Yetenek talimatları bu mesaja hâlâ ekleniyor.",
+  "3f03e263cdc77407": "Taslakta göründükten sonra tekrar gönderin.",
+  "b782e83d7a9d58a7": "Her iş parçacığında tek bir sağ panel genişliği kullanın. Kapalıyken her iş parçacığı kendi genişliğini korur.",
+  "73002d07c97d5cdf": "Paylaşılan panel genişliğini varsayılana sıfırla",
+  "7617d40445b3d64c": "Her iş parçacığında aynı sağ panel genişliğini kullan",
+  "1774ab1bf4f8947d": "Paylaşılan panel genişliği",
+  "0a29678f5952bd2d": "sağ yan panel diff değişiklikler tarayıcı yeniden boyutlandır boyut tüm iş parçacıkları",
+  "ecc1823f3b7b99dc": [["host"], " üzerindeki ", ["owner"], " için ", ["label"], " hesabı"],
+  "371d90deafc56de4": [["host"], " üzerindeki ", ["repository"], " için ", ["label"], " hesabı"],
+  "54603e12d94d2b7d": [["label"], " hesabı · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], " hesabı"],
+  "639231705b9eebf8": "Seçilen oturum artık açık değil, bu nedenle varsayılan hesap kullanılıyor.",
+  "cdea84304882e4b6": [
+    ["repository"],
+    " deposundaki çekme isteklerinin okunup yazıldığı oturum. Varsayılan, Kaynak denetimi ayarlarındaki ",
+    ["owner"],
+    " sahibini izler."
+  ],
+  "a21254b9f28477f8": [["repository"], " için ", ["label"], " hesabı"],
+  "ee6b90e6f14ca6b5": [
+    "Varsayılan (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Varsayılan",
+  "9074ac3bf0bf490a": [
+    "Bu oturum artık açık değil, bu nedenle ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " varsayılan hesabı kullanıyor."
+  ],
+  "4e1b110c75783939": "Geçersiz kılmayı temizle",
+  "8c55d525001ecbb6": "Depo sahipleri",
+  "4e15e440ba9dc3f5": "Depolar",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " sunucuda ayarlı olduğundan, kaldırılana kadar bu seçimi geçersiz kılar."
+  ],
+  "aaa9c9ba42349d8f": [["name"], " için geçersiz kılmayı kaldır"],
+  "a53fb5c2c4ea1862": "Varsayılan hesap",
+  "db7510b9fd01d062": "Geçersiz kılmalar",
+  "4b0d04596075e4c8": "Her depo varsayılan hesabı kullanır. Belirli bir sahip veya depo için başka bir oturum kullanmak üzere geçersiz kılma ekleyin.",
+  "1c62629150f90c20": "Bu sahibin tüm depoları",
+  "d474542c17ada902": "Geçersiz kılma ekle"
 }

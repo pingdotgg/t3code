@@ -70,6 +70,7 @@
   "a2b6a9bf7a33afb7": "Proje klasörünü değiştir",
   "e7bd97e7e42f893c": "Bir çalışma alanı klasörü seçin",
   "84b2622c626d0b01": "Alt ajan işi",
+  "8e13d7c081a05ceb": "Grubu düzenle",
   "b66171431b1948db": "İş parçacıklarını düzenle",
   "39727ba5f67a4a40": [["label"], " üzerinde iş parçacığı"],
   "92e0c20d16914811": "Etiketler",
@@ -85,6 +86,7 @@
   "35325225704f953e": "Başarısız eki yeniden deneyin veya kaldırın",
   "3b7e9f240a52a34f": "Bu sunucu görsel yüklemelerini desteklemiyor.",
   "e2255e49d1938b75": "Bu sunucu dosya eklerini desteklemiyor.",
+  "f18e7c514079a1a3": "Fotoğraf çekmek için dokunun veya sesli video kaydetmek için basılı tutun",
   "a8f24103897e078c": ["Mesaj başına en fazla ", ["max"], " ek ekleyebilirsiniz."],
   "646d46d0975c2a7b": "Görseller yapıştırılamadı",
   "988da29897defaed": "Tekrar deneyin.",
@@ -617,11 +619,14 @@
   "c153f5c952ec25fd": [["count"], " makine ilgi gerektiriyor"],
   "dbf65348c52b51c2": [["count"], " makinede bellek düşük"],
   "a7bebb258ce00a08": [["count"], " makinede disk alanı neredeyse doldu"],
+  "5941295d99a5750d": [["count"], " makinede disk G/Ç beklemesi var"],
   "363c45212a7c270b": [["count"], " makine aşırı yüklü"],
   "a5f1381358ff85c4": "Bellek düşük",
   "17cd422cc04c96ad": [["name"], " makinesinde bellek düşük"],
   "73c1c19ec2b2398d": "Disk alanı neredeyse doldu",
   "ac73cf5a2fe2e009": [["name"], " makinesinde disk alanı neredeyse doldu"],
+  "761dcc4ab9495a43": "Disk G/Ç beklemeleri",
+  "7a223883fd320bba": [["name"], " üzerinde disk G/Ç beklemeleri"],
   "d931ea4a823c5243": "Makine aşırı yüklü",
   "20de429f218cecde": [["name"], " aşırı yüklü"],
   "cc68f10e6c5a1150": "Sistem bellek boşaltırken ajanlar beklemeye devam eder, bu yüzden yanıt vermeyi durdurabilirler. En büyük ajanı durdurmak diğerlerine yardımcı olur.",
@@ -631,8 +636,8 @@
     ["free"],
     " boş alan kaldı. Alan dolduğunda ajanlar başarısız olur. Artık ihtiyacınız olmayan worktree'leri kaldırın."
   ],
-  "79c1175191d93fb9": "İşler çoğu zaman boş CPU bekler, bu yüzden ajanlar ve derlemeler yavaş çalışır.",
-  "a6932d527b6e3772": "İşler çoğu zaman disk okuma ve yazmalarını bekler, bu yüzden ajanlar yavaş çalışır.",
+  "a2ef71d438eccb33": "Bazı görevler boş CPU bekliyor.",
+  "17fa2f20e4ca5c3f": "Bazı görevler disk okuma veya yazmalarını bekliyor.",
   "8331636ba4228be0": [["agent"], " (paylaşılan)"],
   "c1063e828b48acfd": "Ajan zorla durdurulamadı",
   "64fc680292b5ee66": "Ajan zorla durdurulsun mu?",
@@ -650,6 +655,7 @@
   "70989c70aca57392": "Gönderilmedi",
   "52bae2226f9ab016": "Sil",
   "f2c2d92538d121a6": "Başarısız",
+  "0f5b427987aa98b9": "Taslak",
   "886e14ffa9ebceea": "Yeniden bağlanınca gönderilir",
   "a71dbfe78544267d": [["title"], " öğesini sil"],
   "f633934087f0e639": "Sabitlenmiş",
@@ -1132,6 +1138,8 @@
   "f4cb675704a7484e": "Satır yorumları eklemeden önce değişiklikleri yeniden yükleyin.",
   "f54278ce75bb9ab5": "Dosyaya git",
   "0ad6e26fba455611": "Değişen dosyalar",
+  "21143872c444ccc5": "Yapıtlar yüklenemedi",
+  "3a72b1fe5eb40903": "Bu revizyon için yapıt yok",
   "61ae015856b50086": "Değişiklikler yüklenemedi",
   "7bd4bc60d5154717": "Değişiklikler yükleniyor",
   "0a0fade1731c8f3d": "Metin değişikliği yok",
@@ -1285,6 +1293,7 @@
   "f1a92226021b1db2": "Özel",
   "635cf59a04929016": [["time"], " önce güncellendi"],
   "d87f14c8d9a1e099": "Genel Bakış",
+  "bbb056dfb2f5537f": "Yapıtlar",
   "1fbb9b3b758e0d32": "Kılavuz",
   "abe99a26b344810d": "İş akışlarını onayla",
   "b0476c8482e006fa": [
@@ -1621,6 +1630,8 @@
   "cbe632ee7db74b5b": "Sağlayıcıda daha fazla etkinlik mevcut.",
   "9cafaac53d033b63": "Bakımcıların düzenlemelerine izin ver",
   "30eb15110eddb5cc": [["provider"], " üzerinde aç"],
+  "8a1f9bbe21d7c3c8": "Önceki",
+  "5eb8c8980296dbfb": "İleri",
   "78b926809086135f": "Siliniyor…",
   "7d0b5223ec4c79e0": "Bu dalı silmek için yeniden bağlanın.",
   "6c9068d271f17f91": [
@@ -2202,6 +2213,7 @@
   "3ec5fb24a1d31358": "Temizle",
   "2175b734b4bd7172": "Rapor",
   "8250168b4848d840": "Kamera erişimi gerekiyor",
+  "48a6fa34da982072": "Sesli video kaydetmek için Ayarlar'dan mikrofon erişimine izin verin.",
   "9d66c6d090b00f0d": "Bu uygulama için kamera erişimi reddedildi. Etkinleştirmek için Ayarlar'ı açın.",
   "82d9625338708d43": "Ayarlar'ı Aç",
   "01b45ad6a6f25940": "Geçersiz QR kodu",
@@ -2810,6 +2822,9 @@
   "330452831840724c": "Tüm ortamlarda",
   "3a974b8cdd5bd597": "Otomatik sonuçlandırma varsayılanları farklı",
   "5c596848e31e0797": "Otomatik sonuçlandırma varsayılanlarını uygula",
+  "c3634a39f8c033a6": "Yetkiyi kaldır",
+  "fffe0c4762768026": "Tümünü sıfırla",
+  "87fb3f6be3f8e816": [["tool"], " için onayı geri al"],
   "e2c145d54ad3df58": "Birleştirirken ajan katkılarını kaldır",
   "a3fb8ed4e97fd182": "Destekleyen sunucularda birleştirme ve squash mesajlarından tanınan ajan atıflarını kaldırır, insan ortak yazarları korur. Otomatik birleştirmeyi içerir. Birleştirme kuyruklarını, yığın birleştirmelerini ve mevcut commit'leri hariç tutar.",
   "35aeafc51ae40ad1": "Varsayılan dal",
@@ -3477,6 +3492,7 @@
   "9291d0f6e8eeb956": "Fotoğraf Arşivi",
   "bff221736dc3a885": "Dosya Seç",
   "cfa7bb72203c70a8": "Ek ekle",
+  "d6515e16e908a762": "Fotoğraf veya Video Çek",
   "a1aa5adb2216d8b8": [["title"], " kaynağından onay"],
   "fe3bfcfb45f5b2b3": "Bu mesajın nasıl gönderileceğini seçin",
   "58340a699c9ec941": "Yan sohbet",
@@ -3487,7 +3503,6 @@
   "63fb55da2b0d1aa9": "Kuyruktaki mesaj düzenleniyor",
   "13f7bdd4cffdd47c": "Model kullanılamıyor. Model ayarlarını aç.",
   "d718fdf33b5ef28a": "Sonraki mesajınız yeni bir oturum başlatır. Ajan bu iş parçacığındaki önceki mesajları görmez.",
-  "4fd2650e76e97386": "Yazıya dökülüyor",
   "771962ef67527f6f": "Kullanılacak alan",
   "59d08d0655f9c685": "Bu bağlantı bu görevi kontrol edemez. Taslağınızı yine de düzenleyebilirsiniz.",
   "0fd616f271df36e3": "açık",
@@ -3496,6 +3511,7 @@
   "4dd0ee6dfdf759be": "Model değiştir",
   "7622fc5f36567f48": "Yeni bir yan sohbette yan soru sor",
   "fc03ea4f0b8998b7": "/side ile aynı",
+  "18617c48ad63b6fb": "Son yanıttan çatalla",
   "1569c234ac53787a": "Yeni bir oturum başlat",
   "a1959ad320a84f28": "Komutlar",
   "3625049ca3119da9": "Yetenekler",
@@ -3694,8 +3710,6 @@
   "82da957e7e4f0b27": "İş akışı durdurulamadı",
   "00dc6c25d399e444": "Ajan durdurulamadı",
   "c0ba1ec68e4e3faf": "Komut",
-  "56a4f42d7088ad75": "İzleyici",
-  "51501c6c2d5a471e": "Arka plan görevi",
   "d5fc26bc0e251a53": "Arka planda çalışan bir şey yok.",
   "52dc93a40982a2a0": "İş parçacığı güncellenemedi",
   "2ac326714c36ea39": "Durdur",
@@ -7072,6 +7086,25 @@
       }
     ]
   ],
+  "9f218771174cc38d": "Monogram",
+  "e6923dd37872e51a": "Gri",
+  "f49d6ba6c406a5f7": "Kırmızı",
+  "0785d19a6f4077ec": "Turuncu",
+  "a00d971844a867cc": "Kehribar",
+  "8c80d344438840fa": "Sarı",
+  "8eb77e1d870796b9": "Limon yeşili",
+  "dc615616e350315f": "Yeşil",
+  "07002b88ac8fb6b8": "Zümrüt",
+  "262b629fedc268a3": "Deniz mavisi",
+  "40a5dc7485c8277f": "Camgöbeği",
+  "57e9fd618c72e663": "Gök mavisi",
+  "6e7978865df6e703": "Mavi",
+  "7994d267536a0f7b": "İndigo",
+  "f673f3346658d88e": "Menekşe",
+  "36e77667a9ed5c1a": "Mor",
+  "9bd3a944bac22f40": "Fuşya",
+  "4650289399883fd1": "Pembe",
+  "24ad1d8afab5ea75": "Gül",
   "5887433c45d03e78": "İş parçacığı kopyalandı",
   "f8dd92a3549f906f": "İş parçacığı kopyalanamadı",
   "86dc00963b0c0848": "PR bağlantısı kopyalandı",
@@ -7121,7 +7154,16 @@
   "fa8574804caba656": [["step"], " adımında uyuyor"],
   "2f83677044ff3a39": [["pool"], " için kuyrukta"],
   "9857884318f5d36c": [["run"], " çalıştırıyor"],
-  "b587ba15d20394a8": [["count"], " çalıştırma devam ediyor"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " çalıştırma devam ediyor"],
+        "other": [["count"], " çalıştırma devam ediyor"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Bekliyor",
   "3f4c4394275ba960": [["step"], " bekleniyor"],
   "96e261ec462ae465": "Bitti",
@@ -7524,6 +7566,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' dosyası ", ["size"], " ek boyut sınırını aşıyor."],
+  "b4761d662bed1fc9": "Son yanıttan çatallanamıyor.",
   "7a852a806bf97a90": "Bu hesapla T3 Connect üzerinden o ortama ulaşılamadı.",
   "2cab5cc58b8bf952": "Cihaz aracı sürümleri denetlenmedi.",
   "faf9a54c3da0cfa0": "Cihaz merkezi",
@@ -7878,6 +7921,8 @@
     " kanalına geçişi yeniden denemek için Güncelleme kanalı yanındaki İncele seçeneğini kullanın."
   ],
   "bea831d808c58a30": "Sunucu güncellemesi başarısız oldu:",
+  "806f44c2bf6a1aa6": "T3 Code araçları",
+  "4794fd5ae2302a97": [["count"], " her zaman izinli"],
   "7d58eea9b7b3617b": "Ortam verileri eşitlenemedi.",
   "1f18ce565b54190e": [
     [
@@ -8056,6 +8101,7 @@
     ]
   ],
   "a413c99814db28ad": "Push kancaları onayı",
+  "c28f422543af48ca": "Bu projede her zaman izin ver",
   "a27e1df3756e7612": "Bu deponun push kancaları çalıştırılsın mı?",
   "cd0fd292769f4198": "Kanca dosyası",
   "86fd5e56fce46f08": "Yapılandırılmış kanca",
@@ -8285,11 +8331,22 @@
   "e6f8df86f9a695b1": "Bağlam sıkıştırma durduruldu",
   "652d49a870f94e28": ["Bağlam sıkıştırıldı ", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "Bağlam sıkıştırıldı",
+  "5ef0f0c490befdec": ["Reddedildi · ", ["label"]],
+  "dd7a0e610bf902ea": ["Durduruldu · ", ["label"]],
+  "9853fc48123a72bc": ["Başarısız · ", ["label"]],
   "72161971be7a78f6": "Komut çalıştırılıyor",
   "0ab0a23e9ef2d537": "Başarısız komut",
   "f1a5c9265c6696b0": "Reddedilen komut",
   "0e2fac3a29f00795": "Durdurulan komut",
   "88a050751d858e0e": "Komut çalıştırıldı",
+  "07376fb60aafbb40": ["Reddedildi · ", ["path"]],
+  "fab434b13ad60559": ["Durduruldu · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " oluşturulamadı"],
+  "ff98175d9ea0ed3b": [["label"], " düzenlenemedi"],
+  "2c35be7a859941f0": [["label"], " oluşturuluyor"],
+  "be81ceabbb653b72": [["label"], " düzenleniyor"],
+  "0f8f5455c3cd666f": [["label"], " oluşturuldu"],
+  "e33b2780c2056117": [["label"], " düzenlendi"],
   "c86bded629290a45": [
     [
       "count",
@@ -8372,7 +8429,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " ve ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " ve ", ["last"]],
   "645318050ff9cf71": "Düşündü",
   "fa44b4c161a9e427": ["Düşündü (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10074,6 +10130,48 @@
   "099eef32a2cf82a1": "Görsel şablonu",
   "26916b8f5cd2d44b": "E-posta şablonu",
   "06b52c7c27f85367": "Slack şablonu",
+  "1fa5fc7da32a345d": "Open VSX hatalı biçimlendirilmiş tema ayrıntıları döndürdü.",
+  "c2e3c3c3b63ea680": "Open VSX'in yanıt vermesi çok uzun sürdü.",
+  "027f403ccd41459f": "Open VSX araması şu anda kullanılamıyor.",
+  "4d61476f04edf4a9": "Open VSX beklenmedik şekilde büyük bir yanıt döndürdü.",
+  "2e694fc04d46f45a": "Open VSX okunamayan bir yanıt döndürdü.",
+  "84f1da06fe6a969e": "Open VSX okunamayan bir arama yanıtı döndürdü.",
+  "ec69f8d97868d1c4": "Open VSX tema ayrıntıları kullanılamıyor.",
+  "6319cbefc79efd83": "Open VSX beklenmedik şekilde büyük bir ayrıntı yanıtı döndürdü.",
+  "ebae9b409a1fa046": "Open VSX beklenmedik şekilde büyük bir bildirim döndürdü.",
+  "2d4b659296aa63ad": "Uzantı bildirimi",
+  "f6984f01415c7949": "Open VSX okunamayan tema ayrıntıları döndürdü.",
+  "97bc0c1adce990b6": "Open VSX tema ayrıntıları şu anda kullanılamıyor.",
+  "b1af34ecfb358375": [["description"], " geçerli bir JSON değil."],
+  "d7c1bbca6cd628f4": "Tema yolu güvenli bir göreli paket yolu değil.",
+  "ce1beeedeb1b46a6": "Tema yolu uzantı paketinin dışına çıkıyor.",
+  "9c16b6c4dda2ddbd": "Bu uzantı paketinde ZIP dizini yok.",
+  "8960d0b3fbb841c4": "Bu uzantı paketinde geçersiz bir ZIP dizini var.",
+  "037fb626ffb2a749": "Bu uzantı paketinde çok fazla dosya var.",
+  "71a445a24349db4f": "Bu uzantı paketinde desteklenmeyen ZIP64 meta verisi var.",
+  "470973131e369710": "Bu uzantı paketi güvenli içe aktarma sınırının ötesine genişliyor.",
+  "d433b9cbdfdd059a": "Bu uzantı paketinin sıkıştırma oranı güvenli değil.",
+  "1c56b4b9364b22d4": [["description"], " uzantı paketinde eksik."],
+  "95745db4630ee73f": [["description"], " okunamayan boyut meta verisine sahip."],
+  "9d8ceefbe758be27": [["description"], " çok büyük."],
+  "331d927b0401fd43": "Tema eklemeleri çok derin iç içe geçmiş.",
+  "a9fea5530c531a91": "Tema eklemeleri bir döngü içeriyor.",
+  "fecee82bdd64ccc9": "Bu uzantı çok fazla tema dosyasına başvuruyor.",
+  "91c6c1ad2a9d6a9c": "Bu Open VSX teması indirilemedi.",
+  "4af9ddcb8e34d86e": "Bu tema uzantısı güvenli bir şekilde içe aktarılamayacak kadar büyük.",
+  "a70a730797ff0829": "Bu Open VSX uzantısında okunabilir bir bildirim yok.",
+  "1c63acc81dd47294": "Bu Open VSX uzantı bildirimi çok büyük.",
+  "7f5db54c4b687546": "Bu uzantı renk temaları içermiyor.",
+  "89d828d37f0323e9": "Bu uzantı güvenli bir şekilde içe aktarılamayacak kadar çok renk teması içeriyor.",
+  "75c450c2fa57ab13": "Bu Open VSX temasında okunabilir bir sağlama toplamı yok.",
+  "0e3160abf579fbe3": "Bu Open VSX sağlama toplamı yanıtı geçersiz.",
+  "d714ff16813afa89": "Bu Open VSX temasının sağlama toplamı geçersiz.",
+  "5567f39cde88160b": "Bu Open VSX teması bütünlük denetiminde başarısız oldu.",
+  "4d514e1225a5edba": "Bu Open VSX uzantı paketi açılamadı.",
+  "fa5e7cd6b78fa81f": "Bu uzantı paketi seçilen Open VSX temasıyla eşleşmiyor.",
+  "db8f903a7fe7f4bc": "Bu uzantı paketi belirtilen lisansıyla eşleşmiyor.",
+  "1e04834c2ea257b5": "Bu uzantıdaki bir veya daha fazla renk teması güvenli bir şekilde içe aktarılamadı.",
+  "c6b2ce032370ce8d": "Bu uzantıda uyumlu renk teması yok.",
   "a9fc75232c0c5868": [["ms"], "ms"],
   "e52d745db2bfc09c": [["minutes"], "dk ", ["seconds"], "sn"],
   "69643c4709fff61e": [["hours"], "sa ", ["minutes"], "dk ", ["seconds"], "sn"],
@@ -10224,6 +10322,35 @@
   "adc1435d48c7bf60": "HTML sayfasını işle",
   "badd5d18a9ce67c5": "Mesaj gönder",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
+  "ad2f325760285323": [
+    "\"",
+    ["role"],
+    "\" için renk, oklch(0.62 0.2 280) gibi değişmez bir CSS rengi olmalıdır."
+  ],
+  "d5dfb268e502f3b3": "Tema renkleri nesne olmalıdır.",
+  "dd60a46ac888eaea": ["\"", ["role"], "\" desteklenen bir tema renk rolü değil."],
+  "8a864eb35972718e": "Tema dosyasına en az bir renk rolü ekleyin.",
+  "e2d0451ba6d5d4b9": ["Temanın \"", ["name"], "\" değeri değişmez bir CSS rengi olmalıdır."],
+  "3dd8c94d9649c4fd": "Tema dosyaları bir JSON nesnesi içermelidir.",
+  "707881616f159f66": [
+    "Bu tema dosyası desteklenmeyen bir sürüm kullanıyor. Beklenen: ",
+    ["version"],
+    "."
+  ],
+  "5b6419104919e4c6": "Tema dosyalarının bir adı olmalıdır (48 karakter veya daha kısa).",
+  "fca3d4d32e9d71cf": "Tema dosyalarında \"light\" veya \"dark\" görünümü olmalıdır.",
+  "5333882d6c788a59": "Tema dosyalarında bir colors nesnesi olmalıdır.",
+  "0e8dde6012141c76": "Tema kimlikleri yalnızca küçük harf, rakam ve tire içerebilir.",
+  "3d51a008799623ef": ["\"", ["id"], "\" tema kimliği ayrılmıştır."],
+  "1b5616c4e07395de": "Tema koleksiyonlarında geçerli bir kimlik ve etiket olmalıdır.",
+  "ba7d611583efec3f": ["Tema CSS'i en fazla ", ["max"], " karakter uzunluğunda olmalıdır."],
+  "2824b01c94cdc642": "Tema varyantları bir nesne olmalıdır.",
+  "cae547f9f04e2b93": "Tema varyantları yalnızca \"light\" veya \"dark\" olarak adlandırılabilir.",
+  "52655ea85f8fb5ab": [
+    "Tema varyantları \"",
+    ["appearance"],
+    "\" temel görünümünü tekrar etmemelidir."
+  ],
   "c6fd2848c9e031cd": ["Lisans girişi ", ["number"], " bir nesne değil."],
   "2b05c9878fcc5d2a": ["Lisans girişi ", ["number"], " geçersiz bir yapıya sahip."],
   "16cb762620e33d30": "Açık kaynak lisans bildirimi desteklenmeyen bir biçime sahip.",
@@ -10325,6 +10452,9 @@
   "83f1507db48c66df": "şimdi sıfırlanıyor",
   "39adbae8d6cc5a6e": [["duration"], " içinde"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "Bu tema dosyası geçerli bir JSON değil.",
+  "891e0ec4c7b45484": "VS Code teması",
+  "a7bcc4ed3e4e3383": "Bu VS Code temasında \"editor.background\" rengi yok, bu nedenle palet oluşturacak bir temel bulunamadı.",
   "816a5b426cba009e": "Arşivle",
   "16da8b4d8924a6a2": "Sohbet",
   "e16a5f04ad34bea6": "Zamanlanmış görevi düzenle",
@@ -11345,6 +11475,8 @@
   "276b8f37e4b18bd0": "Denetleyiciyi yeniden boyutlandır",
   "94aec532dda0da44": "Denetleyici görüntülenemedi",
   "37f93cf8a394f529": "Ara",
+  "99787fcc8906b220": "Emoji",
+  "aa0df4eab06f5182": "Harfler",
   "c2d5baa7f1db1236": "İçeriği büyüt",
   "01b207e2441ffb52": "Kenar çubuğunu göster",
   "12019a2608ba018f": "Ayrıntı bölmesini yeniden boyutlandır",
@@ -13455,10 +13587,10 @@
   "ed5a32eddd489a9d": "Makinenin bağlanması bekleniyor",
   "60886391b6fa0380": "Bu isteğin anahtarı eşleşmiyor. Reddedin.",
   "305873990baf4738": "Kenar çubuğu iş parçacıklarını proje klasörlerinde gruplayın. Sabitlenmiş iş parçacıkları üstte, Ertelenmiş ve Sonuçlandırılmış olanlar klasörlerin altında kalır.",
+  "76d55f86413808ad": "Grup rengi arka planı",
   "36cb362e5532a52c": "Sade kenar çubuğunu kapat",
   "2538540e3b2f58ed": "Sade kenar çubuğunu aç",
   "ccc1e5c173b087a2": "Klasik kenar çubuğu (projeye göre grupla)",
-  "e383e5fef833243b": "Grubu yeniden adlandır",
   "016a8894ec3445da": "İş parçacıklarının grubunu kaldır",
   "0d3c18666db35887": [["name"], " için grup eylemleri"],
   "f5deed8066f7edd5": "Gruba taşı",
@@ -13498,6 +13630,7 @@
   "5de57696f3ecc2e5": "Grubun iş parçacıklarını gizler.",
   "1055bdbfa8f7525f": "Bir gruptaki iş parçacıkları projeler ve makineler arasında bile birlikte listelenir.",
   "1d712cbfb1c36bc6": "Grup adı",
+  "908656813038aaad": "Simgeyi kaldır",
   "2f50aa20dc2b1bf0": "İş parçacığı grupları",
   "d8869422c5aa73ba": "sade kenar çubuğu",
   "389e6062b31e2e28": "projeye göre grupla",
@@ -13610,6 +13743,7 @@
   "afbadb4e8f9cf280": "OpenRouter'da oturum açmayı tamamlayın, ardından buraya dönün.",
   "394673f8222519ae": "veya bir API anahtarı yapıştırın",
   "e26f668651d90a25": "Konuşma modelleri yüklenemedi. Ortam bağlantısını ve konuşma sunucusu kurulumunu kontrol edin.",
+  "929573e3cfc82ae9": "Aynı anda yalnızca bir model indirilebilir veya değiştirilebilir. Mevcut işlemin bitmesini bekleyip tekrar deneyin.",
   "d36051f565e7adbe": "Model indirilemedi. Ortamın bağlantısını ve disk alanını kontrol edin.",
   "0a75e07822f0a9dc": "Model değiştirilemedi. Tekrar deneyin.",
   "60558c23fb38674e": [
@@ -13881,6 +14015,9 @@
   "aee6ee218f9a6d73": "Bu iş parçacığının seçimini kaldırır.",
   "7e2ae05570ad9a39": "Bu iş parçacığını seçer.",
   "56ef974c72b05473": "Fotoğraf Çek",
+  "140118abcfb24271": "Video kaydediliyor",
+  "551ac50634a4b00e": "Video kaydet",
+  "3191668c53a48a74": "Video kaydını durdur",
   "b3e9819921187846": "Kamera açılamadı.",
   "ee904ce2d9eb12e8": "Bu görsel yüklenemedi.",
   "3b4425712658dc07": "Ayarlar'da T3 Code'un fotoğraf eklemesine izin verin.",
@@ -14077,6 +14214,7 @@
   "025dcc42eb22e58a": "İş parçacıklarını son mesajınızda aç",
   "3b2d9ef9d4799c03": "İş parçacıklarını açma",
   "a4b4399b75cd2179": "Sona atlamak yerine son mesajınızı üstte, yanıtı ise hemen altında gösterin.",
+  "b7a6a8d6c37949f6": [["name"], " öğesini başka bir makineye taşı"],
   "d181b3bad4079daa": [
     [
       "count",
@@ -14144,5 +14282,114 @@
         "stopped": "T3 araçlarını arama durduruldu"
       }
     ]
-  ]
+  ],
+  "5743338afcf5b9ca": "T3 Code'daki bir ajandan widget oluşturmasını isteyin",
+  "16c8e9fab922a117": "Bu widget silindi",
+  "78ec8705c8d14b46": "Güncellendi: {time}",
+  "90edb9eecfedfd91": "Ana Ekran widget'ları",
+  "ae51556a21bc11d2": "Bir ajandan “açık PR'larımı gösteren bir widget” gibi bir widget isteyin. Ardından T3 Code widget'ını Ana Ekranınıza ekleyip onu seçin.",
+  "c543325e531ea56f": "Widget'lar yüklenmeden bağlantı kesildi.",
+  "4d7489f5c0d58939": "Bu ortamın sunucusu henüz Ana Ekran widget'larını desteklemiyor.",
+  "1a6d5148c6afc7b2": "Widget'lar yükleniyor…",
+  "ddec2a75ea2105f3": "Henüz widget yok.",
+  "872dfeaefa15511e": "Widget silinsin mi?",
+  "d0851f9b44862d3e": "Widget silinemedi",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez ayarlandı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez ayarlandı"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez ayarlanmaya çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez ayarlanmaya çalışıldı"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ları ", ["count"], " kez listelendi"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez listelendi"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ları ", ["count"], " kez listelenmeye çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez listelenmeye çalışıldı"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez silindi"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez silindi"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ana Ekran widget'ı ", ["count"], " kez silinmeye çalışıldı"],
+        "other": ["Ana Ekran widget'ları ", ["count"], " kez silinmeye çalışıldı"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Bir widget seçin",
+  "25bccb6a4e3571f5": "Bu iş parçacığı yüklenemedi. Ortamının bağlı olduğunu kontrol edin.",
+  "159da61a487ae4d0": [["title"], " hedefine gönderildi."],
+  "200b4b8a0e780bff": "Bu proje yüklenemedi. Ortamının bağlı olduğunu kontrol edin.",
+  "bde35a67a94a3e42": [
+    ["project"],
+    " projesinde bir sohbet kaydedildi. Ortam bağlandığında başlayacaktır."
+  ],
+  "6310de4b0aa9e385": [["project"], " projesinde bir sohbet başlatıldı."],
+  "af14d98ea14638ce": [["title"], " başlatıldı."],
+  "96443cf98fb8d972": "T3 Code bunu yapamadı.",
+  "d1ff4e050cceab22": "Bu işlem çok uzun sürdüğü için T3 Code bunu yapamadı. Tekrar deneyin.",
+  "62fbb03140bb2a52": "T3 Code projenin dallarını okuyamadı. Tekrar deneyin.",
+  "f4b11cba3f95acdb": "Ana Ekran widget'ı",
+  "3de27c47288a73e8": "Widget yükleniyor…",
+  "79660b93d914e497": "Bu widget silindi.",
+  "c9dfe145a351c5d0": "Ana Ekran widget'ı",
+  "2c8c9a369371dbc7": "Ana Ekran widget'ları bu uygulamada desteklenmiyor.",
+  "6759f4c70136add9": "Ana Ekrana Ekle",
+  "24efeff49e81ac53": [
+    "Ana Ekranınızda boş bir alana basılı tutun, Düzenle'ye, ardından Araç Takımı Ekle'ye dokunun. T3 Code'u arayıp Özel Widget'ı ekleyin. Ardından üzerine basılı tutun, Widget'ı Düzenle'ye dokunun ve “",
+    ["title"],
+    "” seçeneğini seçin."
+  ],
+  "4db0f99622091c2c": "Bu widget yüklenemedi. Ortamının bağlı olduğunu kontrol edin.",
+  "443675ffe9650859": [
+    "Ana Ekranınızda boş bir alana basılı tutun, Widget'lar'a dokunun ve T3 Code'dan Özel Widget'ı ekleyin. Ardından “",
+    ["title"],
+    "” seçeneğini seçin."
+  ],
+  "1d39176684bf17b3": "Yetenek talimatları eklenemedi. Eksiksiz ve okunabilir bir yerel yetenek dosyası seçin.",
+  "184a922d82984a2b": "Bu yetenek talimatları mesajı gönderilemeyecek kadar uzun hale getiriyor. Taslağı kısaltın veya daha kısa bir yetenek seçin.",
+  "0a0aefcbfebac904": [["hop"], " · Başarısız"],
+  "1200e62a6d540c14": [["hop"], " · Denetlenmedi"],
+  "35191466396e93e0": ["Şimdi +%", ["percent"]],
+  "eb1790e015a8b351": ["+%", ["percent"], " Az sonra sıfırlanır"],
+  "8e371011c030c973": [["duration"], " içinde +%", ["percent"]]
 }
