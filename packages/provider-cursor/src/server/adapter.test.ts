@@ -1418,6 +1418,17 @@ describe("CursorAdapter", () => {
         });
         assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
 
+        assert.deepStrictEqual(
+          harness
+            .eventsOf("provider_thread.updated")
+            .at(-1)
+            ?.providerThread.pendingBackgroundTasks?.map((task) => [task.taskId, task.pid]),
+          [
+            ["7", 70],
+            ["8", 80],
+          ],
+        );
+
         const providerThread = thread.currentProviderThread();
         // The agent names a shell by the pid Cursor showed it.
         assert.deepStrictEqual(

@@ -291,7 +291,7 @@ function truncateToJsonBytes(text: string, maxBytes: number): string {
 }
 
 const taskLabel = (task: OrchestrationV2HandoffBackgroundTask) =>
-  `\n- [${task.kind}] task=${task.taskId}${task.itemId === undefined || task.itemId === task.taskId ? "" : ` item=${task.itemId}`}`;
+  `\n- [${task.kind}] task=${task.taskId}${task.itemId === undefined || task.itemId === task.taskId ? "" : ` item=${task.itemId}`}${task.pid === undefined ? "" : ` pid=${task.pid}`}`;
 
 /** What the short heading and every task's kind and ID take, which selection reserves first. */
 function activeBackgroundTaskIdentityBytes(

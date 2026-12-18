@@ -2257,6 +2257,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           kind: task.kind,
           ...(task.description === undefined ? {} : { description: task.description }),
           ...(item === undefined ? {} : { itemId: item.id }),
+          ...(task.pid === undefined ? {} : { pid: task.pid }),
           ...(output ? { output } : {}),
         } satisfies OrchestrationV2HandoffBackgroundTask;
       }),

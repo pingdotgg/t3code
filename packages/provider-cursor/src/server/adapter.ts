@@ -1097,6 +1097,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     taskId,
                     kind: "command" as const,
                     command: shell.command,
+                    ...(shell.pid !== undefined && Number.isInteger(shell.pid) && shell.pid > 0
+                      ? { pid: shell.pid }
+                      : {}),
                     ...(shell.command.trim().length === 0
                       ? {}
                       : { description: shell.command.trim() }),

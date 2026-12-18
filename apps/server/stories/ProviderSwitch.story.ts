@@ -645,7 +645,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     () => {
       const t = Thread.ref("handoff-active-background");
       const stillRunning =
-        /still running and was not stopped by this handoff[^\n]*\n- \[monitor\] task=bg-monitor: watch build logs\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 0\n {2}Output so far ends with: "Serving HTTP on port 18765"\n/;
+        /still running and was not stopped by this handoff[^\n]*\n- \[monitor\] task=bg-monitor: watch build logs\n- \[command\] task=sh-1 pid=4101: tail -f build\.log\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 0\n {2}Output so far ends with: "Serving HTTP on port 18765"\n/;
       return story(
         Story.runningTurn(t, "start dev server"),
         Story.emit(
@@ -665,6 +665,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(
           Provider.backgroundTasks(t, [
             { taskId: "bg-monitor", kind: "monitor", description: "watch build logs" },
+            // A provider's shell handle and the process ID are different things; both are handed over.
+            { taskId: "sh-1", kind: "command", pid: 4101, description: "tail -f build.log" },
           ]),
         ),
         Story.emit(Provider.assistantMessage(t, "The server is up.")),

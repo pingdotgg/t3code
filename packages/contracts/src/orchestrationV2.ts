@@ -1334,6 +1334,8 @@ const PendingBackgroundTaskFields = {
   description: Schema.optional(TrimmedNonEmptyString),
   /** The subagent task that started this work and waits on it. */
   parentTaskId: Schema.optional(TrimmedNonEmptyString),
+  /** The operating system's process ID, when the provider reports one. Never a provider's own shell or terminal handle. */
+  pid: Schema.optional(PositiveInt),
   /** Native id of the turn item that started this work, when it is not `taskId`. */
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
   /** The run that was executing when the work first appeared, stamped by the projection. */
@@ -1474,6 +1476,7 @@ export const OrchestrationV2HandoffBackgroundTask = Schema.Struct({
   description: Schema.optional(Schema.String),
   /** The turn item that started the work, when history has one. */
   itemId: Schema.optional(TurnItemId),
+  pid: Schema.optional(PositiveInt),
   /** The end of a running command's output so far. */
   output: Schema.optional(Schema.String),
 });
