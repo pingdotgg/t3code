@@ -293,6 +293,21 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   );
 
   let lastDiscovery: string | undefined;
+  // Concurrent scans share a probe still running; a finished one is never reused.
+  const runningProbes = new WeakMap<
+    SourceControlProviderDiscoverySpec,
+    Effect.Effect<SourceControlProviderDiscoveryItem>
+  >();
+  const sharedProbe = Effect.fnUntraced(function* (spec: SourceControlProviderDiscoverySpec) {
+    let run = runningProbes.get(spec);
+    if (run === undefined) {
+      run = yield* probeSourceControlProvider({ spec, process, cwd: config.cwd }).pipe(
+        Effect.cachedWithTTL(Duration.zero),
+      );
+      runningProbes.set(spec, run);
+    }
+    return yield* run;
+  });
 
   const refineContext = (
     cwd: string,
@@ -389,16 +404,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     }),
     discover: input.discoverySpecs().pipe(
       Effect.flatMap((discoverySpecs) =>
-        Effect.forEach(
-          discoverySpecs,
-          (spec) =>
-            probeSourceControlProvider({
-              spec,
-              process,
-              cwd: config.cwd,
-            }),
-          { concurrency: "unbounded" },
-        ),
+        Effect.forEach(discoverySpecs, (spec) => sharedProbe(spec), { concurrency: "unbounded" }),
       ),
       // A CLI installed or signed in since the last check may claim a remote no forge claimed.
       Effect.tap((items) => {
