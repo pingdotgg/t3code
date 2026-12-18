@@ -202,26 +202,37 @@ export function CommentComposer(props: {
   const theme = useTheme();
   const sides = useSafeArea("bottom", "left", "right");
   const input = useRef<TextInputRef>(null);
+  const draftRef = useRef("");
+  const sendingRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = draft.trim() !== "" && !sending;
 
-  const send = () => {
-    if (!canSend) return;
-    const body = draft;
+  const send = async () => {
+    if (sendingRef.current || draftRef.current.trim() === "") return;
+    const body = draftRef.current;
+    sendingRef.current = true;
     setSending(true);
     setError(null);
-    void props.onSend(body).then((failure) => {
+    let failure: string | null;
+    try {
+      failure = await props.onSend(body);
+    } catch (cause) {
+      failure = cause instanceof Error ? cause.message || cause.name : String(cause);
+    } finally {
+      sendingRef.current = false;
       setSending(false);
-      if (failure !== null) {
-        setError(failure);
-        return;
-      }
-      setDraft("");
-      input.current?.setText("");
-      input.current?.blur();
-    });
+    }
+    if (failure !== null) {
+      setError(failure);
+      return;
+    }
+    if (draftRef.current !== body) return;
+    draftRef.current = "";
+    setDraft("");
+    input.current?.setText("");
+    input.current?.blur();
   };
 
   return (
@@ -271,7 +282,10 @@ export function CommentComposer(props: {
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={(change) => {
+            draftRef.current = change.text;
+            setDraft(change.text);
+          }}
           layout={{
             flex: 1,
             height: undefined,
@@ -282,7 +296,7 @@ export function CommentComposer(props: {
           }}
         />
         <Pressable
-          onPress={send}
+          onPress={() => void send()}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,
