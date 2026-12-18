@@ -1,4 +1,8 @@
 interface OrderableDiffFile {
+  readonly hunks?: ReadonlyArray<{
+    readonly additionLineIndex: number;
+    readonly deletionLineIndex: number;
+  }>;
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
 }
@@ -138,8 +142,25 @@ function importedPaths(
     }
   };
   for (const file of files) {
-    file.additionLines.forEach(scan);
-    file.deletionLines.forEach(scan);
+    const scanSide = (
+      lines: ReadonlyArray<string>,
+      start: "additionLineIndex" | "deletionLineIndex",
+    ) => {
+      lines.forEach((line, index) => {
+        if (
+          index > 0 &&
+          /^\s*["']/.test(line) &&
+          /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/.test(lines[index - 1]!) &&
+          !file.hunks?.some((hunk) => hunk[start] === index)
+        ) {
+          scan("import " + line);
+        } else {
+          scan(line);
+        }
+      });
+    };
+    scanSide(file.additionLines, "additionLineIndex");
+    scanSide(file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
