@@ -643,6 +643,7 @@ export interface OrchestratorV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
+    threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -952,19 +953,30 @@ function askedForLinkedMachine(
 function metadataUpdateContinuation(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>,
 ): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> | undefined {
-  return command.continuation === undefined
-    ? undefined
-    : {
-        type: "message.dispatch",
-        commandId: command.commandId,
-        threadId: command.threadId,
-        messageId: command.continuation.messageId,
-        text: command.continuation.text,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "mcp",
-      };
+  const continuation = command.continuation;
+  if (continuation === undefined) return;
+  return {
+    type: "message.dispatch",
+    commandId: command.commandId,
+    threadId: command.threadId,
+    messageId: continuation.messageId,
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    ...("text" in continuation
+      ? { text: continuation.text, creationSource: "mcp" as const }
+      : {
+          text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
+          creationSource: "server" as const,
+          senderThreadId: command.threadId,
+          notification: {
+            source: { kind: "system" as const },
+            outcome: "updated" as const,
+            summary: "Resumed thread",
+            sourceRunId: continuation.resumeRunId,
+          },
+        }),
+  };
 }
 
 // A later command for the first message would leave the new thread committed with no run,
@@ -2194,15 +2206,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
-      .getThreadRecords(
-        threadId,
-        ["turnItems"],
-        runIds === undefined ? undefined : { turnItemRunIds: runIds },
-      )
-      .pipe(
-        Effect.map((records) => records.turnItems),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
+      .getHandoffItems(threadId, runIds)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   // Only a thread that ran on several instances can hold a session another one compacted past,
   // and a command read keeps every run of such a thread.
@@ -6074,6 +6079,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {
                   ...existing,
                   source: command.source,
+                  // Restoring a dismissed link links it anew; settlement and sync read linkedAt.
+                  linkedAt: DateTime.formatIso(now),
                   url,
                   ...(command.repositoryWebUrl !== undefined && {
                     repositoryWebUrl: command.repositoryWebUrl,
@@ -18508,7 +18515,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
-        const continuation = metadataUpdateContinuation(command);
+        let continuation = metadataUpdateContinuation(command);
+        if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
+          const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+            runStatuses: ["preparing", "starting", "running", "waiting"],
+          });
+          const run = runs[0];
+          // A late workspace change would detach the replacement run's session.
+          if (run !== undefined && run.id !== command.continuation.resumeRunId) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Another run took over the thread during the worktree handoff.",
+            });
+          }
+          if (
+            run?.status !== "running" ||
+            run.providerThreadId === null ||
+            (yield* stopReachedRun(command, command.threadId, run.id))
+          ) {
+            continuation = undefined;
+          } else if (continuation !== undefined) {
+            continuation = {
+              ...continuation,
+              modelSelection: run.modelSelection,
+              ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+            };
+          }
+        }
         if (continuation !== undefined) {
           const thread = yield* refuseNativeSubagentMessage(command);
           yield* refuseMovedThread(command, thread.handoff);
@@ -19681,23 +19715,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })
     .pipe(
-      Stream.filter(
-        (stored) =>
-          stored.event.type === "run.updated" &&
-          (!String(stored.commandId).startsWith("command:runtime-reconcile:") ||
-            (stored.event.payload.delegatedTaskId !== undefined &&
-              stored.event.payload.status === "queued" &&
-              stored.event.payload.queueHeld === true)) &&
-          ((stored.event.payload.delegatedTaskId !== undefined &&
-            (stored.event.payload.status === "queued" ||
-              stored.event.payload.status === "starting" ||
-              stored.event.payload.status === "waiting")) ||
-            stored.event.payload.status === "completed" ||
-            stored.event.payload.status === "interrupted" ||
-            stored.event.payload.status === "failed" ||
-            stored.event.payload.status === "cancelled" ||
-            stored.event.payload.status === "rolled_back"),
-      ),
+      Stream.filter((stored) => {
+        if (stored.event.type !== "run.updated") return false;
+        const run = stored.event.payload;
+        // Stop holds a queued run, delegated or not, which can leave the parent's task settled.
+        const held = run.status === "queued" && run.queueHeld === true;
+        if (String(stored.commandId).startsWith("command:runtime-reconcile:")) return held;
+        return (
+          held ||
+          (run.delegatedTaskId !== undefined &&
+            (run.status === "queued" || run.status === "starting" || run.status === "waiting")) ||
+          run.status === "completed" ||
+          run.status === "interrupted" ||
+          run.status === "failed" ||
+          run.status === "cancelled" ||
+          run.status === "rolled_back"
+        );
+      }),
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
@@ -20307,9 +20341,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
-      function (projectId, liveCandidatesOnly) {
+      function (projectId, liveCandidatesOnly, threadId) {
         return projectionStore
-          .listActiveThreads(projectId, liveCandidatesOnly)
+          .listActiveThreads(projectId, liveCandidatesOnly, threadId)
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),

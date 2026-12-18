@@ -54,6 +54,22 @@
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
     },
+    "./themeColors": {
+      "types": "./src/themeColors.ts",
+      "import": "./src/themeColors.ts"
+    },
+    "./themeFile": {
+      "types": "./src/themeFile.ts",
+      "import": "./src/themeFile.ts"
+    },
+    "./vscodeThemeImport": {
+      "types": "./src/vscodeThemeImport.ts",
+      "import": "./src/vscodeThemeImport.ts"
+    },
+    "./openVsxThemes": {
+      "types": "./src/openVsxThemes.ts",
+      "import": "./src/openVsxThemes.ts"
+    },
     "./sidebarRowLayout": {
       "types": "./src/sidebarRowLayout.ts",
       "import": "./src/sidebarRowLayout.ts"
@@ -330,6 +346,10 @@
       "types": "./src/keybindings.ts",
       "import": "./src/keybindings.ts"
     },
+    "./keyboardLayout": {
+      "types": "./src/keyboardLayout.ts",
+      "import": "./src/keyboardLayout.ts"
+    },
     "./keybindingMatching": {
       "types": "./src/keybindingMatching.ts",
       "import": "./src/keybindingMatching.ts"
@@ -382,6 +402,10 @@
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"
     },
+    "./questionAnswers": {
+      "types": "./src/questionAnswers.ts",
+      "import": "./src/questionAnswers.ts"
+    },
     "./diffExcerpt": {
       "types": "./src/diffExcerpt.ts",
       "import": "./src/diffExcerpt.ts"
@@ -429,6 +453,10 @@
     "./imageDimensions": {
       "types": "./src/imageDimensions.ts",
       "import": "./src/imageDimensions.ts"
+    },
+    "./fileTreeIcons": {
+      "types": "./src/fileTreeIcons.ts",
+      "import": "./src/fileTreeIcons.ts"
     },
     "./video": {
       "types": "./src/video.ts",
@@ -650,6 +678,10 @@
       "types": "./src/threadSearch.ts",
       "import": "./src/threadSearch.ts"
     },
+    "./markdownClipboard": {
+      "types": "./src/markdownClipboard.ts",
+      "import": "./src/markdownClipboard.ts"
+    },
     "./markdownLinks": {
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
@@ -774,11 +806,14 @@
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
+    "culori": "catalog:",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
     "gt-i18n": "12.0.0-samsara.21",
     "hast-util-sanitize": "^5.0.2",
+    "jsonc-parser": "catalog:",
+    "jszip": "catalog:",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
     "micromark-extension-directive": "catalog:",
@@ -794,12 +829,14 @@
     "remark-math": "6.0.0",
     "remark-parse": "catalog:",
     "remark-rehype": "catalog:",
+    "unicode-segmenter": "0.17.3",
     "unified": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@types/culori": "catalog:",
     "@types/hast": "^3.0.5",
     "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",

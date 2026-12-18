@@ -355,6 +355,7 @@ import {
   agentWorkingDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
@@ -2740,6 +2741,7 @@ function renderFeedEntry(
     }
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
+      const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
@@ -2973,10 +2975,16 @@ function renderFeedEntry(
                     </View>
                   ) : null}
                   {renderedText.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext
-                      value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-                    >
+                    <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
                       <CollapsibleUserMessageBody
+                        foldKey={
+                          // Linked titles can change the line count without updating the message.
+                          hasThreadLinks(renderedText)
+                            ? null
+                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
+                        }
+                        availableWidth={bubbleContentMaxWidth}
+                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
                         collapsible={foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
@@ -3865,6 +3873,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const own = await searchRoot(workspaceRoot);
       let match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
       const otherProject = match === null;
+      let projectSearches: ReadonlyArray<typeof own> = [];
       if (otherProject) {
         const threadProjectId = appAtomRegistry.get(
           environmentThreadShells.threadShellAtom(
@@ -3881,10 +3890,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : [],
           );
         if (otherRoots.length > 0) {
-          const projectSearches = await Promise.all(otherRoots.map(searchRoot));
+          projectSearches = await Promise.all(otherRoots.map(searchRoot));
           match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
         }
       }
+      const caseInsensitiveMatch = () =>
+        pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches);
       if (match === null && reply !== undefined && !signal.aborted) {
         // An unresolved project lookup falls back to the agent's working directories.
         const original = await metadataOf(originalPath);
@@ -3930,9 +3941,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             [() => visited, delegates],
             literalFile,
             searchRoot,
-          )) ?? relativePath
+          )) ??
+          caseInsensitiveMatch() ??
+          relativePath
         );
       }
+      if (match === null) match = caseInsensitiveMatch();
       if (!match || match === relativePath || signal.aborted) return relativePath;
       const metadata = await metadataOf(originalPath);
       // Another project's file never replaces a thread-local file the search missed.

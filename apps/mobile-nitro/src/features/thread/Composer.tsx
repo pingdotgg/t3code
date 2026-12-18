@@ -96,7 +96,6 @@ import {
   addVoiceRecording,
   attachmentSendBlockReason,
   type DraftAttachment,
-  discardAttachmentFiles,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
@@ -110,6 +109,7 @@ import {
   useDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
+import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
@@ -1052,6 +1052,11 @@ export const Composer = memo(function Composer(props: {
     const typed = draftRef.current;
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
+    const sendingReviewCommentIds = new Set(
+      appAtomRegistry
+        .get(pendingReviewCommentsAtom(props.threadRef))
+        .map((comment) => comment.record.contextId),
+    );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1077,7 +1082,12 @@ export const Composer = memo(function Composer(props: {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
         return;
       }
-      if (sideChat.prompt === "" && sending.length === 0 && records.length === 0) {
+      if (
+        sideChat.prompt === "" &&
+        sending.length === 0 &&
+        records.length === 0 &&
+        sendingReviewCommentIds.size === 0
+      ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
         return;
       }
@@ -1169,15 +1179,22 @@ export const Composer = memo(function Composer(props: {
     if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
+      const reviewComments = takeReviewComments(
+        props.threadRef,
+        sideChat.prompt,
+        sendingReviewCommentIds,
+      );
+      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(sideChat.prompt, references.length > 0),
+        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
-        context,
+        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {
+        reviewComments.restore();
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
@@ -1206,7 +1223,7 @@ export const Composer = memo(function Composer(props: {
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text);
+    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
