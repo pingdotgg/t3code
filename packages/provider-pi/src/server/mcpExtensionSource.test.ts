@@ -669,11 +669,15 @@ describe("Pi tool discovery permissions", () => {
       // Another spelling of the checkout must not get around the gate. The type matters on Windows only.
       const alias = NodePath.join(base, "alias");
       await NodeFSP.symlink(checkout, alias, "junction");
+      // A link to a folder the checkout does not have yet: writing through it creates that folder.
+      const pending = NodePath.join(base, "pending");
+      await NodeFSP.symlink(NodePath.join(checkout, "later"), pending, "junction");
       const ctx = { cwd: checkout };
       for (const path of [
         NodePath.join(checkout, "src", "a.ts"),
         "src/a.ts",
         NodePath.join(alias, "src", "a.ts"),
+        NodePath.join(pending, "a.ts"),
       ]) {
         const refused = await hook({ toolName: "edit", input: { path } }, ctx);
         assert.equal(refused?.block, true);

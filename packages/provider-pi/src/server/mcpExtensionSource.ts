@@ -180,12 +180,20 @@ function isInside(root: string, target: string): boolean {
 // A path through an alias of the checkout, such as a symlink to it, is still in the checkout.
 async function isCheckoutPath(cwd: string, target: string): Promise<boolean> {
   if (target === cwd || isInside(cwd, target)) return true;
-  // A file that does not exist yet resolves through its nearest existing folder.
+  // A file that does not exist yet resolves through its nearest existing folder, and a
+  // dangling symlink through its target, which a write would create.
   const realPathOf = async (path: string): Promise<string> => {
     const rest: string[] = [];
+    let links = 0;
     for (let current = path; ;) {
       const real = await NodeFSP.realpath(current).catch(() => undefined);
       if (real !== undefined) return NodePath.join(real, ...rest.reverse());
+      const link = links < 40 ? await NodeFSP.readlink(current).catch(() => undefined) : undefined;
+      if (link !== undefined) {
+        links += 1;
+        current = NodePath.resolve(NodePath.dirname(current), link);
+        continue;
+      }
       const parent = NodePath.dirname(current);
       if (parent === current) return path;
       rest.push(NodePath.basename(current));
