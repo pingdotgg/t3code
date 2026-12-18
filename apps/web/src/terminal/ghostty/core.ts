@@ -769,17 +769,23 @@ export class GhosttyTerminalCore {
     this.runtime.bytes(inputPointer, input.length).set(input);
     const bracketed = this.modeEnabled(2004);
     const written = this.runtime.alloc(USIZE_BYTES);
-    let encoded = "";
+    // A normal paste fits in its UTF-8 byte length plus the two bracket
+    // markers. Keep the ABI's size retry for any larger encoding.
+    const capacity = input.length + (bracketed ? 12 : 0);
+    const buffer = this.runtime.alloc(capacity);
     const sizeResult = this.runtime.call(
       "ghostty_paste_encode",
       inputPointer,
       input.length,
       bracketed ? 1 : 0,
-      0,
-      0,
+      buffer,
+      capacity,
       written,
     );
-    const outputSize = this.runtime.view(written, 4).getUint32(0, true);
+    const outputSize = this.runtime.readPointer(written);
+    let encoded =
+      sizeResult === GHOSTTY_SUCCESS ? decoder.decode(this.runtime.bytes(buffer, outputSize)) : "";
+    this.runtime.free(buffer, capacity);
     if (sizeResult === GHOSTTY_OUT_OF_SPACE && outputSize > 0) {
       const output = this.runtime.alloc(outputSize);
       const result = this.runtime.call(
