@@ -75,6 +75,11 @@ export function matchComposerThreadItems(
     query: string;
     /** Recency is measured against this time. */
     now: number;
+    /**
+     * The item the user highlighted. While it still matches it stays listed, in the last slot
+     * when later results outrank it past the limit.
+     */
+    keepItemId?: string | null;
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
@@ -96,30 +101,37 @@ export function matchComposerThreadItems(
       shell.delegatedFrom == null &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
-  return rankSearchItems(candidates, (shell, options) =>
+  const itemIdOf = (shell: ComposerThreadCandidate) => `thread:${shell.environmentId}:${shell.id}`;
+  const ranked = rankSearchItems(candidates, (shell, options) =>
     scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
       ...options,
       picks: false,
     }),
-  )
-    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
-    .map(({ item: shell }) => {
-      const machine =
-        shell.environmentId === input.environmentId
-          ? undefined
-          : input.linkedEnvironments.get(shell.environmentId);
-      return {
-        id: `thread:${shell.environmentId}:${shell.id}`,
-        type: "thread",
-        thread: { environmentId: shell.environmentId, threadId: shell.id },
-        label: shell.title,
-        description: isOwnSideChat(shell)
-          ? resolve(msg("Side chat"))
-          : machine === undefined
-            ? resolve(msg({ context: "noun, search result type" })`Thread`)
-            : resolve(msg`Thread on ${{ machine }}`),
-      };
-    });
+  );
+  const kept = ranked
+    .slice(COMPOSER_THREAD_RESULT_LIMIT)
+    .find(({ item }) => itemIdOf(item) === input.keepItemId);
+  return (
+    kept === undefined
+      ? ranked.slice(0, COMPOSER_THREAD_RESULT_LIMIT)
+      : [...ranked.slice(0, COMPOSER_THREAD_RESULT_LIMIT - 1), kept]
+  ).map(({ item: shell }) => {
+    const machine =
+      shell.environmentId === input.environmentId
+        ? undefined
+        : input.linkedEnvironments.get(shell.environmentId);
+    return {
+      id: itemIdOf(shell),
+      type: "thread",
+      thread: { environmentId: shell.environmentId, threadId: shell.id },
+      label: shell.title,
+      description: isOwnSideChat(shell)
+        ? resolve(msg("Side chat"))
+        : machine === undefined
+          ? resolve(msg({ context: "noun, search result type" })`Thread`)
+          : resolve(msg`Thread on ${{ machine }}`),
+    };
+  });
 }
 
 export interface ComposerEnvironmentCandidate {

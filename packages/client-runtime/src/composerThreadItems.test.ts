@@ -144,6 +144,27 @@ it("also offers threads on linked machines, naming the machine, but no other mac
   ]);
 });
 
+it("keeps the highlighted thread listed when later results outrank it past the limit", () => {
+  const match = (shells: ReadonlyArray<ComposerThreadCandidate>, keepItemId: string | null) =>
+    matchComposerThreadItems({
+      shells,
+      environmentId,
+      linkedEnvironments: new Map(),
+      excludeThreadId: null,
+      query: "deploy",
+      now: Date.parse("2026-10-23T00:00:00.000Z"),
+      keepItemId,
+    }).map((item) => item.thread.threadId);
+  const picked = shell("picked", "Old notes on the deploy");
+  const late = ["a", "b", "c", "d", "e"].map((id) => shell(id, "Deploy"));
+  const pickedId = "thread:env-composer:picked";
+
+  expect(match([picked, ...late], null)).toEqual(["a", "b", "c", "d", "e"]);
+  expect(match([picked, ...late], pickedId)).toEqual(["a", "b", "c", "d", "picked"]);
+  // A thread that is no longer a candidate is not brought back.
+  expect(match(late, pickedId)).toEqual(["a", "b", "c", "d", "e"]);
+});
+
 describe("matchComposerEnvironmentItems", () => {
   const environments = [
     { environmentId: EnvironmentId.make("env-here"), label: "Laptop", machine: "laptop" },

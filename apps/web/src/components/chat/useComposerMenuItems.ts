@@ -91,6 +91,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  keepItemId,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -115,6 +116,8 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  /** The row the user highlighted for this search, which late results must not push off the list. */
+  readonly keepItemId: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -231,6 +234,7 @@ export function useComposerMenuItems({
             excludeThreadId: activeThreadId,
             query: composerTrigger.query,
             now,
+            keepItemId,
           },
           messages,
         ),
