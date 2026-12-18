@@ -82,6 +82,16 @@ function SettingsSearchTargetProvider({
   return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;
 }
 
+/** Archive's filter mounts only once the archive loads, when the user may be typing elsewhere. */
+export function shouldAutoFocusPageSearch(): boolean {
+  if (window.matchMedia("(pointer: coarse)").matches) return false;
+  const focused = document.activeElement;
+  return !(
+    focused instanceof HTMLElement &&
+    (focused.matches("input, textarea, select") || focused.isContentEditable)
+  );
+}
+
 let pendingTargetScroll: AbortController | undefined;
 
 function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {

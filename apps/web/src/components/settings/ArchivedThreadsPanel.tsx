@@ -32,6 +32,7 @@ import {
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  shouldAutoFocusPageSearch,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
@@ -461,7 +462,7 @@ export function ArchivedThreadsPanel() {
               <InputGroupInput
                 ref={searchInputRef}
                 data-settings-page-search=""
-                autoFocus={!window.matchMedia("(pointer: coarse)").matches}
+                autoFocus={shouldAutoFocusPageSearch()}
                 type="text"
                 role="searchbox"
                 enterKeyHint="search"
