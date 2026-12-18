@@ -46,7 +46,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -110,6 +110,8 @@ import {
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarMenu, AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
+import { fitModelPickerDetent, modelPickerDetent } from "./modelPickerDetent";
+import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import {
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
@@ -1054,7 +1056,7 @@ function ThreadSettingsOptionsItem(props: {
   );
 }
 
-function ModelRail() {
+function ModelRail(props: { readonly onContentHeight: (height: number) => void }) {
   const gt = useGT();
   const session = useThreadSettingsSession();
   const choices = [
@@ -1073,58 +1075,63 @@ function ModelRail() {
     <View className="w-[58px] items-center">
       <ScrollView
         className="w-full flex-1"
-        contentContainerClassName="grow items-center justify-end gap-[4px] pt-[7px] pb-[12px]"
+        contentContainerClassName="grow justify-end pt-[7px] pb-[12px]"
         contentInsetAdjustmentBehavior="never"
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {choices.map(({ key, label, model }) => {
-          const selected = session.rail === key;
-          return (
-            <Pressable
-              key={key}
-              accessibilityRole="tab"
-              accessibilityLabel={label}
-              accessibilityState={{ selected }}
-              className={cn(
-                "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
-                selected && "bg-grouped-card",
-              )}
-              onPress={() => session.selectRail(key)}
-            >
-              {model ? (
-                <View style={{ opacity: selected ? 1 : 0.72 }}>
-                  {model.providerBadge?.showBadge ? (
-                    <ProviderInstanceIcon
-                      provider={model.providerDriver}
-                      iconUrl={model.providerIconUrl}
-                      displayName={model.providerLabel}
-                      accentColor={model.providerBadge?.accentColor}
-                      badgeText={model.providerBadge.initials}
-                      showBadge
-                      surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
-                      size={24}
-                    />
-                  ) : (
-                    <ProviderIcon
-                      provider={model.providerDriver}
-                      iconUrl={model.providerIconUrl}
-                      size={24}
-                    />
-                  )}
-                </View>
-              ) : (
-                <SymbolView
-                  name="star.fill"
-                  size={20}
-                  tintColorClassName={selected ? "accent-foreground" : "accent-foreground-muted"}
-                  type="monochrome"
-                />
-              )}
-            </Pressable>
-          );
-        })}
+        <View
+          className="items-center gap-[4px]"
+          onLayout={(event) => props.onContentHeight(event.nativeEvent.layout.height + 19)}
+        >
+          {choices.map(({ key, label, model }) => {
+            const selected = session.rail === key;
+            return (
+              <Pressable
+                key={key}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected }}
+                className={cn(
+                  "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
+                  selected && "bg-grouped-card",
+                )}
+                onPress={() => session.selectRail(key)}
+              >
+                {model ? (
+                  <View style={{ opacity: selected ? 1 : 0.72 }}>
+                    {model.providerBadge?.showBadge ? (
+                      <ProviderInstanceIcon
+                        provider={model.providerDriver}
+                        iconUrl={model.providerIconUrl}
+                        displayName={model.providerLabel}
+                        accentColor={model.providerBadge?.accentColor}
+                        badgeText={model.providerBadge.initials}
+                        showBadge
+                        surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
+                        size={24}
+                      />
+                    ) : (
+                      <ProviderIcon
+                        provider={model.providerDriver}
+                        iconUrl={model.providerIconUrl}
+                        size={24}
+                      />
+                    )}
+                  </View>
+                ) : (
+                  <SymbolView
+                    name="star.fill"
+                    size={20}
+                    tintColorClassName={selected ? "accent-foreground" : "accent-foreground-muted"}
+                    type="monochrome"
+                  />
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
       </ScrollView>
     </View>
   );
@@ -1152,6 +1159,10 @@ const PickerFade = withUniwind(
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly topInset: number;
+  /** The sheet height that shows everything, measured in a sheet `sheetHeight` tall. */
+  readonly onFitHeight: (contentHeight: number, sheetHeight: number) => void;
+  /** The sheet is sized to the content, so the options always fit under the list. */
+  readonly fitsContent: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1205,11 +1216,16 @@ function ThreadSettingsMainContent(props: {
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const [rowHeight, setRowHeight] = useState(0);
+  const [railHeight, setRailHeight] = useState(0);
+  const [itemSizes, setItemSizes] = useState<ReadonlyMap<string, number>>(new Map());
   const searching = session.searchQuery.trim().length > 0;
   const descriptors = session.displayedDescriptors.filter(
     (descriptor) => !isSpeedOption(descriptor),
   );
-  const pinsOptions = !searching && height >= Math.max(400, 200 + descriptors.length * 64);
+  const pinsOptions =
+    !searching && (props.fitsContent || height >= Math.max(400, 200 + descriptors.length * 64));
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1217,6 +1233,23 @@ function ThreadSettingsMainContent(props: {
     searching || pinsOptions
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
+  const listPaddingBottom = pinsOptions ? 20 : 16;
+  let listHeight = 6 + listPaddingBottom;
+  for (const item of listItems) listHeight += itemSizes.get(item.key) ?? 50;
+  const fitHeight =
+    sheetHeight > 0 && rowHeight > 0 && itemSizes.size > 0
+      ? Math.ceil(sheetHeight - rowHeight + Math.max(listHeight, railHeight))
+      : 0;
+  // Search results change with every keystroke and share the sheet with the keyboard, so search
+  // takes the full height.
+  const fitTarget = searching ? Number.POSITIVE_INFINITY : fitHeight;
+  const fitSheet = useEffectEvent((contentHeight: number) => {
+    if (contentHeight > 0) props.onFitHeight(contentHeight, sheetHeight);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sizes the native sheet to the measured content
+  useEffect(() => {
+    fitSheet(fitTarget);
+  }, [fitTarget]);
   const options = (
     <ThreadSettingsOptionsItem
       descriptors={descriptors}
@@ -1302,10 +1335,14 @@ function ThreadSettingsMainContent(props: {
         READABLE_WIDTH_STYLE,
         { paddingTop: props.topInset, paddingBottom: props.bottomInset },
       ]}
+      onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
     >
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-        <View className="flex-1 flex-row">
-          <ModelRail />
+        <View
+          className="flex-1 flex-row"
+          onLayout={(event) => setRowHeight(event.nativeEvent.layout.height)}
+        >
+          <ModelRail onContentHeight={setRailHeight} />
           <View className="my-2 w-px bg-foreground/[0.08]" />
           <View className="flex-1">
             {
@@ -1316,7 +1353,7 @@ function ThreadSettingsMainContent(props: {
                 automaticallyAdjustsScrollIndicatorInsets
                 key={searching ? "search" : session.rail}
                 className="flex-1"
-                contentContainerStyle={{ paddingTop: 6, paddingBottom: pinsOptions ? 20 : 16 }}
+                contentContainerStyle={{ paddingTop: 6, paddingBottom: listPaddingBottom }}
                 contentInsetAdjustmentBehavior="never"
                 data={listItems}
                 estimatedItemSize={50}
@@ -1339,6 +1376,9 @@ function ThreadSettingsMainContent(props: {
                   ) : undefined
                 }
                 onLoad={() => setListLoaded(true)}
+                onItemSizeChanged={({ itemKey, size }) =>
+                  setItemSizes((sizes) => new Map(sizes).set(itemKey, size))
+                }
                 renderItem={renderCatalogItem}
                 showImmediately
                 showsVerticalScrollIndicator={false}
@@ -1353,6 +1393,9 @@ function ThreadSettingsMainContent(props: {
     </View>
   );
 }
+
+// Android pushes the picker as a card, and iPad shows it as a centered form sheet.
+const FITS_PICKER_SHEET = Platform.OS === "ios" && !Platform.isPad;
 
 const ThreadSettingsPickerStack = createNativeStackNavigator<{ ThreadSettingsModels: undefined }>();
 
@@ -1372,6 +1415,30 @@ function ThreadSettingsModelsScreen() {
     compactToolbar: true,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
+  const { height: windowHeight } = useWindowDimensions();
+  const metrics = useNativeLayoutMetrics();
+  const [detent, setDetent] = useState(modelPickerDetent);
+  const pendingFit = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels a sheet resize still waiting when the picker closes
+  useEffect(() => () => clearTimeout(pendingFit.current), []);
+  // Insets and heights pass through in-between values while the sheet moves, so fit once they settle.
+  const fitSheet = (contentHeight: number, sheetHeight: number) => {
+    clearTimeout(pendingFit.current);
+    pendingFit.current = setTimeout(() => {
+      const parent = navigation.getParent();
+      if (!FITS_PICKER_SHEET || !parent) return;
+      const next = fitModelPickerDetent({
+        contentHeight,
+        sheetHeight,
+        currentDetent: detent,
+        windowHeight,
+        metrics,
+      });
+      if (Math.abs(next - detent) * (sheetHeight / detent) < 1) return;
+      setDetent(next);
+      parent.setOptions({ sheetAllowedDetents: [next] });
+    }, 150);
+  };
   return (
     <>
       <AppBar
@@ -1386,6 +1453,8 @@ function ThreadSettingsModelsScreen() {
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
+          fitsContent={FITS_PICKER_SHEET && detent < 1}
+          onFitHeight={fitSheet}
         />
       </ScreenContent>
     </>
