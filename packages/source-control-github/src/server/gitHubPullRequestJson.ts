@@ -341,23 +341,30 @@ export function buildReviewSubmission(input: {
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   readonly expectedHeadSha?: string | undefined;
 }): typeof ReviewSubmissionSchema.Type {
+  const comments = new Map<string, (typeof ReviewSubmissionSchema.Type)["comments"][number]>();
+  for (const comment of input.comments) {
+    const end = gitHubReviewPosition(comment.position);
+    const start =
+      comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
+    // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
+    const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
+    const anchor = {
+      path: comment.path,
+      ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
+      ...end,
+    };
+    // GitHub answers 500 when one review holds two comments at the same position, so drafts
+    // sharing a position (range start included) are sent as one comment.
+    const key = JSON.stringify(anchor);
+    const previous = comments.get(key);
+    const body = previous === undefined ? comment.body : `${previous.body}\n\n${comment.body}`;
+    comments.set(key, { ...anchor, body });
+  }
   return {
     ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
-    comments: input.comments.map((comment) => {
-      const end = gitHubReviewPosition(comment.position);
-      const start =
-        comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
-      // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
-      const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
-      return {
-        path: comment.path,
-        ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
-        ...end,
-        body: comment.body,
-      };
-    }),
+    comments: [...comments.values()],
   };
 }
 
