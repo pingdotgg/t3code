@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
@@ -33,10 +34,89 @@ export const GUEST_FAILURE = {
   busy: "Wait for the owner to answer your earlier messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
   readOnly: "This link lets you watch the thread, not send messages.",
+  notAllowed: "Only the owner can do this.",
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
   DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt);
+
+/**
+ * The share a full-access guest acts through, checked where the action commits: still the
+ * thread's link, redeemed, unexpired and full. A link closed, replaced or expired since the
+ * guest's request was read refuses here.
+ */
+function liveFullGuestShare(
+  thread: OrchestrationV2AppThread,
+  shareId: ThreadGuestShare["id"],
+  now: DateTime.Utc,
+): Result.Result<ThreadGuestShare & { readonly guestName: string }, string> {
+  const share = thread.guestShare ?? null;
+  if (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    share === null ||
+    share.id !== shareId ||
+    share.guestName === null ||
+    isExpired(share, now)
+  ) {
+    return Result.fail(GUEST_FAILURE.inactive);
+  }
+  if (guestShareAccess(share) !== "full") return Result.fail(GUEST_FAILURE.notAllowed);
+  return Result.succeed({ ...share, guestName: share.guestName });
+}
+
+/** The agent's copy of a guest's words names the guest, so it is never taken as the owner's. */
+const guestAgentText = (share: ThreadGuestShare, name: string, text: string) =>
+  guestShareAccess(share) === "full"
+    ? `Message from guest ${name}:\n\n${text}`
+    : `Message from guest ${name}, sent by the owner:\n\n${text}`;
+
+/**
+ * A full-access guest's message, recorded on the share as already sent so the send and the record
+ * commit together: no owner approval, and nothing left waiting if the send is refused.
+ */
+export function decideFullGuestMessage(input: {
+  readonly thread: OrchestrationV2AppThread;
+  readonly shareId: ThreadGuestShare["id"];
+  readonly guestMessageId: GuestMessageId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly now: DateTime.Utc;
+}): Result.Result<
+  {
+    readonly thread: OrchestrationV2AppThread;
+    readonly text: string;
+    readonly guest: GuestMessageAttribution;
+  },
+  string
+> {
+  return Result.map(liveFullGuestShare(input.thread, input.shareId, input.now), (share) => ({
+    thread: {
+      ...input.thread,
+      guestShare: {
+        ...share,
+        messages: trimResolved([
+          ...share.messages,
+          {
+            id: input.guestMessageId,
+            text: input.text,
+            status: "sent",
+            submittedAt: DateTime.formatIso(input.now),
+            ...(input.attachments.length === 0 ? {} : { attachments: input.attachments }),
+          },
+        ]),
+      },
+      updatedAt: input.now,
+    },
+    text: guestAgentText(share, share.guestName, input.text),
+    guest: {
+      guestMessageId: input.guestMessageId,
+      name: share.guestName,
+      text: input.text,
+      shareId: share.id,
+    },
+  }));
+}
 
 const pendingAttachments = (share: ThreadGuestShare | null) =>
   share?.messages.flatMap((message) =>
@@ -229,7 +309,7 @@ export function decideGuestMessageSend(input: {
   const guestText = message?.text ?? "";
   return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },
-    text: `Message from guest ${name}, sent by the owner:\n\n${guestText}`,
+    text: guestAgentText(share, name, guestText),
     guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },
   }));
 }
