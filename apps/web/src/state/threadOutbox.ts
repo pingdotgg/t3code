@@ -479,9 +479,20 @@ export function loadWebThreadOutbox(): Promise<void> {
   }
   loadPromise = serialize(async () => {
     const loaded = await activeStorage.loadMessages();
-    // Reset stale "sending" status left behind by a previous tab crash/reload.
-    const normalized = loaded.map((message) =>
-      message.status === "sending" ? { ...message, status: "queued" as const } : message,
+    const hasWebLocks = typeof navigator !== "undefined" && Boolean(navigator.locks?.request);
+    // Reset stale "sending" status left behind by a previous tab crash/reload. When Web Locks are
+    // unavailable, also persist the reset so the next claim does not stall on a durable "sending" row.
+    const normalized = await Promise.all(
+      loaded.map(async (message) => {
+        if (message.status !== "sending") return message;
+        if (!hasWebLocks) {
+          const recovered = await activeStorage.updateMessage(message.messageId, (current) =>
+            current.status === "sending" ? { ...current, status: "queued" as const } : null,
+          );
+          if (recovered) return recovered;
+        }
+        return { ...message, status: "queued" as const };
+      }),
     );
     setMessages(normalized);
   }).catch((error: unknown) => {
@@ -491,7 +502,7 @@ export function loadWebThreadOutbox(): Promise<void> {
   return loadPromise;
 }
 
-function reloadWebThreadOutbox(): Promise<void> {
+export function reloadWebThreadOutbox(): Promise<void> {
   return serialize(async () => {
     const loaded = await activeStorage.loadMessages();
     setMessages(loaded);

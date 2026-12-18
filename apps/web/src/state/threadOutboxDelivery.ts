@@ -38,6 +38,7 @@ import { draftSendState } from "../components/chat/chatViewSend";
 import {
   loadWebThreadOutbox,
   readWebOutboxBlob,
+  reloadWebThreadOutbox,
   removeWebOutboxMessage,
   updateWebOutboxMessage,
   webOutboxByThreadKeyAtom,
@@ -470,6 +471,9 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
     const run = (async () => {
       try {
         const acquired = await withThreadLock(threadKey, async (usedLock) => {
+          // Refresh from durable storage after acquiring the lock so another tab's earlier
+          // enqueue is never bypassed before its BroadcastChannel event arrives.
+          await reloadWebThreadOutbox();
           while (!disposed) {
             const queue = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey];
             const head = queue?.[0];
