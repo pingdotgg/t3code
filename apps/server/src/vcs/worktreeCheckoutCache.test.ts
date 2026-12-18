@@ -106,10 +106,12 @@ const setup = Effect.gen(function* () {
   return {
     root,
     repo,
+    spawned,
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
+    build: (worktreePath: string, checkoutWorkers?: string) =>
+      provide(cache.build(worktreePath, 0, checkoutWorkers)),
   };
 });
 
@@ -305,6 +307,26 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const stock = yield* fixture.create("stock", "main", false);
       assert.deepStrictEqual(snapshot(created), snapshot(stock));
       assert.equal(sh(created, ["status", "--porcelain"]), "");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("uses the provided checkout.workers setting when building a cache entry", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const base = yield* fixture.create("base", "main", false);
+      yield* fixture.build(base, "6");
+
+      const readTrees = fixture.spawned.filter(
+        (args) => args.includes("read-tree") && args.includes("-u"),
+      );
+      assert.equal(readTrees.length, 1);
+      const [readTree] = readTrees;
+      if (readTree === undefined) {
+        assert.fail("expected a read-tree checkout");
+        return;
+      }
+      assert.include(readTree, "checkout.workers=6");
+      assert.notInclude(readTree, "checkout.workers=0");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
