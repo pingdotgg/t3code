@@ -299,7 +299,7 @@ export async function startSideChat(
   if (pendingTurn === undefined && reused !== null && sideChatHasStarted(sideChat)) {
     return startSideChat(input, false);
   }
-  if (input.runtimeMode !== sideChat.runtimeMode) {
+  if (pendingTurn === undefined && input.runtimeMode !== sideChat.runtimeMode) {
     const mode = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.setRuntimeMode,

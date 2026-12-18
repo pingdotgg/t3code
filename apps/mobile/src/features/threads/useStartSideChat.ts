@@ -171,7 +171,7 @@ export function useStartSideChat() {
     if (pendingTurn === undefined && reused !== null && wasAlreadyStarted) {
       return start(source, message, settings, false);
     }
-    if (settings.runtimeMode !== sideChat.runtimeMode) {
+    if (pendingTurn === undefined && settings.runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
         input: {

@@ -101,16 +101,12 @@ export function useSideChat(input: {
         targetThreadId,
       });
     const payloadKey = message === undefined ? undefined : sideChatTurnKey(message);
-    // Draft-only opens must not consume or overwrite an unconfirmed send record.
-    const tracksPending =
-      message !== undefined || unconfirmedForks.read(threadRef)?.turn === undefined;
-    const reused =
-      reuseUnconfirmed && tracksPending
-        ? unconfirmedForks.readReusable(threadRef, readShell, {
-            ...(payloadKey === undefined ? {} : { payloadKey }),
-            isRemoved,
-          })
-        : null;
+    const reused = reuseUnconfirmed
+      ? unconfirmedForks.readReusable(threadRef, readShell, {
+          ...(payloadKey === undefined ? {} : { payloadKey }),
+          isRemoved,
+        })
+      : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: newThreadId(),
       commandId: CommandId.make(randomUUID()),
@@ -118,7 +114,7 @@ export function useSideChat(input: {
     const pendingTurn = reused?.turn;
     if (pendingTurn === undefined) {
       // Stored before sending so a reload while the fork is in flight still resends it.
-      if (tracksPending) unconfirmedForks.write(threadRef, { targetThreadId, commandId });
+      unconfirmedForks.write(threadRef, { targetThreadId, commandId });
       const fork = await forkSideChat({
         environmentId: threadRef.environmentId,
         input: {
@@ -132,7 +128,7 @@ export function useSideChat(input: {
       const outcomeUnknown =
         fork._tag === "Failure" &&
         (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-      if (!outcomeUnknown && tracksPending) unconfirmedForks.clear(threadRef, commandId);
+      if (!outcomeUnknown) unconfirmedForks.clear(threadRef, commandId);
       if (fork._tag === "Failure") {
         reportFailure(fork, m(msg("Could not start a side chat.")));
         return false;
@@ -177,7 +173,7 @@ export function useSideChat(input: {
     if (pendingTurn === undefined && reused !== null && sideChatHasStarted(sideChat)) {
       return start(threadRef, content, false);
     }
-    if (runtimeMode !== sideChat.runtimeMode) {
+    if (pendingTurn === undefined && runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,
         input: { threadId: targetThreadId, runtimeMode, createdAt: new Date().toISOString() },
