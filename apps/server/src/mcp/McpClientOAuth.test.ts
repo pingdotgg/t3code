@@ -37,6 +37,11 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** The first registration says it arrived and answers only once released. */
+    readonly holdFirstRegistration?: {
+      readonly arrived: () => void;
+      readonly release: Promise<void>;
+    };
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -56,6 +61,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          let registrations = 0;
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -101,7 +107,14 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                const hold = options.holdFirstRegistration;
+                if (hold !== undefined && registrations++ === 0) {
+                  hold.arrived();
+                  return void hold.release.then(() => json(201, { client_id: "registered" }));
+                }
+                return json(201, { client_id: "registered" });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -199,6 +212,31 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       transport: { type: "http", url: `${mock.url}/elsewhere`, headers: [] },
     };
     assert.isUndefined(yield* oauth.accessToken(moved));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a sign-in started earlier that finishes later leaves the newer one completable", () =>
+  Effect.gen(function* () {
+    let arrived!: () => void;
+    const registering = new Promise<void>((resolve) => (arrived = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const mock = yield* oauthServer({ holdFirstRegistration: { arrived, release: released } });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "logs",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+
+    // The user closes the stalled first attempt and starts again; the client opens the second.
+    const first = yield* Effect.forkChild(oauth.start(server));
+    yield* Effect.promise(() => registering);
+    const second = yield* oauth.start(server);
+    release();
+    yield* Fiber.join(first);
+
+    yield* oauth.complete(server, approve(second.authorizationUrl).toString());
+    assert.strictEqual(yield* oauth.status(server), "signedIn");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
