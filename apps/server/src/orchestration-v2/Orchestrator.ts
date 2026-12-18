@@ -15421,7 +15421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
     readonly cohortRunIds: ReadonlyArray<RunId>;
     readonly now: DateTime.Utc;
-    /** False leaves queued runs free to start. */
+    /** False leaves queued runs free to start and keeps PR watches. */
     readonly holdQueue?: boolean;
   }) {
     const emitEvent = emit(input.events, input.command);
@@ -15518,7 +15518,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    if (pullRequests.some((link) => link.watch !== undefined)) {
+    // A Stop that lets the queue run keeps the thread's PR watches, like an interrupt that lands.
+    if (input.holdQueue !== false && pullRequests.some((link) => link.watch !== undefined)) {
       const stoppedAt = DateTime.formatIso(input.now);
       yield* emitEvent({
         type: "thread.pull-request-synced",

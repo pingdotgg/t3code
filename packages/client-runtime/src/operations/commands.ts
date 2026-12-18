@@ -1106,6 +1106,8 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
     if (runId === undefined) {
       let result = { sequence: 0 };
+      // With nothing to interrupt, a Stop that lets the queue run has nothing left to do.
+      if (input.holdQueue === false) return result;
       for (const link of visibleThreadPullRequests(projection.thread.pullRequests ?? [])) {
         if (link.watch === undefined) continue;
         result = yield* dispatch({
