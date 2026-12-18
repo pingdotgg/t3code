@@ -1583,6 +1583,38 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
+  it.effect("keeps literal percent escapes in attachment download names", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-name-" });
+      const file = path.join(directory, "attachment.txt");
+      yield* fs.writeFileString(file, "download contents");
+      for (const [fileName, disposition] of [
+        [
+          "build%20notes.txt",
+          "attachment; filename=\"build_20notes.txt\"; filename*=UTF-8''build%2520notes.txt",
+        ],
+        [
+          "sample%4a.txt",
+          "attachment; filename=\"sample_4a.txt\"; filename*=UTF-8''sample%254a.txt",
+        ],
+        ["50% complete.txt", 'attachment; filename="50% complete.txt"'],
+        [
+          "résumé%20plan.txt",
+          "attachment; filename=\"r_sum__20plan.txt\"; filename*=UTF-8''r%C3%A9sum%C3%A9%2520plan.txt",
+        ],
+      ] as const) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: file, download: true, fileName }),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-disposition")).toBe(disposition);
+        expect(yield* Effect.promise(() => response.text())).toBe("download contents");
+      }
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
