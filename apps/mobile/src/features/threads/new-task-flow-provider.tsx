@@ -1017,6 +1017,9 @@ export function NewTaskFlowProvider(
     selectedModel &&
     selectedProjectDraft.project?.environmentId === selectedProject.environmentId &&
     selectedProjectDraft.project.projectId === selectedProject.id &&
+    (isScratchDraft ||
+      selectedProjectDraft.workspaceSelection !== undefined ||
+      projectDefaults.defaultWorkspaceModeSettled) &&
     props.active !== false &&
     !submitting &&
     !attachments.length &&

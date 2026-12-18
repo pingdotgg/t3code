@@ -704,7 +704,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;
-    } else if (Option.isNone(storedJson)) {
+    } else if (access === "update" || Option.isNone(storedJson)) {
       return yield* fallbackResult.failure;
     } else {
       yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
@@ -771,20 +771,25 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (access === "update" && parsed === null && databaseResult._tag === "Failure") {
       return yield* databaseResult.failure;
     }
-    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
-    return unreadable ? { ...preferences, draftHandoffEnabled: false } : preferences;
+    return { preferences: parsed === null ? {} : sanitizePreferences(parsed), unreadable };
   });
+
+  const effectivePreferences = (preferences: Preferences, unreadable: boolean): Preferences =>
+    unreadable ? { ...preferences, draftHandoffEnabled: false } : preferences;
 
   const load = lock
     .withPermits(1)(loadUnlocked("read"))
-    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
+    .pipe(
+      Effect.map(({ preferences, unreadable }) => effectivePreferences(preferences, unreadable)),
+      Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })),
+    );
 
   const update = Effect.fn("MobilePreferencesStore.update")(
     (transform: (current: Preferences) => Partial<Preferences>) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked("update");
+            const { preferences: current, unreadable } = yield* loadUnlocked("update");
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
@@ -792,7 +797,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
-            return next;
+            return effectivePreferences(next, unreadable);
           }),
         )
         .pipe(

@@ -591,7 +591,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       context.config?.draftHandoff &&
       target?.connected &&
       threadRef &&
-      (isScratchDraft || branchesResult._tag !== "Initial") &&
+      (isScratchDraft || branchesResult._tag === "Success") &&
       draftReady &&
       !submitting &&
       !importsPending &&

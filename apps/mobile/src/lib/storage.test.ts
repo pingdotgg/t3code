@@ -123,6 +123,13 @@ describe("mobile connection storage", () => {
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     await expect(loadPreferences()).resolves.toEqual({});
+    mocks.setPreferencesJson(JSON.stringify({ draftHandoffEnabled: true }), 9);
+    mocks.getItemAsync.mockRejectedValueOnce(new Error("fallback unavailable"));
+    await expect(loadPreferences()).resolves.toEqual({ draftHandoffEnabled: false });
+    mocks.getItemAsync.mockRejectedValueOnce(new Error("fallback unavailable"));
+    await expect(savePreferencesPatch({ baseFontSize: 19 })).rejects.toThrow();
+    await expect(loadPreferences()).resolves.toEqual({ draftHandoffEnabled: true });
+
     const original = { draftHandoffEnabled: false, baseFontSize: 17 };
     mocks.setPreferencesJson(JSON.stringify(original), 10);
     mocks.setDatabaseFailures(true, true);
@@ -140,6 +147,18 @@ describe("mobile connection storage", () => {
     };
     expect(JSON.parse(fallback.payload)).toEqual(saved);
     expect(fallback.updatedAt).toEqual(expect.any(Number));
+
+    await savePreferencesPatch({ draftHandoffEnabled: true });
+    mocks.setDatabaseFailures(true, true);
+    await expect(savePreferencesPatch({ baseFontSize: 21 })).resolves.toEqual({
+      baseFontSize: 21,
+      draftHandoffEnabled: false,
+    });
+    mocks.setDatabaseFailures(false, false);
+    await expect(loadPreferences()).resolves.toEqual({
+      baseFontSize: 21,
+      draftHandoffEnabled: true,
+    });
   });
 
   it("discards malformed saved PR and issue views without discarding other preferences", async () => {
