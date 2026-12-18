@@ -58,7 +58,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
 
   // Status polls on a WSL drive mount relax the stat check while the index refresh runs.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps automatic pulls off a WSL drive checkout whose edit a relaxed poll misses",
+    "shows a WSL drive checkout's hidden edit once a slow refresh finishes, and never pulls over it",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -66,31 +66,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         const mountPoint = yield* fileSystem.realPath(
           yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-wsl-drive-" }),
         );
+        // The first refresh is held until released; any later one counts as slow and never ends.
         const refreshHeld = yield* Deferred.make<void>();
         const releaseRefresh = yield* Deferred.make<void>();
+        const laterRefreshStarted = yield* Deferred.make<void>();
+        const testDone = yield* Deferred.make<void>();
         let refreshes = 0;
-        const holdFirstRefresh = Layer.effect(
+        let released = false;
+        const holdRefreshes = Layer.effect(
           ChildProcessSpawner.ChildProcessSpawner,
           Effect.map(ChildProcessSpawner.ChildProcessSpawner, (delegate) =>
             ChildProcessSpawner.make((command) =>
-              Effect.map(delegate.spawn(command), (handle) =>
-                !ChildProcess.isStandardCommand(command) ||
-                !command.args.includes("--refresh") ||
-                ++refreshes > 1
-                  ? handle
-                  : ChildProcessSpawner.makeHandle({
-                      ...handle,
-                      exitCode: Deferred.succeed(refreshHeld, undefined).pipe(
+              Effect.map(delegate.spawn(command), (handle) => {
+                if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh"))
+                  return handle;
+                const hold =
+                  ++refreshes === 1
+                    ? Deferred.succeed(refreshHeld, undefined).pipe(
                         Effect.andThen(Deferred.await(releaseRefresh)),
-                        Effect.andThen(handle.exitCode),
-                      ),
-                    }),
-              ),
+                      )
+                    : released
+                      ? Deferred.succeed(laterRefreshStarted, undefined).pipe(
+                          Effect.andThen(Deferred.await(testDone)),
+                        )
+                      : Effect.void;
+                return ChildProcessSpawner.makeHandle({
+                  ...handle,
+                  exitCode: hold.pipe(Effect.andThen(handle.exitCode)),
+                });
+              }),
             ),
           ),
         );
         const onWslDrive = Layer.mergeAll(
-          holdFirstRefresh,
+          holdRefreshes,
           Layer.succeed(HostProcess.Platform, "linux"),
           Layer.effect(
             FileSystem.FileSystem,
@@ -152,8 +161,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
 
           assert.equal(yield* workflow.autoPullDefaultBranch(cwd, "main"), "working-tree-changes");
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+
+          // The refresh leaves the dirty entry stale, so the index stays byte for byte the same.
+          released = true;
+          yield* Deferred.succeed(releaseRefresh, undefined);
+          for (const _ of [1, 2]) {
+            const status = yield* Effect.raceFirst(
+              driver.statusDetailsLocal(cwd),
+              Deferred.await(laterRefreshStarted).pipe(
+                Effect.andThen(Effect.die("a poll waited on another timed index refresh")),
+              ),
+            );
+            assert.deepStrictEqual(status.workingTree.files, [
+              { path: "asset.txt", insertions: 1, deletions: 1 },
+            ]);
+          }
         }).pipe(
-          Effect.ensuring(Deferred.succeed(releaseRefresh, undefined)),
+          Effect.ensuring(
+            Deferred.succeed(releaseRefresh, undefined).pipe(
+              Effect.andThen(Deferred.succeed(testDone, undefined)),
+            ),
+          ),
           Effect.provide(layerGitWorkflow(onWslDrive)),
         );
       }).pipe(Effect.scoped),

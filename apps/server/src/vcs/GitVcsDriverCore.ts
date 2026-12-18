@@ -1412,6 +1412,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
+  // Worktree path -> stamp of a drive-mount index that a background refresh left unchanged.
+  const freshDriveIndexes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
@@ -4777,26 +4779,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // On a drive mount the refresh runs in the background, since rehashing a Windows-written index
-    // can outlast the poll. Until it lands, reads compare only size and whole-second mtime, so an
-    // edit that keeps both shows once the refresh saves this Git's stat data.
-    const refreshInBackground =
+    // can outlast the poll. Until it lands, reads compare only size and whole-second mtime. A refresh
+    // that leaves the index unchanged proves it fresh, so later reads use the full check without one.
+    const onWindowsDrive =
       indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnWindowsDrive(cwd));
-    const backgroundRefreshFinished = Effect.fnUntraced(function* (indexFile: string) {
+    const driveIndexReady = Effect.fnUntraced(function* (indexFile: string) {
       const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
-      if (Option.isSome(yield* FiberMap.get(indexRefreshes, key))) return false;
-      const refresh = yield* FiberMap.run(
-        indexRefreshes,
-        key,
-        withPrivateLfs((env) =>
-          saveIndexRefresh(cwd, indexFile, env, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
-        ),
+      const currentStamp = readIndexStamp(cwd, indexFile).pipe(
+        Effect.orElseSucceed(() => undefined),
       );
+      const stamp = yield* currentStamp;
+      if (stamp !== undefined && freshDriveIndexes.get(key) === stamp) return true;
+      const running = yield* FiberMap.get(indexRefreshes, key);
+      const refresh = Option.isSome(running)
+        ? running.value
+        : yield* FiberMap.run(
+            indexRefreshes,
+            key,
+            withPrivateLfs((env) =>
+              saveIndexRefresh(cwd, indexFile, env, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+            ).pipe(
+              Effect.andThen(currentStamp),
+              Effect.map((after) => {
+                if (stamp !== undefined && after === stamp) freshDriveIndexes.set(key, stamp);
+              }),
+            ),
+          );
       return Option.isSome(
         yield* Fiber.await(refresh).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT)),
       );
     });
     const relaxStatCheck =
-      refreshInBackground && !(yield* backgroundRefreshFinished(path.resolve(cwd, indexPath)));
+      onWindowsDrive && !(yield* driveIndexReady(path.resolve(cwd, indexPath)));
     const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
     const statusArgs = [
       ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -4814,7 +4828,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            (indexPath && !refreshInBackground
+            (indexPath && !onWindowsDrive
               ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
               : Effect.void
             ).pipe(
@@ -10849,6 +10863,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
     yield* FiberMap.remove(indexRefreshes, target);
+    freshDriveIndexes.delete(target);
     const result = yield* removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
