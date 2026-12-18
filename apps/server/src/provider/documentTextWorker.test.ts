@@ -908,3 +908,26 @@ it("separates numeric EPUB footnote markers from nearby text", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps a PowerPoint charge sign raised when it is its own run", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pptx-charge-sign-"));
+  try {
+    const path = NodePath.join(folder, "charge.pptx");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>' +
+          '<a:p><a:r><a:t>Fe</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>3</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>+</a:t></a:r></a:p>' +
+          "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".pptx")).toBe("## Slide 1\nFe³⁺");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
