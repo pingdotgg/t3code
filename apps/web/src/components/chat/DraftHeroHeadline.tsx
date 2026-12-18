@@ -223,7 +223,9 @@ export function DraftHeroHeadline({
               onClick={() =>
                 void startScratch().then((started) => {
                   if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+                    document
+                      .querySelector<HTMLElement>("[data-draft-project-trigger]:not([inert] *)")
+                      ?.focus();
                   }
                 })
               }

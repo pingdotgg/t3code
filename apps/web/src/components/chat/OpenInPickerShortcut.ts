@@ -32,7 +32,9 @@ export function registerOpenFavoriteEditorCommand(): () => void {
       "editor.openFavorite": (event) => {
         if (event.repeat) return false;
         const button = [
-          ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
+          ...document.querySelectorAll<HTMLButtonElement>(
+            `[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]:not([inert] *)`,
+          ),
         ].at(-1);
         if (button === undefined || button.disabled) return false;
         event.preventDefault();

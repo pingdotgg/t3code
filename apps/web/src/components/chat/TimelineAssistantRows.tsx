@@ -322,7 +322,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   const reply = () => {
     // The meta row can sit below trailing tool rows, so the message may be virtualized away.
     const source = [
-      ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+      ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]:not([inert] *)"),
     ].find(
       (element) =>
         element.dataset.assistantCitationSource === message.id &&

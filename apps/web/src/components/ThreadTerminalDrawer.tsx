@@ -353,7 +353,7 @@ function terminalFontOptions(family: string, size: number): { family?: string; s
 export function terminalThemeFromApp(mountElement?: HTMLElement | null): GhosttyTheme {
   const drawerSurface =
     mountElement?.closest("[data-thread-terminal-drawer]") ??
-    document.querySelector("[data-thread-terminal-drawer]") ??
+    document.querySelector("[data-thread-terminal-drawer]:not([inert] *)") ??
     document.body;
   const drawerStyles = getComputedStyle(drawerSurface);
   const themeStyles = mountElement ? getComputedStyle(mountElement) : drawerStyles;
