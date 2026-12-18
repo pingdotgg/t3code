@@ -674,10 +674,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "bots-proactive-gate",
-    title: msg("Ask Kev before proactive checks"),
+    title: msg("Ask the decision engine before proactive checks"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("bot proactive kev gate decision model wake threshold engage trusphere")],
+    searchTerms: [
+      msg("bot proactive kev decision engine gate model wake threshold engage trusphere"),
+    ],
   },
   {
     id: "background-compaction-beta",

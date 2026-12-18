@@ -13,7 +13,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 
 const THRESHOLD_FORMAT: Intl.NumberFormatOptions = { maximumFractionDigits: 2 };
 
-/** Kev in front of bots' proactive checks, shown while bots are on. */
+/** The decision engine in front of bots' proactive checks, shown while bots are on. */
 export function BotsProactiveGateRows() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -28,7 +28,7 @@ export function BotsProactiveGateRows() {
         serverScoped
         {...searchableSetting("bots-proactive-gate")}
         settingKeys={["botsProactiveGate"]}
-        description={gt`Before a bot's scheduled proactive check, ask Kev, a small decision model, whether anything warrants a full turn. Bots wake as usual whenever Kev can't be reached, and every decision shows in the bot's audit log.`}
+        description={gt`Before a bot's scheduled proactive check, ask the decision engine, a small decision model, whether anything warrants a full turn. Bots wake as usual whenever it can't be reached, and every decision shows in the bot's audit log.`}
         control={
           <ScopedSwitch
             settingKeys={["botsProactiveGate"]}
@@ -36,7 +36,7 @@ export function BotsProactiveGateRows() {
             onCheckedChange={(checked) =>
               updateSettings({ botsProactiveGate: checked ? "kev" : "off" })
             }
-            aria-label={gt`Ask Kev before proactive checks`}
+            aria-label={gt`Ask the decision engine before proactive checks`}
           />
         }
       />
@@ -44,12 +44,12 @@ export function BotsProactiveGateRows() {
         <>
           <SettingsRow
             serverScoped
-            title={gt`Kev URL`}
+            title={gt`Decision engine URL`}
             settingKeys={["kevUrl"]}
             description={
               <T>
-                A Kev server's address, such as <code>http://127.0.0.1:8009</code>. Left empty, bots
-                use Kev through TruSphere once you next sign in to Messaging.
+                A self-hosted Kev server's address, such as <code>http://127.0.0.1:8009</code>. Left
+                empty, bots use TruSphere's decision engine once you next sign in to Messaging.
               </T>
             }
             control={
@@ -57,18 +57,18 @@ export function BotsProactiveGateRows() {
                 size="sm"
                 className="w-full @min-[32rem]/settings-row:w-56"
                 value={settings.kevUrl}
-                placeholder={gt`Kev through TruSphere`}
+                placeholder={gt`TruSphere decision engine`}
                 spellCheck={false}
-                aria-label={gt`Kev URL`}
+                aria-label={gt`Decision engine URL`}
                 onCommit={(kevUrl) => updateSettings({ kevUrl: kevUrl.trim() })}
               />
             }
           />
           <SettingsRow
             serverScoped
-            title={gt`Kev API key`}
+            title={gt`Decision engine API key`}
             settingKeys={["kevApiKey"]}
-            description={gt`Sent as a bearer token to the Kev URL above, if its server asks for one. Kept in this server's secret store.`}
+            description={gt`Sent as a bearer token to the decision engine URL above, if its server asks for one. Kept in this server's secret store.`}
             control={
               <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
                 <SecretInput
@@ -76,7 +76,7 @@ export function BotsProactiveGateRows() {
                   className="min-w-0 flex-1"
                   configured={keySaved}
                   value=""
-                  aria-label={gt`Kev API key`}
+                  aria-label={gt`Decision engine API key`}
                   onCommit={(kevApiKey) => updateSettings({ kevApiKey })}
                 />
                 {keySaved ? (
@@ -85,7 +85,7 @@ export function BotsProactiveGateRows() {
                     size="icon-sm"
                     variant="ghost-destructive"
                     onClick={() => updateSettings({ kevApiKey: "" })}
-                    aria-label={gt`Clear Kev API key`}
+                    aria-label={gt`Clear decision engine API key`}
                   >
                     <XIcon className="size-3.5" />
                   </Button>
@@ -95,16 +95,16 @@ export function BotsProactiveGateRows() {
           />
           <SettingsRow
             serverScoped
-            title={gt`Kev model`}
+            title={gt`Decision engine model`}
             settingKeys={["kevModel"]}
-            description={gt`The model name sent with each request. Kev servers answer to kev-latest.`}
+            description={gt`The model name sent to a self-hosted Kev server, which answers to kev-latest. TruSphere picks its own model.`}
             control={
               <DraftInput
                 size="sm"
                 className="w-full @min-[32rem]/settings-row:w-56"
                 value={settings.kevModel}
                 spellCheck={false}
-                aria-label={gt`Kev model`}
+                aria-label={gt`Decision engine model`}
                 onCommit={(next) => {
                   const kevModel = next.trim();
                   if (kevModel !== "") updateSettings({ kevModel });
@@ -116,7 +116,7 @@ export function BotsProactiveGateRows() {
             serverScoped
             title={gt`Wake threshold`}
             settingKeys={["kevEngageThreshold"]}
-            description={gt`How sure Kev must be, from 0 to 1, that something warrants a turn before the bot wakes. Lower wakes bots more often.`}
+            description={gt`How sure the decision engine must be, from 0 to 1, that something warrants a turn before the bot wakes. Lower wakes bots more often.`}
             control={
               <div className="w-24">
                 <NumberField

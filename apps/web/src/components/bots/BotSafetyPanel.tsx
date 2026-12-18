@@ -58,7 +58,7 @@ const AUDIT_KIND_LABELS: Record<string, string | Msg> = {
   reply: msg({ context: "bot audit kind" })`Reply`,
   gateway: msg({ context: "bot audit kind" })`Gateway`,
   kill_switch: msg({ context: "bot audit kind" })`Kill switch`,
-  gate: msg({ context: "bot audit kind" })`Kev check`,
+  gate: msg({ context: "bot audit kind" })`Decision engine check`,
   config: msg({ context: "bot audit kind" })`Changed TruHub`,
 };
 
@@ -96,14 +96,14 @@ function GateStatusRow({ status }: { readonly status: BotGateStatus }) {
           <span className="block">
             {status.basis === "kev" ? (
               status.decision === "wake" ? (
-                <T>Kev saw something worth a look.</T>
+                <T>The decision engine saw something worth a look.</T>
               ) : (
-                <T>Kev saw nothing that needed the bot.</T>
+                <T>The decision engine saw nothing that needed the bot.</T>
               )
             ) : status.basis === "unconfigured" ? (
-              <T>Kev isn't set up, so the bot wakes on every check.</T>
+              <T>The decision engine isn't set up, so the bot wakes on every check.</T>
             ) : (
-              <T>Kev couldn't decide, so the bot woke anyway.</T>
+              <T>The decision engine couldn't decide, so the bot woke anyway.</T>
             )}
           </span>
           <span className="block">
@@ -324,7 +324,7 @@ function AuditRow({ entry }: { readonly entry: BotAuditEntry }) {
   );
 }
 
-/** Bot Hub's Safety tab: the Kev gate, the kill switch, the audit log and memory boundaries. */
+/** Bot Hub's Safety tab: the decision engine gate, the kill switch, the audit log and memory boundaries. */
 export function BotSafetyPanel({
   bot,
   canOperate,
@@ -342,7 +342,7 @@ export function BotSafetyPanel({
     <div className="grid gap-8">
       <SettingsSection
         title={gt`Proactive checks`}
-        description={gt`Kev decides whether each scheduled check is worth waking the bot for. If Kev can't answer, the bot wakes anyway.`}
+        description={gt`The decision engine decides whether each scheduled check is worth waking the bot for. If it can't answer, the bot wakes anyway.`}
       >
         {gate !== null ? (
           <GateStatusRow status={gate} />

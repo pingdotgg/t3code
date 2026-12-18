@@ -48,7 +48,7 @@ The gate fails open. If no Kev is configured, or Kev is unreachable, slower than
 
 Settings → Labs, under Bots, holds the switch and the endpoint:
 
-- **Kev URL empty:** the server reaches the org's Kev through TruSphere at `<teamRelayTruSphereUrl>/api/v1/kev/systemone`. TruSphere has no record of this server's Nostr key, so the server first binds it.
+- **Decision engine URL empty:** the server reaches TruSphere's decision engine at `<teamRelayTruSphereUrl>/api/v1/decision-engine/decide` (TruSphere still answers the old `/api/v1/kev/systemone`). TruSphere has no record of this server's Nostr key, so the server first binds it.
   - When someone signs in to Messaging, the server sends the same Google ID token to `/api/v1/kev/bind`, signed with its relay key, along with the machine's hostname as a device label. People signed in before this change must sign in once more.
   - The binding token TruSphere returns lasts 30 days. It is kept in the secret store and renewed in its last three days.
   - Every Kev call carries a fresh NIP-98 signature over the exact body, the binding token, and the bot as `X-Kev-Bot`.

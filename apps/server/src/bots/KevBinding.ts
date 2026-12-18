@@ -92,7 +92,8 @@ export type KevBindOutcome =
 const BINDING_SECRET = "kev-trusphere-binding";
 const BIND_PATH = "/api/v1/kev/bind";
 const RELAY_BIND_PATH = "/api/v1/trucode/bind-relay";
-const SYSTEM_ONE_PATH = "/api/v1/kev/systemone";
+/** TruSphere's decision engine (TSP-434). TruSphere also still serves /api/v1/kev/systemone. */
+const SYSTEM_ONE_PATH = "/api/v1/decision-engine/decide";
 /** Tokens last 30 days; renewing in the last three leaves room for a laptop that sleeps. */
 const RENEW_WITHIN_MILLIS = 3 * 24 * 60 * 60_000;
 /** Relay bindings last 7 days and renew with a fresh attestation in the last two. */
@@ -164,7 +165,7 @@ export const truSphereBase = (setting: string) => {
   return url.toString().replace(/\/+$/u, "");
 };
 
-/** Kev's System One route on the TruSphere at `setting`, or null when it isn't a usable URL. */
+/** The decision engine route on the TruSphere at `setting`, or null when it isn't a usable URL. */
 export const truSphereKevEndpoint = (setting: string) => {
   const base = truSphereBase(setting);
   return base === null ? null : `${base}${SYSTEM_ONE_PATH}`;

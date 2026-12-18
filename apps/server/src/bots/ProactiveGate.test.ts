@@ -364,7 +364,7 @@ const TRUSPHERE: DeepPartial<ServerSettings> = {
   teamRelayTruSphereUrl: "https://trusphere.test/",
 };
 const BIND_URL = "https://trusphere.test/api/v1/kev/bind";
-const SYSTEM_ONE_URL = "https://trusphere.test/api/v1/kev/systemone";
+const SYSTEM_ONE_URL = "https://trusphere.test/api/v1/decision-engine/decide";
 const RELAY_KEY = new Uint8Array(32).fill(7);
 const DAY_SECONDS = 24 * 60 * 60;
 
