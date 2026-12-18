@@ -10,6 +10,7 @@ import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
+  EventId,
   type ManagedPolicyDocument,
   type ProjectTrackedFolder,
   ThreadId,
@@ -609,6 +610,46 @@ it.live("refuses a forced retry after another thread takes the worktree", () =>
       const retry = yield* remove(true).pipe(Effect.exit);
       assert.equal(yield* fileSystem.readFileString(file), "new thread's work");
       assert.include((yield* Effect.flip(retry)).message, "still used by a thread");
+    }),
+  ),
+);
+
+it.live("keeps a nested checkout until the thread using its task folder is deleted", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api);
+      const { taskFolder } = yield* create("feature");
+      const nested = taskFolder.repositories[0]!.worktreePath;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = taskFolders.removeWorktree({
+        cwd: api,
+        path: nested,
+        force: true,
+        projectCommands: "permitted",
+      });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(threadId, now, { worktreePath: taskFolder.root, archivedAt: now });
+      yield* projections.apply(threadCreatedEvent("parent", thread));
+      const file = path.join(nested, "draft.txt");
+      yield* fileSystem.writeFileString(file, "unsaved work");
+      const removal = yield* Effect.exit(remove);
+      assert.isTrue(yield* fileSystem.exists(file));
+      assert.include((yield* Effect.flip(removal)).message, "still used by a thread");
+
+      yield* projections.apply({
+        id: EventId.make("deleted"),
+        type: "thread.deleted",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, deletedAt: now },
+      });
+      yield* remove;
+      assert.isFalse(yield* fileSystem.exists(nested));
+      assert.isTrue(yield* fileSystem.exists(taskFolder.root));
     }),
   ),
 );
@@ -1573,6 +1614,8 @@ it.live("keeps a task folder when a thread attaches while manual teardown waits"
       const worktreePath = (yield* createFor("pending"))!.worktree.path;
       const taskFolders = yield* TaskFolders.TaskFolders;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const checked = yield* Deferred.make<void>();
+      state.onWorktreePathsRead = Deferred.succeed(checked, undefined).pipe(Effect.asVoid);
       const removal = yield* afterWaitingItsTurn(
         state,
         createFor("holding"),
@@ -1582,12 +1625,15 @@ it.live("keeps a task folder when a thread attaches while manual teardown waits"
           force: true,
           projectCommands: "permitted",
         }),
-        projections.apply(
-          threadCreatedEvent(
-            "attached",
-            makeThread(threadId, yield* DateTime.now, { worktreePath }),
-          ),
-        ),
+        Effect.gen(function* () {
+          yield* Deferred.await(checked);
+          yield* projections.apply(
+            threadCreatedEvent(
+              "attached",
+              makeThread(threadId, yield* DateTime.now, { worktreePath }),
+            ),
+          );
+        }),
       );
       assert.isFalse(yield* ran("remove"));
       assert.isTrue(yield* fileSystem.exists(worktreePath));

@@ -239,7 +239,8 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
-     * or project folder. Refuses while a project or thread uses any folder that would go.
+     * or project folder. Protects registered projects and any task folder or standalone
+     * worktree still in use by a thread.
      */
     readonly removeWorktree: (input: {
       readonly cwd: string;
@@ -1872,7 +1873,8 @@ const make = Effect.gen(function* () {
     }
     // A client can attach a thread after the orphan check or before a forced retry.
     const checkUnused = Effect.gen(function* () {
-      const threadIds = yield* worktreeThreadIds(taskFolder?.root ?? target);
+      // A thread at the task folder root can use any checkout underneath it.
+      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
       if (threadIds.length > 0) {
         return yield* new TaskFolderError({
           operation: "remove",
