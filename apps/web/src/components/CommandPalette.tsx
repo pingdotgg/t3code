@@ -75,6 +75,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  LayoutGridIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
@@ -1866,6 +1867,18 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
+    if (activeThreadServerConfig?.environment.capabilities.panelWidgets === true) {
+      actionItems.push({
+        kind: "action",
+        value: "action:open-panel-widgets",
+        searchTerms: ["widgets", "dashboard", "panel"],
+        title: gt`Show widgets`,
+        icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().open(threadRef, "widgets");
+        },
+      });
+    }
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {
