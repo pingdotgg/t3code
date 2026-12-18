@@ -202,6 +202,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
+import { useLiveVoicePreviewEnabled } from "../../speech/voiceLivePreview";
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
@@ -2389,6 +2390,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
+  const speechOwnerKey = questionAttachmentTarget ?? composerDraftTargetKey;
+  const liveVoicePreviewEnabled = useLiveVoicePreviewEnabled();
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav) => {
@@ -2400,12 +2403,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     projectId: activeProjectId,
     projectName,
-    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    ownerKey: speechOwnerKey,
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
     readsActivity: false,
+    partialText: liveVoicePreviewEnabled,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -5313,6 +5317,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationSubmitAndSend={submitCitationAndSendStable}
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
+                    voiceLivePreviewOwnerKey={
+                      liveVoicePreviewEnabled &&
+                      !speechInput.rawAudio &&
+                      (speechInput.state.phase === "recording" ||
+                        speechInput.state.phase === "transcribing")
+                        ? speechOwnerKey
+                        : null
+                    }
                     onPaste={onComposerPasteStable}
                     placeholder={
                       isComposerApprovalState
