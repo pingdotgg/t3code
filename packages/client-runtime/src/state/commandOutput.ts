@@ -39,10 +39,12 @@ export function applyCommandOutputFrame(
   };
 }
 
-/** A collapsed row's parsed progress. `lastOutputAt` is on this client's clock. */
+/** A collapsed row's parsed progress. Times are on this client's clock. */
 export interface CommandProgressView {
   readonly progress: OrchestrationV2CommandProgress | undefined;
   readonly lastOutputAt: number | undefined;
+  /** When the estimate says the command ends; frames stop while it is quiet, so count down to it. */
+  readonly etaAt: number | undefined;
 }
 
 export function commandProgressView(
@@ -50,8 +52,10 @@ export function commandProgressView(
   receivedAt: number,
 ): CommandProgressView {
   const quietMs = frame.progress?.quietMs;
+  const etaSeconds = frame.progress?.etaSeconds;
   return {
     progress: frame.progress,
     lastOutputAt: quietMs === undefined ? undefined : receivedAt - quietMs,
+    etaAt: etaSeconds === undefined ? undefined : receivedAt + etaSeconds * 1000,
   };
 }

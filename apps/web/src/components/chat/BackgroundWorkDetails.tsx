@@ -391,7 +391,7 @@ function BackgroundWorkDetailsContent(
                                     }
                                   : null,
                             }}
-                            awaited={task.awaited === true}
+                            awaited={task.awaited === true && task.needsUserAction !== true}
                             layout="row"
                             className="px-2"
                           />

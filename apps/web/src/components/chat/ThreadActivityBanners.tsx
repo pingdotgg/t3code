@@ -283,7 +283,8 @@ function backgroundWorkNowItem(
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
-      awaited: pending?.awaited === true,
+      // A wait on the user, such as a device login, is quiet by design.
+      awaited: pending?.awaited === true && pending.needsUserAction !== true,
       command:
         item?.type === "command_execution"
           ? { threadId: pending?.sourceThreadId ?? item.threadId, itemId: item.id }

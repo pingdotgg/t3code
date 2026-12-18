@@ -65,7 +65,9 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   const gt = useGT();
   const number = new Intl.NumberFormat(useLocale());
   const { fraction, current, total, unit, noun, phase } = progress;
-  const percent = fraction === undefined ? undefined : `${Math.floor(fraction * 100)}%`;
+  // Round away float noise first (0.29 * 100 is 28.999…), then floor so 99.6% never reads 100%.
+  const percent =
+    fraction === undefined ? undefined : `${Math.floor(Math.round(fraction * 1000) / 10)}%`;
   if (current === undefined || total === undefined) return percent;
   switch (unit) {
     case "bytes":
@@ -121,24 +123,36 @@ function StallHint(props: { readonly lastOutputAt: number; readonly className?: 
   );
 }
 
-function ProgressMeta({ progress }: { readonly progress: OrchestrationV2CommandProgress }) {
+function TimeLeft({ etaAt }: { readonly etaAt: number }) {
+  const resolve = useMessages();
+  return (
+    <span
+      className="shrink-0 tabular-nums empty:hidden"
+      ref={tickTextContent((nowMs) => {
+        const seconds = Math.round((etaAt - nowMs) / 1000);
+        if (seconds <= 0) return "";
+        return seconds < 60
+          ? resolve(msg`~${{ seconds }}s left`)
+          : resolve(msg`~${{ minutes: Math.round(seconds / 60) }} min left`);
+      }, true)}
+    />
+  );
+}
+
+function ProgressMeta(props: {
+  readonly progress: OrchestrationV2CommandProgress;
+  readonly etaAt: number | undefined;
+}) {
   const gt = useGT();
-  const meta = useProgressMeta(progress);
-  const failed = progress.counts?.failed;
-  const eta = progress.etaSeconds;
+  const meta = useProgressMeta(props.progress);
+  const failed = props.progress.counts?.failed;
   return (
     <>
       {meta ? <span className="min-w-0 truncate tabular-nums">{meta}</span> : null}
       {failed ? (
         <span className="shrink-0 text-destructive-foreground">{gt`${{ failed }} failed`}</span>
       ) : null}
-      {eta === undefined ? null : (
-        <span className="shrink-0 tabular-nums">
-          {eta < 60
-            ? gt`~${{ seconds: Math.max(1, eta) }}s left`
-            : gt`~${{ minutes: Math.round(eta / 60) }} min left`}
-        </span>
-      )}
+      {props.etaAt === undefined ? null : <TimeLeft etaAt={props.etaAt} />}
     </>
   );
 }
@@ -173,7 +187,7 @@ export function CommandProgressDetail(props: {
     return (
       <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", props.className)}>
         <ProgressBar fraction={fraction} label={label} />
-        <ProgressMeta progress={progress} />
+        <ProgressMeta progress={progress} etaAt={view?.etaAt} />
         {hint}
       </div>
     );
@@ -184,7 +198,7 @@ export function CommandProgressDetail(props: {
         <ProgressBar fraction={fraction} label={label} />
       </div>
       <div className="flex min-w-0 items-baseline gap-2">
-        <ProgressMeta progress={progress} />
+        <ProgressMeta progress={progress} etaAt={view?.etaAt} />
         {hint}
         {source ? (
           <span className="ms-auto shrink-0 text-muted-foreground/60">{gt`from ${{ source }} output`}</span>
