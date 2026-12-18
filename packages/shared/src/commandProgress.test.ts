@@ -570,13 +570,22 @@ describe("compileCommandProgressHint", () => {
     });
     const first = parseCommandProgress("processed 12", undefined, undefined, hint);
     const later = ["processed 12", "a", "b", "c", "d", "e"].join("\n");
-    const osc = parseCommandProgress(later, first, { state: 1, percent: 50 }, hint);
-    for (const previous of [first, osc]) {
-      expect(parseCommandProgress(later, previous, undefined, hint).progress).toMatchObject({
-        current: 12,
-        total: 40,
-        recognizer: "hint",
-      });
-    }
+    expect(parseCommandProgress(later, first, undefined, hint).progress).toMatchObject({
+      current: 12,
+      total: 40,
+      recognizer: "hint",
+    });
+    // Behind a terminal report the hint keeps reading, so it resumes at its newest count.
+    const behind = parseCommandProgress(
+      `${later}\nprocessed 20`,
+      first,
+      { state: 1, percent: 50 },
+      hint,
+    );
+    const after = `${later}\nprocessed 20\n${["f", "g", "h", "i", "j"].join("\n")}`;
+    expect(parseCommandProgress(after, behind, undefined, hint).progress).toMatchObject({
+      current: 20,
+      recognizer: "hint",
+    });
   });
 });

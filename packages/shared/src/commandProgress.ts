@@ -1047,22 +1047,22 @@ export function parseCommandProgress(
   const last = lines.at(-1)?.trim();
   const lastLine = last ? last.slice(0, MAX_LINE_CHARS) : undefined;
 
-  if (osc94 !== undefined && osc94.state !== 0) {
-    const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
-    // A passing terminal report must not cost the hint the reading it kept.
-    const kept =
-      hint !== undefined && previous?.hinted?.hint === hint ? previous.hinted : undefined;
-    return {
-      progress: compact({ fraction, lastLine, recognizer: "osc94" }),
-      ...(kept === undefined ? {} : { hinted: kept }),
-      remembered,
-    };
-  }
+  // Read even while a terminal report shows, so the hint's count stays current behind it.
   const fromHint =
     hint === undefined
       ? undefined
       : (hinted(lines, hint) ??
         (previous?.hinted?.hint === hint ? previous.hinted.reading : undefined));
+  if (osc94 !== undefined && osc94.state !== 0) {
+    const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
+    return {
+      progress: compact({ fraction, lastLine, recognizer: "osc94" }),
+      ...(hint === undefined || fromHint === undefined
+        ? {}
+        : { hinted: { hint, reading: fromHint } }),
+      remembered,
+    };
+  }
   if (hint !== undefined && fromHint) {
     return {
       progress: compact({ ...fromHint, lastLine, recognizer: "hint" }),
