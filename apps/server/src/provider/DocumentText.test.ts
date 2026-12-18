@@ -13,7 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
-import { extractedTextPath } from "../attachmentPaths.ts";
+import { attachmentStoragePaths, extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
@@ -67,6 +67,43 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
+  it.effect(
+    "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const path = NodePath.join(config.attachmentsDir, "pier-map.epub");
+        const { local, central, end } = buildZip({
+          mimetype: "application/epub+zip",
+          "META-INF/container.xml":
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+          "OEBPS/book.opf":
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">pier-map</dc:identifier><dc:title>Pier map</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>' +
+            '<manifest><item id="ch" href="chart.xhtml" media-type="application/xhtml+xml"/><item id="map" href="map.svg" media-type="image/svg+xml"/><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>' +
+            '<spine><itemref idref="ch"/><itemref idref="map"/></spine></package>',
+          "OEBPS/chart.xhtml":
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:s="http://www.w3.org/2000/svg"><head><title>Routes</title></head><body>' +
+            "<p>Price: <s:svg><s:text>$</s:text></s:svg>5</p>" +
+            '<figure><s:svg viewBox="0 0 200 70"><s:svg width="90" height="40"><s:text x="12" y="25">56</s:text><s:text x="72" y="25">78</s:text></s:svg><s:svg style="display:none!important"><s:text>hidden port</s:text></s:svg><s:g><s:text x="120" y="55">90</s:text></s:g></s:svg></figure></body></html>',
+          "OEBPS/map.svg":
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70">' +
+            '<text x="12" y="25"><tspan>1</tspan><tspan>2</tspan></text><svg x="36" y="0" width="100" height="70"><text x="12" y="25">34</text><text x="52" y="25">56</text></svg><text x="120" y="55">78</text></svg>',
+          "OEBPS/nav.xhtml":
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chart.xhtml">Routes</a></li><li><a href="map.svg">Piers</a></li></ol></nav></body></html>',
+        });
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const expected = "## Chapter 1\nPrice: $5\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
+        const extracted = yield* Effect.promise(() => extractDocumentText(path, ".epub"));
+        expect(extracted).toBe(expected);
+        NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
+        const documents = yield* DocumentText.DocumentText;
+        expect(yield* documents.ensure(path)).toBe(path + "-v12.txt");
+        expect(NodeFS.readFileSync(path + "-v12.txt", "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps unrelated files available during extraction", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -237,11 +274,23 @@ describe("DocumentText", () => {
           String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\field{\*\fldinst MACROBUTTON  None caf\u233\'e9 \u1048\'3f\u1084\'3f\u1103\'3f \u21517\'3f\u21069\'3f a \{b\} c\\d}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
           "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
         ],
+        [
+          "raised-and-lowered",
+          String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, H{\sub 2}O, x{\super n-1} and 10{\up6 -3}; E = mc\super 2\nosupersub  exactly\par}`,
+          "Area 10⁶ m, Ca²⁺, H₂O, xn-1 and 10⁻³; E = mc² exactly",
+        ],
+        [
+          "libreoffice-raised-and-lowered",
+          "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
+          "Ca²⁺ and H₂O, xn-1",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
+        // Text cached before raised digits were kept is extracted again.
+        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v7.txt", "Area 106 m");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -436,10 +485,21 @@ describe("DocumentText", () => {
         '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
         "</a:graphicData></a:graphic></wp:inline></w:drawing>";
       const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const apply = (name: string, argument: string, properties = "") =>
+        `<eq:func>${properties}<eq:fName>${mathRun(name)}</eq:fName><eq:e>${argument}</eq:e></eq:func>`;
       const fraction = (numerator: string, denominator: string, properties = "") =>
         `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
       const power = (base: string, exponent: string) =>
         `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+      const prescript = (base: string, lower: string, upper: string) =>
+        `<eq:sPre><eq:sPrePr><eq:ctrlPr/></eq:sPrePr><eq:sub>${lower}</eq:sub><eq:sup>${upper}</eq:sup><eq:e>${base}</eq:e></eq:sPre>`;
+      const accent = (value: string, mark?: string) =>
+        `<eq:acc>${mark === undefined ? "" : `<eq:accPr><eq:chr eq:val="${mark}"/></eq:accPr>`}<eq:e>${mathRun(value)}</eq:e></eq:acc>`;
+      const bar = (value: string, position?: string) =>
+        `<eq:bar>${position === undefined ? "" : `<eq:barPr><eq:pos eq:val="${position}"/></eq:barPr>`}<eq:e>${mathRun(value)}</eq:e></eq:bar>`;
+      const limit = (kind: "Low" | "Upp", base: string, value: string) =>
+        `<eq:lim${kind}><eq:e>${mathRun(base)}</eq:e><eq:lim>${mathRun(value)}</eq:lim></eq:lim${kind}>`;
+      const padding = `<eq:phant><eq:phantPr><eq:show eq:val="off"/></eq:phantPr><eq:e>${mathRun("−")}</eq:e></eq:phant>`;
       const series = (symbol: string, operand = mathRun("i")) =>
         `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
         `<eq:sup>${mathRun("4")}</eq:sup><eq:e>${operand}</eq:e></eq:nary>`;
@@ -449,6 +509,8 @@ describe("DocumentText", () => {
       const matrix = (first: string, second: string) =>
         `<eq:m><eq:mr><eq:e>${first && mathRun(first)}</eq:e><eq:e>${mathRun(second)}</eq:e></eq:mr>` +
         `<eq:mr><eq:e>${mathRun("4")}</eq:e><eq:e>${mathRun("5")}</eq:e></eq:mr></eq:m>`;
+      const equations = (...rows: string[]) =>
+        `<eq:eqArr><eq:eqArrPr><eq:ctrlPr/></eq:eqArrPr>${rows.map((row) => `<eq:e>${row && mathRun(row)}</eq:e>`).join("")}</eq:eqArr>`;
       const odtSalesTable =
         "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
         "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>";
@@ -494,11 +556,20 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${prescript(mathRun("C"), mathRun("6"), mathRun("14"))}${mathRun(" vs ")}${prescript(mathRun("C"), mathRun("6"), mathRun("12"))}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("x vs ")}${accent("x", "&#x307;")}${mathRun(" vs ")}${accent("x", "&#x308;")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${bar("x", "top")}${mathRun(" vs x vs ")}${bar("y")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath><eq:func><eq:fName>${limit("Low", "lim", "n→∞")}</eq:fName><eq:e>${mathRun("a")}</eq:e></eq:func>${mathRun("=0")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${apply("sin", mathRun("x"), "<eq:funcPr><eq:ctrlPr/></eq:funcPr>")}${mathRun(" vs sinx")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${apply("cos", `<eq:d><eq:e>${mathRun("2x")}</eq:e></eq:d>`)}${mathRun(" vs ")}${apply("tan", mathRun("(θ)"))}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${series("∏", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${equations("x+y=5", "x−y=1")}</eq:oMath></w:p>` +
               '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
               '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -514,10 +585,19 @@ describe("DocumentText", () => {
             "2 sqrt(1/2)",
             "10^3 vs 103",
             "y_(t+1)=y_t+1",
+            "{}_6^14 C vs {}_6^12 C",
+            "x vs x\u0307 vs x\u0308",
+            "x\u0305 vs x vs y\u0332",
+            "lim_(n→∞) a=0",
+            "sin(x) vs sinx",
+            "cos(2x) vs tan(θ)",
+            "Signs: 42 vs −42",
             "∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1",
             "[[1, 23], [4, 5]]",
             "2(3+4) vs 23+4",
+            "x+y=5; x−y=1",
             "log₂16 = 4; 10⁻³",
+            "Ca²⁺ and SO₄²⁻",
           ],
           absent: [
             "$500",
@@ -563,14 +643,22 @@ describe("DocumentText", () => {
               '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>Ca</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2+</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+              `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${prescript(mathRun("T+U"), padding, mathRun("2j+1"))}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${accent("x+y")}${mathRun(" vs ")}${accent("x", "&#x20D7;")}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${bar("x+y", "top")}${mathRun(" vs x+y")}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${limit("Low", "max", "x∈S")}${mathRun(" vs ")}${limit("Upp", "y", "2")}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${apply("exp", mathRun("x") + mathRun("+") + mathRun("y"))}${mathRun(" vs ")}${apply("sin", apply("cos", mathRun("x")))}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
               '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
               `<eq:e>${mathRun("0")}</eq:e><eq:e>${mathRun("1")}</eq:e></eq:d></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${equations("2x=4", "", "y=3x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp>` +
               '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
@@ -583,7 +671,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -602,13 +690,13 @@ describe("DocumentText", () => {
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
               '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
-              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O</text:p>' +
+              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               "</office:text></office:body></office:document-content>",
           },
           expected: [
             "Fee $700[1: Includes freight.]",
-            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
             "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
           ],
           absent: ["$500", "Reviewer note"],
@@ -679,6 +767,10 @@ describe("DocumentText", () => {
               '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
               '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+              '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
+              "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
+              '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
@@ -708,6 +800,7 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
+            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯.",
             "Terms: x_i^2+x_(i^2).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
@@ -755,21 +848,36 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v8.txt", "12345");
             NodeFS.writeFileSync(path + "-v9.txt", "23+4 vs 23+4");
             NodeFS.writeFileSync(path + "-v10.txt", "i=14i vs i=14i");
+            NodeFS.writeFileSync(path + "-v11.txt", "Signs: −42 vs −42");
+            NodeFS.writeFileSync(path + "-v12.txt", "Signs: −42 vs −42");
+            NodeFS.writeFileSync(path + "-v13.txt", "x vs x vs x");
+            NodeFS.writeFileSync(path + "-v14.txt", "Ca2+ and SO₄2−");
+            NodeFS.writeFileSync(path + "-v15.txt", "x+y=5x−y=1");
+            NodeFS.writeFileSync(path + "-v16.txt", "limn→∞a=0");
+            NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
+            NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
+            NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
+            NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
+            NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
+            NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
-          if (item.ext === "ods") NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+          if (item.ext === "ods") {
+            NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+            NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+          }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
@@ -781,6 +889,14 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v8.txt", "12345");
             NodeFS.writeFileSync(path + "-v9.txt", "01");
             NodeFS.writeFileSync(path + "-v10.txt", "01x");
+            NodeFS.writeFileSync(path + "-v11.txt", "x_(−)^2");
+            NodeFS.writeFileSync(path + "-v12.txt", "x+y vs x");
+            NodeFS.writeFileSync(path + "-v13.txt", "Ca2+");
+            NodeFS.writeFileSync(path + "-v14.txt", "2x=4y=3x");
+            NodeFS.writeFileSync(path + "-v15.txt", "maxx∈S vs y2");
+            NodeFS.writeFileSync(path + "-v16.txt", "2j+1T+U");
+            NodeFS.writeFileSync(path + "-v17.txt", "x+y vs x+y");
+            NodeFS.writeFileSync(path + "-v18.txt", "expx+y vs sincosx");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -792,15 +908,18 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v7.txt", "A = (1235)");
             NodeFS.writeFileSync(path + "-v8.txt", "1 2, 1, 2");
             NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
+            NodeFS.writeFileSync(path + "-v11.txt", "Series: ∑i=1234i+∏kx→.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v4.txt"
-              : item.ext === "docx" || item.ext === "pptx"
-                ? path + "-v11.txt"
-                : item.ext === "epub"
-                  ? path + "-v10.txt"
-                  : extractedTextPath(path);
+              ? path + "-v6.txt"
+              : item.ext === "docx"
+                ? path + "-v20.txt"
+                : item.ext === "pptx"
+                  ? path + "-v19.txt"
+                  : item.ext === "epub"
+                    ? path + "-v12.txt"
+                    : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
@@ -823,6 +942,64 @@ describe("DocumentText", () => {
           );
         }
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("extracts a Word document whose caption after a figure holds a text box table", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps"><w:body>' +
+          '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+          '<wp:docPr descr="Sales chart"/>' +
+          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+          "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>" +
+          '<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Sales chart</w:t></w:r>' +
+          "<w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent>" +
+          "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "<w:p><w:r><w:t>Body text after figure.</w:t></w:r></w:p>" +
+          "</w:body></w:document>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "caption-text-box.docx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toContain("Body text after figure.");
+      expect(extracted).toContain("Item\tQ1");
+      expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("omits picture file names saved as descriptions from ODP text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      // LibreOffice saves a PowerPoint picture's descr, often just its file name, as svg:desc.
+      const frame = (description: string) =>
+        '<draw:frame draw:name="Picture 2"><draw:image xlink:href="Pictures/1.png"><text:p/></draw:image>' +
+        `<svg:desc>${description}</svg:desc></draw:frame>`;
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+          '<office:body><office:presentation><draw:page draw:name="page1">' +
+          "<draw:frame><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame>" +
+          frame("photo.png") +
+          frame("Weekly deliveries rose from 22 to 31") +
+          frame("File: Proposed budget for next year") +
+          frame("/orders returns the current customer’s orders") +
+          frame("See the revised wiring diagram in diagrams/flow.png") +
+          "</draw:page></office:presentation></office:body></office:document-content>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "picture-file-name.odp");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".odp"));
+      expect(extracted).toContain("Quarterly results");
+      expect(extracted).toContain("Weekly deliveries rose from 22 to 31");
+      expect(extracted).toContain("File: Proposed budget for next year");
+      expect(extracted).toContain("/orders returns the current customer’s orders");
+      expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
+      expect(extracted).not.toContain("photo.png");
     }).pipe(Effect.provide(layer)),
   );
 });
