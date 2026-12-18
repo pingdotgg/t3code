@@ -783,3 +783,36 @@ it("preserves Office Math group characters in Word and PowerPoint extracts", asy
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps cursor-style codes out of notebook extracts", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ipynb-cursor-"));
+  try {
+    const path = NodePath.join(folder, "cursor-shape.ipynb");
+    const cursorStyle = "\u001b[2 q";
+    const outputs = [
+      { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+      { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+      {
+        output_type: "error",
+        ename: "ValueError",
+        evalue: "bad value",
+        traceback: [cursorStyle + "Check input"],
+      },
+      { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
+    ];
+    await NodeFSP.writeFile(
+      path,
+      JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+    );
+    const extracted = await extractDocumentText(path, ".ipynb");
+    expect(extracted).toContain("Build passed");
+    expect(extracted).toContain("Report ready");
+    expect(extracted).toContain("ValueError: bad value");
+    expect(extracted).toContain("Check input");
+    expect(extracted).toContain("Existing green text");
+    expect(extracted).not.toContain(" qBuild");
+    expect(extracted).not.toContain(" qReport");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
