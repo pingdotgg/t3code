@@ -360,9 +360,34 @@ describe("parseCommandProgress", () => {
   it("lets a count on the last line replace an earlier tool's summary", () => {
     const summary = "      Tests  40 passed (40)\n";
     const first = parseCommandProgress(`${summary}[1/10] upload`);
-    expect(first.progress?.recognizer).toBeUndefined();
+    // Until the count is confirmed, the summary's reading stands rather than blanking the bar.
+    expect(first.progress?.recognizer).toBe("tests");
     const second = parseCommandProgress(`${summary}[1/10] upload\n[2/10] upload`, first);
     expect(second.progress).toMatchObject({ current: 2, total: 10, recognizer: "generic" });
+  });
+
+  it("never reads a slash date as a count", () => {
+    const first = parseCommandProgress("2026/12/18 08:00:00 worker started");
+    const second = parseCommandProgress("2026/12/18 08:00:02 worker ready", first);
+    expect(second.progress?.recognizer).toBeUndefined();
+  });
+
+  it("counts pytest-xdist failures and starts a second Terraform apply at zero", () => {
+    const xdist =
+      "[gw1] [ 1/10] FAILED tests/t.py::test_a\n[gw0] [ 2/10] PASSED tests/t.py::test_b";
+    expect(parseCommandProgress(xdist).progress).toMatchObject({
+      current: 2,
+      total: 10,
+      counts: { failed: 1 },
+    });
+    const applies = [
+      "Plan: 1 to add, 0 to change, 0 to destroy.",
+      "a.x: Creation complete after 1s [id=1]",
+      "Apply complete! Resources: 1 added, 0 changed, 0 destroyed.",
+      "Plan: 1 to add, 0 to change, 0 to destroy.",
+      "b.y: Creating...",
+    ].join("\n");
+    expect(parseCommandProgress(applies).progress).toMatchObject({ current: 0, total: 1 });
   });
 
   it("reads a percent beside a slash pair that is not a count", () => {

@@ -26,14 +26,15 @@ export interface RememberedProgress {
   readonly wgetBytes?: number;
   /** BuildKit steps by their `#N` id; a step's log lines carry only that id. */
   readonly dockerSteps?: ReadonlyMap<string, Determinate>;
-  /** Finished pytest progress lines already counted, so each counts once. */
-  readonly pytestCounted?: ReadonlySet<string>;
+  /** Hashes of the finished pytest progress lines already counted, so each counts once. */
+  readonly pytestCounted?: ReadonlySet<number>;
   readonly pytestFailed?: number;
   /** pnpm's `Packages: +N`, the total its `added` counter climbs to. */
   readonly pnpmPackages?: number;
-  /** Terraform's plan total, and the completion lines of the resources applied so far. */
+  /** Terraform's plan total, and the resources applied so far, counted once by line hash. */
   readonly terraformPlanned?: number;
-  readonly terraformDone?: ReadonlySet<string>;
+  readonly terraformCounted?: ReadonlySet<number>;
+  readonly terraformDone?: number;
   /** Image layers by id, and whether each finished pulling or pushing. */
   readonly dockerLayers?: ReadonlyMap<string, boolean>;
 }
@@ -65,6 +66,8 @@ const SCAN_LINES = 40;
 /** Progress fits well inside this; longer lines only cost regex time. */
 const MAX_SCAN_LINE_CHARS = 512;
 const MAX_REMEMBERED_ENTRIES = 500;
+/** Above the lines of a full output tail, so a counted line still in view is never counted twice. */
+const MAX_COUNTED_LINES = 8192;
 /** Agent templates are matched on the server every second, so they and their input stay small. */
 const MAX_HINT_TEMPLATE_CHARS = 200;
 const HINT_SCAN_LINES = 5;
@@ -79,6 +82,8 @@ const PYTEST_COLLECTED =
 // pytest ends each line with its percent; pytest-xdist starts with it: "[gw0] [ 45%] PASSED …".
 const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$|^\[gw\d+\] \[\s*(\d{1,3})%\]/u;
 const XDIST_HEADER = /^\d+ workers \[(\d+) items?\]/u;
+/** Any finished pytest result line, in percent or xdist's count style, whose failures count. */
+const PYTEST_RESULT = /\[\s*\d{1,3}%\]\s*$|^\[gw\d+\] \[\s*(?:\d{1,3}%|\d+\/\d+)\]/u;
 // Default output: "tests/test_a.py ..F.  [ 10%]"; -q prints the dots alone.
 const PYTEST_DOTS = /^(?:\S+\s+)?([.FEsxX]+)\s+\[\s*\d{1,3}%\]\s*$/u;
 const FFMPEG_DURATION = /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u;
@@ -450,7 +455,7 @@ const pip: Recognizer = {
         at,
       };
     }
-    const bar = lastMatchAt(lines, /━+\s+([\d.]+)\/([\d.]+) (kB|MB|GB)\b/u);
+    const bar = lastMatchAt(lines, /(?<!━)━+\s+([\d.]+)\/([\d.]+) (kB|MB|GB)\b/u);
     if (!bar) return undefined;
     const [match, at] = bar;
     const current = parseSize(`${match[1]}${match[3]}`, 1000);
@@ -674,7 +679,7 @@ const terraform: Recognizer = {
     const hit = lastMatchAt(lines, TERRAFORM_ACTIVITY);
     if (!hit || !planned) return undefined;
     return found(
-      counter(remembered.terraformDone?.size ?? 0, planned, {
+      counter(remembered.terraformDone ?? 0, planned, {
         unit: "items",
         noun: "resources",
       }),
@@ -797,11 +802,20 @@ function hinted(
   return undefined;
 }
 
-function bounded<C extends Map<string, unknown> | Set<string>>(collection: C): C {
-  while (collection.size > MAX_REMEMBERED_ENTRIES) {
-    collection.delete(collection.keys().next().value!);
-  }
+function bounded<K, V>(collection: Map<K, V>, max?: number): Map<K, V>;
+function bounded<K>(collection: Set<K>, max?: number): Set<K>;
+function bounded(collection: Map<unknown, unknown> | Set<unknown>, max = MAX_REMEMBERED_ENTRIES) {
+  while (collection.size > max) collection.delete(collection.keys().next().value);
   return collection;
+}
+
+/** 32-bit FNV-1a; the counted-line sets hold thousands of lines, so they keep hashes. */
+function lineHash(line: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < line.length; index += 1) {
+    hash = Math.imul(hash ^ line.charCodeAt(index), 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 function remember(
@@ -815,17 +829,17 @@ function remember(
   const packages = lastMatch(lines, PNPM_PACKAGES);
   const plan = lastMatch(lines, TERRAFORM_PLAN);
   const dockerSteps = new Map(previous.dockerSteps);
-  const terraformDone = new Set(previous.terraformDone);
   const dockerLayers = new Map(previous.dockerLayers);
-  // Evicting an old line keeps its failures in the total; only the newest lines are seen again.
+  // Counted lines leave the sets only once they have left the tail, so none is counted twice.
   let pytestCounted = new Set(previous.pytestCounted);
   let pytestFailed = previous.pytestFailed ?? 0;
+  let terraformCounted = new Set(previous.terraformCounted);
+  let terraformDone = previous.terraformDone ?? 0;
   for (const raw of lines) {
     const line = raw.trim();
     const step = BUILDKIT_STEP.exec(line);
     const progress = step ? dockerStep(step[2]!, step[3]!, step[4]!) : undefined;
     if (step && progress) dockerSteps.set(step[1]!, progress);
-    if (TERRAFORM_DONE.test(line)) terraformDone.add(line);
     const layer = DOCKER_LAYER.exec(line);
     if (layer) {
       dockerLayers.set(
@@ -833,16 +847,32 @@ function remember(
         dockerLayers.get(layer[1]!) === true || DOCKER_LAYER_DONE.has(layer[2]!),
       );
     }
-    // Everything after a `collected` line in view is in view too, so recounting from it is exact.
-    if (PYTEST_COLLECTED.test(line)) {
+    // A session header starts its counts over. Everything after a header in view is in view
+    // too, so recounting from it is exact.
+    if (PYTEST_COLLECTED.test(line) || XDIST_HEADER.test(line)) {
       pytestCounted = new Set();
       pytestFailed = 0;
       continue;
     }
-    if (!PYTEST_PERCENT.test(line) || pytestCounted.has(line)) continue;
+    if (TERRAFORM_PLAN.test(line)) {
+      terraformCounted = new Set();
+      terraformDone = 0;
+      continue;
+    }
+    if (TERRAFORM_DONE.test(line)) {
+      const hash = lineHash(line);
+      if (!terraformCounted.has(hash)) {
+        terraformCounted.add(hash);
+        terraformDone += 1;
+      }
+      continue;
+    }
+    if (!PYTEST_RESULT.test(line)) continue;
+    const hash = lineHash(line);
+    if (pytestCounted.has(hash)) continue;
     const failed = pytestLineFailures(line);
     if (failed > 0) {
-      pytestCounted.add(line);
+      pytestCounted.add(hash);
       pytestFailed += failed;
     }
   }
@@ -863,10 +893,14 @@ function remember(
     ...(wgetBytes === undefined ? {} : { wgetBytes }),
     ...(pnpmPackages === undefined ? {} : { pnpmPackages }),
     ...(terraformPlanned === undefined ? {} : { terraformPlanned }),
-    ...(terraformDone.size > 0 ? { terraformDone: bounded(terraformDone) } : {}),
+    ...(terraformCounted.size > 0
+      ? { terraformCounted: bounded(terraformCounted, MAX_COUNTED_LINES), terraformDone }
+      : {}),
     ...(dockerLayers.size > 0 ? { dockerLayers: bounded(dockerLayers) } : {}),
     ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
-    ...(pytestCounted.size > 0 ? { pytestCounted: bounded(pytestCounted), pytestFailed } : {}),
+    ...(pytestCounted.size > 0
+      ? { pytestCounted: bounded(pytestCounted, MAX_COUNTED_LINES), pytestFailed }
+      : {}),
   };
 }
 
@@ -907,7 +941,8 @@ function genericMatch(
 ): { readonly key: string; readonly value: number; readonly progress: Determinate } | undefined {
   const pair =
     /[[(](\d+)\s*\/\s*(\d+)[\])]/u.exec(line) ??
-    /\b(\d+)\s*\/\s*(\d+)\b(?![\d/.:-])/u.exec(line) ??
+    // A slash date like 2026/12/18 is not a count, wherever the match would start in it.
+    /(?<![\d/.:-])\b(\d+)\s*\/\s*(\d+)\b(?![\d/.:-])/u.exec(line) ??
     /\b(\d+) of (\d+)\b/u.exec(line);
   const count = pair ? counter(Number(pair[1]), Number(pair[2]), { unit: "items" }) : undefined;
   if (pair && count) return { key: `count:${pair[2]}`, value: Number(pair[1]), progress: count };
@@ -956,13 +991,11 @@ export function parseCommandProgress(
       latest = { ...reading, id: recognizer.id };
     }
   }
-  const generic = lastLine === undefined ? undefined : genericMatch(lastLine);
+  const generic = last === undefined ? undefined : genericMatch(last);
+  const recognized = latest && compact({ ...latest.progress, lastLine, recognizer: latest.id });
   // A count on the last line is newer than any recognizer reading above it.
-  if (latest && (generic === undefined || latest.at === lines.length - 1)) {
-    return {
-      progress: compact({ ...latest.progress, lastLine, recognizer: latest.id }),
-      remembered,
-    };
+  if (recognized && (generic === undefined || latest!.at === lines.length - 1)) {
+    return { progress: recognized, remembered };
   }
   if (generic) {
     const prior = previous?.candidate;
@@ -974,7 +1007,8 @@ export function parseCommandProgress(
           candidate,
           remembered,
         }
-      : { progress: compact({ lastLine }), candidate, remembered };
+      : // Until a second frame confirms the count, a recognizer's reading stands.
+        { progress: recognized ?? compact({ lastLine }), candidate, remembered };
   }
   return { progress: lastLine === undefined ? undefined : { lastLine }, remembered };
 }
