@@ -610,10 +610,16 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             yield* Deferred.fail(terminationFailure, error);
             yield* failAllExtPending(error);
             yield* emitClientProtocolError(error);
+            const interrupted =
+              Exit.isFailure(classified) && Cause.hasInterruptsOnly(classified.cause);
             if (options.onTermination) {
-              yield* options.onTermination(error);
+              if (interrupted) {
+                yield* Effect.forkDetach(options.onTermination(error));
+              } else {
+                yield* restore(options.onTermination(error));
+              }
             }
-            if (Exit.isFailure(classified) && Cause.hasInterruptsOnly(classified.cause)) {
+            if (interrupted) {
               return yield* Effect.failCause(classified.cause);
             }
           }),
