@@ -177,6 +177,7 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly autoThreadEnvMode?: boolean;
 }
 
 export function redactServerSettingsForClient(
@@ -205,6 +206,17 @@ export function redactServerSettingsForClient(
           Object.entries(shaped.usageLimitSources).filter(
             ([, source]) => source.kind === "cliproxy",
           ),
+        ),
+    // Older clients reject the whole payload on a project's "auto"; New worktree keeps its isolation.
+    projectSettingsOverrides: client.autoThreadEnvMode
+      ? shaped.projectSettingsOverrides
+      : Object.fromEntries(
+          Object.entries(shaped.projectSettingsOverrides).map(([projectId, overrides]) => [
+            projectId,
+            overrides.defaultThreadEnvMode === "auto"
+              ? { ...overrides, defaultThreadEnvMode: "worktree" }
+              : overrides,
+          ]),
         ),
   });
 }
