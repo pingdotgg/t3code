@@ -1,6 +1,7 @@
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Pressable, View, type ViewInstance } from "react-native";
+import Animated from "react-native-reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { deriveContextWindowDisplay } from "@t3tools/client-runtime/state/context-window";
@@ -27,6 +28,7 @@ type UsageProps = {
   readonly draftText: string;
   readonly hidden: boolean;
   readonly commandMenu: CommandMenu | null;
+  readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
 };
 
 function useUsagePresentation(props: UsageProps) {
@@ -93,7 +95,9 @@ export function ComposerContextUsage(props: UsageProps) {
   const { copy, percentage } = useUsageCopy(props.thread);
   return (
     <>
-      {!open && !props.hidden ? <ComposerSuggestions menu={props.commandMenu} /> : null}
+      {!open && !props.hidden ? (
+        <ComposerSuggestions menu={props.commandMenu} style={props.commandMenuStyle} />
+      ) : null}
       <Pressable
         ref={setAnchor}
         accessibilityLabel={copy.label}
@@ -118,16 +122,24 @@ export function ComposerContextUsage(props: UsageProps) {
   );
 }
 
-function ComposerSuggestions({ menu }: { readonly menu: CommandMenu | null }) {
+function ComposerSuggestions({
+  menu,
+  style,
+}: {
+  readonly menu: CommandMenu | null;
+  readonly style?: ComponentProps<typeof Animated.View>["style"];
+}) {
   return menu?.trigger && (menu.items.length > 0 || menu.trigger.kind === "pull-request") ? (
     <ComposerPopoverAnchor>
-      <ComposerCommandPopover
-        items={menu.items}
-        triggerKind={menu.trigger.kind}
-        isLoading={menu.isLoading}
-        error={menu.error}
-        onSelect={menu.onSelect}
-      />
+      <Animated.View style={style}>
+        <ComposerCommandPopover
+          items={menu.items}
+          triggerKind={menu.trigger.kind}
+          isLoading={menu.isLoading}
+          error={menu.error}
+          onSelect={menu.onSelect}
+        />
+      </Animated.View>
     </ComposerPopoverAnchor>
   ) : null;
 }

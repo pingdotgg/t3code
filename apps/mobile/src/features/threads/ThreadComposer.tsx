@@ -22,7 +22,7 @@ import {
 } from "@t3tools/contracts";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
@@ -144,6 +144,7 @@ export interface ThreadComposerProps {
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
+  readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
   readonly rowRef?: AnimatedRef<Animated.View>;
@@ -780,6 +781,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           draftText={draftMessage}
           hidden={props.hidden}
           commandMenu={isSubmissionLocked ? null : composerMenu}
+          commandMenuStyle={props.commandMenuStyle}
         />
         <ComposerSurface
           animateLayout={false}
