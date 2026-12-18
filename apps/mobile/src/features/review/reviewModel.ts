@@ -90,6 +90,7 @@ export interface ReviewRenderableFile {
   readonly languageHint: string | null;
   /** The new side's blob id from the patch's index line, which a viewed mark pins. */
   readonly newObjectId?: string;
+  readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
   // Only populated after validating the entire raw file block against its original hunk count.
@@ -556,6 +557,7 @@ function mapRenderableFile(
     deletions,
     languageHint: file.lang ?? null,
     ...(file.newObjectId ? { newObjectId: file.newObjectId } : {}),
+    hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,
     completePatchSource: completePatchSource(file, rawPatch),
