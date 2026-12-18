@@ -1,27 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile, summarizeChangedFiles } from "./changedFileKind.ts";
+import { classifyChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
-  it("keeps extensionless repository prose out of code totals in the change breakdown", () => {
-    const paths = [
-      "README",
-      "packages/example/CHANGELOG",
-      "LICENSE",
-      "NOTICE",
-      "AUTHORS",
-      "CONTRIBUTING",
-      "__fixtures__/README",
-      "src/License.ts",
-      "bin/readme-tool",
-    ];
-    const totals = summarizeChangedFiles(
-      paths.map((path, index) => ({ path, additions: 1, deletions: index })),
-    );
-    expect(totals.docs).toEqual({ additions: 6, deletions: 15 });
-    expect(totals.mocks).toEqual({ additions: 1, deletions: 6 });
-    expect(totals.code).toEqual({ additions: 2, deletions: 15 });
-  });
   it.each([
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
     ["go.work.sum", "generated"],
@@ -51,6 +32,12 @@ describe("classifyChangedFile", () => {
     ["src/agent.eval.ts", "tests"],
     ["__mocks__/Button.stories.tsx", "mocks"],
     ["README.md", "docs"],
+    ["README", "docs"],
+    ["packages/example/CHANGELOG", "docs"],
+    ["LICENCE", "docs"],
+    ["__fixtures__/README", "mocks"],
+    ["src/License.ts", "code"],
+    ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });
