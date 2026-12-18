@@ -34,6 +34,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadDeliveryStatusPrompt,
+  normalizeMatchedDeliveryStatusRuleIds,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -400,7 +401,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   const classifyThreadDeliveryStatus: ProviderTextGeneration["classifyThreadDeliveryStatus"] =
     Effect.fn("MuseTextGeneration.classifyThreadDeliveryStatus")(function* (input) {
-      return yield* runMuseJson({
+      if (input.rules.length === 0) {
+        return { matchedRuleIds: [] };
+      }
+      const result = yield* runMuseJson({
         operation: "classifyThreadDeliveryStatus",
         ...buildThreadDeliveryStatusPrompt(input),
         modelSelection: input.modelSelection,
@@ -410,6 +414,9 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
           responseTimeout: input.responseTimeout,
         }),
       );
+      return {
+        matchedRuleIds: normalizeMatchedDeliveryStatusRuleIds(result.matchedRuleIds, input.rules),
+      };
     });
   return {
     generateCommitMessage,
