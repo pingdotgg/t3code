@@ -119,8 +119,9 @@ function createPositionAnchor(anchor: HTMLElement, holdPositionOnExit: boolean) 
       if (!rect || (!frozen && anchor.isConnected)) rect = anchor.getBoundingClientRect();
       return rect;
     },
-    freeze() {
-      frozen = holdPositionOnExit;
+    /** A press always holds: the trigger's own click can move or remove it during the fade. */
+    freeze(always = false) {
+      frozen = always || holdPositionOnExit;
     },
     resume() {
       frozen = false;
@@ -348,14 +349,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           stopSafePolygon();
           if (current.current?.open) {
             lastClosedAt.current = 0;
-            current.current.positionAnchor.freeze();
+            current.current.positionAnchor.freeze(true);
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
         if (current.current.open) lastClosedAt.current = 0;
-        current.current.positionAnchor.freeze();
+        current.current.positionAnchor.freeze(true);
         commit({ ...current.current, open: false });
       },
       release(anchor) {
