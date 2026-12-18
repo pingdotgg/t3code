@@ -140,6 +140,16 @@ export function handoffBudget(input: {
   );
 }
 
+export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+
+// Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
+export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "command_execution" || item.output === undefined) return item;
+  if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
+  const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
