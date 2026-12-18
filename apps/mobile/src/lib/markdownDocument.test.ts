@@ -29,6 +29,8 @@ describe("bare URLs", () => {
       "Log in at <https://example.xyz/login?next=/repos/3> now",
     ],
     ["See **https://example.xyz/glob/*.ts**", "See **<https://example.xyz/glob/*.ts>**"],
+    ["See https://example.xyz/price/$5 now", "See <https://example.xyz/price/$5> now"],
+    ["参考链接：https://example.xyz/price/$5 。", "参考链接：<https://example.xyz/price/$5> 。"],
   ])("are wrapped for the native renderer: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
   });
@@ -37,7 +39,8 @@ describe("bare URLs", () => {
     "参考：<https://example.com>",
     "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
     '<img src="https://example.xyz/a.png?a=',
-  ])("are left alone in links, code and HTML attributes: %s", (markdown) => {
+    "Between $a$ and https://example.xyz/$b$",
+  ])("are left alone in links, code, HTML attributes and math: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
   });
 });

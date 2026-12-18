@@ -23,11 +23,16 @@ const autolinkParser = unified()
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
   SCRIPT_PUNCTUATION.test(markdown);
 
-/** md4c may read `$`, `\(` or `\[` in this block as math when math rendering is on, and a URL inside math is not a link. */
+/**
+ * md4c may read a `$` pair, `\(` or `\[` in this block as math when math rendering is on, and a URL
+ * inside math is not a link. A lone `$` can't open math, so it doesn't count.
+ */
 export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
   return (
     (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
-    /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
+    /(?<!\\)\$[^]*(?<!\\)\$|\\[([]/.test(
+      source.slice(node.position?.start.offset, node.position?.end.offset),
+    )
   );
 }
 
