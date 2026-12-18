@@ -348,6 +348,45 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("does not replay a steered server notice the turn read", () => {
+    const t1 = Thread.ref("launch-notice-read");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(Thread.queue(t1, "launched thread ended", launchNotice)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
+  it.effect("holds a server notice whose steer Stop retired before it was sent", () => {
+    const t1 = Thread.ref("launch-notice-unsent");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(Thread.steer(t1, "progress?")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "progress?" }),
+      // The notice's steer waits behind the outstanding one and never reaches the provider.
+      Story.when(Thread.queue(t1, "launched thread ended", launchNotice)),
+      Story.runs(t1, ["running"]),
+
+      // Stop is accepted but never confirmed; the 2s bound settles it and retires both steers.
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("2 seconds"),
+      Story.resumeQueuedRuns(),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+
+      Story.when(Thread.send(t1, "resume")),
+      Story.turnStarts(t1, "resume"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "launched thread ended"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed", "completed"]),
+    );
+  });
+
   it.effect(
     "holds a steered server notice the provider cancelled unread as its turn failed",
     () => {

@@ -204,7 +204,11 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
-import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import type {
+  OrchestrationEffectRequestV2,
+  OrchestrationEffectV2,
+  PendingOrchestrationEffectV2,
+} from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -4125,6 +4129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
 
+  // Cancelled before any worker claimed it, so the provider never saw the message.
+  const steerNeverSent = (steer: OrchestrationEffectV2 | undefined) =>
+    steer?.status === "cancelled" && steer.attemptCount === 0;
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4132,7 +4140,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message", "notification"],
       // A provider can cancel a steered notice it never read, as Pi does when its transport closes.
-      turnItemStatuses: ["pending", "cancelled"],
+      // An ended run's notice also reads completed when Stop retired its steer before it was sent.
+      turnItemStatuses:
+        runIds === undefined ? ["pending", "cancelled"] : ["pending", "cancelled", "completed"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
     // A steered system notice shows as a notification item, which does not name its message.
@@ -4162,9 +4172,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return [{ item, messageId: item.messageId }];
       }
       const notice =
-        item.type === "notification" && (item.status === "pending" || item.status === "cancelled")
-          ? noticeIds.find((n) => n.id === item.id)
-          : undefined;
+        item.type === "notification" ? noticeIds.find((n) => n.id === item.id) : undefined;
       return notice === undefined ? [] : [{ item, messageId: notice.message.id }];
     });
     if (unread.length === 0) return;
@@ -4184,6 +4192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message === undefined ||
         // A notice that is its run's own prompt was queued, not steered.
         run.userMessageId === message.id ||
+        (item.status === "completed" && !steerNeverSent(firstSteers.get(message.id))) ||
         isActiveRun(run) ||
         (yield* awaitsCheckpointCapture(run))
       ) {
