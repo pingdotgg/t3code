@@ -366,7 +366,10 @@ export function QueuedRunsControl({
                 event.preventDefault();
                 setDropTarget(item.runId);
               }}
-              onDragLeave={() => setDropTarget(null)}
+              onDragLeave={(event) => {
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                setDropTarget(null);
+              }}
               onDrop={(event) => {
                 if (!canDrop || !draggedRunId) return;
                 event.preventDefault();
@@ -404,6 +407,7 @@ export function QueuedRunsControl({
                         aria-hidden="true"
                         className="flex size-6 cursor-grab items-center justify-center"
                         onDragStart={(event) => {
+                          event.dataTransfer.setData("application/x-t3-queued-run", "1");
                           event.dataTransfer.effectAllowed = "move";
                           setDraggedRunId(item.runId);
                         }}
