@@ -10394,11 +10394,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
-          // A backgrounded command's call returns at once; its tail runs until task_notification.
-          if (
-            toolCall.backgrounded !== true &&
-            inputRecordValue(toolCall.input, "run_in_background") !== true
-          ) {
+          // A command launched in or moved to the background returns a task id while it keeps
+          // running; its tail runs until task_notification.
+          const handedToBackground =
+            toolCall.backgrounded === true ||
+            (input.output.type === "structured_tool_use_result" &&
+              typeof input.output.value === "object" &&
+              input.output.value !== null &&
+              typeof Reflect.get(input.output.value, "backgroundTaskId") === "string");
+          if (!handedToBackground) {
             yield* stopTaskOutputTail(toolCall.nativeItemId);
           }
           yield* emitToolCallArtifacts(
