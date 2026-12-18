@@ -6,6 +6,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
@@ -16,6 +17,23 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
   expect(
     markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
   ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
+
+describe("markdownWithNativeAutolinks", () => {
+  it("wraps bare URLs whose host md4c rejects, like a preview-branch `--` host", () => {
+    expect(
+      markdownWithNativeAutolinks("The demo at (https://demo--app.labs.example.xyz/a_(b)) runs."),
+    ).toBe("The demo at (<https://demo--app.labs.example.xyz/a_(b)>) runs.");
+  });
+
+  it.each([
+    "See `curl https://demo--app.example.xyz` here",
+    "```\nhttps://demo--app.example.xyz\n```",
+    "[docs](https://demo--app.example.xyz) and [https://demo--app.example.xyz now](u)",
+    "<https://demo--app.example.xyz> and https://example.com/a--b",
+  ])("leaves code, links and hosts md4c accepts alone: %s", (markdown) => {
+    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+  });
 });
 
 describe("markdownParts", () => {

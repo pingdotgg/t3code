@@ -929,3 +929,40 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
 );
+
+// md4c ends a bare URL's host at two punctuation marks in a row and leaves the URL plain text, so
+// a preview-branch host like `demo--app.example.xyz` needs `<url>` to link. apps/mobile does the same.
+const NATIVE_UNLINKABLE_URL = /(?<![^\s*_~(])(?<!\]\()https?:\/\/[^/?#\s<]*?[-_.][-_][^\s<]*/gi;
+const CODE_SPAN = /(`+).*?(?<!`)\1(?!`)/g;
+
+function autolinkEnd(url: string): number {
+  let end = url.length;
+  for (;;) {
+    const last = url[end - 1]!;
+    if ("?!.,:*_~".includes(last)) end -= 1;
+    else if (last !== ")") return end;
+    const head = url.slice(0, end);
+    if (head.split(")").length > head.split("(").length) end -= 1;
+    else return end;
+  }
+}
+
+/** Wraps bare URLs md4c would leave as plain text (see above) as `<url>`, outside code and links. */
+export const markdownWithNativeAutolinks = cached((markdown: string): string => {
+  if (!/https?:\/\/[^/?#\s<]*?[-_.][-_]/i.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
+    if (code) return;
+    const text = line.replace(CODE_SPAN, (span) => "x".repeat(span.length));
+    for (const match of text.matchAll(NATIVE_UNLINKABLE_URL)) {
+      const before = text.slice(0, match.index);
+      if (before.split("[").length > before.split("]").length) continue;
+      const from = start + match.index;
+      const to = from + autolinkEnd(match[0]);
+      result += `${markdown.slice(cursor, from)}<${markdown.slice(from, to)}>`;
+      cursor = to;
+    }
+  });
+  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+});
