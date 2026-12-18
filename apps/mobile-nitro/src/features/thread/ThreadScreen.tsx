@@ -689,8 +689,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       return;
     }
     handledDeletedPreviewKeyRef.current = hideDeletedPreviewKey;
-    hideInspector?.();
-  }, [hideDeletedPreviewKey, hideInspector]);
+    if (navigation.isFocused()) {
+      hideInspector?.();
+    }
+  }, [hideDeletedPreviewKey, hideInspector, navigation]);
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);

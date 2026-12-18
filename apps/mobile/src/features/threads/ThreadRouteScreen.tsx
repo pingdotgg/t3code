@@ -689,7 +689,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       : {}),
   });
   if (deletedSideChatOutcome.kind === "hide-docked") {
-    return null;
+    return <ThreadScreenFallback>{null}</ThreadScreenFallback>;
   }
   if (deletedSideChatOutcome.kind !== "none") {
     return (
@@ -700,6 +700,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
             ? props.inspectorPresentation.onClose
             : undefined
         }
+        emptyView={<ThreadScreenFallback>{null}</ThreadScreenFallback>}
         loadingView={<OpeningThreadLoadingScreen />}
       />
     );

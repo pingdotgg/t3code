@@ -139,6 +139,7 @@ private constructor(
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
   private var lastStructuralSignature: String? = null
+  private var lastButtonMenuSignature: String? = null
   private var buttonMenu: T3Menu? = null
   private var lastTitleSignature: String? = null
   private var wasShown = false
@@ -147,6 +148,7 @@ private constructor(
 
   private val chromeListener: () -> Unit = {
     lastStructuralSignature = null
+    lastButtonMenuSignature = null
     lastTitleSignature = null
     applyToToolbar()
   }
@@ -156,6 +158,7 @@ private constructor(
     if (shown && !wasShown) {
       wasShown = true
       lastStructuralSignature = null
+      lastButtonMenuSignature = null
       lastTitleSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
@@ -192,6 +195,7 @@ private constructor(
   override fun onActivityAttached(activity: FragmentActivity) {
     configuredToolbar = null
     lastStructuralSignature = null
+    lastButtonMenuSignature = null
     lastTitleSignature = null
     nativeState.view.post {
       applyToToolbar()
@@ -202,6 +206,7 @@ private constructor(
   override fun onActivityDetached() {
     configuredToolbar = null
     lastStructuralSignature = null
+    lastButtonMenuSignature = null
     lastTitleSignature = null
   }
 
@@ -549,6 +554,7 @@ private constructor(
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
     lastStructuralSignature = null
+    lastButtonMenuSignature = null
     lastTitleSignature = null
     wasShown = false
     if (activeOwnerByToolbar[toolbar] === this) {
@@ -645,6 +651,22 @@ private constructor(
     val filterCustomized = isFilterCustomized()
     val hasFilters = filters.isNotEmpty()
     val hasOverflow = menuItems.any { !it.id.startsWith(BUTTON_MENU_PREFIX) }
+    val buttonMenuSignature = buildString {
+      menuItems.forEach {
+        if (it.id.startsWith(BUTTON_MENU_PREFIX)) {
+          append('|').append(it.id).append(':').append(it.title).append(':')
+          append(it.subtitle ?: "").append(':').append(it.systemImage ?: "").append(':')
+          append(it.on).append(':').append(it.disabled == true).append(':')
+          append(it.destructive == true)
+        }
+      }
+    }
+    if (buttonMenuSignature != lastButtonMenuSignature) {
+      lastButtonMenuSignature = buttonMenuSignature
+      buttonMenu?.dismiss()
+      buttonMenu = null
+    }
+
     val structuralSignature = buildString {
       append(iconTint).append('|').append(palette.headerBg).append('|')
       append(palette.screenBg).append('|').append(palette.dark).append('|')

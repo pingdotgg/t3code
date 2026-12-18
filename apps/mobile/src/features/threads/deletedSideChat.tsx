@@ -18,6 +18,7 @@ const EMPTY_PREVIEW_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty");
 export function DeletedSideChatExit(props: {
   readonly action: Exclude<DeletedSideChatOutcome, { readonly kind: "none" | "hide-docked" }>;
   readonly onDismiss?: () => void;
+  readonly emptyView?: ReactNode;
   readonly loadingView?: ReactNode;
 }) {
   const navigation = useNavigation();
@@ -46,7 +47,7 @@ export function DeletedSideChatExit(props: {
   useEffect(() => {
     if (isFocused) leave();
   }, [isFocused]);
-  return props.action.kind === "dismiss" ? null : (props.loadingView ?? null);
+  return props.action.kind === "dismiss" ? (props.emptyView ?? null) : (props.loadingView ?? null);
 }
 
 export function DeletedSideChatPreviewObserver(props: {
@@ -62,6 +63,7 @@ export function DeletedSideChatPreviewObserver(props: {
 }) {
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const navigation = useNavigation();
   const isFocused = useIsFocused();
   const previewedDetailStatus = useAtomValue(
     panes.auxiliaryPaneVisible || !isFocused
@@ -82,7 +84,7 @@ export function DeletedSideChatPreviewObserver(props: {
     if (clearedKeyRef.current === targetKey) return;
     clearedKeyRef.current = targetKey;
     props.onClear();
-    if (panes.auxiliaryPaneVisible) {
+    if (isFocused && navigation.isFocused() && panes.auxiliaryPaneVisible) {
       toggleAuxiliaryPane();
     }
   });

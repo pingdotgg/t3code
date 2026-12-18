@@ -446,4 +446,47 @@ it("dismisses a deleted maximized side chat and clears stale inspector params vi
     key: screen.parentKey,
     params: { ...screen.source, prompt: "retained prompt", inspector: undefined },
   });
+
+  // When the parent route is unfocused (e.g. a pushed screen owns the shared inspector pane),
+  // deleting its preview clears the stale route param without closing the foreground pane.
+  const backgroundInspector = {
+    type: "thread" as const,
+    environmentId: String(envId),
+    threadId: "side-chat-bg",
+  };
+  expect(screen.open(backgroundInspector)).toBe(true);
+  harness.auxiliaryPaneVisible = true;
+  harness.isFocused = false;
+  const bgObserverHost = document.createElement("div");
+  const bgObserverRoot = createRoot(bgObserverHost);
+  act(() => {
+    bgObserverRoot.render(
+      <RegistryProvider>
+        <DeletedSideChatPreviewObserver
+          previewKey={`${envId}:side-chat-bg`}
+          previewTargetType="thread"
+          previewedSideChat={false}
+          hadSideChatShell
+          previewedShellPresent={false}
+          removedByShell={false}
+          parentShellPresent
+          previewDetailStatusAtom={deletedDetailStatusAtom}
+          onClear={() =>
+            screen.dispatch({
+              ...CommonActions.setParams({ inspector: undefined }),
+              source: screen.parentKey,
+            })
+          }
+        />
+      </RegistryProvider>,
+    );
+  });
+  act(() => bgObserverRoot.unmount());
+
+  expect(toggleCount).toBe(1);
+  expect(harness.auxiliaryPaneVisible).toBe(true);
+  expect(screen.state.routes.at(-1)).toMatchObject({
+    key: screen.parentKey,
+    params: { ...screen.source, prompt: "retained prompt", inspector: undefined },
+  });
 });

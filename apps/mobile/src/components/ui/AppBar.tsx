@@ -171,18 +171,14 @@ function TrailingToolbar(props: TrailingToolbarProps) {
     return null;
   }
 
-  const pinnedNodes = (
-    <>
-      {visiblePinnedActions.map(renderHeaderAction)}
-      {visiblePinnedMenus.map(createNativeHeaderMenu)}
-    </>
-  );
-  const collapsibleNodes = (
-    <>
-      {visibleCollapsibleActions.map(renderHeaderAction)}
-      {visibleCollapsibleMenus.map(createNativeHeaderMenu)}
-    </>
-  );
+  const pinnedNodes = [
+    ...visiblePinnedActions.map(renderHeaderAction),
+    ...visiblePinnedMenus.map(createNativeHeaderMenu),
+  ];
+  const collapsibleNodes = [
+    ...visibleCollapsibleActions.map(renderHeaderAction),
+    ...visibleCollapsibleMenus.map(createNativeHeaderMenu),
+  ];
 
   // UIKit lays rightBarButtonItems out from the trailing edge inward: index 0 is bottom on the
   // Duo vertical rail (directly below More actions) and rightmost on horizontal bars (where higher

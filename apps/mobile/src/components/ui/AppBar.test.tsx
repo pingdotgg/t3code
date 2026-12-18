@@ -1,4 +1,12 @@
-import { act, createContext, useRef, type ReactNode } from "react";
+import {
+  Children,
+  Fragment,
+  act,
+  createContext,
+  isValidElement,
+  useRef,
+  type ReactNode,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { DeviceType } from "../../lib/device-type";
@@ -66,8 +74,15 @@ vi.mock("../../features/development/perf-probe-hooks", () => ({
   perfProbe: null,
 }));
 vi.mock("./Toolbar", () => {
-  const Toolbar = (props: { readonly placement?: string; readonly children?: ReactNode }) =>
-    props.placement === "right" ? <div data-toolbar="right">{props.children}</div> : null;
+  const Toolbar = (props: { readonly placement?: string; readonly children?: ReactNode }) => {
+    // Mirror NativeHeaderToolbar.collectToolbarItems: fragments are not traversed as toolbar items.
+    Children.forEach(props.children, (child) => {
+      if (isValidElement(child) && child.type === Fragment) {
+        throw new Error("Toolbar received a Fragment child; NativeHeaderToolbar drops fragments.");
+      }
+    });
+    return props.placement === "right" ? <div data-toolbar="right">{props.children}</div> : null;
+  };
   const Button = (props: {
     readonly accessibilityLabel?: string;
     readonly icon?: string;
