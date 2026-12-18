@@ -123,13 +123,14 @@ export const ProviderAdapterEvent = Schema.Union([
     sessionScoped: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
-  /** The agent changed selected options itself, such as leaving plan mode once its plan ran. */
+  /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
   Schema.Struct({
     type: Schema.Literal("thread_model_selection.updated"),
     driver: ProviderDriverKind,
     threadId: ThreadId,
     instanceId: ProviderInstanceId,
     /** Applies only where the thread still holds `from`, so newer user picks win. */
+    modelChange: Schema.optional(Schema.Struct({ from: Schema.String, to: Schema.String })),
     changes: Schema.Array(
       Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
     ),
@@ -1047,6 +1048,11 @@ export class ProviderAdapter extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /**
+     * Completes when a newer configuration of this instance takes new sessions. Sessions this
+     * adapter opened finish their running turn, then are released so the next turn uses the new one.
+     */
+    readonly superseded?: Effect.Effect<void>;
     /** The running process loads helpers from the installation that an update replaces. */
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */

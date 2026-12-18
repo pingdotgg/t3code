@@ -2917,7 +2917,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it("discards a failed copy for Claude's own task notification, never for an unmatched prompt", () => {
+  it("only accepts enqueues accounted for by the copy's own /compact or task notification", () => {
     const notification =
       "<task-notification>\n<task-id>bg</task-id>\n<status>stopped</status>\n</task-notification>";
     const enqueue = (content: string) => ({
@@ -2937,12 +2937,27 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     };
     const copy = (...rows: ReadonlyArray<object>) =>
       [
-        { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE },
+        { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
         { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
         ...rows,
       ]
         .map((row) => encodeJsonString(row))
         .join("\n");
+    const unlabelled = { type: "queue-operation", operation: "enqueue", sessionId: "copy" };
+    const command = {
+      type: "user",
+      sessionId: "copy",
+      rowSource: "local",
+      message: { role: "user", content: "<command-name>/compact</command-name>\n" },
+    };
+    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command)));
+    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, forkedFrom: {} })));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, sessionId: "other" })));
+    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, command, unlabelled), "s1"));
+    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue("/compact"), command, unlabelled)));
+
     const notified = copy(enqueue(notification), enqueue("/compact"), system);
     assert.isTrue(isUnusedClaudeCompaction(notified, "s1"));
     // Applying the copy still refuses it; only cleanup accepts the notification.
@@ -3000,33 +3015,30 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
     assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
 
-    const copyAt = (cutPoint: string) =>
-      [
-        { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
-        {
-          type: "assistant",
-          uuid: "c1",
-          parentUuid: "c0",
-          sessionId: copySessionId,
-          forkedFrom: { sessionId, messageUuid: cutPoint },
-        },
-        {
-          type: "system",
-          subtype: "compact_boundary",
-          uuid: "c2",
-          parentUuid: null,
-          sessionId: copySessionId,
-        },
-        {
-          type: "user",
-          uuid: "c3",
-          parentUuid: "c2",
-          isCompactSummary: true,
-          sessionId: copySessionId,
-        },
-      ]
-        .map((entry) => encodeJsonString(entry))
-        .join("\n");
+    const copyAt = (cutPoint: string) => [
+      { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
+      {
+        type: "assistant",
+        uuid: "c1",
+        parentUuid: "c0",
+        sessionId: copySessionId,
+        forkedFrom: { sessionId, messageUuid: cutPoint },
+      },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "c2",
+        parentUuid: null,
+        sessionId: copySessionId,
+      },
+      {
+        type: "user",
+        uuid: "c3",
+        parentUuid: "c2",
+        isCompactSummary: true,
+        sessionId: copySessionId,
+      },
+    ];
     let next = 0;
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
@@ -3036,8 +3048,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         sourceSessionId: sessionId,
         copySessionId,
         cutPoint,
-        newUuid: () => `n${next++}`,
-      })?.lines;
+      })?.lines(() => `n${next++}`);
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
@@ -4305,6 +4316,50 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.deepEqual(h.claude.permissionModeWrites(), []);
         assert.deepEqual(h.claude.selectionWrites(), []);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #24115 the thread and live query follow a session refusal fallback
+  it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      const fallback = (scope: "session" | "local") =>
+        ({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope,
+          original_model: "claude-opus-5-5",
+          fallback_model: "claude-opus-4-8",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: `00000000-0000-4000-8000-00000000000${scope === "local" ? 1 : 2}`,
+          session_id: NATIVE_SESSION,
+        }) satisfies SDKMessage;
+      yield* h.startTurn("Hello.", { modelSelection: opus });
+      yield* h.claude.emitAndWait(fallback("local"));
+      yield* h.finishTurn();
+      assert.lengthOf(h.harness.eventsOf("thread_model_selection.updated"), 0);
+
+      yield* h.startTurn("Again.", { modelSelection: opus });
+      yield* h.claude.emitAndWait(fallback("session"));
+      yield* h.finishTurn();
+      assert.deepEqual(
+        h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }],
+      );
+
+      yield* h.startTurn("Continue.", { modelSelection: { ...opus, model: "claude-opus-4-8" } });
+      assert.equal(h.claude.processCount(), 1);
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { model: "claude-opus-4-8" },
+        { effortLevel: "high", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

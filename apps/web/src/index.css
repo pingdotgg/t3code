@@ -249,6 +249,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* The voice level's bars grow in once when its capsule appears. */
+  --animate-voice-level-in: voice-level-in 240ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -382,6 +384,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes check-draw {
     from {
       stroke-dashoffset: 12;
+    }
+  }
+  @keyframes voice-level-in {
+    from {
+      opacity: 0;
+      scale: 1 0.2;
     }
   }
   @keyframes status-ping {
@@ -2010,6 +2018,12 @@ code {
 }
 
 .drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] .drag-region {
   -webkit-app-region: initial;
 }
 

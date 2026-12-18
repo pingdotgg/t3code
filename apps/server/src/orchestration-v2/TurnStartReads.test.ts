@@ -565,3 +565,79 @@ it.effect("reads only a run node's errors for the rejected-input check", () =>
     assert.deepEqual(yield* store.getNodeErrorItems(threadId, runId, rootNodeId), [wanted]);
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect(
+  "turn start reads keep a thread's decoded runs when another thread starts in between",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const instanceId = ProviderInstanceId.make("codex");
+      const seed = Effect.fn(function* (name: string) {
+        const threadId = ThreadId.make(`thread:${name}`);
+        const runId = RunId.make(`run:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:thread:${name}`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project:alternating"),
+            title: name,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "test" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:run:${name}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "test" },
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:${name}`),
+            rootNodeId: NodeId.make(`root:${name}`),
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        return { threadId, runId };
+      });
+      const a = yield* seed("alternating-a");
+      const b = yield* seed("alternating-b");
+
+      const first = yield* store.getTurnStartContext(a.threadId, a.runId);
+      yield* store.getTurnStartContext(b.threadId, b.runId);
+      const again = yield* store.getTurnStartContext(a.threadId, a.runId);
+
+      assert.strictEqual(again.runs[0], first.runs[0]);
+    }).pipe(Effect.provide(layerDatabase)),
+);

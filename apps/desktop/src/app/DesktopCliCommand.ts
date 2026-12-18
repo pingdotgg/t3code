@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import type { DesktopCliCommandState } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,6 +18,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
 
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import {
+  buildWslCliCommandScript,
+  parseWslCliCommandReport,
+  type WslCliCommandAction,
+} from "../wsl/wslCliCommand.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -84,6 +92,8 @@ export const make = Effect.gen(function* () {
   // Read the live env: shell discovery patches PATH after startup, and Windows variable
   // names are case-insensitive only on process.env, not on Config's copy of it.
   const env = yield* HostProcess.Environment;
+  const settings = yield* DesktopAppSettings.DesktopAppSettings;
+  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -236,11 +246,80 @@ export const make = Effect.gen(function* () {
       pathEntries(env.PATH, ":").some((entry) => entry.replace(/\/+$/, "") === path.dirname(link)),
     );
 
+  // The same check the backend makes: in WSL-only mode `t3` must reach the server in the distro.
+  const wslDistro = Effect.gen(function* () {
+    if (!windows) return Option.none<string | null>();
+    const current = yield* settings.get;
+    if (
+      !current.localEnvironmentEnabled ||
+      !current.wslOnly ||
+      !current.wslBackendEnabled ||
+      !(yield* wslEnvironment.isAvailable)
+    ) {
+      return Option.none<string | null>();
+    }
+    return Option.some(current.wslDistro);
+  });
+
+  const runInWsl = Effect.fn("DesktopCliCommand.runInWsl")(function* (
+    distro: string | null,
+    action: WslCliCommandAction,
+  ) {
+    const unreachable = fail(`Could not reach WSL (${distro ?? "default distro"}).`);
+    const stdout = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(
+            "wsl.exe",
+            [...(distro === null ? [] : ["-d", distro]), "--exec", "sh", "-s"],
+            {
+              stdin: Stream.encodeText(Stream.make(buildWslCliCommandScript(action))),
+              stderr: "ignore",
+            },
+          ),
+        );
+        const [output] = yield* Effect.all(
+          [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+          { concurrency: "unbounded" },
+        );
+        return output;
+      }),
+    ).pipe(
+      // Up to two login-shell probes of 10 s each, plus starting the distro.
+      Effect.timeoutOption(Duration.seconds(45)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    const report = parseWslCliCommandReport(Option.getOrElse(stdout, () => ""));
+    if (report.distro === null) return yield* unreachable;
+    if (report.error !== null) return yield* fail(report.error);
+    return {
+      supported: true,
+      installedPath: report.installedPath,
+      onPath: report.onPath,
+      // The Windows launcher still runs on the host, e.g. for the boot-error triage command.
+      launcherPath: (yield* exists(launcher)) ? launcher : null,
+      wslDistro: report.distro,
+      ...(report.shadowedBy === null ? {} : { shadowedBy: report.shadowedBy }),
+    } satisfies DesktopCliCommandState;
+  });
+
   const state: DesktopCliCommand["Service"]["state"] = Effect.gen(function* () {
     if (!environment.isPackaged) {
       return { supported: false, installedPath: null, onPath: false, launcherPath: null } as const;
     }
     const launcherPath = (yield* exists(launcher)) ? launcher : null;
+    const distro = yield* wslDistro;
+    if (Option.isSome(distro)) {
+      // Unreachable WSL still leaves the Windows launcher for the boot-error triage command.
+      return yield* runInWsl(distro.value, "state").pipe(
+        Effect.orElseSucceed(() => ({
+          supported: false,
+          installedPath: null,
+          onPath: false,
+          launcherPath,
+        })),
+      );
+    }
     const found = yield* installedAt;
     // Our link into another T3 home is not this app's command; Install updates it in place.
     const installed =
@@ -296,6 +375,8 @@ export const make = Effect.gen(function* () {
 
   const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
     if (!environment.isPackaged) return yield* fail("The t3 command needs an installed app.");
+    const distro = yield* wslDistro;
+    if (Option.isSome(distro)) return yield* runInWsl(distro.value, "install");
     yield* ensureLauncher;
     if (windows) {
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
@@ -400,6 +481,8 @@ export const make = Effect.gen(function* () {
   const uninstall: DesktopCliCommand["Service"]["uninstall"] = Effect.gen(function* () {
     // A first launch put off for the shell PATH must not bring back what the user removed.
     yield* fs.writeFileString(firstLaunchMarker, "").pipe(Effect.ignore);
+    const distro = yield* wslDistro;
+    if (Option.isSome(distro)) return yield* runInWsl(distro.value, "uninstall");
     if (windows) {
       if (yield* exists(ownedPathMarker)) {
         const entries = pathEntries(yield* readUserPath, ";");

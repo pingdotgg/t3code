@@ -64,6 +64,7 @@ export const QRCodeSvg = memo(function QRCodeSvg({
 
   return (
     <svg
+      data-broadcast-private
       xmlns="http://www.w3.org/2000/svg"
       viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
       width={size}
