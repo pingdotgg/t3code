@@ -6,10 +6,17 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
+  type CommandProgressSample,
+  type Osc94Progress,
+  parseCommandProgress,
+  scanOsc94Progress,
+} from "@t3tools/shared/commandProgress";
+import {
   appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT_SCREEN,
   formatTerminalOutput,
   normalizeTerminalOutput,
+  terminalOutputPlainText,
   type TerminalOutputScreenState,
   TERMINAL_OUTPUT_TAIL_CHARS,
   terminalOutputResumeText,
@@ -41,8 +48,14 @@ const MAX_LIVE_COMMANDS = 64;
 /** Retain finished tails for settlements that omit output. */
 const MAX_FINISHED_COMMANDS = 16;
 const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
+/** Progress subscribers are parsed for at most once per interval. */
+const COMMAND_PROGRESS_FRAME_INTERVAL_MS = 1000;
+/** Recognizers read only the end of the screen. */
+const COMMAND_PROGRESS_SCAN_CHARS = 4096;
 
 interface Subscriber {
+  /** Receives parsed progress only, never output text. */
+  readonly progressOnly: boolean;
   pendingAppend: string;
   needsReplace: boolean;
   /** `needsReplace` was caused by the subscriber falling behind. */
@@ -120,12 +133,38 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  /** Never persisted; parsed lazily for progress subscribers, once per tail. */
+  const progress = new Map<
+    string,
+    {
+      lastOutputAt: number;
+      osc94?: Osc94Progress | undefined;
+      parsedTail?: TerminalOutputScreenState;
+      sample?: CommandProgressSample;
+    }
+  >();
+
+  const progressOf = (key: string, now: number) => {
+    const entry = progress.get(key);
+    if (entry === undefined) return undefined;
+    const tail = tails.get(key) ?? finished.get(key);
+    if (tail !== undefined && tail !== entry.parsedTail) {
+      const screen = terminalOutputPlainText(
+        formatTerminalOutput(tail, COMMAND_PROGRESS_SCAN_CHARS).text,
+      );
+      entry.sample = parseCommandProgress(screen, entry.sample, entry.osc94);
+      entry.parsedTail = tail;
+    }
+    return { ...entry.sample?.progress, quietMs: Math.max(0, now - entry.lastOutputAt) };
+  };
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
     Effect.forEach(
       subscribers.get(key) ?? [],
       (subscriber) => {
-        if (replace) {
+        if (subscriber.progressOnly) {
+          // Progress reads the shared tail; nothing accumulates per subscriber.
+        } else if (replace) {
           subscriber.needsReplace = true;
           subscriber.overflowed = false;
           subscriber.pendingAppend = "";
@@ -143,14 +182,29 @@ export const make = Effect.gen(function* () {
     );
 
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
-    Effect.suspend(() => {
+    Effect.flatMap(Clock.currentTimeMillis, (now) => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
+      // A backgrounded Claude command settles its row first and keeps writing afterwards.
       const tail = appendTerminalOutputScreen(
         replace === true
           ? EMPTY_TERMINAL_OUTPUT_SCREEN
-          : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+          : (tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
+      );
+      const osc94 = scanOsc94Progress(chunk);
+      const entry = progress.get(key);
+      setBounded(
+        progress,
+        key,
+        entry === undefined
+          ? { lastOutputAt: now, osc94 }
+          : Object.assign(entry, {
+              lastOutputAt: now,
+              osc94: osc94 ?? entry.osc94,
+              ...(replace === true ? { sample: undefined } : {}),
+            }),
+        MAX_LIVE_COMMANDS,
       );
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
@@ -171,12 +225,13 @@ export const make = Effect.gen(function* () {
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
     });
 
-  const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
+  const subscribe: CommandOutputHubShape["subscribe"] = ({ mode, ...target }) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const key = commandKey(target);
         const wake = yield* Queue.sliding<void>(1);
         const subscriber: Subscriber = {
+          progressOnly: mode === "progress",
           pendingAppend: "",
           needsReplace: true,
           overflowed: false,
@@ -194,6 +249,42 @@ export const make = Effect.gen(function* () {
             }
           }),
         );
+
+        if (subscriber.progressOnly) {
+          const item = yield* projections.getTurnItem(target);
+          if (item === null || item.type !== "command_execution") {
+            return yield* new OrchestrationV2CommandOutputError({
+              threadId: target.threadId,
+              message: "No such command.",
+            });
+          }
+          // Runs until the client drops it: background work outlives its row's settlement.
+          let sentTail: TerminalOutputScreenState | undefined;
+          let sentAt: number | undefined;
+          const nextProgress = Effect.gen(function* () {
+            if (sentAt !== undefined) {
+              yield* Queue.take(wake);
+              if ((tails.get(key) ?? finished.get(key)) === sentTail) return undefined;
+              const waited = (yield* Clock.currentTimeMillis) - sentAt;
+              if (waited < COMMAND_PROGRESS_FRAME_INTERVAL_MS) {
+                yield* Effect.sleep(COMMAND_PROGRESS_FRAME_INTERVAL_MS - waited);
+              }
+            }
+            sentAt = yield* Clock.currentTimeMillis;
+            sentTail = tails.get(key) ?? finished.get(key);
+            const frame: OrchestrationV2CommandOutputFrame = {
+              kind: "progress",
+              text: "",
+              truncated: false,
+              running: true,
+            };
+            const current = progressOf(key, sentAt);
+            return current === undefined ? frame : { ...frame, progress: current };
+          });
+          return Stream.fromEffectRepeat(nextProgress).pipe(
+            Stream.filter((frame) => frame !== undefined),
+          );
+        }
 
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
         let snapshotOutput: string | undefined;

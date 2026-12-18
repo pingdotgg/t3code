@@ -155,11 +155,11 @@ const writeCommandItem = (
     return item;
   });
 
-const subscribeFrames = (threadId: ThreadId) =>
+const subscribeFrames = (threadId: ThreadId, mode?: "progress") =>
   Effect.gen(function* () {
     const hub = yield* CommandOutputHub.CommandOutputHub;
     const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame | "ended">();
-    yield* hub.subscribe({ threadId, itemId: ITEM_ID }).pipe(
+    yield* hub.subscribe({ threadId, itemId: ITEM_ID, ...(mode ? { mode } : {}) }).pipe(
       Stream.runForEach((frame) => Queue.offer(frames, frame)),
       Effect.andThen(Queue.offer(frames, "ended")),
       Effect.forkScoped,
@@ -226,6 +226,38 @@ layer("CommandOutputHub", (it) => {
           running: false,
         });
         assert.equal(yield* Queue.take(frames), "ended");
+      }),
+  );
+
+  it.effect(
+    "a backgrounded command's settled row keeps streaming progress without its output",
+    () =>
+      Effect.gen(function* () {
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const threadId = yield* seedThread;
+        // Claude settles a backgrounded call's row as soon as it returns its task id.
+        yield* writeCommandItem(threadId, { status: "completed", exitCode: 0 });
+        yield* hub.finish({ threadId, itemId: ITEM_ID });
+        const frames = yield* subscribeFrames(threadId, "progress");
+        assert.deepEqual(yield* takeFrame(frames), {
+          kind: "progress",
+          text: "",
+          truncated: false,
+          running: true,
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[1/30] step\n" });
+        assert.deepEqual((yield* takeFrame(frames)).progress, {
+          lastLine: "[1/30] step",
+          quietMs: 0,
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[2/30] step\n" });
+        const confirmed = yield* takeFrame(frames);
+        assert.equal(confirmed.text, "");
+        assert.deepInclude(confirmed.progress, { current: 2, total: 30, recognizer: "generic" });
       }),
   );
 

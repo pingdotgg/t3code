@@ -4482,8 +4482,8 @@ export const OrchestrationV2CommandProgress = Schema.Struct({
   counts: Schema.optional(Schema.Struct({ failed: Schema.optional(Schema.Number) })),
   /** Last non-empty output line, plain text. */
   lastLine: Schema.optional(Schema.String),
-  /** Epoch milliseconds of the latest output chunk. */
-  lastOutputAt: Schema.optional(Schema.Number),
+  /** Milliseconds since the latest output when the frame was sent; relative, so clock skew cannot fake a stall. */
+  quietMs: Schema.optional(Schema.Number),
   /** The recognizer that produced `fraction`, such as "pytest". */
   recognizer: Schema.optional(Schema.String),
 });

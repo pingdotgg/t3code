@@ -15,7 +15,7 @@ export interface CommandProgressSample {
   readonly candidate?: { readonly key: string; readonly value: number };
 }
 
-type Determinate = Omit<CommandProgress, "lastLine" | "lastOutputAt" | "recognizer">;
+type Determinate = Omit<CommandProgress, "lastLine" | "quietMs" | "recognizer">;
 
 interface Recognizer {
   readonly id: string;
