@@ -4,6 +4,7 @@ import {
   type ChatAttachment,
   ContextHandoffId,
   MessageId,
+  NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -844,6 +845,97 @@ describe("handoff delivery", () => {
       });
       assert.include(result.context, "Agent teams");
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
+    }),
+  );
+
+  // regression: #59116 handoff omitted or buried active background commands under budget pressure.
+  it.effect("keeps active background tasks in coverage and pins running items under budget", () =>
+    Effect.gen(function* () {
+      const runningCmd = historicalMessage({
+        id: TurnItemId.make("item:bg-server"),
+        threadId,
+        runId: RunId.make("run:1"),
+        nodeId: NodeId.make("node:bg-server"),
+        providerThreadId: ProviderThreadId.make("provider-thread:source"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "command_execution",
+        input: "python3 -m http.server 18765",
+      });
+      assert.isNotNull(runningCmd);
+      assert.include(runningCmd.text, "Status: running (still running in background)");
+      assert.notInclude(runningCmd.text, "Exit code: unknown");
+
+      const coverage = handoffCoverage({
+        threadId,
+        coveredRunOrdinals: { from: 1, to: 5 },
+        items: [{ id: "item:u1" }, { id: "item:bg-server" }, { id: "item:git-status" }],
+        activeBackgroundTasks: [
+          {
+            taskId: "exec-bg-server",
+            kind: "command",
+            description: "python3 -m http.server 18765",
+          },
+          {
+            taskId: "mon-1",
+            kind: "monitor",
+            description: "watch /compact output",
+          },
+        ],
+      });
+      const filler = "x".repeat(900);
+      const selected = selectHistory({
+        coverage,
+        budget: 4_000,
+        messages: [
+          message("item:u1", "user", "Start server"),
+          runningCmd,
+          message("item:a1", "assistant", filler),
+          message("item:u2", "user", filler),
+          message("item:a2", "assistant", filler),
+          {
+            ...message("item:git-status", "assistant", "Command: git status\nExit code: 0\n"),
+            status: "completed",
+            kind: "command_execution",
+          },
+          message("item:u3", "user", "Continue"),
+          message("item:a3", "assistant", "Done"),
+        ],
+      });
+      assert.include(
+        selected.messages.map((item) => item.itemId),
+        TurnItemId.make("item:bg-server"),
+      );
+      assert.notInclude(selected.omittedItemIds, TurnItemId.make("item:bg-server"));
+      const delivered = yield* deliverContextHandoffs({
+        handoffs: [
+          {
+            ...handoff,
+            history: {
+              messages: selected.messages,
+              coverage,
+              omittedItems: selected.omittedItems,
+              omittedItemIds: selected.omittedItemIds,
+            },
+          },
+        ],
+        providerThread,
+        budget: 6_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(delivered.context, "Active background tasks still running");
+      assert.include(delivered.context, "[command] python3 -m http.server 18765");
+      assert.include(delivered.context, "(task=exec-bg-server)");
+      assert.include(delivered.context, "[monitor]");
+      assert.notMatch(delivered.context, /(?:^|\s)\/compact\b/u);
     }),
   );
 });
