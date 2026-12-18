@@ -276,6 +276,8 @@ it("gives the copy the caller's environment without the host's session, home or 
       TMPDIR: "/tmp/andrew",
       XDG_RUNTIME_DIR: "/run/user/1000",
       T3CODE_HOME: "/home/andrew/.t3",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer host-session",
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1234/mcp",
       PATH: `${root}/node_modules/.bin:/home/andrew/.bun/bin:/usr/bin`,
       BUN_INSTALL: "/home/andrew/.bun",
       NODE_PATH: `/home/andrew/lib:${root}/lib`,

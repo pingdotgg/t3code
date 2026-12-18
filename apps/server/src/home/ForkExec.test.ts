@@ -126,7 +126,7 @@ const onSelfHostedServer = (
             ServerConfig.layerTest(process.cwd(), home).pipe(Layer.provide(NodeServices.layer)),
             Layer.mock(ServerEnvironment.ServerEnvironment)({}),
             Layer.mock(WorktreeForks.WorktreeForks)({
-              bunShim: { skipWhenSet: [], minTestFiles: 20 },
+              bunShim: { skipWhenSet: [], allowEnv: [], minTestFiles: 20 },
               pause: Effect.void,
               ...forks,
             }),

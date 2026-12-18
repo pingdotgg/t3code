@@ -20,9 +20,11 @@ import {
   PrepareCommand,
   RelativeFilePath,
 } from "../environmentControl/config.ts";
-import type { BunShimSettings } from "./bunShim.ts";
+import { type BunShimSettings, SHELL_VARIABLE_NAME } from "./bunShim.ts";
 
 const Percent = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+
+const EnvNames = Schema.Array(Schema.String.check(Schema.isPattern(SHELL_VARIABLE_NAME)));
 
 const Bounded = (maximum: number) => Schema.Int.check(Schema.isBetween({ minimum: 1, maximum }));
 
@@ -101,9 +103,8 @@ const WorktreeForksFile = Schema.Struct({
     Schema.Union([
       Schema.Literal(false),
       Schema.Struct({
-        skipWhenSet: Schema.optional(
-          Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/))),
-        ),
+        skipWhenSet: Schema.optional(EnvNames),
+        allowEnv: Schema.optional(EnvNames),
         minTestFiles: Schema.optional(Bounded(100_000)),
       }),
     ]),
@@ -453,6 +454,7 @@ const hostOf = (file: typeof WorktreeForksFile.Type): WorktreeForksHost => {
         ? null
         : {
             skipWhenSet: file.bunShim?.skipWhenSet ?? [],
+            allowEnv: file.bunShim?.allowEnv ?? [],
             // A copy takes about ten seconds to start, which a run of a few files does not earn back.
             // With localFirst, pressure decides whether a run leaves, so any test run may go.
             minTestFiles: file.bunShim?.minTestFiles ?? (file.localFirst === undefined ? 20 : 1),

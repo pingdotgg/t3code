@@ -411,7 +411,7 @@ const HOST_ONLY = new Set([
   "SSH_AUTH_SOCK",
   "SSH_AGENT_PID",
 ]);
-const HOST_ONLY_PREFIXES = ["XDG_", "DBUS_", "T3CODE_", "TERM_PROGRAM"];
+const HOST_ONLY_PREFIXES = ["XDG_", "DBUS_", "T3CODE_", "T3_ACP_MCP_", "TERM_PROGRAM"];
 const GUEST_PATH =
   "/home/user/.bun/bin:/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /** T3_FORK_COPY tells a command it runs in a throwaway copy, never the host, on any platform. */

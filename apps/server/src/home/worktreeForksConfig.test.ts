@@ -55,7 +55,7 @@ it.effect("applies defaults and merges sizes over the built-in ones", () =>
       localFirst: null,
       maxJobMs: 120 * 60_000,
       maxCopyBackBytes: 100 * 1024 * 1024,
-      bunShim: { skipWhenSet: [], minTestFiles: 20 },
+      bunShim: { skipWhenSet: [], allowEnv: [], minTestFiles: 20 },
     });
     const gib = 1024;
     expect(Object.fromEntries(host!.sizes)).toEqual({
@@ -169,6 +169,18 @@ it.effect(
     }),
 );
 
+it.effect("bunShim.allowEnv accepts only shell variable names", () =>
+  Effect.gen(function* () {
+    const read = (allowEnv: ReadonlyArray<string>) =>
+      readWorktreeForksConfig(stateDirWith({ modal, repositories: [], bunShim: { allowEnv } }));
+    const allowEnv = ["TEST_MODE", "_suite2"];
+    expect((yield* read(allowEnv))!.bunShim).toMatchObject({ allowEnv });
+    for (const name of ["2BAD", "NOT-VALID", "NAME=value", ""]) {
+      expect((yield* read([name]).pipe(Effect.flip)).operation).toBe("decode");
+    }
+  }),
+);
+
 it.effect(
   "bunShim false turns the shim off, and minTestFiles sets its size floor, 1 under localFirst",
   () =>
@@ -180,15 +192,15 @@ it.effect(
       const raised = yield* readWorktreeForksConfig(
         stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 50 } }),
       );
-      expect(raised!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 50 });
+      expect(raised!.bunShim).toEqual({ skipWhenSet: [], allowEnv: [], minTestFiles: 50 });
       const pressured = yield* readWorktreeForksConfig(
         stateDirWith({ modal, repositories: [], localFirst: {} }),
       );
-      expect(pressured!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 1 });
+      expect(pressured!.bunShim).toEqual({ skipWhenSet: [], allowEnv: [], minTestFiles: 1 });
       const pinned = yield* readWorktreeForksConfig(
         stateDirWith({ modal, repositories: [], localFirst: {}, bunShim: { minTestFiles: 5 } }),
       );
-      expect(pinned!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 5 });
+      expect(pinned!.bunShim).toEqual({ skipWhenSet: [], allowEnv: [], minTestFiles: 5 });
       const zero = stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 0 } });
       expect((yield* readWorktreeForksConfig(zero).pipe(Effect.flip)).operation).toBe("decode");
     }),

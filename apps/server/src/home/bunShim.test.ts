@@ -7,9 +7,10 @@ import * as NodePath from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { reconcileBunShim } from "./bunShim.ts";
+import { DEFAULT_BUN_SHIM_ALLOW_ENV, reconcileBunShim } from "./bunShim.ts";
 
 const OWNER = "/home/me/.t3";
+const install = { skipWhenSet: [], allowEnv: [], minTestFiles: 20 };
 
 const tempDir = (label: string) =>
   NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `t3shim-${label}-`)));
@@ -19,15 +20,26 @@ const executable = (path: string, text: string) => {
   NodeFS.writeFileSync(path, text, { mode: 0o755 });
 };
 
-/** A script that logs its name and arguments, then exits with `$<exitVar>` (default 0). */
-const recorder = (log: string, name: string, exitVar: string) =>
-  `#!/bin/sh\necho "${name} $*" >> '${log}'\nexit "\${${exitVar}:-0}"\n`;
+const recorder = (log: string, command: "t3" | "real") => `#!${process.execPath}
+const fs = require("node:fs");
+const log = ${JSON.stringify(log)};
+const command = "${command}";
+const name = command === "t3" ? "t3(" + (process.env.T3CODE_FORK_CALLER ?? "") + ")" : "real";
+const args = process.argv.slice(2);
+fs.appendFileSync(log, name + " " + args.join(" ") + "\\n");
+fs.writeFileSync(log + "." + command, JSON.stringify({ args, env: process.env }));
+process.exitCode = Number(command === "t3" ? fs.readFileSync(log + ".exit", "utf8") : process.env.FAKE_BUN_EXIT ?? 0);
+`;
 
 describe("routing", () => {
+  const settings = { skipWhenSet: ["MEGPT_HEAVY_SLOT"], allowEnv: [], minTestFiles: 3 };
   const home = tempDir("home");
   const bin = NodePath.join(home, ".local", "bin");
   const t3Home = NodePath.join(home, ".t3");
   const log = NodePath.join(home, "log");
+  const recorded = (command: "t3" | "real"): unknown =>
+    JSON.parse(NodeFS.readFileSync(`${log}.${command}`, "utf8"));
+  const path = `${bin}:/usr/bin:/bin`;
   const packages = NodePath.join(home, "repo", "packages");
   const locked = NodePath.join(packages, "locked");
   let server: NodeNet.Server;
@@ -57,11 +69,9 @@ describe("routing", () => {
     files("locked", ["a.test.ts", "b.test.ts", "c.test.ts"]);
     NodeFS.chmodSync(locked, 0o000);
     executable(NodePath.join(bin, "bun"), "#!/bin/sh\necho user wrapper\n");
-    executable(NodePath.join(bin, "t3"), recorder(log, "t3($T3CODE_FORK_CALLER)", "FAKE_T3_EXIT"));
-    expect(
-      reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 3 }),
-    ).toEqual(["moved_aside", "installed"]);
-    executable(NodePath.join(bin, ".bun.t3-real"), recorder(log, "real", "FAKE_BUN_EXIT"));
+    executable(NodePath.join(bin, "t3"), recorder(log, "t3"));
+    expect(reconcileBunShim(bin, OWNER, settings)).toEqual(["moved_aside", "installed"]);
+    executable(NodePath.join(bin, ".bun.t3-real"), recorder(log, "real"));
     server = NodeNet.createServer();
     await new Promise<void>((resolve) =>
       server.listen(NodePath.join(t3Home, "fork.sock"), resolve),
@@ -72,13 +82,18 @@ describe("routing", () => {
     NodeFS.chmodSync(locked, 0o755);
   });
 
-  const bun = (args: ReadonlyArray<string>, env: Record<string, string | undefined> = {}) => {
-    NodeFS.rmSync(log, { force: true });
+  const bun = (
+    args: ReadonlyArray<string>,
+    env: Record<string, string | undefined> = {},
+    t3Exit = 0,
+  ) => {
+    for (const file of [log, `${log}.t3`, `${log}.real`]) NodeFS.rmSync(file, { force: true });
+    NodeFS.writeFileSync(`${log}.exit`, String(t3Exit));
     const result = NodeChildProcess.spawnSync("/bin/sh", [NodePath.join(bin, "bun"), ...args], {
       cwd: NodePath.join(home, "repo"),
       env: Object.fromEntries(
         Object.entries({
-          PATH: `${bin}:/usr/bin:/bin`,
+          PATH: path,
           T3CODE_HOME: t3Home,
           ...env,
         }).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -120,10 +135,43 @@ describe("routing", () => {
     },
   );
 
-  it("ignores a T3CODE_FORK_CALLER already in the environment for a copy-only run", () => {
-    expect(bun(["test", "packages/api"], { T3CODE_FORK_CALLER: "light" }).calls).toEqual([
-      "t3() fork-exec -- bun test packages/api",
-    ]);
+  it("updates an installed shim's allowEnv without letting it override copy-only routing", () => {
+    const args = ["test", "packages/api"];
+    const custom = { TEST_MODE: "two words", name: "suite", real: "caller" };
+    const env = { ...custom, T3CODE_FORK_CALLER: "light", T3CODE_SECRET: "host" };
+    const allowEnv = [
+      ...Object.keys(custom),
+      "found",
+      "T3CODE_FORK_CALLER",
+      "T3CODE_SECRET",
+      "PATH",
+    ];
+    const defaults = Object.fromEntries(DEFAULT_BUN_SHIM_ALLOW_ENV.map((name) => [name, ""]));
+    try {
+      expect(reconcileBunShim(bin, OWNER, { ...settings, allowEnv })).toEqual(["installed"]);
+      expect(bun(args, { ...defaults, ...env }).calls).toEqual([
+        "t3() fork-exec -- bun test packages/api",
+      ]);
+      expect(recorded("t3")).toEqual({
+        args: ["fork-exec", "--", "bun", ...args],
+        env: { ...defaults, ...custom, PATH: path, T3CODE_HOME: t3Home },
+      });
+    } finally {
+      reconcileBunShim(bin, OWNER, settings);
+    }
+    expect(bun(args, env).code).toBe(0);
+    expect(recorded("t3")).toEqual({
+      args: ["fork-exec", "--", "bun", ...args],
+      env: { PATH: path, T3CODE_HOME: t3Home },
+    });
+  });
+
+  it("distinguishes an unset PATH from an empty PATH", () => {
+    const args = ["fork-exec", "--", "bun", "test"];
+    expect(bun(["test"], { PATH: undefined }).code).toBe(0);
+    expect(recorded("t3")).toEqual({ args, env: { T3CODE_HOME: t3Home } });
+    expect(bun(["test"], { PATH: "" }).code).toBe(0);
+    expect(recorded("t3")).toEqual({ args, env: { T3CODE_HOME: t3Home, PATH: "" } });
   });
 
   it.each([
@@ -182,13 +230,22 @@ describe("routing", () => {
   });
 
   it("runs the real bun when no copy started (75) and passes every other code through", () => {
-    expect(bun(["test"], { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "4" })).toEqual({
+    const local = {
+      SKILL_LINKS_ROOT: "/local/skills",
+      name: "original",
+      code: "local",
+      real: "caller",
+      AWS_ACCESS_KEY_ID: "host",
+      FAKE_BUN_EXIT: "4",
+    };
+    expect(bun(["test"], local, 75)).toEqual({
       code: 4,
       calls: ["t3() fork-exec -- bun test", "real test"],
     });
-    for (const code of ["1", "70", "124"])
-      expect(bun(["test"], { FAKE_T3_EXIT: code })).toEqual({
-        code: Number(code),
+    expect(recorded("real")).toMatchObject({ env: local });
+    for (const code of [1, 70, 124])
+      expect(bun(["test"], {}, code)).toEqual({
+        code,
         calls: ["t3() fork-exec -- bun test"],
       });
     const named = [
@@ -197,22 +254,67 @@ describe("routing", () => {
       "packages/api/c.spec.mjs",
       "packages/tiny/two_test.cjs",
     ];
-    expect(bun(named, { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "4" })).toEqual({
+    expect(bun(named, local, 75)).toEqual({
       code: 4,
       calls: [`t3(bun-shim) fork-exec -- bun ${named.join(" ")}`, `real ${named.join(" ")}`],
     });
+    expect(recorded("real")).toMatchObject({ env: local });
   });
 
   describe("with a floor of one test file", () => {
     beforeAll(() => {
-      reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 1 });
+      reconcileBunShim(bin, OWNER, { ...settings, minTestFiles: 1 });
     });
     afterAll(() => {
-      reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 3 });
+      reconcileBunShim(bin, OWNER, settings);
     });
 
     const api = ["a.test.ts", "nested/b_spec.tsx", "c.spec.mjs"].map((f) => `packages/api/${f}`);
     const tiny = ["two_test.cjs", "three.spec.jsx"].map((f) => `packages/tiny/${f}`);
+
+    it.each([
+      [["test"], ""],
+      [["test", "packages/api"], ""],
+      [["test", "packages/api/a.test.ts"], "bun-shim"],
+    ])("passes only the shim's allowed environment to fork-exec for bun %j", (args, caller) => {
+      const allowed = { HOME: home, CI: "1", NO_COLOR: "", NODE_ENV: "test" };
+      expect(
+        bun(args, {
+          ...allowed,
+          AWS_ACCESS_KEY_ID: "id",
+          AWS_SECRET_ACCESS_KEY: "key",
+          CLOUDFLARE_API_TOKEN: "cloudflare",
+          CLAUDE_CODE_OAUTH_TOKEN: "claude",
+          T3_ACP_MCP_AUTHORIZATION: "bridge",
+          DATABASE_URL: "postgres://db",
+          GH_TOKEN: "github",
+          UNLISTED_SECRET: "secret",
+          T3CODE_FORK_CALLER: "light",
+        }).code,
+      ).toBe(0);
+      expect(recorded("t3")).toEqual({
+        args: ["fork-exec", "--", "bun", ...args],
+        env: {
+          ...allowed,
+          PATH: path,
+          T3CODE_HOME: t3Home,
+          ...(caller ? { T3CODE_FORK_CALLER: caller } : {}),
+        },
+      });
+    });
+
+    it("preserves empty and literal values, unset variables and argument boundaries", () => {
+      const marker = NodePath.join(home, "executed");
+      const value = `a 'quoted' "word" * $(touch ${marker})\nnext line`;
+      const args = ["test", "-t", value, "packages/api"];
+      const allowed = { NODE_ENV: value, NO_COLOR: "" };
+      expect(bun(args, allowed).code).toBe(0);
+      expect(NodeFS.existsSync(marker)).toBe(false);
+      expect(recorded("t3")).toEqual({
+        args: ["fork-exec", "--", "bun", ...args],
+        env: { ...allowed, PATH: path, T3CODE_HOME: t3Home },
+      });
+    });
 
     it.each([
       ["1 file", ["test", api[0]!], "bun-shim"],
@@ -229,7 +331,7 @@ describe("routing", () => {
     });
 
     it("runs the real bun when a copy-only call exits 75", () => {
-      expect(bun(["test", "packages/small"], { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "3" })).toEqual({
+      expect(bun(["test", "packages/small"], { FAKE_BUN_EXIT: "3" }, 75)).toEqual({
         code: 3,
         calls: ["t3() fork-exec -- bun test packages/small", "real test packages/small"],
       });
@@ -242,7 +344,7 @@ describe("finding the real bun with nothing moved aside", () => {
     const home = tempDir("path");
     const bin = NodePath.join(home, ".local", "bin");
     const other = NodePath.join(home, "other");
-    reconcileBunShim(bin, OWNER, { skipWhenSet: [], minTestFiles: 20 });
+    reconcileBunShim(bin, OWNER, install);
     executable(NodePath.join(other, "bun"), '#!/bin/sh\necho "other $*"\n');
     const run = (path: string) =>
       NodeChildProcess.spawnSync(NodePath.join(bin, "bun"), ["--version"], {
@@ -261,7 +363,7 @@ describe("finding the real bun with nothing moved aside", () => {
     () => {
       const home = tempDir("mount");
       const bin = NodePath.join(home, ".local", "bin");
-      reconcileBunShim(bin, OWNER, { skipWhenSet: [], minTestFiles: 20 });
+      reconcileBunShim(bin, OWNER, install);
       // A container mounts the shim as its own bun; the install path does not exist there.
       const mounted = NodePath.join(home, "container", "usr", "local", "bin");
       executable(
@@ -288,7 +390,7 @@ describe("finding the real bun with nothing moved aside", () => {
     () => {
       const home = tempDir("mounts");
       const bin = NodePath.join(home, ".local", "bin");
-      reconcileBunShim(bin, OWNER, { skipWhenSet: [], minTestFiles: 20 });
+      reconcileBunShim(bin, OWNER, install);
       const text = NodeFS.readFileSync(NodePath.join(bin, "bun"), "utf8");
       const first = NodePath.join(home, "root", ".local", "bin");
       const second = NodePath.join(home, "usr", "local", "bin");
@@ -327,7 +429,6 @@ describe("installing and removing", () => {
     return bin;
   };
   const users = '#!/bin/sh\nexec /usr/local/bin/bun "$@"\n';
-  const install = { skipWhenSet: [], minTestFiles: 20 };
 
   it.each<
     [
@@ -365,8 +466,8 @@ describe("installing and removing", () => {
 
   it("an installed shim takes a new skip list on the next start", () => {
     const bin = binWith({});
-    reconcileBunShim(bin, OWNER, { skipWhenSet: [], minTestFiles: 20 });
-    reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 20 });
+    reconcileBunShim(bin, OWNER, install);
+    reconcileBunShim(bin, OWNER, { ...install, skipWhenSet: ["MEGPT_HEAVY_SLOT"] });
     expect(NodeFS.readFileSync(NodePath.join(bin, "bun"), "utf8")).toContain("MEGPT_HEAVY_SLOT");
   });
 
