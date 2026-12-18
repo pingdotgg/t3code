@@ -540,6 +540,88 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       assert.isUndefined((yield* create).reason);
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
+
+  it.effect(
+    "skips git remote resolution when listChangeRequests already knows the repository host",
+    () => {
+      const lookupHosts: Array<readonly [string, unknown, unknown]> = [];
+      const setup = (
+        env: Record<string, string>,
+        remotes = remotesOutput(["origin", "git@github.com-work:acme/web.git"]),
+      ) => {
+        const built = harness({
+          remotes,
+          graphql: (lookup, call) => {
+            lookupHosts.push([call.host, lookup.owner, lookup.name]);
+            return { pullRequests: { nodes: [] } };
+          },
+        });
+        const run = (
+          input: Omit<
+            Parameters<
+              Effect.Success<typeof GitHubSourceControlProvider.make>["listChangeRequests"]
+            >[0],
+            "cwd"
+          >,
+        ) =>
+          Effect.gen(function* () {
+            const gh = yield* GitHubSourceControlProvider.make;
+            const fiber = yield* gh
+              .listChangeRequests({ cwd: "/repo", ...input })
+              .pipe(Effect.forkChild);
+            yield* TestClock.adjust("500 millis");
+            return yield* Fiber.join(fiber);
+          }).pipe(Effect.provide(built.layer), Effect.provideService(HostProcess.Environment, env));
+        return { run, processCalls: built.processCalls };
+      };
+
+      return Effect.gen(function* () {
+        const staticContext = setup({});
+        yield* staticContext.run({
+          headSelector: "feature",
+          state: "all",
+          repository: "owner/repo",
+          context: githubContext("github.com"),
+        });
+        assert.lengthOf(staticContext.processCalls, 0);
+
+        yield* staticContext.run({
+          headSelector: "feature",
+          state: "all",
+          repository: "https://ghe.example.com/owner/repo",
+        });
+        assert.lengthOf(staticContext.processCalls, 0);
+
+        const ghRepoOverride = setup({ GH_REPO: "ghe.example.com/base/repo" });
+        yield* ghRepoOverride.run({
+          headSelector: "feature",
+          state: "all",
+          repository: "owner/repo",
+          context: githubContext("github.com"),
+        });
+        assert.lengthOf(ghRepoOverride.processCalls, 0);
+
+        const sshAlias = setup({});
+        yield* sshAlias.run({
+          headSelector: "feature",
+          state: "all",
+          repository: "owner/repo",
+          context: {
+            ...githubContext("github.com-work"),
+            remoteUrl: "git@github.com-work:acme/web.git",
+          },
+        });
+        assert.lengthOf(sshAlias.processCalls, 2);
+
+        assert.deepStrictEqual(lookupHosts, [
+          ["github.com", "owner", "repo"],
+          ["ghe.example.com", "owner", "repo"],
+          ["ghe.example.com", "owner", "repo"],
+          ["github.com", "owner", "repo"],
+        ]);
+      });
+    },
+  );
 });
 
 describe("GitHubSourceControlProvider.getChangeRequest", () => {

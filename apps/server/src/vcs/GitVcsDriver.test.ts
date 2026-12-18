@@ -956,6 +956,123 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect(
+  "sparse checkout caches unflagged probes above 1 MiB and invalidates on rules or cone changes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sparse-unflagged-cache-" });
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const extraSkipped = new TextEncoder().encode(
+        Array.from(
+          { length: 10_500 },
+          (_, index) => `S out/${"x".repeat(90)}/file-${String(index).padStart(5, "0")}.txt\0`,
+        ).join(""),
+      );
+      assert.isAbove(extraSkipped.byteLength, 1024 * 1024);
+
+      let lsFilesScans = 0;
+      let checkRulesCalls = 0;
+      let readTreeCalls = 0;
+      let addCalls = 0;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+              if (
+                input.args.includes("ls-files") &&
+                input.args.includes("-v") &&
+                !input.args.includes("--stage")
+              ) {
+                lsFilesScans += 1;
+                return liveProcess
+                  .run(input)
+                  .pipe(Effect.tap(() => Effect.sync(() => input.onStdoutChunk?.(extraSkipped))));
+              }
+              if (
+                input.args.includes("sparse-checkout") &&
+                input.args.includes("check-rules") &&
+                input.env?.GIT_OPTIONAL_LOCKS === "0"
+              ) {
+                checkRulesCalls += 1;
+              }
+              if (input.args.includes("read-tree")) readTreeCalls += 1;
+              if (input.args.includes("add") && input.env?.GIT_INDEX_FILE !== undefined) {
+                addCalls += 1;
+              }
+            }
+            return liveProcess.run(input);
+          },
+        }),
+      );
+
+      const { git, checkpointRef } = yield* makeCleanCheckpointFixture(driver, cwd);
+      yield* git(["sparse-checkout", "set", "--cone", "in"]);
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 1);
+      assert.strictEqual(checkRulesCalls, 1);
+      assert.strictEqual(readTreeCalls, 0);
+      assert.strictEqual(addCalls, 0);
+
+      // Unchanged index, sparse-checkout rules, and cone config hit the unflagged cache.
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 1);
+      assert.strictEqual(checkRulesCalls, 1);
+      assert.strictEqual(readTreeCalls, 0);
+      assert.strictEqual(addCalls, 0);
+
+      // Dirty worktree reuses the unflagged cache and stages via targeted add.
+      yield* fs.writeFileString(path.join(cwd, "in", "file.txt"), "edited\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 1);
+      assert.strictEqual(checkRulesCalls, 1);
+      assert.strictEqual(readTreeCalls, 0);
+      assert.strictEqual(addCalls, 1);
+
+      // Changing info/sparse-checkout invalidates the cache without changing the index.
+      const rulesFile = path.join(cwd, ".git", "info", "sparse-checkout");
+      const originalRules = yield* fs.readFileString(rulesFile);
+      yield* fs.writeFileString(rulesFile, `${originalRules}/extra/\n`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 2);
+      assert.strictEqual(checkRulesCalls, 2);
+      assert.strictEqual(readTreeCalls, 0);
+
+      // Changing core.sparseCheckoutCone or core.ignoreCase invalidates the cache too.
+      yield* git(["config", "--worktree", "core.sparseCheckoutCone", "false"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 3);
+      assert.strictEqual(checkRulesCalls, 3);
+      assert.strictEqual(readTreeCalls, 0);
+
+      yield* git(["config", "--worktree", "core.ignoreCase", "false"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 4);
+      assert.strictEqual(checkRulesCalls, 4);
+      assert.strictEqual(readTreeCalls, 0);
+
+      yield* git(["config", "--worktree", "core.ignoreCase", "true"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 5);
+      assert.strictEqual(checkRulesCalls, 5);
+      assert.strictEqual(readTreeCalls, 0);
+
+      // A rule match over the 4 KiB check-rules output cap falls back without caching.
+      yield* git(["config", "--worktree", "core.sparseCheckoutCone", "true"]);
+      yield* fs.writeFileString(rulesFile, `${originalRules}/out/\n`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 6);
+      assert.strictEqual(checkRulesCalls, 6);
+      assert.strictEqual(readTreeCalls, 1);
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(lsFilesScans, 7);
+      assert.strictEqual(checkRulesCalls, 7);
+    }).pipe(Effect.scoped, withIsolatedGitConfig, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(["interrupt"] as const)(
   "checkpoint publication $0 preserves existing refs and permits retry",
   (stop) =>

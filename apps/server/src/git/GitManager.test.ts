@@ -3360,7 +3360,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+      const { tracer, expectRoutine, spanCount } = makeRoutineSpanRecorder();
       const unpublished = yield* manager
         .branchPullRequest({
           cwd: repoDir,
@@ -3383,9 +3383,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "resolveLookupHeadContext",
         "resolveBranchHeadContext",
         "findRemoteTrackingRemote",
-        "GitManager.findRemoteTrackingRemote.remotes",
-        "GitManager.findRemoteTrackingRemote.refs",
+        "GitManager.branchPullRequest.remoteTrackingRefs",
       ]);
+      expect(spanCount("GitManager.findRemoteTrackingRemote.remotes")).toBe(0);
+      expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
 
       const pullRequestWorktree = yield* manager.branchPullRequest({
         cwd: repoDir,
@@ -3398,15 +3399,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/fork-merged" }),
       ).toBeNull();
       // Cleanup also accepts a pull request merged inside the fork.
-      const mergedInFork = yield* manager.branchPullRequest(
-        { cwd: repoDir, branch: "feature/fork-merged" },
-        { refresh: true, includeHeadRepository: true },
-      );
+      const mergedInFork = yield* manager
+        .branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-merged" },
+          { refresh: true, includeHeadRepository: true },
+        )
+        .pipe(Effect.withTracer(tracer));
       expect(mergedInFork).toMatchObject({
         number: 12,
         state: "merged",
         repositoryKey: "github.com/contributor/codething-mvp",
       });
+      expectRoutine(["GitManager.findRemoteTrackingRemote.refs"]);
       expect(
         yield* manager.branchPullRequest(
           { cwd: repoDir, branch: "feature/fork-open" },
@@ -3477,7 +3481,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(spanCount("GitManager.branchPullRequest.branchRef")).toBe(0);
         expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
         expect(spanCount("GitManager.findPublishedBranchRemote.remotes")).toBe(0);
-        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(1);
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(0);
+        expect(spanCount("GitManager.findRemoteTrackingRemote.remotes")).toBe(0);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
         expect(providerCalls).toEqual([]);
 
@@ -3494,7 +3499,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
         expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(2);
         expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
-        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(2);
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(0);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
 
         yield* runGit(repoDir, ["push", "origin", "feature/unpublished-4"]);
@@ -3511,9 +3516,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(3);
         expect(spanCount("GitManager.branchPullRequest.branchRef")).toBe(1);
         expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
-        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(3);
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(0);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
         expect(listedSelectors(providerCalls)).toEqual(["feature/unpublished-4"]);
+
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-1" },
+              { freshGitState: true },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.isUnpublishedBranch")).toBe(1);
 
         // After a fresh read observes an externally pushed branch, subsequent non-fresh lookups
         // must not regress back to the stale 5-minute batch snapshot once prLookupCache expires.
@@ -3527,7 +3542,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             .pipe(Effect.withTracer(tracer)),
         ).toMatchObject({ number: 404, state: "open" });
         expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(3);
-        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(2);
 
         // External `git push -u` updates the branch's upstream; a fresh read invalidates the
         // stale localBranchRefs batch so a subsequent non-fresh lookup sees the new upstream.
@@ -3574,12 +3589,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["push", "origin", "feature/pushed-plain"]);
         yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-local", "main"]);
         yield* runGit(repoDir, ["push", "origin", "feature/deleted-local"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/tracked-main-pushed", "origin/main"]);
+        yield* runGit(repoDir, ["push", "origin", "feature/tracked-main-pushed"]);
+        yield* runGit(repoDir, ["branch", "feature/unpublished-truncated", "main"]);
         yield* runGit(repoDir, ["checkout", "main"]);
         yield* runGit(repoDir, ["branch", "-D", "feature/deleted-local"]);
 
         const { manager } = yield* makeManager({
           truncateGitStdout: (args) =>
             args[0] === "for-each-ref" &&
+            !args.includes("--count=1") &&
             args.at(-1) === (truncatedScope === "heads" ? "refs/heads" : "refs/remotes"),
           providerScenario: {
             prListByHeadSelector: {
@@ -3612,6 +3631,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   url: "https://github.com/pingdotgg/codething-mvp/pull/503",
                   baseRefName: "main",
                   headRefName: "feature/deleted-local",
+                  state: "open",
+                  updatedAt: "2026-04-08T15:00:00Z",
+                },
+              ],
+              "feature/tracked-main-pushed": [
+                {
+                  number: 504,
+                  title: "Tracked main pushed PR",
+                  url: "https://github.com/pingdotgg/codething-mvp/pull/504",
+                  baseRefName: "main",
+                  headRefName: "feature/tracked-main-pushed",
                   state: "open",
                   updatedAt: "2026-04-08T15:00:00Z",
                 },
@@ -3658,8 +3688,26 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               )
               .pipe(Effect.withTracer(tracer)),
           ).toMatchObject({ number: 502, state: "open" });
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/tracked-main-pushed" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toMatchObject({ number: 504, state: "open" });
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/unpublished-truncated" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toBeNull();
           expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
-          expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
+          expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(2);
+          expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(1);
+          expect(spanCount("GitManager.isUnpublishedBranch")).toBe(1);
         }
       }),
   );
