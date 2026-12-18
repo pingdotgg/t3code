@@ -298,7 +298,9 @@ export function antigravityUsageEnvironment(
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+    const upper = key.toUpperCase();
+    // Any SSH_CONNECTION fails `agy usage` eligibility; usage needs 1.5.22+, which honors forced file storage.
+    if (!removedEnvironmentKeys.has(upper) && upper !== "SSH_CONNECTION") environment[key] = value;
   }
   return {
     ...environment,
@@ -311,8 +313,6 @@ export function antigravityUsageEnvironment(
     HOME: home,
     USERPROFILE: home,
     AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
