@@ -1,8 +1,84 @@
+import { RegistryContext } from "@effect/atom-react";
 import type { DesktopPasswordResult } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+
 import { act, render } from "../../../test/render";
-import { LoginChoice } from "./LocalPassword";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { LocalPassword, LoginChoice } from "./LocalPassword";
+
+// Enough of a live card for the main window to mount the login controls. Values are synthetic.
+const fixture = vi.hoisted(() => ({
+  card: {
+    id: "card",
+    threadId: "thread",
+    runId: "run",
+    secretStatus: "pending" as const,
+    label: "Staging password",
+  },
+  connection: {
+    generation: 1,
+    connection: {
+      environmentId: "office-id",
+      label: "Office",
+      socketUrl: "wss://office.example/ws",
+      httpBaseUrl: "https://office.example",
+      target: { _tag: "BearerConnectionTarget", environmentId: "office-id" },
+    },
+    session: {
+      authenticated: true,
+      auth: { policy: "remote-reachable" },
+      sessionId: "session",
+      permissions: ["orchestration:operate"],
+    },
+  },
+  shell: {
+    environmentId: "office-id",
+    id: "thread",
+    projectId: "project",
+    title: "Staging server",
+    runtime: { activeRunId: "run" },
+  },
+}));
+
+vi.mock(import("../../state/session"), async (original) => {
+  const actual = await original();
+  const connectionAtom = Atom.make(fixture.connection);
+  return {
+    ...actual,
+    environmentSession: {
+      ...actual.environmentSession,
+      localPasswordConnectionAtom: (() => connectionAtom) as never,
+    },
+  };
+});
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+  const shellAtom = Atom.make(fixture.shell);
+  const threadAtom = Atom.make(
+    AsyncResult.success({
+      status: "live",
+      data: Option.some({
+        visibleTurnItems: [
+          {
+            visibility: "local",
+            item: { ...fixture.card, type: "secret_request" },
+          },
+        ],
+      }),
+    } as never),
+  );
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      threadShellAtom: (() => shellAtom) as never,
+    },
+    environmentThreadStateAtom: (() => threadAtom) as never,
+  };
+});
 
 it("requires a click for each send and discards a result arriving after the card closes", async () => {
   using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -102,4 +178,54 @@ it("starts once for a live card, then stops the same check on settlement", async
     { request: "card", pending: true },
     { request: "card", pending: false },
   ]);
+});
+
+function renderPassword(
+  invoke: (input: never) => Promise<DesktopPasswordResult>,
+  owner: Window | null,
+) {
+  const registry = AtomRegistry.make();
+  const screen = render(
+    <RegistryContext.Provider value={registry}>
+      <OwnerWindowContext value={owner}>
+        <LocalPassword
+          environmentId={"office-id" as never}
+          item={fixture.card as never}
+          invoke={invoke}
+          onInterrupted={() => {}}
+          onSend={() => {}}
+        />
+      </OwnerWindowContext>
+    </RegistryContext.Provider>,
+    { router: false },
+  );
+  return { registry, screen };
+}
+
+it("keeps native password actions in the main window", async () => {
+  const invoke = vi.fn(async () => ({ type: "unavailable" }) as DesktopPasswordResult);
+  const mounted = renderPassword(invoke, null);
+  using _registry = { [Symbol.dispose]: () => mounted.registry.dispose() };
+  await using screen = await mounted.screen;
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke.mock.calls[0]?.[0]).toMatchObject({ action: { type: "status" } });
+  expect(screen.container.textContent).not.toContain("Return to the main window");
+  expect(screen.container.textContent).toContain("Link 1Password on this Mac");
+});
+
+it("shows a main-window instruction in a pop-out and does not invoke", async () => {
+  const invoke = vi.fn(async () => ({ type: "unavailable" }) as DesktopPasswordResult);
+  const syntheticPopout = { kind: "synthetic-pop-out" } as Window;
+  const mounted = renderPassword(invoke, syntheticPopout);
+  using _registry = { [Symbol.dispose]: () => mounted.registry.dispose() };
+  await using screen = await mounted.screen;
+  expect(screen.container.textContent).toContain(
+    "Return to the main window to use 1Password for this request.",
+  );
+  expect(screen.container.querySelector("button, input")).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(invoke).not.toHaveBeenCalled();
 });

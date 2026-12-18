@@ -15,9 +15,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells, environmentThreadStateAtom } from "../../state/threads";
 import { Button } from "../ui/button";
@@ -40,6 +41,9 @@ export function LocalPassword({
   readonly onInterrupted: () => void;
   readonly onSend: (password: string, generation: number) => void;
 }) {
+  // A thread pop-out is drawn by this page. Native password actions answer only while the main
+  // window is focused, so that window is where these controls belong.
+  const inMainWindow = useOwnerWindow() === window;
   const registry = useContext(RegistryContext);
   const connectionAtom = environmentSession.localPasswordConnectionAtom(environmentId);
   const shellAtom = environmentThreadShells.threadShellAtom(
@@ -54,6 +58,7 @@ export function LocalPassword({
       ? localPasswordDestination(item, current.connection, current.session, shell)
       : null;
   if (!current || !destination) return null;
+  if (!inMainWindow) return <LocalPasswordMainWindowNotice />;
   return (
     <LoginChoice
       key={JSON.stringify([current.generation, destination.key])}
@@ -74,6 +79,14 @@ export function LocalPassword({
         onSend(password, live.generation);
       }}
     />
+  );
+}
+
+function LocalPasswordMainWindowNotice() {
+  return (
+    <p className="border-t border-border px-1 pt-2 text-xs text-foreground">
+      <T>Return to the main window to use 1Password for this request.</T>
+    </p>
   );
 }
 
