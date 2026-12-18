@@ -1721,8 +1721,10 @@ export const layer = (
       registered.length === 0
         ? WorkflowEngine.layerMemory
         : ClusterWorkflowEngine.layer.pipe(
-            // Merged so the sweep can prune ended runs' journals from the same storage.
-            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql" })),
+            // Merged so the sweep can prune ended runs' journals from the same storage. Shard locks
+            // stay in memory: the server ownership lock already keeps other processes off this
+            // database, and a slow SQL lock refresh would otherwise interrupt every running step.
+            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "memory" })),
           ),
     ),
     Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),

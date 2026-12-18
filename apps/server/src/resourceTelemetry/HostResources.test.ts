@@ -792,6 +792,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("distinguishes reclaimable file cache from agents close to their memory limit", () =>
+    Effect.gen(function* () {
+      expect((yield* readPressure).memory).toBe("none");
+      expect((yield* readPressure).memory).toBe("elevated");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=6.20\n"],
+          "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.max": [`${110 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.current": [`${99 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.stat": [
+            `inactive_file ${75 * GiB}\n`,
+            `inactive_file ${GiB}\n`,
+          ],
+        }),
+      ),
+    ),
+  );
+
   // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
   it.effect("grades the agents' I/O pressure, not the host's", () =>
     Effect.gen(function* () {
