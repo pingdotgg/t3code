@@ -127,6 +127,41 @@ describe("FileBrowserPanel", () => {
     });
   });
 
+  it("lays a right-to-left folder name that fits out in reading order", async () => {
+    const name = "שלום עולם";
+    using _listing = withDirectoryListing([...entries, { path: name, kind: "directory" }]);
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-rtl-names"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow(`${name}/`)).not.toBeNull());
+    const row = findTreeRow(`${name}/`)!;
+
+    const characterCenters: number[] = [];
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest("[aria-hidden='true'], [aria-hidden='']")) continue;
+      for (let offset = 0; offset < node.textContent!.length; offset += 1) {
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        const rect = range.getBoundingClientRect();
+        characterCenters.push(rect.left + rect.width / 2);
+      }
+    }
+
+    expect(characterCenters).toHaveLength(name.length);
+    // Hebrew reads right to left, so the first letter must sit right of the last one.
+    expect(characterCenters[0]).toBeGreaterThan(characterCenters[name.length - 1]!);
+  });
+
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (
       <FileBrowserPanel
