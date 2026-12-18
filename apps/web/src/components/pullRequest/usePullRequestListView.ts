@@ -102,7 +102,12 @@ export function usePullRequestScope(
     ? undefined
     : resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const scopedProjects = pullRequestFilterProjects(
+    projects,
+    environmentLabels,
+    scopedProject,
+    search.projectScopes?.map(({ projectId, environmentId }) => ({ id: projectId, environmentId })),
+  );
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it

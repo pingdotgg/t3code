@@ -41,5 +41,14 @@ describe("pull request project filter choices", () => {
     ]);
     expect(choices[1]?.workspaceRoot).toBe("/work/main");
     expect(choices[1]?.faviconPath).toBe("main/favicon.png");
+    const selected = [projects[1]!, projects[2]!];
+    const retained = pullRequestFilterProjects(projects, labels, undefined, selected);
+    expect(
+      retained
+        .filter((choice) => choice.environmentId === nucbox)
+        .map((choice) => choice.id)
+        .sort(),
+    ).toEqual(["worktree-1", "worktree-2"]);
+    expect(new Set(retained.map((choice) => choice.title)).size).toBe(retained.length);
   });
 });

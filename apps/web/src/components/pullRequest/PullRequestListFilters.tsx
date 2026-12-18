@@ -664,6 +664,22 @@ export function PullRequestFiltersMenu({
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
           : {}),
       })),
+    ...selectedProjects.flatMap((scope) => {
+      const value = pullRequestProjectKey({
+        id: scope.projectId,
+        environmentId: scope.environmentId,
+      });
+      return projects.some((project) => pullRequestProjectKey(project) === value)
+        ? []
+        : [
+            {
+              value,
+              label: scope.projectId,
+              Icon: FolderGit2Icon,
+              unavailable: gt({ context: "filter option" })`Unavailable`,
+            },
+          ];
+    }),
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
@@ -791,22 +807,25 @@ export function PullRequestFiltersMenu({
                       onProjects(undefined);
                       return;
                     }
+                    if (!checked) {
+                      const next = selectedProjects.filter(
+                        (scope) =>
+                          pullRequestProjectKey({
+                            id: scope.projectId,
+                            environmentId: scope.environmentId,
+                          }) !== option.value,
+                      );
+                      onProjects(next.length ? next : undefined);
+                      return;
+                    }
                     const project = projects.find(
                       (candidate) => pullRequestProjectKey(candidate) === option.value,
                     );
                     if (!project) return;
-                    const next = checked
-                      ? [
-                          ...selectedProjects,
-                          { projectId: project.id, environmentId: project.environmentId },
-                        ]
-                      : selectedProjects.filter(
-                          (scope) =>
-                            pullRequestProjectKey({
-                              id: scope.projectId,
-                              environmentId: scope.environmentId,
-                            }) !== option.value,
-                        );
+                    const next = [
+                      ...selectedProjects,
+                      { projectId: project.id, environmentId: project.environmentId },
+                    ];
                     onProjects(next.length ? next : undefined);
                   }}
                 >
