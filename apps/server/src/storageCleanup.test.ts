@@ -1062,6 +1062,28 @@ it.live.each([
         "-m",
         "local only",
       ]);
+      const addBareLocalBranch = (gitDir: string) =>
+        Effect.gen(function* () {
+          const local = (yield* command(repo, [
+            "-c",
+            "user.email=cleanup@example.test",
+            "-c",
+            "user.name=Cleanup test",
+            `--git-dir=${gitDir}`,
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            "local only",
+          ])).stdout.trim();
+          yield* command(repo, [
+            `--git-dir=${gitDir}`,
+            "update-ref",
+            "refs/heads/local-work",
+            local,
+          ]);
+        });
       const mirror = `${worktree}/dist/repositories/package`;
       if (kind === "swiftpm mirror") {
         // Upstream tags a release no branch reaches; SwiftPM pins it through its in-tree mirror.
@@ -1081,20 +1103,7 @@ it.live.each([
       }
       if (kind === "local mirror branch") {
         yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
-        const local = (yield* command(repo, [
-          "-c",
-          "user.email=cleanup@example.test",
-          "-c",
-          "user.name=Cleanup test",
-          `--git-dir=${mirror}`,
-          "commit-tree",
-          "HEAD^{tree}",
-          "-p",
-          "HEAD",
-          "-m",
-          "local only",
-        ])).stdout.trim();
-        yield* command(repo, [`--git-dir=${mirror}`, "update-ref", "refs/heads/local-work", local]);
+        yield* addBareLocalBranch(mirror);
       }
       if (kind === "paused rebase") {
         // An interrupted `rebase --autostash` keeps its stash outside every ref and reflog.
@@ -1132,20 +1141,7 @@ it.live.each([
         // A deinitialized submodule leaves its history only in the clone's `.git/modules`.
         const store = `${checkout}/.git/modules/sub`;
         yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
-        const local = (yield* command(repo, [
-          "-c",
-          "user.email=cleanup@example.test",
-          "-c",
-          "user.name=Cleanup test",
-          `--git-dir=${store}`,
-          "commit-tree",
-          "HEAD^{tree}",
-          "-p",
-          "HEAD",
-          "-m",
-          "local only",
-        ])).stdout.trim();
-        yield* command(repo, [`--git-dir=${store}`, "update-ref", "refs/heads/local-work", local]);
+        yield* addBareLocalBranch(store);
       }
       if (kind === "uppercase marker") {
         // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
@@ -1164,20 +1160,7 @@ it.live.each([
         if (yield* fs.exists(second)) return;
         yield* fs.writeFileString(`${checkout}/.git/info/exclude`, ".GIT/\n");
         yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, second]);
-        const local = (yield* command(repo, [
-          "-c",
-          "user.email=cleanup@example.test",
-          "-c",
-          "user.name=Cleanup test",
-          `--git-dir=${second}`,
-          "commit-tree",
-          "HEAD^{tree}",
-          "-p",
-          "HEAD",
-          "-m",
-          "local only",
-        ])).stdout.trim();
-        yield* command(repo, [`--git-dir=${second}`, "update-ref", "refs/heads/local-work", local]);
+        yield* addBareLocalBranch(second);
       }
       if (kind === "in-tree backup") {
         // The commit's only copies are the clone and a backup inside it, both removed together.
