@@ -521,6 +521,17 @@ export function filterNonRolledBackSubagentShells(
   });
 }
 
+/** Whether the thread keeps a settled delegated child that only a settled family read can prove gone. */
+export function hasSettledDelegatedChild(
+  projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
+): boolean {
+  return partitionProjectionSubagents(projection).eligible.some(
+    (subagent) =>
+      subagent.childThreadId !== null &&
+      !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status)),
+  );
+}
+
 /** Lightweight check for whether a thread has any non-rolled-back subagents across all turns. */
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
