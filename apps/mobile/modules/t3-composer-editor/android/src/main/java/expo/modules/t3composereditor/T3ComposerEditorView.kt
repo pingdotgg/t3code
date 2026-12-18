@@ -246,7 +246,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     val value = document.optString("value")
     val currentText = editor.text.toString()
-    val decision = revisionGate.acceptControlledDocument(
+    val isReset = revisionGate.acceptControlledDocument(
       ControlledDocumentUpdate(
         mostRecentEventCount = document.optInt("mostRecentEventCount", -1),
         incomingResetGeneration = document.optInt("resetGeneration", 0),
@@ -266,7 +266,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
     applyingNativeValue = true
     try {
-      if (decision.endComposition) {
+      if (isReset) {
         editor.text?.let(BaseInputConnection::removeComposingSpans)
       }
       if (valueChanged) {
@@ -283,7 +283,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       } else if (valueChanged) {
         applySelection(previousSelectionStart, previousSelectionEnd)
       }
-      if (decision.endComposition) {
+      if (isReset) {
         endComposition()
       }
     } finally {
@@ -292,8 +292,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     emitContentSizeIfNeeded()
   }
 
+  // The keyboard can still commit the sent text through its old connection; cut it off and restart.
   private fun endComposition() {
-    editor.text?.let(BaseInputConnection::removeComposingSpans)
     editor.invalidateInputConnection()
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     if (imm != null && (editor.hasFocus() || imm.isActive(editor))) {
@@ -619,11 +619,6 @@ internal data class ControlledDocumentUpdate(
   val nextValue: String
 )
 
-internal data class ControlledDocumentDecision(
-  val isReset: Boolean,
-  val endComposition: Boolean
-)
-
 internal class ComposerRevisionGate {
   var nativeEventCount = 0
     private set
@@ -633,7 +628,6 @@ internal class ComposerRevisionGate {
     private set
   var lastPasteEventCount = 0
     private set
-  private var hasControlledDocument = false
 
   fun nextEventCount(): Int {
     nativeEventCount += 1
@@ -646,8 +640,9 @@ internal class ComposerRevisionGate {
     return nativeEventCount
   }
 
-  @Suppress("ReturnCount")
-  fun acceptControlledDocument(update: ControlledDocumentUpdate): ControlledDocumentDecision? {
+  /** Returns null when the update is stale, otherwise whether it is a parent reset. */
+  @Suppress("ReturnCount") // Stale revision and mismatched echo each reject the update.
+  fun acceptControlledDocument(update: ControlledDocumentUpdate): Boolean? {
     // A parent reset (a send clear) wins over native IME edits it could not see; JS drops
     // their callbacks by generation, so the revision restarts where JS last acknowledged.
     val isReset = update.incomingResetGeneration > resetGeneration
@@ -659,21 +654,10 @@ internal class ComposerRevisionGate {
       lastPasteEventCount = 0
     }
     nativeEventCount = update.mostRecentEventCount.coerceAtLeast(0)
-    val echoMismatch =
-      update.isNativeEcho &&
-        !isReset &&
-        hasControlledDocument &&
-        update.currentText != update.nextValue
-    if (echoMismatch) return null
+    if (update.isNativeEcho && !isReset && update.currentText != update.nextValue) return null
 
-    val dictationChanged =
-      update.incomingDictationId != 0 && update.incomingDictationId != dictationId
     dictationId = update.incomingDictationId
-    hasControlledDocument = true
-    return ControlledDocumentDecision(
-      isReset = isReset,
-      endComposition = isReset || dictationChanged,
-    )
+    return isReset
   }
 }
 

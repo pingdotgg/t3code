@@ -34,7 +34,6 @@ import {
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
   resolveComposerControlledEventCount,
-  resolveComposerNativeResetGeneration,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
@@ -293,10 +292,8 @@ export function ComposerEditor({
     selectionOnly = false,
   ) => {
     const currentResetGeneration = readResetGeneration();
-    const incomingResetGeneration = resolveComposerNativeResetGeneration(
-      event.resetGeneration,
-      currentResetGeneration,
-    );
+    // Native builds from before Android sent resetGeneration omit it; treat them as current.
+    const incomingResetGeneration = event.resetGeneration ?? currentResetGeneration;
     const acknowledgedEventCount = acknowledgeComposerNativeEvent(
       mostRecentEventCountRef.current,
       event.eventCount,
