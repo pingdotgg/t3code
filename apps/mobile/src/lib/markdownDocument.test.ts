@@ -27,6 +27,25 @@ describe("bare URLs next to CJK text", () => {
   );
 });
 
+describe("bare URLs md4c's permissive autolink scan rejects or cuts short", () => {
+  it.each([
+    "https://münchen.example.de/x",
+    "https://ci.labs.example.xyz/repos/Müller-Lüdenscheid",
+    "https://de.wikipedia.org/wiki/Straße",
+    "https://example.xyz/emoji/😀",
+    "https://example.xyz/login?next=/repos/3",
+    "https://example.xyz/item;jsessionid=AB12",
+    "https://example.xyz/a=b",
+    "https://example.xyz/price/$5",
+    "https://user@example.xyz/x",
+    "https://example.xyz/a?b=c?d",
+    "https://example.xyz/it's",
+    "https://example.xyz/glob/*.ts",
+  ])("are handed to the native renderer as explicit links: %s", (url) => {
+    expect(render(`See ${url} now`)).toBe(`See <${url}> now`);
+  });
+});
+
 describe("ruby annotations", () => {
   it("keep readings apart from their base text when the markup has no rp", () => {
     expect(render("お<ruby>茶<rt>ちゃ</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます")).toBe(
