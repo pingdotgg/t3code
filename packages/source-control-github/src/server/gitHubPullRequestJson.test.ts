@@ -994,7 +994,7 @@ describe("review submission payload", () => {
     });
   });
 
-  it("sends a range from its first line, and a one-line range as one line", () => {
+  it("combines comments only at the same GitHub position after normalizing one-line ranges", () => {
     const payload = buildReviewSubmission({
       verdict: "comment",
       body: "",
@@ -1011,6 +1011,21 @@ describe("review submission payload", () => {
           position: { kind: "added", newLine: 2 },
           body: "this line",
         },
+        {
+          path: "src/a.ts",
+          position: { kind: "added", newLine: 9 },
+          body: "just the end",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "added", newLine: 2 },
+          body: "another note",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "deleted", oldLine: 2 },
+          body: "old line",
+        },
       ],
     });
     expect(payload.comments).toEqual([
@@ -1022,7 +1037,9 @@ describe("review submission payload", () => {
         side: "RIGHT",
         body: "this block",
       },
-      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line" },
+      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line\n\nanother note" },
+      { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end" },
+      { path: "src/b.ts", line: 2, side: "LEFT", body: "old line" },
     ]);
   });
 });

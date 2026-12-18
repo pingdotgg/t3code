@@ -775,9 +775,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
+        const handoffs = yield* HandoffImport.HandoffImport;
+        const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
+        const { projectId, workspace: scratch } = yield* handoffs.destination(input, uploadOwner);
         const projects = yield* access;
         const project = yield* projects
-          .getById(input.projectId)
+          .getById(projectId)
           .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
         if (project === undefined)
           return yield* new OrchestratorMcpFailure({
@@ -824,25 +827,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
-        const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
-            ? undefined
-            : handoffs.applyBundle({
-                projectId: input.projectId,
-                repoRoot: project.workspaceRoot,
-                handoffId: input.source.handoffId,
-                fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
-                bundle,
-                subagentBranches: input.subagentBranches,
-                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
-              });
+            ? scratch
+            : () =>
+                handoffs.applyBundle({
+                  projectId,
+                  repoRoot: project.workspaceRoot,
+                  handoffId: input.source.handoffId,
+                  fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
+                  bundle,
+                  subagentBranches: input.subagentBranches,
+                  uploadOwner,
+                });
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,

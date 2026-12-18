@@ -627,6 +627,7 @@ function EventRow(props: Rows["event"]) {
         scope: target.repository,
         issueKey: String(target.number),
         title: `#${target.number}`,
+        url: target.url,
       });
     else if (sameHost)
       navigation.push("PullRequest", {
@@ -918,7 +919,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     return failure;
   };
 
-  const url = detail?.url;
+  const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
     ...(access?.edit
       ? [

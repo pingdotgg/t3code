@@ -1,8 +1,8 @@
+import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -115,36 +115,27 @@ export async function addThreadToNewGroup(input: Thread) {
   const name = threadGroupName(entered);
   if (name === null) return;
   // Match only offered groups so typing a name cannot silently reopen a settled group.
-  const group = listedThreadGroups(liveThreads()).find(
-    (listed) => listed.name.toLowerCase() === name.toLowerCase(),
-  ) ?? { id: randomUUID(), name };
+  const group = appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
+    id: randomUUID(),
+    name,
+  };
   if (thread.group?.id === group.id) return;
   impactHaptic();
   await setThreadGroups([{ thread, group }]);
 }
 
-/** Renames the group on every thread in it, also threads a filter hides. */
-export async function renameThreadGroup(group: ThreadGroup) {
-  if (!canChange(threadGroupEditTargets(liveThreads(), group.id))) return;
-  const entered = await prompt({
-    title: m(msg("Rename group")),
-    initialValue: group.name,
-    confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
-  });
-  if (entered === undefined) return;
-  const name = threadGroupName(entered);
-  if (name === null) return;
-  const members = threadGroupEditTargets(liveThreads(), group.id);
-  const icon = members.find((thread) => thread.group?.icon)?.group?.icon;
-  const targets = members.filter((thread) => thread.group?.name !== name);
+export function threadGroupDraft(group: ThreadGroup) {
+  return groupDraft(group, liveThreads());
+}
+
+export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>) {
+  const changes = threadGroupEdits(draft, liveThreads());
+  const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
-  await setThreadGroups(
-    targets.map((thread) => ({
-      thread,
-      group: { id: group.id, name, ...(icon ? { icon } : {}) },
-    })),
-  );
+  void setThreadGroups(changes);
 }
 
 export async function ungroupThreadGroup(group: ThreadGroup) {
