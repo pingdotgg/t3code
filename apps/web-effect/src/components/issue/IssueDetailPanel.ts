@@ -29,7 +29,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { ThreadTagFilter } from "../../lib/ThreadTagFilter.ts";
 import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, issueCopyTarget } from "../../lib/copyReference.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -1592,7 +1592,7 @@ export const IssueDetailPanel = Html.component({
             section(
               "activity",
               detail.commentCount > 0
-                ? m(msg`Activity (${{ count: detail.commentCount }})`)
+                ? m(msg`Activity (${{ count: detail.commentCount.toLocaleString(localeOf(m)) }})`)
                 : m(msg("Activity")),
               [],
               [
