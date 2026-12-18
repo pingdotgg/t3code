@@ -1,6 +1,7 @@
 import {
   agentWorkingDirectories,
   needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
@@ -93,17 +94,21 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
     const ownMatch = pickWorkspaceLinkMatch(lookupPath, cwd, own.entries);
     if (ownMatch !== null) return ownMatch;
     const otherRoots = input.projectRoots.filter((root) => root !== cwd);
+    let projectSearches: ReadonlyArray<typeof own> = [];
+    // Windows reads paths whatever their case, so once every exact lookup missed.
+    const caseInsensitiveMatch = () =>
+      pickCaseInsensitiveLinkMatch(lookupPath, own, projectSearches);
     const groups = [
       Effect.succeed(input.agentDirectories),
       ...(input.delegateWorktrees === undefined ? [] : [input.delegateWorktrees]),
     ];
     if (otherRoots.length === 0 && input.agentDirectories.length === 0 && groups.length === 1) {
-      return null;
+      return caseInsensitiveMatch();
     }
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup && (yield* literalExists)) return null;
     if (otherRoots.length > 0) {
-      const projectSearches = yield* Effect.forEach(otherRoots, searchRoot, {
+      projectSearches = yield* Effect.forEach(otherRoots, searchRoot, {
         concurrency: "unbounded",
       });
       const projectMatch = pickProjectLinkMatch(lookupPath, [own, ...projectSearches]);
@@ -125,7 +130,7 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
         if (match !== null) return resolveWorkspaceFilePath(match, root);
       }
     }
-    return null;
+    return caseInsensitiveMatch();
   },
   Effect.orElseSucceed(() => null),
 );
