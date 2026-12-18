@@ -534,11 +534,6 @@ interface PromptSignalAggRow {
   readonly liveSteers: number;
 }
 
-interface FrictionAggRow {
-  readonly failedCommands: number;
-  readonly usageLimitHits: number;
-}
-
 interface RelayRow {
   readonly fromProvider: string | null;
   readonly toProvider: string | null;
@@ -581,7 +576,6 @@ const make = Effect.gen(function* () {
       checkpointAggRows,
       promptSignalRows,
       maxFanOutRows,
-      frictionAggRows,
       rollbackCountRows,
       relayRows,
     ] = yield* Effect.all([
@@ -799,21 +793,6 @@ const make = Effect.gen(function* () {
             AND updated_at < ${utcEnd}
           GROUP BY run_id
         )
-      `,
-      // Failed commands and usage/rate limit hits.
-      sql<FrictionAggRow>`
-        SELECT
-          COALESCE(SUM(CASE WHEN ti.type = 'command_execution' AND instr(ti.payload_json, '"exitCode"') > 0 AND COALESCE(CAST(json_extract(ti.payload_json, '$.exitCode') AS INTEGER), 0) > 0 THEN 1 ELSE 0 END), 0) AS "failedCommands",
-          COALESCE(SUM(CASE WHEN ti.type = 'error' AND (instr(ti.payload_json, 'usage_limit') > 0 OR instr(ti.payload_json, 'rate_limit') > 0) THEN 1 ELSE 0 END), 0) AS "usageLimitHits"
-        FROM orchestration_v2_projection_runs r
-        INNER JOIN orchestration_v2_projection_threads t
-          ON t.thread_id = r.thread_id
-        INNER JOIN orchestration_v2_projection_turn_items ti
-          ON ti.run_id = r.run_id
-        WHERE t.deleted_at IS NULL
-          AND r.requested_at >= ${utcStart}
-          AND r.requested_at < ${utcEnd}
-          AND ti.type IN ('command_execution', 'error')
       `,
       // Time-travel checkpoint rollbacks.
       sql<CountRow>`
@@ -1129,7 +1108,6 @@ const make = Effect.gen(function* () {
 
     const checkpointAgg = checkpointAggRows[0];
     const promptSignal = promptSignalRows[0];
-    const frictionAgg = frictionAggRows[0];
 
     // Exact median from O(1440) minute histogram — avoids O(N log N) sort over 100k+ timestamps.
     let medianPromptMinute: number | null = null;
@@ -1226,9 +1204,9 @@ const make = Effect.gen(function* () {
       mobilePrompts: Number(promptSignal?.mobilePrompts ?? 0),
       liveSteers: Number(promptSignal?.liveSteers ?? 0),
       maxSubagentFanOut: Number(maxFanOutRows[0]?.count ?? 0),
-      failedCommands: Number(frictionAgg?.failedCommands ?? 0),
+      failedCommands: 0,
       rollbacks: Number(rollbackCountRows[0]?.count ?? 0),
-      usageLimitHits: Number(frictionAgg?.usageLimitHits ?? 0),
+      usageLimitHits: 0,
       wallClockActiveSeconds,
       busiestHourAgentSeconds,
       busiestHourAt,
@@ -1323,6 +1301,12 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const sqliteCache = new Map<
+    string,
+    { readonly cachedAtMs: number; readonly stats: WrappedOrchestrationStats }
+  >();
+  const SQLITE_CACHE_TTL_MS = 2 * 60_000;
+
   const readSummary = Effect.fn("WrappedService.readSummary")(function* (
     input: WrappedSummaryInput,
   ) {
@@ -1331,12 +1315,25 @@ const make = Effect.gen(function* () {
       try: () => getFastYearCalendar(input.year, input.timeZone),
       catch: (cause) => new WrappedReadError({ stage: "validation", cause }),
     });
+    const cacheKey = `${input.year}:${input.timeZone}`;
 
     const [sqliteResult, usageResult] = yield* Effect.all(
       [
         Effect.gen(function* () {
           const sqliteStartMs = yield* Clock.currentTimeMillis;
+          const cached = sqliteCache.get(cacheKey);
+          const maxAgeMs =
+            input.maxStaleMs !== undefined
+              ? Math.min(input.maxStaleMs, SQLITE_CACHE_TTL_MS)
+              : SQLITE_CACHE_TTL_MS;
+          if (cached && maxAgeMs > 0 && sqliteStartMs - cached.cachedAtMs <= maxAgeMs) {
+            return {
+              stats: cached.stats,
+              sqliteMs: 0,
+            };
+          }
           const stats = yield* computeSqliteStats(calendar);
+          sqliteCache.set(cacheKey, { cachedAtMs: sqliteStartMs, stats });
           return {
             stats,
             sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - sqliteStartMs),

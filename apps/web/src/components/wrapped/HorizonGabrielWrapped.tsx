@@ -451,9 +451,7 @@ function CoverBeat({ model, vp }: BeatProps) {
         }
       >
         {!portrait && model.environmentLabels.length > 0 ? (
-          <div style={{ color: "rgba(244,239,230,0.7)" }}>
-            {model.environmentLabels.join(" · ")}
-          </div>
+          <div style={{ color: "rgba(244,239,230,0.7)" }}>{model.environmentLabels.join(", ")}</div>
         ) : null}
         <b>{rangeStr}</b>
       </div>
@@ -1083,9 +1081,10 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const hasCrewMeta = model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2;
   const crewStatNum = clamp(28, Math.min(w * 0.044, vp.h * 0.078), 68);
   const crewLabelSize = clamp(11.5, w * 0.0098, 14.5);
+  const fleetHero = portrait ? hero : Math.round(hero * 0.88);
   const copyBottom =
-    top + hero + statement * (portrait ? 2.1 : 1.35) + (peakSubagents > 0 ? 34 : 12);
-  const lanesTop = Math.round(copyBottom + (portrait ? 48 : 34));
+    top + fleetHero + statement * (portrait ? 2.1 : 1.15) + (peakSubagents > 0 ? 30 : 10);
+  const lanesTop = Math.round(copyBottom + (portrait ? 48 : 42));
   const lanesBottom = hy - 22;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
@@ -1135,19 +1134,22 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
           </>
         ) : (
           <>
-            <div className="hz-hero" style={inkInset(String(peakAgents))}>
+            <div
+              className="hz-hero"
+              style={{ fontSize: fleetHero, ...inkInset(String(peakAgents)) }}
+            >
               <Mask ms={140}>
                 <Count to={peakAgents} ms={200} dur={800} />
               </Mask>
             </div>
-            <p className="hz-statement hz-gap hz-fade" style={d(340)}>
+            <p className="hz-statement hz-fade" style={{ marginTop: 6, ...d(340) }}>
               <b>{agentsLine}</b>
             </p>
             {peakSubagents > 0 ? (
               <div
                 className="hz-mono hz-fade"
                 style={{
-                  marginTop: 8,
+                  marginTop: 6,
                   fontSize: crewLabelSize,
                   color: "rgba(255,255,255,0.82)",
                   ...d(440),
@@ -1174,11 +1176,11 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: top + Math.round(hero * 0.04),
+            top: top + Math.round(fleetHero * 0.22),
             display: "flex",
             flexDirection: "column",
             alignItems: "flex-end",
-            gap: "clamp(14px, 2.2cqh, 24px)",
+            gap: "clamp(16px, 2.4cqh, 28px)",
             textAlign: "right",
             ...d(520),
           }}

@@ -1989,46 +1989,74 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 10 * 60_000,
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
-        _emit: (value: WrappedSummary) => Effect.Effect<void>,
+        emit: (value: WrappedSummary) => Effect.Effect<void>,
         _previous: Option.Option<WrappedSummary>,
       ) {
-        const maxStaleMs = input.maxStaleMs ?? 0;
+        const maxStaleMs = input.maxStaleMs ?? 10 * 60_000;
         if (input.includeUsage === false) {
           return yield* request(WS_METHODS.serverGetWrappedSummary, {
             ...input,
             maxStaleMs,
           });
         }
-        // Always run a full live lookup across every connected environment (local + T3 Connect).
-        // Only a server on an older build without server.getWrappedSummary falls back to
-        // server.getUsageSummary, so its tokens/cost/models still merge into Wrapped. A failed
-        // read or a dropped connection stays a failure.
-        const primary = yield* Effect.exit(
+        // Provisional-first lookup across every connected environment (local + remote + T3 Connect)
+        // so /wrapped opens near-instantly using cached usage while refreshing in the background
+        // only when usage is still provisional. Older servers without server.getWrappedSummary
+        // fall back to provisional-first server.getUsageSummary.
+        const first = yield* Effect.exit(
           request(WS_METHODS.serverGetWrappedSummary, {
             ...input,
-            provisional: false,
-            awaitRefresh: true,
+            provisional: true,
+            awaitRefresh: false,
             maxStaleMs,
           }),
         );
-        if (Exit.isSuccess(primary)) {
-          return primary.value;
+        if (Exit.isSuccess(first)) {
+          if (first.value.usage.status !== "provisional") {
+            return first.value;
+          }
+          yield* emit(first.value);
+          const refreshed = yield* Effect.exit(
+            request(WS_METHODS.serverGetWrappedSummary, {
+              ...input,
+              provisional: false,
+              awaitRefresh: true,
+              maxStaleMs: 0,
+            }),
+          );
+          return Exit.isSuccess(refreshed) ? refreshed.value : first.value;
         }
-        const wrappedCause = primary.cause;
+        const wrappedCause = first.cause;
         if (!isUnknownRequestTag(wrappedCause)) {
           return yield* Effect.failCause(wrappedCause);
         }
-        return yield* request(WS_METHODS.serverGetUsageSummary, {
+        const fallbackBase = {
           sinceDay: UsageDay.make(`${input.year}-01-01`),
           untilDay: UsageDay.make(`${input.year}-12-31`),
           timeZone: input.timeZone,
-          resolution: "day",
-          provisional: false,
-          awaitRefresh: true,
+          resolution: "day" as const,
           maxStaleMs,
+        };
+        const provisionalUsage = yield* request(WS_METHODS.serverGetUsageSummary, {
+          ...fallbackBase,
+          provisional: true,
+          awaitRefresh: false,
         }).pipe(
           Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
           Effect.catchTags({ UsageReadError: () => Effect.failCause(wrappedCause) }),
+        );
+        if (provisionalUsage.usage.status !== "provisional") {
+          return provisionalUsage;
+        }
+        yield* emit(provisionalUsage);
+        return yield* request(WS_METHODS.serverGetUsageSummary, {
+          ...fallbackBase,
+          provisional: false,
+          awaitRefresh: true,
+          maxStaleMs: 0,
+        }).pipe(
+          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
+          Effect.orElseSucceed(() => provisionalUsage),
         );
       }),
     }),
