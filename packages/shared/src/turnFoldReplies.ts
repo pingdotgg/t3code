@@ -228,7 +228,7 @@ function answerBeforeSignOff(
 
     const eligible =
       entry.phase === undefined &&
-      (workItems === 0 || text.length >= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) &&
+      (workItems === 0 || length >= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) &&
       length >= terminalLength * 1.5;
     // A long link can make an acknowledgment look like an answer. Prefer the report
     // before it, but keep a lone linked answer that would otherwise disappear.

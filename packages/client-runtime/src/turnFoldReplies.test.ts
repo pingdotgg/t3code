@@ -111,7 +111,13 @@ describe("turnFoldReplies", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
       const edit = { kind: "work" } as const;
       const notice = turnItemFoldReplyEntry({ type: "notification" });
+      const linked = (length: number) => ({
+        ...answer,
+        text: `[${"x".repeat(length)}](https://example.org/report)`,
+      });
       expect(retained(longAnswer, edit, notice)).toEqual(["answer"]);
+      expect(retained(linked(399), edit)).toEqual([]);
+      expect(retained(linked(400), edit)).toEqual(["answer"]);
       // Server paging sees a long reply as this placeholder and must agree.
       expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
       expect(retained(longAnswer, edit, notice, edit)).toEqual([]);
