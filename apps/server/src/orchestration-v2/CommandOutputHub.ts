@@ -159,10 +159,16 @@ export const make = Effect.gen(function* () {
       sample?: CommandProgressSample;
       /** Where the current climb of `fraction` began; a drop or a new source starts another. */
       climb?:
-        | { readonly at: number; readonly fraction: number; readonly recognizer?: string }
+        | {
+            readonly at: number;
+            readonly fraction: number;
+            readonly current?: number;
+            readonly recognizer?: string;
+          }
         | undefined;
       lastFraction?: number | undefined;
       etaSeconds?: number | undefined;
+      rate?: number | undefined;
     }
   >();
   const hints = new Map<string, CompiledCommandProgressHint>();
@@ -188,11 +194,11 @@ export const make = Effect.gen(function* () {
         hints.get(key),
       );
       entry.parsedTail = tail;
-      const fraction = entry.sample.progress?.fraction;
-      const recognizer = entry.sample.progress?.recognizer;
+      const { fraction, current, unit, recognizer } = entry.sample.progress ?? {};
       const climb = entry.climb;
       const at = entry.lastOutputAt ?? now;
       entry.etaSeconds = undefined;
+      entry.rate = undefined;
       if (
         fraction === undefined ||
         climb === undefined ||
@@ -202,21 +208,29 @@ export const make = Effect.gen(function* () {
         entry.climb =
           fraction === undefined
             ? undefined
-            : { at, fraction, ...(recognizer === undefined ? {} : { recognizer }) };
-      } else if (
-        fraction > climb.fraction &&
-        fraction < 1 &&
-        at - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS
-      ) {
-        entry.etaSeconds = Math.round(
-          ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
-        );
+            : {
+                at,
+                fraction,
+                ...(current === undefined ? {} : { current }),
+                ...(recognizer === undefined ? {} : { recognizer }),
+              };
+      } else if (at - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS) {
+        if (fraction > climb.fraction && fraction < 1) {
+          entry.etaSeconds = Math.round(
+            ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
+          );
+        }
+        // Steps vary too much in length for a rate to mean anything.
+        if (current !== undefined && climb.current !== undefined && unit !== "steps") {
+          entry.rate = ((current - climb.current) * 1000) / (at - climb.at);
+        }
       }
       entry.lastFraction = fraction;
     }
     return {
       ...entry.sample?.progress,
       ...(entry.etaSeconds === undefined ? {} : { etaSeconds: entry.etaSeconds }),
+      ...(entry.rate === undefined ? {} : { rate: entry.rate }),
       ...(entry.lastOutputAt === undefined
         ? {}
         : { quietMs: Math.max(0, now - entry.lastOutputAt) }),
@@ -313,6 +327,7 @@ export const make = Effect.gen(function* () {
               : { progress: undefined, ...(remembered === undefined ? {} : { remembered }) },
           climb: undefined,
           etaSeconds: undefined,
+          rate: undefined,
         });
       }
       return Effect.forEach(

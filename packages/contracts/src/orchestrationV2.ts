@@ -4486,6 +4486,8 @@ export const OrchestrationV2CommandProgress = Schema.Struct({
   counts: Schema.optional(Schema.Struct({ failed: Schema.optional(Schema.Number) })),
   /** Estimated seconds left, from how fast `fraction` has grown. */
   etaSeconds: Schema.optional(Schema.Number),
+  /** `unit`s per second over the same stretch as `etaSeconds`; for `seconds`, media time per second. */
+  rate: Schema.optional(Schema.Number),
   /** Last non-empty output line, plain text. */
   lastLine: Schema.optional(Schema.String),
   /** Milliseconds since the latest output when the frame was sent; relative, so clock skew cannot fake a stall. */

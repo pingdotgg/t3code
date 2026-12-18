@@ -23782,5 +23782,6 @@
   "710224d637ad28b7": ["quedan ~", ["seconds"], " s"],
   "b20a6d61c39c70a3": ["quedan ~", ["minutes"], " min"],
   "8be5acc138d9fd9e": ["según la salida de ", ["source"]],
-  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]]
+  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
+  "78c45740060bef13": [["rate"], "/s"]
 }

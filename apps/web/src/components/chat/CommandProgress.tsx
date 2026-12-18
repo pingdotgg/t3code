@@ -139,16 +139,34 @@ function TimeLeft({ etaAt }: { readonly etaAt: number }) {
   );
 }
 
+function useRateText({ rate, unit }: OrchestrationV2CommandProgress) {
+  const gt = useGT();
+  const locale = useLocale();
+  if (rate === undefined || rate < 0) return undefined;
+  const digits = new Intl.NumberFormat(locale, { maximumFractionDigits: rate < 10 ? 1 : 0 });
+  switch (unit) {
+    case "bytes":
+      return gt`${{ rate: formatBytes(rate) }}/s`;
+    case "seconds":
+      // Media time per second, as ffmpeg's own speed=1.5x.
+      return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(rate)}×`;
+    default:
+      return gt`${{ rate: digits.format(rate) }}/s`;
+  }
+}
+
 function ProgressMeta(props: {
   readonly progress: OrchestrationV2CommandProgress;
   readonly etaAt: number | undefined;
 }) {
   const gt = useGT();
   const meta = useProgressMeta(props.progress);
+  const rate = useRateText(props.progress);
   const failed = props.progress.counts?.failed;
   return (
     <>
       {meta ? <span className="min-w-0 truncate tabular-nums">{meta}</span> : null}
+      {rate ? <span className="shrink-0 tabular-nums">{rate}</span> : null}
       {failed ? (
         <span className="shrink-0 text-destructive-foreground">{gt`${{ failed }} failed`}</span>
       ) : null}

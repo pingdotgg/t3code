@@ -22527,5 +22527,6 @@
   "710224d637ad28b7": ["약 ", ["seconds"], "초 남음"],
   "b20a6d61c39c70a3": ["약 ", ["minutes"], "분 남음"],
   "8be5acc138d9fd9e": [["source"], " 출력 기준"],
-  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]]
+  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
+  "78c45740060bef13": [["rate"], "/초"]
 }

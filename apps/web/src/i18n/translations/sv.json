@@ -23615,5 +23615,6 @@
   "710224d637ad28b7": ["~", ["seconds"], " s kvar"],
   "b20a6d61c39c70a3": ["~", ["minutes"], " min kvar"],
   "8be5acc138d9fd9e": ["från ", ["source"], "-utdata"],
-  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]]
+  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
+  "78c45740060bef13": [["rate"], "/s"]
 }
