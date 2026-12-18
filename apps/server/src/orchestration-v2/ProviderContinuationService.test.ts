@@ -663,31 +663,57 @@ describe("ProviderContinuationService", () => {
   );
 });
 
-it.effect("replaces inline delegated reports with task_status references only when preferred", () =>
-  Effect.gen(function* () {
-    const { delegatedCompletionText, withDelegatedTaskReferences } = yield* Effect.promise(
-      () => import("./NotificationMailbox.ts"),
-    );
-    const now = yield* DateTime.now;
-    const report = {
-      id: MessageId.make("message:delegated-report"),
-      threadId: ThreadId.make("thread:parent"),
-      runId: null,
-      nodeId: null,
-      createdBy: "agent" as const,
-      creationSource: "server" as const,
-      role: "user" as const,
-      text: "Inline 15 KB report body",
-      streaming: false,
-      attachments: [],
-      delegatedCompletion: { taskIds: [NodeId.make("task:1")] },
-      createdAt: now,
-      updatedAt: now,
-    };
-    assert.equal(withDelegatedTaskReferences(report, {}).text, report.text);
-    assert.equal(
-      withDelegatedTaskReferences(report, { prefersDelegatedTaskReferences: true }).text,
-      delegatedCompletionText(["task:1"]),
-    );
-  }),
+it.effect(
+  "replaces inline delegated reports and cross-thread messages with references only when preferred",
+  () =>
+    Effect.gen(function* () {
+      const { delegatedCompletionText, withMessageReferences } = yield* Effect.promise(
+        () => import("./NotificationMailbox.ts"),
+      );
+      const now = yield* DateTime.now;
+      const report = {
+        id: MessageId.make("message:delegated-report"),
+        threadId: ThreadId.make("thread:parent"),
+        runId: null,
+        nodeId: null,
+        createdBy: "agent" as const,
+        creationSource: "server" as const,
+        role: "user" as const,
+        text: "Inline 15 KB report body",
+        streaming: false,
+        attachments: [],
+        delegatedCompletion: { taskIds: [NodeId.make("task:1")] },
+        createdAt: now,
+        updatedAt: now,
+      };
+      assert.equal(withMessageReferences(report, {}, false).text, report.text);
+      assert.equal(
+        withMessageReferences(report, { prefersMessageReferences: true }, false).text,
+        delegatedCompletionText(["task:1"]),
+      );
+
+      const crossThread = {
+        id: MessageId.make("message:peer-send"),
+        threadId: ThreadId.make("thread:parent"),
+        runId: null,
+        nodeId: null,
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        senderThreadId: ThreadId.make("thread:sender"),
+        role: "user" as const,
+        text: "Long message from another thread: " + "x".repeat(500),
+        streaming: false,
+        attachments: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      assert.equal(
+        withMessageReferences(crossThread, { prefersMessageReferences: true }, true).text,
+        crossThread.text,
+      );
+      assert.include(
+        withMessageReferences(crossThread, { prefersMessageReferences: true }, false).text,
+        "Read the message with t3_thread_read",
+      );
+    }),
 );
