@@ -858,7 +858,10 @@ function lineHash(line: string): number {
  * The total of the input block in view: its single duration, or null when its inputs disagree,
  * since the output's length then depends on flags such as `-shortest`.
  */
-function ffmpegInputSeconds(lines: ReadonlyArray<string>): number | null | undefined {
+function ffmpegInputSeconds(
+  lines: ReadonlyArray<string>,
+  previous: number | null | undefined,
+): number | null | undefined {
   let start = -1;
   let laterInput = false;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
@@ -869,7 +872,7 @@ function ffmpegInputSeconds(lines: ReadonlyArray<string>): number | null | undef
     if (/^Input #\d+,/u.test(lines[index]!)) laterInput = true;
   }
   // A block cut off before its first input can't say whether the inputs agree; keep what was read.
-  if (start === -1 && laterInput) return undefined;
+  if (start === -1 && (laterInput || previous !== undefined)) return undefined;
   const durations = new Set<number>();
   for (let index = Math.max(start, 0); index < lines.length; index += 1) {
     const match = FFMPEG_DURATION.exec(lines[index]!);
@@ -890,7 +893,7 @@ function remember(
   const later = (workersAt?.[1] ?? -1) > (collectedAt?.[1] ?? -1);
   const collected = later ? undefined : collectedAt?.[0];
   const workers = later ? workersAt?.[0] : undefined;
-  const ffmpegTotal = ffmpegInputSeconds(lines);
+  const ffmpegTotal = ffmpegInputSeconds(lines, previous.ffmpegSeconds);
   const length = lastMatch(lines, WGET_LENGTH);
   const packages = lastMatch(lines, PNPM_PACKAGES);
   const plan = lastMatch(lines, TERRAFORM_PLAN);

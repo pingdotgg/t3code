@@ -469,10 +469,12 @@ describe("parseCommandProgress", () => {
       "frame=1440 fps=240 time=00:01:00.00 bitrate=1159.4kbits/s speed=10x",
     ].join("\n");
     // The tail can later drop the first input and keep only the second one's duration.
-    const cut = tail.split("\n").slice(2).join("\n");
-    expect(parseCommandProgress(cut, parseCommandProgress(tail)).progress).toEqual(
-      parseCommandProgress(tail).progress,
-    );
+    for (const dropped of [2, 3]) {
+      const cut = tail.split("\n").slice(dropped).join("\n");
+      expect(parseCommandProgress(cut, parseCommandProgress(tail)).progress).toEqual(
+        parseCommandProgress(tail).progress,
+      );
+    }
     expect(parseCommandProgress(tail).progress).toEqual({
       current: 60,
       unit: "seconds",
