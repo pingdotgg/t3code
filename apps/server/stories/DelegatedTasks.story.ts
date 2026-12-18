@@ -8,7 +8,7 @@ describe("Spec: Delegated Completion Delivery", () => {
 
   const referenceStory = Story.make({
     name: "delegated-references",
-    providers: { codex: { prefersDelegatedTaskReferences: true } },
+    providers: { codex: { prefersMessageReferences: true } },
   });
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
