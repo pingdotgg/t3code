@@ -458,6 +458,7 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 
 type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
 type ResumedOpts = ReplayOpts & {
+  readonly agent?: string;
   readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
   readonly lastRunOrdinal?: number;
@@ -486,7 +487,7 @@ const openResumed = Effect.fn("openResumed")(function* (
   const harness = yield* openHarness(
     [
       ...opening,
-      ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+      ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ agent: opts?.agent })),
       ...openRequests(),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
         ? req("rpc.call", "<any>", { output: null })
@@ -758,6 +759,82 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps a resumed agent and follows native agent changes for permission paths", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          ...promptSeq(),
+          ev("session.agent.selected", { sessionID: SESSION, previous: "x", agent: "build" }),
+          execOk(),
+          ...req("agent.list", "<any>", agentList),
+          ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { agent: "x" },
+      );
+      assert.equal((yield* thread.turn("one")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("two")).terminal.status, "completed");
+      assert.equal(
+        (yield* thread.turn("three", { runtimePolicy: policy("approval-required") })).terminal
+          .status,
+        "completed",
+      );
+    }),
+  );
+
+  it.effect("restores the native agent after resuming a session left in Plan mode", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          ...msgList(
+            [
+              {
+                id: PROMPT_ID,
+                time: { created: 1 },
+                type: "agent-switched",
+                agent: "plan",
+                previous: "x",
+              },
+            ],
+            { type: "agent-switched" },
+          ),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { agent: "plan" },
+      );
+      assert.equal((yield* thread.turn("continue")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("falls back to build without Plan history and honors an explicit agent", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          ...msgList([], { type: "agent-switched" }),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+          ...promptSeq(),
+          execOk(),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { agent: "plan" },
+      );
+      assert.equal((yield* thread.turn("continue")).terminal.status, "completed");
+      assert.equal(
+        (yield* thread.turn("switch", {
+          modelSelection: { ...bigPickle, options: [{ id: "agent", value: "x" }] },
+        })).terminal.status,
+        "completed",
+      );
+    }),
+  );
+
   it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
     Effect.gen(function* () {
       const planPaths = [
@@ -798,7 +875,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...reqData(
           "session.create",
           { location: { directory: WORK }, model: "<any>", permissions: planRules },
-          sessionInfo({ permissions: planRules }),
+          sessionInfo({ permissions: planRules, agent: "x" }),
         ),
         ...req("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
         ...withInstructions([
@@ -807,10 +884,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData(
             "session.get",
             { sessionID: SESSION },
-            sessionInfo({ permissions: planRules }),
+            sessionInfo({ permissions: planRules, agent: "plan" }),
           ),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
           ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
-          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           ...promptSeq(),
           execOk(),
         ]),
