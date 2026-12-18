@@ -521,7 +521,7 @@ it.layer(
         expect(yield* response.text).toBe("");
       }
       const mismatched = yield* request("/app.js", {
-        headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
+        headers: { "if-none-match": '"another,*,build"', "if-modified-since": lastModified },
       });
       expect(mismatched.status).toBe(200);
       expect(yield* mismatched.text).toContain("first");

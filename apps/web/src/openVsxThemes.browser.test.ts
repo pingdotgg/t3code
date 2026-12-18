@@ -8,7 +8,7 @@ import {
   importOpenVsxThemeExtension,
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
-} from "./openVsxThemes";
+} from "@t3tools/shared/openVsxThemes";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {
