@@ -7,9 +7,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
+  confirmThreadRemovedViaFamily,
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
+  sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import {
   CommandId,
@@ -25,7 +28,9 @@ import { useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -79,26 +84,23 @@ export function useStartSideChat() {
       appAtomRegistry.get(
         environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
       );
-    const finishOpen = (targetThreadId: ThreadId, fallbackTitle: string) => {
-      unconfirmedForks.write(source, null);
-      armAgentAwarenessLiveActivityForLocalWork({
-        environmentId: source.environmentId,
-        threadTitle: message.titleSeed || fallbackTitle,
-        projectTitle:
-          appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
-            .label ?? "T3 Code",
-      });
-      openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
-      return true;
+    const isRemoved = (threadId: ThreadId) => {
+      const shell = appAtomRegistry.get(environmentShell.stateValueAtom(source.environmentId));
+      return shell.status === "live" && shell.removedAt.has(threadId);
     };
-    const reusable = reuseUnconfirmed ? unconfirmedForks.readReusable(source, readShell) : null;
-    if (reusable?._tag === "open") {
-      return finishOpen(
-        reusable.targetThreadId,
-        readShell(reusable.targetThreadId)?.title ?? m(msg("Side chat")),
-      );
-    }
-    const reused = reusable?.fork ?? null;
+    const isGoneOnServer = (targetThreadId: ThreadId) =>
+      confirmThreadRemovedViaFamily({
+        registry: appAtomRegistry,
+        familyAtom: orchestrationEnvironment.threadFamily({
+          environmentId: source.environmentId,
+          input: { threadId: targetThreadId },
+        }),
+        targetThreadId,
+      });
+    const payloadKey = sideChatTurnKey(message);
+    const reused = reuseUnconfirmed
+      ? unconfirmedForks.readReusable(source, readShell, { payloadKey, isRemoved })
+      : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: ThreadId.make(uuidv4()),
       commandId: CommandId.make(uuidv4()),
@@ -120,7 +122,7 @@ export function useStartSideChat() {
       const outcomeUnknown =
         fork._tag === "Failure" &&
         (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-      if (!outcomeUnknown) unconfirmedForks.write(source, null);
+      if (!outcomeUnknown) unconfirmedForks.clear(source, commandId);
       if (fork._tag === "Failure") {
         alertFailure(fork, gt`Could not start a side chat.`);
         return false;
@@ -134,11 +136,14 @@ export function useStartSideChat() {
       });
     const targetRef = scopeThreadRef(source.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
-      // A side chat with an unconfirmed turn may already be running; keep it for retry.
+      // A side chat with an unconfirmed turn may already be running; retire it only once confirmed gone.
       if (pendingTurn === undefined) {
         discard();
         // The resent fork's side chat was deleted since; start a new one instead.
         if (reused !== null) return start(source, message, settings, false);
+      } else if (isRemoved(targetThreadId) || (await isGoneOnServer(targetThreadId))) {
+        unconfirmedForks.clear(source, commandId);
+        return start(source, message, settings, false);
       }
       Dialog.alert(
         gt`Side chat not started`,
@@ -147,19 +152,26 @@ export function useStartSideChat() {
       return false;
     }
     const sideChat = readShell(targetThreadId);
-    if (sideChat === null) {
+    if (sideChat === null || sideChat.archivedAt !== null) {
+      if (pendingTurn === undefined) {
+        discard();
+      } else if (
+        sideChat?.archivedAt != null ||
+        isRemoved(targetThreadId) ||
+        (await isGoneOnServer(targetThreadId))
+      ) {
+        unconfirmedForks.clear(source, commandId);
+        return start(source, message, settings, false);
+      }
       Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
-      if (pendingTurn === undefined) discard();
       return false;
     }
-    if (reused !== null && sideChatHasStarted(sideChat)) {
-      if (pendingTurn !== undefined) {
-        return finishOpen(targetThreadId, sideChat.title);
-      }
-      // A reused side chat not yet loaded at the retry may turn out to have its own run.
+    const wasAlreadyStarted = sideChatHasStarted(sideChat);
+    // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
+    if (pendingTurn === undefined && reused !== null && wasAlreadyStarted) {
       return start(source, message, settings, false);
     }
-    if (pendingTurn === undefined && settings.runtimeMode !== sideChat.runtimeMode) {
+    if (settings.runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
         input: {
@@ -170,7 +182,7 @@ export function useStartSideChat() {
       });
       if (mode._tag === "Failure") {
         alertFailure(mode, gt`Could not set the side chat's permission mode.`);
-        discard();
+        if (pendingTurn === undefined) discard();
         return false;
       }
     }
@@ -178,8 +190,9 @@ export function useStartSideChat() {
     const turnIdentity = pendingTurn ?? {
       commandId: CommandId.make(uuidv4()),
       messageId: MessageId.make(uuidv4()),
+      payloadKey,
     };
-    // Stored before sending so a lost reply or restart reuses this turn instead of forking again.
+    // Stored before sending so a lost reply or restart replays this turn by receipt instead of forking again.
     unconfirmedForks.write(source, { targetThreadId, commandId, turn: turnIdentity });
     const turn = await startTurn({
       environmentId: source.environmentId,
@@ -198,19 +211,26 @@ export function useStartSideChat() {
       },
     });
     if (turn._tag === "Failure") {
-      if (isAtomCommandOutcomeUnknown(turn) || isAtomCommandInterrupted(turn)) {
-        const latestShell = readShell(targetThreadId);
-        if (latestShell !== null && sideChatHasStarted(latestShell)) {
-          return finishOpen(targetThreadId, latestShell.title);
-        }
-      } else {
-        unconfirmedForks.write(source, null);
+      if (!isAtomCommandOutcomeUnknown(turn) && !isAtomCommandInterrupted(turn)) {
+        unconfirmedForks.clear(source, commandId);
         discard();
       }
       alertFailure(turn, gt`Could not send the side chat message.`);
       return false;
     }
-    return finishOpen(targetThreadId, sideChat.title);
+    unconfirmedForks.clear(source, commandId);
+    const latestShell = readShell(targetThreadId);
+    if (!wasAlreadyStarted || threadRuntimeIsActive(latestShell?.runtime)) {
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: source.environmentId,
+        threadTitle: titleSeed || sideChat.title,
+        projectTitle:
+          appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+            .label ?? "T3 Code",
+      });
+    }
+    openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+    return true;
   };
   return (
     source: ScopedThreadRef,
