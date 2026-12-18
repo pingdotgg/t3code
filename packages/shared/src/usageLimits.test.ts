@@ -389,6 +389,7 @@ describe("pools", () => {
       usageLimits: {
         checkedAt,
         windows: [{ ...window, usedPercent: 40 }],
+        credits: { hasCredits: true, unlimited: false, balance: "50" },
         resetCredits: { availableCount: 2 },
       },
     });
@@ -421,9 +422,36 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
+    expect(account?.limits.credits).toEqual({
+      hasCredits: true,
+      unlimited: false,
+      balance: "50",
+    });
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
+
+    // A fresher native read with cleared credits must not resurrect the older native balance.
+    const clearedNative = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude"),
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:20:00.000Z",
+        windows: [{ ...window, usedPercent: 50 }],
+      },
+    });
+    const withClear = new Map([
+      ...input,
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: { providers: [clearedNative], usageLimitSources: [] },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(withClear)[0]?.limits.credits).toBeUndefined();
   });
 
   it("redeems on the environment whose snapshot supplied the credits on show", () => {

@@ -419,6 +419,7 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
+  const nativeCreditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
   const merge = (key: string, next: LimitAccount) => {
@@ -438,6 +439,16 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
     ) {
       creditSources.set(key, next);
+    }
+    // Hubs do not report remaining Codex credits; track the freshest native read (including clears).
+    if (next.environments.length > 0) {
+      const previousNative = nativeCreditSources.get(key);
+      if (
+        !previousNative ||
+        Date.parse(next.limits.checkedAt) > Date.parse(previousNative.limits.checkedAt)
+      ) {
+        nativeCreditSources.set(key, next);
+      }
     }
     const previousPlan = planSources.get(key);
     if (
@@ -462,11 +473,16 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     ];
     const winner = fresher ? next : previous;
     const creditSource = creditSources.get(key);
+    const mergedCredits =
+      winner.environments.length === 0
+        ? nativeCreditSources.get(key)?.limits.credits
+        : winner.limits.credits;
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
     );
     const displayName = previous.displayName ?? next.displayName;
+    const { credits: _winnerCredits, ...winnerLimitsRest } = winner.limits;
     accounts.set(key, {
       ...previous,
       displayName:
@@ -482,7 +498,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
-        ...winner.limits,
+        ...winnerLimitsRest,
+        ...(mergedCredits !== undefined ? { credits: mergedCredits } : {}),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),

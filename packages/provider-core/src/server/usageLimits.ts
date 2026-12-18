@@ -143,6 +143,10 @@ export function applyUsageLimitsUpdate(input: {
     changed = true;
   }
   if (!changed && previous !== undefined) {
+    // Still record an explicit credit clear without reallocating so an older in-flight probe cannot restore stale credits.
+    if (update.credits === null) {
+      creditUpdates.set(previous.windows, { checkedAt: input.checkedAt, credits: undefined });
+    }
     return previous;
   }
   const unavailable =
@@ -215,16 +219,12 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") return published;
-  if (
-    probed &&
-    !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    // A tick during a probe only supersedes the windows (and credits) it updated.
+  if (probed && !probed.unavailable && !probed.needsUsageAccess) {
     const creditUpdate = creditUpdates.get(published.windows);
     const fresherCredits =
-      creditUpdate && creditUpdate.checkedAt > probed.checkedAt ? creditUpdate : undefined;
+      creditUpdate && Date.parse(creditUpdate.checkedAt) > Date.parse(probed.checkedAt)
+        ? creditUpdate
+        : undefined;
     const withCredits = (
       base: ServerProviderUsageLimits,
       credits: ServerProviderUsageCredits | undefined,
@@ -232,30 +232,37 @@ export function resolveUsageLimitsAfterProbe(input: {
       const { credits: _dropped, ...rest } = base;
       return credits !== undefined ? { ...rest, credits } : rest;
     };
-    if (
-      previous !== undefined &&
-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
-    ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
-      for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+    if (Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)) {
+      // A tick during a probe only supersedes the windows (and credits) it updated.
+      if (
+        previous !== undefined &&
+        (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
+      ) {
+        const merged = new Map(probed.windows.map((window) => [window.id, window]));
+        for (const window of published.windows) {
+          if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+        }
+        const windows = sortWindows(merged.values());
+        probes.set(windows, probed);
+        if (fresherCredits) creditUpdates.set(windows, fresherCredits);
+        return withCredits(
+          { ...probed, checkedAt: published.checkedAt, windows },
+          fresherCredits ? fresherCredits.credits : probed.credits,
+        );
       }
-      const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
-      if (fresherCredits) creditUpdates.set(windows, fresherCredits);
       return withCredits(
-        { ...probed, checkedAt: published.checkedAt, windows },
-        fresherCredits ? fresherCredits.credits : probed.credits,
+        {
+          ...probed,
+          checkedAt: published.checkedAt,
+          windows: published.windows,
+        },
+        fresherCredits ? fresherCredits.credits : published.credits,
       );
     }
-    return withCredits(
-      {
-        ...probed,
-        checkedAt: published.checkedAt,
-        windows: published.windows,
-      },
-      fresherCredits ? fresherCredits.credits : published.credits,
-    );
+    if (fresherCredits) {
+      creditUpdates.set(probed.windows, fresherCredits);
+      return withCredits(probed, fresherCredits.credits);
+    }
   }
   return probed;
 }

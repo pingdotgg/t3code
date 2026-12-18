@@ -179,5 +179,17 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(
       resolveUsageLimitsAfterProbe({ published: newerProbe, probed })?.credits,
     ).toBeUndefined();
+
+    // A no-op credit clear recorded on a snapshot with no credits still blocks an older probe's balance.
+    const noCreditPublished = { checkedAt: "2026-09-03T12:00:00.000Z", windows: [session, weekly] };
+    const afterNoOpClear = applyUsageLimitsUpdate({
+      previous: noCreditPublished,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits: null },
+    });
+    expect(afterNoOpClear).toBe(noCreditPublished);
+    expect(
+      resolveUsageLimitsAfterProbe({ published: afterNoOpClear, probed })?.credits,
+    ).toBeUndefined();
   });
 });
