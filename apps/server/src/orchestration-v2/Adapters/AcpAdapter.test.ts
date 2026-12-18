@@ -4938,6 +4938,115 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    "injected",
+    "promptRequired",
+    "failed",
+    "rpcError",
+    "unadvertised",
+    "disabled",
+    "native",
+  ] as const)(
+    "negotiates shared ACP steering without cancelling the original prompt (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        let nativeSteerCount = 0;
+        const shared = !["unadvertised", "disabled", "native"].includes(outcome);
+        const acp = yield* openAcpHarness({
+          flavor: {
+            sharedSteering: outcome !== "disabled",
+            ...(outcome === "native"
+              ? {
+                  steering: {
+                    send: () =>
+                      Effect.sync(() => {
+                        nativeSteerCount++;
+                        return undefined;
+                      }),
+                  },
+                }
+              : {}),
+          },
+          runtime: {
+            initializeResult: acpInit({
+              _meta: outcome === "unadvertised" ? {} : { steering: { supported: true } },
+            }),
+            onPrompt: Effect.fn("sharedSteering.onPrompt")(function* () {
+              yield* Deferred.succeed(firstStarted, undefined);
+              return yield* Deferred.await(firstGate);
+            }),
+            onRequest: (method) =>
+              outcome === "rpcError"
+                ? acpRequestError({ code: -32603, message: "Steering rejected", method })
+                : Effect.succeed(
+                    outcome === "promptRequired"
+                      ? { outcome, reason: "noRunningTurn" }
+                      : { outcome },
+                  ),
+          },
+        });
+        const turns = acp.harness.session.providerSession.capabilities.turns;
+        if (shared) {
+          assert.isTrue(turns.supportsActiveSteering);
+          assert.isFalse(turns.activeSteeringInterruptsTools);
+          assert.isFalse(turns.supportsSteeringByInterruptRestart);
+          assert.isFalse(turns.activeSteeringAcceptsAttachments);
+        } else {
+          assert.equal(
+            turns.supportsActiveSteering,
+            AcpProviderCapabilities.turns.supportsActiveSteering,
+          );
+          assert.equal(
+            turns.supportsSteeringByInterruptRestart,
+            AcpProviderCapabilities.turns.supportsSteeringByInterruptRestart,
+          );
+        }
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(firstStarted);
+        const result = yield* Effect.exit(turn.steer("Adjust the plan"));
+        assert.deepEqual(
+          acp
+            .controller()
+            .requests()
+            .filter((request) => request.method === "_session/steering"),
+          shared
+            ? [
+                {
+                  method: "_session/steering",
+                  payload: {
+                    sessionId: SESSION_ID,
+                    prompt: [{ type: "text", text: "Adjust the plan" }],
+                    _meta: { steering: { idleBehavior: "promptRequired" } },
+                  },
+                },
+              ]
+            : [],
+        );
+        assert.equal(nativeSteerCount, outcome === "native" ? 1 : 0);
+        assert.lengthOf(acp.controller().prompts(), 1);
+        assert.equal(acp.controller().cancels(), 0);
+        assert.isFalse(yield* Deferred.isDone(firstGate));
+        if (outcome === "injected" || outcome === "native") {
+          assert.isTrue(Exit.isSuccess(result));
+        } else {
+          assert.isTrue(Exit.isFailure(result));
+          if (Exit.isFailure(result))
+            assert.include(
+              JSON.stringify(result.cause),
+              outcome === "promptRequired"
+                ? "ProviderAdapterSteerDeclinedError"
+                : outcome === "unadvertised" || outcome === "disabled"
+                  ? "ProviderAdapterSteerRunUnsupportedError"
+                  : "ProviderAdapterSteerRunError",
+            );
+        }
+        yield* Deferred.succeed(firstGate, END_TURN);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["refused", "stopped", "superseded"] as const)(
     "marks a prompt steer with the flavor's _meta and handles %s outcome",
     (outcome) =>
