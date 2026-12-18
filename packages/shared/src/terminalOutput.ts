@@ -705,8 +705,10 @@ class Terminal {
       }
       case "P": {
         const line = this.lines[this.row]!;
+        const width = lineWidth(line);
+        if (this.col >= width) return;
         const runs = sliceLine(line, 0, this.col);
-        for (const run of sliceLine(line, this.col + count, lineWidth(line))) pushRun(runs, run);
+        for (const run of sliceLine(line, this.col + count, width)) pushRun(runs, run);
         this.lines[this.row] = runs;
         return;
       }
