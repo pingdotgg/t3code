@@ -99,6 +99,7 @@ import {
   applyAcpAgentTerminalUpdate,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
+  acpBoundedContentText,
   acpUserContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
@@ -2707,11 +2708,23 @@ interface SnapshotMessageState {
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
+  /** Uncut user text, so the snapshot unwraps T3's envelope before the display cut drops its closing tag. */
+  readonly uncutUserText: Map<string, string>;
+}
+
+const uncutText = (text: string) => text;
+
+function unwrapLoadedUserText(state: SnapshotMessageState, key: string, text: string): string {
+  const uncut = state.uncutUserText.get(key);
+  if (uncut === undefined) return stripT3PromptInstructions(text);
+  const unwrapped = stripT3PromptInstructions(uncut);
+  return unwrapped === uncut ? text : acpBoundedContentText(unwrapped);
 }
 
 const emptySnapshotState = (): SnapshotMessageState => ({
   order: [],
   messages: new Map(),
+  uncutUserText: new Map(),
   reasoningIds: new Set(),
   loadingRole: null,
   loadingMessageId: null,
@@ -7617,6 +7630,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             role: "user" | "assistant" | "thought",
             text: string,
             replace = false,
+            uncutUserText?: string,
           ) {
             if (text.length === 0 && !replace) return;
             const now = yield* DateTime.now;
@@ -7644,6 +7658,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const key = String(messageId);
               const previous = current.messages.get(key);
               if (previous === undefined) current.order.push(key);
+              if (uncutUserText !== undefined) {
+                current.uncutUserText.set(
+                  key,
+                  replace
+                    ? uncutUserText
+                    : `${current.uncutUserText.get(key) ?? ""}${uncutUserText}`,
+                );
+              }
               current.messages.set(key, {
                 createdBy: previous?.createdBy ?? (role === "user" ? "user" : "agent"),
                 creationSource: previous?.creationSource ?? "provider",
@@ -8238,10 +8260,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_message_chunk" ||
             update.sessionUpdate === "agent_thought_chunk"
           ) {
-            const text =
-              update.sessionUpdate === "user_message_chunk"
-                ? acpUserContentBlockDisplayText(update.content)
-                : acpContentBlockDisplayText(update.content);
+            const text = acpContentBlockDisplayText(update.content);
             if (text === undefined) return;
             const lateBackgroundMutations =
               update.content.type === "text"
@@ -8261,6 +8280,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     ? "thought"
                     : "assistant",
                 text,
+                false,
+                update.sessionUpdate === "user_message_chunk"
+                  ? acpContentBlockDisplayText(update.content, uncutText)
+                  : undefined,
               );
             }
           } else if (
@@ -8269,15 +8292,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_thought"
           ) {
             if (update.content === undefined) return;
-            const text = (update.content ?? [])
-              .flatMap((content) => {
-                const display =
-                  update.sessionUpdate === "user_message"
-                    ? acpUserContentBlockDisplayText(content)
-                    : acpContentBlockDisplayText(content);
-                return display === undefined ? [] : [display];
-              })
-              .join("\n");
+            const blockTexts = (limitText?: (text: string) => string) =>
+              (update.content ?? [])
+                .flatMap((content) => {
+                  const display = acpContentBlockDisplayText(content, limitText);
+                  return display === undefined ? [] : [display];
+                })
+                .join("\n");
+            const text = blockTexts();
             yield* appendLoadedHistory(
               notification,
               update.sessionUpdate === "user_message"
@@ -8287,6 +8309,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : "assistant",
               text,
               true,
+              update.sessionUpdate === "user_message" ? blockTexts(uncutText) : undefined,
             );
           } else if (
             update.sessionUpdate === "tool_call" ||
@@ -14463,7 +14486,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     if (message === undefined) return [];
                     const normalized =
                       message.role === "user"
-                        ? { ...message, text: stripT3PromptInstructions(message.text) }
+                        ? { ...message, text: unwrapLoadedUserText(state, key, message.text) }
                         : message;
                     return normalized.text.trim().length === 0 &&
                       normalized.attachments.length === 0

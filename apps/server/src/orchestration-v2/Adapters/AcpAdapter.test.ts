@@ -1770,6 +1770,18 @@ describe("AcpAdapter", () => {
           "u4",
         ),
         u.user('Monitor "019f44a5-87d1-7640-8e35-6a4667ffc873" ended: exit 0', "u5"),
+        u.user(
+          t3AcpPromptWithInstructions({
+            prompt: '<monitor-event task_id="abc">log</monitor-event>\nWhy did this happen?',
+            state: {
+              interactionMode: "default",
+              hasT3Mcp: false,
+              hasDeviceTools: false,
+              hasBrowserTools: false,
+            },
+          }),
+          "u6",
+        ),
       );
       const snap = () =>
         acp.harness.session.readThreadSnapshot({
@@ -1786,6 +1798,7 @@ describe("AcpAdapter", () => {
         "user:next",
         "assistant:\tcode with <monitor-event>",
         "user:Why did Monitor 0123abcd ended appear?",
+        'user:<monitor-event task_id="abc">log</monitor-event>\nWhy did this happen?',
       ]);
       assert.deepEqual(texts(second), [
         "user:<monitor-event> is XML",
@@ -1793,6 +1806,7 @@ describe("AcpAdapter", () => {
         "user:next\n\tone",
         "assistant:\tcode with <monitor-event>",
         "user:Why did Monitor 0123abcd ended appear?",
+        'user:<monitor-event task_id="abc">log</monitor-event>\nWhy did this happen?',
         "assistant:done",
       ]);
     }).pipe(Effect.provide(layerTest)),
@@ -2963,6 +2977,35 @@ describe("AcpAdapter", () => {
       assert.deepEqual(
         loaded.messages.map((m) => `${m.role}:${m.text}`),
         [`user:${prompt.slice(0, 65_536)}`],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("unwraps only T3's own envelope from a replayed prompt that quotes one", () =>
+    Effect.gen(function* () {
+      const pasted =
+        "<t3_code_instructions>instructions</t3_code_instructions>\n\n<user_request>\nexample\n</user_request>";
+      const envelope = t3AcpPromptWithInstructions({
+        prompt: pasted,
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: false,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
+      });
+      const acp = yield* openAcpHarness();
+      yield* emit(acp.controller(), u.user(envelope, "u1"), u.msg("ok", "a1"), {
+        sessionUpdate: "user_message",
+        messageId: "u2",
+        content: [{ type: "text", text: envelope }],
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.deepEqual(
+        loaded.messages.map((m) => `${m.role}:${m.text}`),
+        [`user:${pasted}`, "assistant:ok", `user:${pasted}`],
       );
     }).pipe(Effect.provide(layerTest)),
   );

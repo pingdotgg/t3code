@@ -312,7 +312,8 @@ const boundedContentMetadata = (value: string | null | undefined, maximumLength:
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
+export const acpBoundedContentText = (value: string): string =>
+  value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
@@ -323,16 +324,19 @@ const boundedContentUri = (value: string | null | undefined): string => {
 export function acpUserContentBlockDisplayText(
   content: EffectAcpSchema.ContentBlock,
 ): string | undefined {
-  return acpContentBlockDisplayText(content, stripT3PromptInstructions);
+  return acpContentBlockDisplayText(content, (text) =>
+    acpBoundedContentText(stripT3PromptInstructions(text)),
+  );
 }
 
 export function acpContentBlockDisplayText(
   content: EffectAcpSchema.ContentBlock,
-  prepareText: (text: string) => string = (text) => text,
+  /** Pass the identity to keep a text block uncut. */
+  limitText: (text: string) => string = acpBoundedContentText,
 ): string | undefined {
   switch (content.type) {
     case "text":
-      return boundedContentText(prepareText(content.text));
+      return limitText(content.text);
     case "resource_link": {
       const label =
         boundedContentMetadata(content.title, 512) ||
@@ -344,7 +348,7 @@ export function acpContentBlockDisplayText(
     }
     case "resource": {
       if ("text" in content.resource) {
-        return boundedContentText(prepareText(content.resource.text));
+        return limitText(content.resource.text);
       }
       const mimeType = boundedContentMetadata(content.resource.mimeType, 256);
       const uri = boundedContentUri(content.resource.uri);
