@@ -159,7 +159,11 @@ const POPUP_MAX_HEIGHTS = {
   "23rem": "max-h-[min(var(--available-height),23rem)]",
 } as const;
 
-const POPUP_MIN_WIDTHS = { "60": "min-w-60", "264px": "min-w-[264px]" } as const;
+const POPUP_MIN_WIDTHS = {
+  "60": "min-w-60",
+  "176px": "min-w-[min(176px,calc(100vw-0.5rem))]",
+  "264px": "min-w-[264px]",
+} as const;
 
 export interface PopupOptions {
   /**

@@ -175,7 +175,11 @@ export function SidebarContextMenu(
         submenuIds.has(value) ? undefined : SidebarMessage.PressedMenuItem({ menuItemId: value }),
     }),
     view: (root) =>
-      ContextMenu.Popup(h, root, { maxWidth: "available" })
+      // apps/web: a thread's menu gets more room than the popup's default minimum.
+      ContextMenu.Popup(h, root, {
+        maxWidth: "available",
+        ...(menu.target === "thread" ? { minWidth: "176px" as const } : {}),
+      })
         .attr("aria-label", label)
         .class("w-max")
         .children(
