@@ -42,7 +42,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { StaticRange } = view;
+  const { ShadowRoot, StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -52,7 +52,8 @@ export function maskBroadcastText(doc: Document) {
   const sheet = new view.CSSStyleSheet();
   sheet.replaceSync(broadcastCss);
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
-  const ranges = new Map<Node, StaticRange[]>();
+  type MaskedRange = { range: StaticRange; owner: Element | null };
+  const ranges = new Map<Node, MaskedRange[]>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -62,10 +63,17 @@ export function maskBroadcastText(doc: Document) {
     dirty.add(block || container);
   }
 
+  function clearRanges(root: Node) {
+    for (const { range, owner } of ranges.get(root) ?? []) {
+      mask?.delete(range);
+      owner?.removeAttribute("data-broadcast-highlight");
+    }
+    ranges.delete(root);
+  }
+
   function flush() {
+    for (const root of dirty) clearRanges(root);
     for (const root of dirty) {
-      for (const range of ranges.get(root) ?? []) mask?.delete(range);
-      ranges.delete(root);
       if (!root.isConnected) continue;
       const { text, parts } = inlineText(root);
       if (!mask) {
@@ -74,7 +82,7 @@ export function maskBroadcastText(doc: Document) {
         }
         continue;
       }
-      const painted: StaticRange[] = [];
+      const painted: MaskedRange[] = [];
       let index = 0;
       for (const match of text.matchAll(sensitive)) {
         const end = match.index + match[0].length;
@@ -89,7 +97,10 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            painted.push(range);
+            const owner =
+              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            owner?.toggleAttribute("data-broadcast-highlight", true);
+            painted.push({ range, owner });
           }
           if (part.end >= end) break;
           index++;
@@ -177,6 +188,7 @@ export function maskBroadcastText(doc: Document) {
   flush();
   return () => {
     for (const root of observers.keys()) disconnect(root);
+    for (const root of ranges.keys()) clearRanges(root);
     registry?.delete("broadcast");
   };
 }
