@@ -911,24 +911,26 @@ export const make = Effect.gen(function* () {
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
-        // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
-        // A pop-out opened from a full screen window starts full screen without an enter event.
-        // The page subscribes in the same task as `window.open`, so this message cannot beat it.
-        if (popout.isFullScreen()) {
+      }
+      // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
+      // A pop-out opened from a full screen window starts full screen without an enter event.
+      // The page subscribes in the same task as `window.open`, so this message cannot beat it.
+      if (!popout.isDestroyed() && popout.isFullScreen() && !window.isDestroyed()) {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
+      }
+      popout.on("enter-full-screen", () => {
+        if (!window.isDestroyed()) {
           window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
         }
-        popout.on("enter-full-screen", () => {
-          if (!window.isDestroyed()) {
-            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
-          }
-        });
-        popout.on("leave-full-screen", () => {
+      });
+      popout.on("leave-full-screen", () => {
+        if (environment.platform === "darwin" && !popout.isDestroyed()) {
           syncMacosWindowButtons(popout);
-          if (!window.isDestroyed()) {
-            window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
-          }
-        });
-      }
+        }
+        if (!window.isDestroyed()) {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
+        }
+      });
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
       popout.webContents.on("before-input-event", quitShortcutHandler);
@@ -1037,14 +1039,17 @@ export const make = Effect.gen(function* () {
         if (direction === "left" && history.canGoBack()) history.goBack();
         else if (direction === "right" && history.canGoForward()) history.goForward();
       });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
-      window.on("leave-full-screen", () => {
-        syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
-      });
     }
+    window.on("enter-full-screen", () => {
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+      }
+    });
+    window.on("leave-full-screen", () => {
+      if (window.isDestroyed()) return;
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+    });
 
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
