@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   type ThreadPullRequestLink,
@@ -759,12 +760,21 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       const worktreePath = "/Users/owner/code/secret-worktree";
       const branch = "owner/secret-branch";
       const changedFile = "src/secret-changed-file.ts";
+      const sessionFile = "/Users/owner/.pi/sessions/secret-session.jsonl";
       const { orchestrator, guestShares, credential } = yield* shareThread;
       const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
       const eventSink = yield* EventSink.EventSinkV2;
       const runId = yield* ownerRun;
       const now = yield* DateTime.now;
-      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const { thread, runs, attempts } = yield* orchestrator.getThreadRecords(threadId, [
+        "runs",
+        "attempts",
+      ]);
+      const piSession = {
+        driver: ProviderDriverKind.make("pi"),
+        nativeId: sessionFile,
+        strength: "strong",
+      } as const;
       const files = [{ path: changedFile, kind: "modified", additions: 1, deletions: 0 }] as const;
       const pullRequest = (title: string): ThreadPullRequestLink => ({
         host: "github.com",
@@ -791,7 +801,7 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
           layers: [{ number: 7, headBranch: branch, state: "open" }],
         },
       });
-      // Every record that names the worktree, the branch or a changed file.
+      // Every record that names the worktree, the branch, a changed file or the native session.
       const ownerRecords = (phase: "before" | "live") =>
         Effect.all([
           ownerEvent(`thread:${phase}`, {
@@ -831,7 +841,7 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
               providerSessionId: null,
               appThreadId: threadId,
               ownerNodeId: null,
-              nativeThreadRef: null,
+              nativeThreadRef: piSession,
               nativeConversationHeadRef: null,
               status: "active",
               firstRunOrdinal: null,
@@ -845,6 +855,25 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
               createdAt: now,
               updatedAt: now,
             },
+          }),
+          ownerEvent(`provider-turn:${phase}`, {
+            type: "provider-turn.updated",
+            payload: {
+              id: ProviderTurnId.make("provider-turn:owner"),
+              providerThreadId: ProviderThreadId.make("provider-thread:owner"),
+              nodeId: attempts[0]!.rootNodeId,
+              runAttemptId: attempts[0]!.id,
+              nativeTurnRef: null,
+              nativeThreadRef: piSession,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          }),
+          ownerEvent(`attempt:${phase}`, {
+            type: "run-attempt.updated",
+            payload: { ...attempts[0]!, nativeThreadId: sessionFile },
           }),
           ownerEvent(`run:${phase}`, {
             type: "run.updated",
@@ -935,7 +964,9 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       });
       const received = Array.from(yield* Stream.runCollect(events));
       const wire = JSON.stringify([received, checkpointDetail]);
-      for (const hidden of [worktreePath, branch, changedFile]) assert.notInclude(wire, hidden);
+      for (const hidden of [worktreePath, branch, changedFile, sessionFile]) {
+        assert.notInclude(wire, hidden);
+      }
 
       // What the page shows still arrives: the rename, the indicator's records, and the subagent
       // rows with their own text.
@@ -946,10 +977,20 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       assert.equal(projection.thread.title, "Renamed before");
       assert.equal(projection.thread.pullRequests?.[0]?.snapshot?.state, "open");
       assert.equal(projection.providerSessions[0]?.status, "running");
+      assert.isTrue(projection.providerThreads.some((row) => row.nativeThreadRef?.driver === "pi"));
+      assert.equal(projection.providerTurns[0]?.status, "running");
+      assert.equal(projection.attempts[0]?.id, attempts[0]!.id);
       const live = items.flatMap((item) => (item.kind === "event" ? [item.event] : []));
       assert.includeMembers(
         live.map((event) => event.type),
-        ["thread.metadata-updated", "provider-session.updated", "run.updated"],
+        [
+          "thread.metadata-updated",
+          "provider-session.updated",
+          "provider-thread.updated",
+          "provider-turn.updated",
+          "run-attempt.updated",
+          "run.updated",
+        ],
       );
       const subagentPrompts = [
         ...projection.visibleTurnItems.map((row) => row.item),

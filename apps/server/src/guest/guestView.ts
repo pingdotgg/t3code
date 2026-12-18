@@ -3,9 +3,12 @@ import type {
   GuestThreadModel,
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderRef,
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2ThreadProjection,
   ServerProvider,
@@ -56,13 +59,36 @@ const guestProviderSession = (
   session: OrchestrationV2ProviderSession,
 ): OrchestrationV2ProviderSession => ({ ...session, cwd: HIDDEN, extensionStatuses: [] });
 
+// Pi's native thread id is its session file's path. The ref stays, because a thread without one can
+// read as a queued placeholder.
+const guestNativeThreadRef = (ref: OrchestrationV2ProviderRef): OrchestrationV2ProviderRef => ({
+  driver: ref.driver,
+  nativeId: null,
+  strength: ref.strength,
+});
+
 // Cursor keeps its workspace path in the metadata.
 const guestProviderThread = (
   thread: OrchestrationV2ProviderThread,
 ): OrchestrationV2ProviderThread => {
   const modelSelection = thread.nativeMetadata?.modelSelection;
-  return { ...thread, nativeMetadata: modelSelection === undefined ? null : { modelSelection } };
+  return {
+    ...thread,
+    nativeThreadRef:
+      thread.nativeThreadRef === null ? null : guestNativeThreadRef(thread.nativeThreadRef),
+    nativeMetadata: modelSelection === undefined ? null : { modelSelection },
+  };
 };
+
+const guestProviderTurn = ({
+  nativeThreadRef: _nativeThreadRef,
+  ...turn
+}: OrchestrationV2ProviderTurn): OrchestrationV2ProviderTurn => turn;
+
+const guestRunAttempt = ({
+  nativeThreadId: _nativeThreadId,
+  ...attempt
+}: OrchestrationV2RunAttempt): OrchestrationV2RunAttempt => attempt;
 
 const guestWorkspacePreparation = (
   preparation: OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -98,9 +124,11 @@ export function projectThreadProjectionForGuest(
     ...projection,
     thread: guestThread(projection.thread),
     runs: projection.runs.map(guestRun),
+    attempts: projection.attempts.map(guestRunAttempt),
     subagents: [],
     providerSessions: projection.providerSessions.map(guestProviderSession),
     providerThreads: projection.providerThreads.map(guestProviderThread),
+    providerTurns: projection.providerTurns.map(guestProviderTurn),
     checkpointScopes: [],
     checkpoints: [],
     contextHandoffs: [],
@@ -152,12 +180,14 @@ export function projectDomainEventForGuest(
       return { ...event, payload: guestProviderSession(event.payload) };
     case "provider-thread.updated":
       return { ...event, payload: guestProviderThread(event.payload) };
-    case "run.background-work-cancelled":
     case "run-attempt.created":
     case "run-attempt.updated":
+      return { ...event, payload: guestRunAttempt(event.payload) };
+    case "provider-turn.updated":
+      return { ...event, payload: guestProviderTurn(event.payload) };
+    case "run.background-work-cancelled":
     case "node.updated":
     case "provider-session.detached":
-    case "provider-turn.updated":
     case "runtime-request.updated":
     case "message.updated":
     case "plan.updated":
