@@ -974,9 +974,11 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((raw) => decodeScanCacheFile(raw)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
+    // Unreadable fails the load, so a reload after eviction cannot save over usage kept on disk;
+    // a corrupt file holds nothing to keep.
     const readCurrentDocument = (filePath: string, detail: string) =>
       fileSystem.readFileString(filePath).pipe(
-        Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+        Effect.flatMap((raw) => decodeScanCacheFile(raw).pipe(Effect.orElseSucceed(() => null))),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
         Effect.mapError(
           (cause) =>

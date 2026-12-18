@@ -3965,7 +3965,7 @@ describe("UsageService", () => {
   );
 
   it.effect(
-    "preserves persisted scan and Antigravity caches across failed post-eviction reloads",
+    "keeps persisted scan and Antigravity caches through failed reloads after eviction",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
@@ -4006,18 +4006,25 @@ describe("UsageService", () => {
           yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.unlink(file)));
           yield* TestClock.adjust(Duration.minutes(6));
 
-          // Non-NotFound reload failures on snapshot, `.changes`, or Antigravity cache fail closed
-          // without overwriting persisted history, and recover once reads succeed again.
-          for (const target of [
-            SCAN_CACHE_FILE_NAME,
-            `${SCAN_CACHE_FILE_NAME}.changes`,
-            "usage-antigravity-cache-v1.json",
-          ]) {
+          // Unreadable scan cache files fail the read without saving over persisted history.
+          for (const target of [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.changes`]) {
             failFileName = target;
             const failed = yield* Effect.exit(service.readSummary(WINDOW));
             assert.strictEqual(Exit.isFailure(failed), true);
             yield* service.awaitPersisted;
           }
+
+          // An unreadable Antigravity cache fails only its own source.
+          failFileName = "usage-antigravity-cache-v1.json";
+          const antigravityFailed = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(antigravityFailed), 18);
+          assert.strictEqual(
+            antigravityFailed.sources.find(
+              (source) => source.fingerprint.provider === "antigravity",
+            )?.status,
+            "failed",
+          );
+          yield* service.awaitPersisted;
 
           failFileName = undefined;
           const recovered = yield* service.readSummary(WINDOW);

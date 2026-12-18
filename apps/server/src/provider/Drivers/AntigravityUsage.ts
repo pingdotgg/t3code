@@ -70,17 +70,10 @@ const make = Effect.gen(function* () {
     idleMs: IDLE_CACHE_EVICTION_MS,
     isLoaded: () => cacheLoaded,
     isBusy: () => activeScans > 0 || cache.dirty,
+    // A corrupt file is rebuilt by the next scan; an unreadable one is kept for a later retry.
     load: Effect.suspend(() => fileSystem.readFileString(cachePath)).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
+      Effect.flatMap((raw) => decodeCacheFile(raw).pipe(Effect.orElseSucceed(() => null))),
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-      Effect.mapError(
-        (cause) =>
-          new UsageReadError({
-            reason: "scanFailed",
-            detail: "Antigravity usage cache could not be read.",
-            cause,
-          }),
-      ),
       Effect.map((document) => {
         for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
           cache.databases.set(canonical, entry);
@@ -247,7 +240,6 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
-    yield* idleCache.ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -279,6 +271,22 @@ const make = Effect.gen(function* () {
     }
     const dirs = [...conversationDirs];
     const rootsKey = dirs.join("\0");
+
+    const loadFailed = yield* idleCache.ensureLoaded.pipe(
+      Effect.as(false),
+      Effect.tapCause((cause) =>
+        Effect.logWarning("Antigravity usage cache could not be read", cause),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+    if (loadFailed) {
+      return dirs.map((dir): ProviderUsageScan => ({
+        dir,
+        files: [],
+        status: "failed",
+        message: "Antigravity usage cache could not be read.",
+      }));
+    }
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
