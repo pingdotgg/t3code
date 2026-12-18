@@ -387,7 +387,6 @@ export const makeHost = Effect.fnUntraced(function* (
 ) {
   const cleanupDeadline = options.cleanupDeadline ?? CLEANUP_DEADLINE;
   const services = yield* Effect.context<HostServices>();
-  const scope = yield* Effect.scope;
   const initial = yield* make(buildContracts, buildRegister);
   /** The runtime add-on, once installed: what to register again when access comes back. */
   let addonSource: {
@@ -412,66 +411,6 @@ export const makeHost = Effect.fnUntraced(function* (
     yield* Deferred.succeed(previous.changed, undefined);
   });
 
-  /**
-   * Registers the add-on in a scope of its own: closed if registration fails, and closed when
-   * access is lost, interrupting whatever the add-on started. None when it does not run.
-   */
-  const register = Effect.fnUntraced(function* (
-    contracts: ExtensionContracts,
-    registerAddon: RegisterServerExtension,
-  ) {
-    const own = yield* Scope.fork(scope);
-    // The registration's scope goes innermost: `services` carries the host's own scope.
-    const running = yield* make(contracts, registerAddon).pipe(
-      Scope.provide(own),
-      Effect.provideContext(services),
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit) && Option.isSome(exit.value.activeId)
-          ? Effect.void
-          : Scope.close(own, Exit.void),
-      ),
-    );
-    return Option.isSome(running.activeId)
-      ? Option.some({ running, scope: own })
-      : Option.none<{ readonly running: RunningExtension; readonly scope: Scope.Closeable }>();
-  });
-
-  const install = (
-    contracts: ExtensionContracts,
-    registerAddon: RegisterServerExtension,
-    addon: InstalledAddon,
-  ) =>
-    lock.withPermit(
-      Effect.gen(function* () {
-        const existing = installedExtension();
-        if (existing !== null || Option.isSome((yield* Ref.get(state)).running.activeId)) {
-          yield* Effect.logWarning("an add-on was not installed: an extension is already present", {
-            extension: contracts.id,
-            present: existing?.id,
-          });
-          return false;
-        }
-        const problems = extensionContractProblems(contracts);
-        if (problems.length > 0) {
-          yield* Effect.logError("the add-on's contracts are invalid", {
-            extension: contracts.id,
-            problems,
-          });
-          return false;
-        }
-        const registered = yield* register(contracts, registerAddon);
-        if (Option.isNone(registered)) return false;
-        installAddonExtension(contracts, addon);
-        addonSource = { contracts, register: registerAddon };
-        registration = registered.value;
-        installedRunning = gated(registered.value.running, () => registration?.running ?? null);
-        setExtensionAvailable(true);
-        yield* publish(installedRunning);
-        yield* Deferred.succeed(later, installedRunning);
-        return true;
-      }),
-    );
-
   /** Fibers a registration access was taken from had running: interrupted, maybe not yet ended. */
   let lingering: ReadonlyArray<Fiber.Fiber<unknown, unknown>> = [];
   const stillRunning = () => {
@@ -479,21 +418,155 @@ export const makeHost = Effect.fnUntraced(function* (
     return lingering;
   };
 
+  /**
+   * Registration scopes not yet handed to a cleanup: the live one, and one being registered. Each is
+   * its own scope, not a child of the host's, so closing the host never runs an add-on's finalizers
+   * itself: its shutdown finalizer hands them to `release` and waits at most `cleanupDeadline`.
+   */
+  const open = new Set<Scope.Closeable>();
+  let stopped = false;
+
+  /**
+   * Stops what `closing` started, every fiber it forked, before any of its finalizers runs, then
+   * closes it on a detached fiber, which is returned: a finalizer cannot be interrupted, so one that
+   * hangs is waited for only so long, and never by a lock or by shutdown.
+   */
+  const release = (closing: Scope.Closeable) =>
+    Effect.suspend(() => {
+      open.delete(closing);
+      const workers = workersIn(closing);
+      for (const worker of workers) worker.interruptUnsafe();
+      lingering = [...stillRunning(), ...workers];
+      return Effect.forkDetach(Scope.close(closing, Exit.void));
+    });
+
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      stopped = true;
+      registration = null;
+      const cleanups = yield* Effect.forEach([...open], release);
+      if (cleanups.length === 0) return;
+      // Only waiting is interruptible here; a finalizer that hangs is left to run on its own.
+      const ended = yield* Effect.interruptible(
+        Fiber.awaitAll(cleanups).pipe(Effect.timeoutOption(cleanupDeadline)),
+      );
+      if (Option.isNone(ended)) {
+        yield* Effect.logWarning("the add-on's cleanup is still running as the server stops");
+      }
+    }),
+  );
+
   /** Logs how the add-on's cleanup ended, waiting for it at most `cleanupDeadline`. */
-  const awaitCleanup = Effect.fnUntraced(function* (extension: string, cleanup: Fiber.Fiber<void>) {
+  const awaitCleanup = Effect.fnUntraced(function* (
+    extension: string,
+    cleanup: Fiber.Fiber<void>,
+    when: string,
+  ) {
     const ended = yield* Fiber.await(cleanup).pipe(Effect.timeoutOption(cleanupDeadline));
     if (Option.isNone(ended)) {
       yield* Effect.logWarning(
-        "the add-on's cleanup is still running as access was lost; not waiting for it",
-        { extension },
+        `the add-on's cleanup is still running ${when}; not waiting for it`,
+        {
+          extension,
+        },
       );
     } else if (Exit.isFailure(ended.value)) {
-      yield* Effect.logError("the add-on's cleanup failed as access was lost", {
+      yield* Effect.logError(`the add-on's cleanup failed ${when}`, {
         extension,
         cause: ended.value.cause,
       });
     }
   });
+
+  interface Registered {
+    readonly running: RunningExtension;
+    readonly scope: Scope.Closeable;
+  }
+
+  /**
+   * Registers the add-on in a scope of its own, closed when access is lost. A registration that
+   * fails, or is cut short, is released (see `release`) at once; its cleanup, to wait for once the
+   * lock is free, comes back with None.
+   */
+  const register = Effect.fnUntraced(function* (
+    contracts: ExtensionContracts,
+    registerAddon: RegisterServerExtension,
+  ) {
+    if (stopped) {
+      return { registered: Option.none<Registered>(), cleanup: null };
+    }
+    const own = yield* Scope.make();
+    open.add(own);
+    const failed: { cleanup: Fiber.Fiber<void> | null } = { cleanup: null };
+    // The registration's scope goes innermost: `services` carries the host's own scope.
+    const running = yield* make(contracts, registerAddon).pipe(
+      Scope.provide(own),
+      Effect.provideContext(services),
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && Option.isSome(exit.value.activeId) && !stopped
+          ? Effect.void
+          : release(own).pipe(
+              Effect.map((fiber) => {
+                failed.cleanup = fiber;
+              }),
+            ),
+      ),
+    );
+    return {
+      registered:
+        failed.cleanup === null
+          ? Option.some<Registered>({ running, scope: own })
+          : Option.none<Registered>(),
+      cleanup: failed.cleanup,
+    };
+  });
+
+  /** Waits, without the lock, for a failed registration's cleanup. */
+  const afterFailedRegistration = (extension: string, cleanup: Fiber.Fiber<void> | null) =>
+    cleanup === null
+      ? Effect.void
+      : awaitCleanup(extension, cleanup, "after its registration failed");
+
+  const install = (
+    contracts: ExtensionContracts,
+    registerAddon: RegisterServerExtension,
+    addon: InstalledAddon,
+  ) =>
+    lock
+      .withPermit(
+        Effect.gen(function* () {
+          const existing = installedExtension();
+          if (existing !== null || Option.isSome((yield* Ref.get(state)).running.activeId)) {
+            yield* Effect.logWarning(
+              "an add-on was not installed: an extension is already present",
+              { extension: contracts.id, present: existing?.id },
+            );
+            return { installed: false, cleanup: null };
+          }
+          const problems = extensionContractProblems(contracts);
+          if (problems.length > 0) {
+            yield* Effect.logError("the add-on's contracts are invalid", {
+              extension: contracts.id,
+              problems,
+            });
+            return { installed: false, cleanup: null };
+          }
+          const { registered, cleanup } = yield* register(contracts, registerAddon);
+          if (Option.isNone(registered)) return { installed: false, cleanup };
+          installAddonExtension(contracts, addon);
+          addonSource = { contracts, register: registerAddon };
+          registration = registered.value;
+          installedRunning = gated(registered.value.running, () => registration?.running ?? null);
+          setExtensionAvailable(true);
+          yield* publish(installedRunning);
+          yield* Deferred.succeed(later, installedRunning);
+          return { installed: true, cleanup: null };
+        }),
+      )
+      .pipe(
+        Effect.tap(({ cleanup }) => afterFailedRegistration(contracts.id, cleanup)),
+        Effect.map(({ installed }) => installed),
+      );
 
   /**
    * Off: under the lock, detach, publish, and interrupt what it started before any cleanup runs.
@@ -515,14 +588,11 @@ export const makeHost = Effect.fnUntraced(function* (
           rpcHandlers: installedRunning.rpcHandlers,
           tools: [],
         });
-        const workers = workersIn(closing.scope);
-        for (const worker of workers) worker.interruptUnsafe();
-        lingering = [...stillRunning(), ...workers];
-        return yield* Effect.forkDetach(Scope.close(closing.scope, Exit.void));
+        return yield* release(closing.scope);
       }),
     );
     if (cleanup === null) return false;
-    yield* awaitCleanup(extension, cleanup);
+    yield* awaitCleanup(extension, cleanup, "as access was lost");
     yield* Effect.logInfo("the add-on is off: access was lost", { extension });
     return false;
   });
@@ -536,31 +606,38 @@ export const makeHost = Effect.fnUntraced(function* (
     if (waiting.length > 0) {
       yield* Fiber.awaitAll(waiting).pipe(Effect.timeoutOption(cleanupDeadline));
     }
-    return yield* lock.withPermit(
+    const { available, cleanup } = yield* lock.withPermit(
       Effect.gen(function* () {
-        if (addonSource === null || installedRunning === null) return false;
-        if (registration !== null) return true;
+        if (addonSource === null || installedRunning === null) {
+          return { available: false, cleanup: null };
+        }
+        if (registration !== null) return { available: true, cleanup: null };
         if (stillRunning().length > 0) {
           yield* Effect.logError(
             "the add-on's last registration is still running; it stays off for now",
             { extension, fibers: lingering.length },
           );
-          return false;
+          return { available: false, cleanup: null };
         }
-        const registered = yield* register(addonSource.contracts, addonSource.register);
+        const { registered, cleanup } = yield* register(
+          addonSource.contracts,
+          addonSource.register,
+        );
         if (Option.isNone(registered)) {
           yield* Effect.logError("the add-on did not register again; it stays off", {
             extension,
           });
-          return false;
+          return { available: false, cleanup };
         }
         registration = registered.value;
         setExtensionAvailable(true);
         yield* publish(installedRunning);
         yield* Effect.logInfo("the add-on is available again", { extension });
-        return true;
+        return { available: true, cleanup: null };
       }),
     );
+    yield* afterFailedRegistration(extension, cleanup);
+    return available;
   });
 
   const setAvailable = (next: boolean) =>

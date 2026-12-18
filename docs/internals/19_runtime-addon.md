@@ -53,7 +53,10 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   refusal. The status is read from the headers before any body, so a refusal whose body breaks off
   is still a refusal. Only a refusal deletes the cache: every app version's, keeping the replay
   floor. The add-on turns off in memory first; if the cleanup or the state write fails it stays off
-  and the cleanup is retried at every later check. The token route (`WorkUpdateToken`) needs the
+  and the cleanup is retried at every later check. Under the cache's lock the refused copy is only
+  renamed aside (`.revoked-*`); it is deleted after the lock is released, so a deletion Node could
+  not stop (one past its deadline still runs on disk) never reaches a later download. Startup
+  deletes any `.revoked-*` left behind. The token route (`WorkUpdateToken`) needs the
   owner's scope like the add-on's RPCs; the loader asks TruSphere itself, never through that route.
 - **The bound person.** Work acts as the TruSphere person bound to this server. `state.json` records
   a fingerprint of the binding the cache was granted to (`KevBinding.account`: TruSphere, relay key,

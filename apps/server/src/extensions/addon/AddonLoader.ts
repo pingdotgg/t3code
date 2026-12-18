@@ -195,6 +195,12 @@ const STATE_FILE = "state.json";
 const GENERATION_NAME = /^([0-9a-f]{64})(?:-[0-9a-f]{16})?$/u;
 /** Staging directories and temporary files, made with exclusive creation. */
 const SCRATCH_NAME = /^\.(?:staging|tmp)-[0-9a-f]{16}$/u;
+/**
+ * What a refusal took out of the cache, renamed aside under the cache's lock and deleted after it.
+ * Only this name is ever deleted outside the lock: a deletion Node could not stop (one cut short
+ * still runs on disk) can then never reach a version directory a later download wrote.
+ */
+const REVOKED_NAME = /^\.revoked-[0-9a-f]{16}$/u;
 const VERSION_NAME = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.+-]{1,64})?$/u;
 
 export class AddonCacheError extends Schema.TaggedError<AddonCacheError>()("AddonCacheError", {
@@ -204,7 +210,7 @@ export class AddonCacheError extends Schema.TaggedError<AddonCacheError>()("Addo
 
 const cacheError = (detail: string, cause?: unknown) => new AddonCacheError({ detail, cause });
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
-const randomName = (prefix: "staging" | "tmp") =>
+const randomName = (prefix: "staging" | "tmp" | "revoked") =>
   `.${prefix}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("")}`;
@@ -504,11 +510,14 @@ const publishGeneration = Effect.fn("AddonLoader.publishGeneration")(function* (
 });
 
 /**
- * Access refused: the cache is no longer authorized for any account, and every app version's
- * cached add-on goes. The replay floor stays, so a later grant cannot be served an older add-on.
- * Fails when either step fails; the caller keeps the add-on off and tries again later.
+ * Access refused, the step under the cache's lock: the cache is no longer authorized for any
+ * account, and every app version's cached add-on is renamed aside (`REVOKED_NAME`), out of reach
+ * of loading and of any later download. The replay floor stays, so a later grant cannot be served
+ * an older add-on. Fails when either step fails; the caller keeps the add-on off and tries again.
  */
-export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(function* (root: string) {
+const quarantineAddonCache = Effect.fn("AddonLoader.quarantineAddonCache")(function* (
+  root: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const layout = cacheLayout(path, root);
@@ -527,12 +536,54 @@ export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(functi
     if (entries._tag === "Failure") failures.push("the add-on cache cannot be listed");
     for (const name of entries._tag === "Success" ? entries.success : []) {
       if (!VERSION_NAME.test(name) && !SCRATCH_NAME.test(name)) continue;
-      yield* removeOwnEntry(root, name).pipe(
-        Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
-      );
+      const entry = path.join(root, name);
+      const info = yield* fs.lstat(entry).pipe(Effect.result);
+      if (info._tag === "Failure") {
+        // Gone already is done; anything else (no permission to look) leaves it in place.
+        if (!isNotFound(info.failure)) failures.push(`${entry} cannot be read`);
+        continue;
+      }
+      yield* fs
+        .rename(entry, path.join(root, randomName("revoked")))
+        .pipe(
+          Effect.catch(() => Effect.sync(() => failures.push(`${entry} could not be moved aside`))),
+        );
     }
   }
   if (failures.length > 0) return yield* cacheError(failures.join("; "));
+});
+
+/**
+ * Deletes what refusals moved aside. Needs no lock: nothing else uses those names, and a deletion
+ * that outlives its deadline can only delete what was refused.
+ */
+const purgeRevoked = Effect.fn("AddonLoader.purgeRevoked")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const layout = cacheLayout(path, root);
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "missing") return;
+  if (dirs === "unsafe") return yield* cacheError("the add-on cache is not a plain directory");
+  const entries = yield* fs
+    .readDirectory(root)
+    .pipe(Effect.mapError((cause) => cacheError("the add-on cache cannot be listed", cause)));
+  const failures: Array<string> = [];
+  for (const name of entries) {
+    if (!REVOKED_NAME.test(name)) continue;
+    yield* removeOwnEntry(root, name).pipe(
+      Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
+    );
+  }
+  if (failures.length > 0) return yield* cacheError(failures.join("; "));
+});
+
+/**
+ * Access refused: the cached add-on goes, for every app version, and nothing authorizes the cache
+ * (see `quarantineAddonCache`, then `purgeRevoked`). Fails when any step fails.
+ */
+export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(function* (root: string) {
+  yield* quarantineAddonCache(root);
+  yield* purgeRevoked(root);
 });
 
 /** Startup tidying: what a crash left beside each version's generation. */
@@ -1062,12 +1113,16 @@ export class AddonLoader extends Context.Service<
 const SWITCH_DEADLINE = Duration.seconds(15);
 /** How long a refused add-on's cache removal may run before it is stopped and owed again. */
 const CACHE_CLEANUP_DEADLINE = Duration.minutes(2);
+/** How long anything waits for the cache's lock, which a stalled disk can hold for good. */
+const CACHE_LOCK_DEADLINE = Duration.minutes(1);
 
 export interface LoaderOptions {
   /** How long a check waits for the host's switch; an unanswered one leaves the add-on off. */
   readonly switchDeadline?: Duration.Input;
   /** How long a cache removal may run; one cut short is tried again at the next check. */
   readonly cacheCleanupDeadline?: Duration.Input;
+  /** How long a removal or a download waits for the cache's lock before giving up for now. */
+  readonly cacheLockDeadline?: Duration.Input;
 }
 
 /** The loader for `expected`; `layer` passes this build's own. Exported for tests. */
@@ -1077,6 +1132,7 @@ export const makeLoader = Effect.fnUntraced(function* (
 ) {
   const switchDeadline = options.switchDeadline ?? SWITCH_DEADLINE;
   const cacheCleanupDeadline = options.cacheCleanupDeadline ?? CACHE_CLEANUP_DEADLINE;
+  const cacheLockDeadline = options.cacheLockDeadline ?? CACHE_LOCK_DEADLINE;
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const binding = yield* KevBinding.KevBinding;
@@ -1106,6 +1162,8 @@ export const makeLoader = Effect.fnUntraced(function* (
   // was cut short or is unanswered. Every check asks it off again until it confirms, and nothing
   // reopens until it has.
   const hostState = yield* Ref.make<"off" | "on" | "unknown">("off");
+  // What the last decision asked of the host, so a recovery after a late switch asks it again.
+  const wanted = yield* Ref.make(false);
   // Work that must not hold a check (the host's switch, a cache removal) runs on fibers of its
   // own, outside the check, each with a deadline. Shutdown interrupts whatever is still running
   // and does not wait for it: a host or disk that hangs never holds the server's stop.
@@ -1128,10 +1186,41 @@ export const makeLoader = Effect.fnUntraced(function* (
         }),
       ),
     );
+  /**
+   * Runs `effect` on a supervised fiber and gives its exit if it ends within `deadline`; None
+   * otherwise, the fiber then interrupted but never waited for: something Node cannot stop (a
+   * filesystem call, a finalizer) holds nothing past the deadline.
+   */
+  const within = Effect.fn("AddonLoader.within")(function* <A, E>(
+    effect: Effect.Effect<A, E>,
+    deadline: Duration.Input,
+  ) {
+    const fiber = yield* supervise(effect);
+    const exit = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(deadline));
+    if (Option.isNone(exit)) fiber.interruptUnsafe();
+    return exit;
+  });
   // Each switch has its own number. One that ends after a later one began (it ran past its
-  // deadline and was retired) may have changed the host after that one's answer, so it leaves
-  // the host unconfirmed and the next check asks again.
+  // deadline and was retired) may have changed the host after that one's answer: it shuts the
+  // gate, leaves the host unconfirmed, voids any answer that was pending as it ended, and the
+  // next tick asks the host again.
   let switchId = 0;
+  let lateEnds = 0;
+  let recoverSoon = false;
+  const endedLate = (available: boolean) =>
+    Effect.suspend(() => {
+      lateEnds += 1;
+      recoverSoon = true;
+      return Ref.set(hostState, "unknown").pipe(
+        Effect.andThen(closeGate),
+        Effect.andThen(
+          Effect.logWarning(
+            "an earlier switch of the add-on host ended late; it stays off until asked again",
+            { available },
+          ),
+        ),
+      );
+    });
   const services = yield* Effect.context<
     | WorkUpdateToken.WorkUpdateToken
     | HttpClient.HttpClient
@@ -1142,15 +1231,47 @@ export const makeLoader = Effect.fnUntraced(function* (
   const root = path.join(config.stateDir, "addons", expected.id);
   // One writer at a time: a recheck never races the first load over the cache.
   const lock = yield* Semaphore.make(1);
-  // The cache's own lock: a removal that outlived the check that started it always ends before a
-  // download writes the cache again, so a late removal never deletes a fresh copy.
+  // The cache's own lock: a refusal moves the cache aside under it, so a removal that outlived
+  // the check that started it never meets a fresh download. A stalled disk can hold it for good,
+  // so it is waited for at most `cacheLockDeadline` (see `withCacheLock`).
   const cacheLock = yield* Semaphore.make(1);
+  const withCacheLock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // Taken on a fiber of its own, so giving up never leaves a permit taken at that moment.
+        // Started at once: a free lock is taken before any deadline can pass.
+        const taking = yield* restore(
+          Effect.forkDetach(cacheLock.take(1), { startImmediately: true }),
+        );
+        const taken = yield* restore(
+          Fiber.await(taking).pipe(Effect.timeoutOption(cacheLockDeadline)),
+        ).pipe(Effect.exit);
+        if (
+          Exit.isSuccess(taken) &&
+          Option.isSome(taken.value) &&
+          Exit.isSuccess(taken.value.value)
+        ) {
+          return yield* restore(effect).pipe(Effect.ensuring(cacheLock.release(1)));
+        }
+        taking.interruptUnsafe();
+        yield* Effect.forkDetach(
+          Fiber.await(taking).pipe(
+            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? cacheLock.release(1) : Effect.void)),
+          ),
+        );
+        if (Exit.isFailure(taken)) return yield* Effect.failCause(taken.cause);
+        return yield* cacheError("the add-on cache is still held by a stalled operation");
+      }),
+    );
   const lastCheck = yield* Ref.make<{
     readonly account: Option.Option<string>;
     readonly at: number;
   }>({ account: Option.none(), at: 0 });
-  // A refusal whose cache cleanup failed: retried at every check until it succeeds.
-  const revokePending = yield* Ref.make(false);
+  // A refusal whose cache cleanup failed: retried at every check until it succeeds. The number of
+  // the attempt it is owed by (0: nothing owed), so a removal that ends late clears only its own.
+  const revokePending = yield* Ref.make(0);
+  let revokeAttempts = 0;
+  const owe = Effect.suspend(() => Ref.set(revokePending, ++revokeAttempts));
   // TruSphere refused access in this process. Only a fresh grant from TruSphere (an add-on from
   // the channel) lifts it: an outage falling back to a cache the cleanup could not remove must
   // never bring back what was refused.
@@ -1162,29 +1283,19 @@ export const makeLoader = Effect.fnUntraced(function* (
    */
   const askHost = Effect.fn("AddonLoader.askHost")(function* (available: boolean) {
     const id = ++switchId;
+    const lateBefore = lateEnds;
     const fiber = yield* supervise(
       host
         .setAvailable(available)
-        .pipe(
-          Effect.onExit(() =>
-            id === switchId
-              ? Effect.void
-              : Ref.set(hostState, "unknown").pipe(
-                  Effect.andThen(
-                    Effect.logWarning(
-                      "an earlier switch of the add-on host ended late; the next check asks again",
-                      { available },
-                    ),
-                  ),
-                ),
-          ),
-        ),
+        .pipe(Effect.onExit(() => (id === switchId ? Effect.void : endedLate(available)))),
     );
     const answer = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(switchDeadline));
     if (Option.isNone(answer)) {
       if (id === switchId) switchId += 1;
       fiber.interruptUnsafe();
     }
+    // An earlier switch ended while this one ran: the host may have changed after this answer.
+    if (lateEnds !== lateBefore) return Option.none<Exit.Exit<boolean>>();
     return answer;
   });
 
@@ -1242,31 +1353,41 @@ export const makeLoader = Effect.fnUntraced(function* (
   });
 
   const setAvailable = (available: boolean) =>
-    (available ? switchOn : switchOff).pipe(Effect.withSpan("AddonLoader.setAvailable"));
+    Ref.set(wanted, available).pipe(
+      Effect.andThen(available ? switchOn : switchOff),
+      Effect.withSpan("AddonLoader.setAvailable"),
+    );
 
   /**
-   * Removes the refused cache on a fiber of its own with a deadline, holding the cache's lock.
-   * Pending from before the attempt until one succeeds, so an attempt that fails, runs out of time
-   * or is stopped is tried again at the next check. The check waits for it, but cancelling the
-   * check does not stop it; shutdown does.
+   * Removes the refused cache (moved aside under the lock, deleted after it) on its own fiber,
+   * stopped at `cacheCleanupDeadline` and never waited on past it. Owed until an attempt succeeds;
+   * cancelling the check stops neither the removal nor its deadline.
    */
   const revoke = Effect.gen(function* () {
-    yield* Ref.set(revokePending, true);
+    yield* owe;
+    const attempt = revokeAttempts;
     const removal = yield* supervise(
-      cacheLock.withPermit(revokeAddonCache(root)).pipe(
-        Effect.timeoutOrElse({
-          duration: cacheCleanupDeadline,
-          orElse: () => Effect.fail(new AddonCacheError({ detail: "the removal ran out of time" })),
+      within(
+        withCacheLock(quarantineAddonCache(root)).pipe(
+          Effect.andThen(purgeRevoked(root)),
+          Effect.provideContext(services),
+        ),
+        cacheCleanupDeadline,
+      ).pipe(
+        Effect.flatMap((exit) => {
+          if (Option.isSome(exit) && Exit.isSuccess(exit.value)) {
+            return Ref.update(revokePending, (owed) => (owed === attempt ? 0 : owed));
+          }
+          return Effect.logError("the add-on's cache could not be removed; it stays off", {
+            cause: Option.match(exit, {
+              onNone: () => "the removal ran out of time",
+              onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
+            }),
+          });
         }),
-        Effect.andThen(Ref.set(revokePending, false)),
       ),
     );
-    const exit = yield* Fiber.await(removal);
-    if (Exit.isFailure(exit)) {
-      yield* Effect.logError("the add-on's cache could not be removed; it stays off", {
-        cause: exit.cause,
-      });
-    }
+    yield* Fiber.await(removal);
   });
 
   const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
@@ -1287,10 +1408,10 @@ export const makeLoader = Effect.fnUntraced(function* (
         if (!sameAccount(account, previous.account)) yield* setAvailable(false);
         // A switch off the host never confirmed is asked again, though the loader has it off.
         if ((yield* Ref.get(hostState)) === "unknown") yield* setAvailable(false);
-        if (yield* Ref.get(revokePending)) yield* revoke;
+        if ((yield* Ref.get(revokePending)) !== 0) yield* revoke;
         // An answer is for the binding it was asked with; a change meanwhile voids a grant.
         const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
-        const resolution = yield* cacheLock.withPermit(
+        const resolution = yield* withCacheLock(
           resolveAddon({
             expected,
             root,
@@ -1305,7 +1426,8 @@ export const makeLoader = Effect.fnUntraced(function* (
           // side, each on its own fiber with a deadline, so neither holds the check or shutdown.
           yield* Effect.uninterruptible(
             Ref.set(revoked, true).pipe(
-              Effect.andThen(Ref.set(revokePending, true)),
+              Effect.andThen(owe),
+              Effect.andThen(Ref.set(wanted, false)),
               Effect.andThen(closeGate),
             ),
           );
@@ -1339,7 +1461,7 @@ export const makeLoader = Effect.fnUntraced(function* (
         if (source === "channel") {
           // A fresh grant: what an earlier refusal left to clean up no longer applies.
           yield* Ref.set(revoked, false);
-          yield* Ref.set(revokePending, false);
+          yield* Ref.set(revokePending, 0);
         }
         const current = yield* Ref.get(running);
         if (Option.isSome(current)) {
@@ -1360,7 +1482,9 @@ export const makeLoader = Effect.fnUntraced(function* (
         yield* openGate;
         const installed = yield* activateAddon(addon, entry).pipe(
           Effect.onExit((exit) =>
-            Exit.isSuccess(exit) && exit.value ? Ref.set(hostState, "on") : closeGate,
+            Exit.isSuccess(exit) && exit.value
+              ? Ref.set(hostState, "on").pipe(Effect.andThen(Ref.set(wanted, true)))
+              : closeGate,
           ),
         );
         if (!installed) return;
@@ -1398,20 +1522,49 @@ export const makeLoader = Effect.fnUntraced(function* (
       ),
     );
 
+  // Startup tidying, on the same terms as a removal: a stalled disk never holds the first check.
   const first = lock
     .withPermit(
-      cacheLock.withPermit(pruneCache(root).pipe(Effect.provideContext(services), Effect.ignore)),
+      within(
+        withCacheLock(pruneCache(root)).pipe(
+          Effect.andThen(purgeRevoked(root)),
+          Effect.provideContext(services),
+        ),
+        cacheCleanupDeadline,
+      ),
     )
     .pipe(Effect.andThen(check));
   const fiber = yield* Effect.forkScoped(first);
 
-  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires.
+  /**
+   * After a switch ended late: the host is asked again for what the last decision wanted, off
+   * first, as a check would, without asking TruSphere again.
+   */
+  const recover = lock
+    .withPermit(
+      Effect.gen(function* () {
+        if ((yield* Ref.get(hostState)) !== "unknown") return;
+        yield* (yield* Ref.get(wanted)) ? switchOn : switchOff;
+      }),
+    )
+    .pipe(
+      recoverUnlessInterrupted((cause) =>
+        Effect.logError("the add-on host could not be asked again", { cause }),
+      ),
+    );
+
+  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires;
+  // a switch that ended late is put right at the next tick.
   const tick = Effect.gen(function* () {
     const previous = yield* Ref.get(lastCheck);
     const account = yield* binding.account;
     const now = yield* Clock.currentTimeMillis;
     const changed = !sameAccount(account, previous.account);
-    if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) yield* check;
+    if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) return yield* check;
+    if (recoverSoon) {
+      recoverSoon = false;
+      yield* recover;
+    }
   });
   // Each runs on a child fiber, so whatever ends one (an interruption raised inside it included)
   // ends that check only; interrupting this loop, as shutdown does, stops it and the child.

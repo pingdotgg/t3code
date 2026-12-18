@@ -1155,6 +1155,10 @@ describe("the loader", () => {
       yield* fs.writeFileString(path.join(versionDir, ".tmp-0123456789abcdef"), current);
       yield* fs.writeFileString(path.join(versionDir, "current"), `${current}\n`);
       yield* fs.writeFileString(path.join(root, ".tmp-fedcba9876543210"), "{}");
+      // What a refusal moved aside and had not deleted when the server stopped.
+      yield* fs.makeDirectory(path.join(root, ".revoked-0123456789abcdef", "0.4.0"), {
+        recursive: true,
+      });
       // Names this code never makes are not its to remove.
       yield* fs.writeFileString(path.join(versionDir, "notes.txt"), "mine");
       yield* fs.makeDirectory(path.join(root, "backup"));
@@ -1328,6 +1332,7 @@ const revocationHarness = (
     readonly cleanupDeadline?: Duration.Input;
     readonly switchDeadline?: Duration.Input;
     readonly cacheCleanupDeadline?: Duration.Input;
+    readonly cacheLockDeadline?: Duration.Input;
     /** The file system the loader sees; the channel and the host use the real one. */
     readonly fs?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
@@ -1344,6 +1349,9 @@ const revocationHarness = (
     const loader = yield* makeLoader(expected, {
       switchDeadline: options.switchDeadline ?? "1 second",
       cacheCleanupDeadline: options.cacheCleanupDeadline ?? "1 minute",
+      ...(options.cacheLockDeadline === undefined
+        ? {}
+        : { cacheLockDeadline: options.cacheLockDeadline }),
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -1440,11 +1448,15 @@ const revocationHarness = (
 /**
  * Runs `body` on the test clock, which reports each wait of one of `durations` as it begins.
  * `pass(d)` waits for a wait of `d` to begin, then moves the clock past it: a deadline passes only
- * once something is waiting on it, and no real time goes by.
+ * once something is waiting on it, and no real time goes by. `beginsAfter(d)` forgets the waits
+ * begun so far, and gives what waits for a wait of `d` that begins from then on.
  */
 const withDeadlines = <A, E, R>(
   durations: ReadonlyArray<Duration.Input>,
-  body: (pass: (duration: Duration.Input) => Effect.Effect<void>) => Effect.Effect<A, E, R>,
+  body: (
+    pass: (duration: Duration.Input) => Effect.Effect<void>,
+    beginsAfter: (duration: Duration.Input) => Effect.Effect<Effect.Effect<void>>,
+  ) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
     const testClock = yield* TestClock.testClockWith(Effect.succeed);
@@ -1466,7 +1478,28 @@ const withDeadlines = <A, E, R>(
         assert.strictEqual(yield* Queue.take(started), millis(duration));
         yield* TestClock.adjust(duration);
       });
-    return yield* body(pass).pipe(Effect.provideService(Clock.Clock, clock));
+    const beginsAfter = (duration: Duration.Input) =>
+      Queue.clear(started).pipe(
+        Effect.as(
+          Effect.gen(function* () {
+            while ((yield* Queue.take(started)) !== millis(duration)) {
+              // Another deadline began; keep waiting for this one.
+            }
+          }),
+        ),
+      );
+    return yield* body(pass, beginsAfter).pipe(Effect.provideService(Clock.Clock, clock));
+  });
+
+/**
+ * Whether `fiber` ends within `bound` of test-clock time. The clock moves past every deadline up to
+ * the bound, in order, so a hang shows as false instead of a test that never ends.
+ */
+const endsWithin = (fiber: Fiber.Fiber<unknown, unknown>, bound: Duration.Input = "1 hour") =>
+  Effect.gen(function* () {
+    const waiting = yield* Effect.forkChild(Fiber.await(fiber).pipe(Effect.timeoutOption(bound)));
+    yield* TestClock.adjust(bound);
+    return Option.isSome(yield* Fiber.join(waiting));
   });
 
 /** Sets what the probe's held call and tool do as they start. */
@@ -1480,6 +1513,15 @@ const onHeld = (started: () => void) =>
         delete (globalThis as { __probeHeld?: () => void }).__probeHeld;
       }),
   );
+
+/** What refusals moved aside in the cache and have not deleted yet. */
+const asideIn = (harness: { readonly cached: string }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const names = yield* fs.readDirectory(path.dirname(harness.cached));
+    return names.filter((name) => name.startsWith(".revoked-"));
+  });
 
 /** Everything an add-on serves refuses, the open stream included, and the host holds nothing. */
 const assertAllOff = (
@@ -2127,6 +2169,215 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         ),
     });
 
+  /** A file system whose renames and removals stall, uninterruptibly, while `stalled()` says so. */
+  const stallingUninterruptibly =
+    (stalled: () => boolean, stalling: Queue.Queue<void>, release: Effect.Effect<void>) =>
+    (fs: FileSystem.FileSystem): FileSystem.FileSystem => {
+      const hold = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.suspend(() =>
+          stalled()
+            ? Effect.uninterruptible(Queue.offer(stalling, undefined).pipe(Effect.andThen(release)))
+            : Effect.void,
+        ).pipe(Effect.andThen(effect));
+      return {
+        ...fs,
+        rename: (from, to) => hold(fs.rename(from, to)),
+        remove: (path, options) => hold(fs.remove(path, options)),
+      };
+    };
+
+  it.effect(
+    "a refusal whose disk stalls uninterruptibly ends its check on time, holds no later check, and is removed once the disk recovers",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* withDeadlines(["45 seconds"], (pass) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              let stall = false;
+              const stalling = yield* Queue.unbounded<void>();
+              const harness = yield* revocationHarness((host) => host, {
+                cacheCleanupDeadline: "45 seconds",
+                cacheLockDeadline: "20 seconds",
+                fs: stallingUninterruptibly(() => stall, stalling, Deferred.await(release)),
+              });
+
+              // The disk stalls the removal, holding the cache's lock, and nothing can cut it
+              // short: the check still ends at the removal's deadline.
+              stall = true;
+              harness.refuse();
+              const refused = yield* Effect.forkDetach(harness.loader.recheck);
+              yield* Queue.take(stalling);
+              yield* pass("45 seconds");
+              assert.isTrue(yield* endsWithin(refused));
+              yield* assertAllOff(harness);
+
+              // The next check, the disk still stalled and its lock still held, ends too.
+              harness.outage();
+              const next = yield* Effect.forkDetach(harness.loader.recheck);
+              assert.isTrue(yield* endsWithin(next));
+              yield* assertAllOff(harness);
+
+              // Once the disk recovers, the next check removes the cache; a grant brings it back.
+              stall = false;
+              yield* Deferred.succeed(release, undefined);
+              yield* harness.loader.recheck;
+              assert.isFalse(yield* fs.exists(harness.cached));
+              assert.deepStrictEqual(yield* asideIn(harness), []);
+              yield* assertAllOff(harness);
+              harness.grant();
+              yield* harness.loader.recheck;
+              assert.strictEqual(yield* harness.webJs, 200);
+            }),
+          ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect(
+    "a deletion cut short after it began on disk never deletes the download that follows",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* withDeadlines(["45 seconds"], (pass) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              let stall = false;
+              const deleting = yield* Queue.unbounded<void>();
+              const deleted = yield* Deferred.make<void>();
+              // The first removal while `stall` is set is Node's own: once begun it goes on to the
+              // end, whatever happens to the call that began it.
+              const harness = yield* revocationHarness((host) => host, {
+                cacheCleanupDeadline: "45 seconds",
+                fs: (real) => ({
+                  ...real,
+                  remove: (path, options) =>
+                    Effect.suspend(() => {
+                      if (!stall) return real.remove(path, options);
+                      stall = false;
+                      return Effect.gen(function* () {
+                        const native = yield* Effect.forkDetach(
+                          Deferred.await(release).pipe(
+                            Effect.andThen(real.remove(path, options)),
+                            Effect.ensuring(Deferred.succeed(deleted, undefined)),
+                          ),
+                        );
+                        yield* Queue.offer(deleting, undefined);
+                        return yield* Fiber.join(native);
+                      });
+                    }),
+                }),
+              });
+
+              stall = true;
+              harness.refuse();
+              const refused = yield* Effect.forkChild(harness.loader.recheck);
+              yield* Queue.take(deleting);
+              // The check is cancelled once the deletion has begun, and the deletion then runs
+              // out of time: the call is cut short, the deletion on disk goes on.
+              yield* Effect.sync(() => refused.interruptUnsafe());
+              assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(refused)));
+              yield* pass("45 seconds");
+              yield* assertAllOff(harness);
+
+              // A grant downloads it again before that deletion ends.
+              harness.grant();
+              yield* harness.loader.recheck;
+              assert.strictEqual(yield* harness.webJs, 200);
+              yield* Deferred.succeed(release, undefined);
+              yield* Deferred.await(deleted);
+              // The late deletion took only what was refused.
+              assert.isTrue(yield* fs.exists(harness.cached));
+              assert.deepStrictEqual(yield* asideIn(harness), []);
+            }),
+          ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect(
+    "an earlier switch that ends late voids the answer it overturned, and the next tick asks again",
+    () =>
+      isolated(
+        withDeadlines(["30 seconds"], (pass) =>
+          Effect.gen(function* () {
+            let hangOff = false;
+            let holdOn = false;
+            const asked = yield* Queue.unbounded<void>();
+            const releaseOff = yield* Deferred.make<void>();
+            const oldEnded = yield* Deferred.make<void>();
+            const answered = yield* Queue.unbounded<void>();
+            const proceed = yield* Deferred.make<void>();
+            // `hangOff`: the next switch off waits, uninterruptibly, until released, then
+            // switches. `holdOn`: the next switch on switches, then waits to give its answer.
+            const harness = yield* revocationHarness(
+              (host) => ({
+                ...host,
+                setAvailable: (next) =>
+                  Effect.suspend(() => {
+                    if (!next && hangOff) {
+                      hangOff = false;
+                      return Effect.uninterruptible(
+                        Queue.offer(asked, undefined).pipe(
+                          Effect.andThen(Deferred.await(releaseOff)),
+                          Effect.andThen(host.setAvailable(false)),
+                          Effect.ensuring(Deferred.succeed(oldEnded, undefined)),
+                        ),
+                      );
+                    }
+                    if (next && holdOn) {
+                      holdOn = false;
+                      return host.setAvailable(true).pipe(
+                        Effect.tap(() => Queue.offer(answered, undefined)),
+                        Effect.tap(() => Deferred.await(proceed)),
+                      );
+                    }
+                    return host.setAvailable(next);
+                  }),
+              }),
+              { switchDeadline: "30 seconds" },
+            );
+            hangOff = true;
+            harness.refuse();
+            const refused = yield* Effect.forkChild(harness.loader.recheck);
+            yield* Queue.take(asked);
+            yield* pass("30 seconds");
+            yield* Fiber.join(refused);
+            yield* assertAllOff(harness);
+
+            // Granted again: the host switches on afresh, and before its answer arrives the
+            // first switch off ends late and switches the host off under it.
+            holdOn = true;
+            harness.grant();
+            const regranted = yield* Effect.forkChild(harness.loader.recheck);
+            yield* Queue.take(answered);
+            const on = yield* harness.host.snapshot;
+            yield* Deferred.succeed(releaseOff, undefined);
+            yield* Deferred.await(oldEnded);
+            yield* on.changed;
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(proceed, undefined);
+            yield* Fiber.join(regranted);
+            // The answer it overturned is not taken: off, as the host is.
+            assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+            yield* assertAllOff(harness);
+
+            // The next tick (each minute) asks the host again, and it is on.
+            const off = yield* harness.host.snapshot;
+            yield* TestClock.adjust("30 seconds");
+            yield* off.changed;
+            // Waits for that tick's switch, which holds the loader's lock, to finish.
+            yield* harness.loader.recheck;
+            assert.isTrue(Option.isSome((yield* harness.host.current).activeId));
+            assert.strictEqual(yield* harness.webJs, 200);
+            assert.isTrue(Exit.isSuccess(yield* harness.ping));
+          }),
+        ).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
   it.effect(
     "a refusal whose cache removal stalls stays off, is removed at a later check, and lets the server stop",
     () =>
@@ -2150,13 +2401,15 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             yield* pass("45 seconds");
             yield* Fiber.join(refused);
             yield* assertAllOff(harness);
-            assert.isTrue(yield* fs.exists(harness.cached));
+            // Moved aside, out of reach, but not yet deleted.
+            assert.isFalse(yield* fs.exists(harness.cached));
+            assert.lengthOf(yield* asideIn(harness), 1);
 
             // The removal is owed: the next check makes it, with TruSphere unreachable.
             stall = false;
             harness.outage();
             yield* harness.loader.recheck;
-            assert.isFalse(yield* fs.exists(harness.cached));
+            assert.deepStrictEqual(yield* asideIn(harness), []);
             yield* assertAllOff(harness);
 
             // Granted, then refused again with the disk stalled: the server stops all the same, and
@@ -2177,38 +2430,58 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
   );
 
   it.effect(
-    "a removal that outlives its cancelled check ends before a new grant writes the cache",
+    "a removal that outlives its cancelled check moves the cache aside before a new grant writes it",
     () =>
       isolated(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          let stall = false;
-          const removing = yield* Queue.unbounded<void>();
-          const release = yield* Deferred.make<void>();
-          const harness = yield* revocationHarness((host) => host, {
-            fs: stallingRemovals(() => stall, removing, Deferred.await(release)),
-          });
+        withDeadlines(["20 seconds"], (_pass, beginsAfter) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            let stall = false;
+            const moving = yield* Queue.unbounded<void>();
+            const release = yield* Deferred.make<void>();
+            // The first rename while `stall` is set waits until released; the removal makes it
+            // holding the cache's lock.
+            const harness = yield* revocationHarness((host) => host, {
+              cacheLockDeadline: "20 seconds",
+              fs: (real) => ({
+                ...real,
+                rename: (from, to) =>
+                  Effect.suspend(() => {
+                    if (!stall) return real.rename(from, to);
+                    stall = false;
+                    return Queue.offer(moving, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.andThen(real.rename(from, to)),
+                    );
+                  }),
+              }),
+            });
 
-          stall = true;
-          harness.refuse();
-          const refused = yield* Effect.forkChild(harness.loader.recheck);
-          yield* Queue.take(removing);
-          // Cancelled while the disk holds the removal: the check stops, the removal goes on.
-          yield* Effect.sync(() => refused.interruptUnsafe());
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(refused)));
-          yield* assertAllOff(harness);
+            stall = true;
+            harness.refuse();
+            const refused = yield* Effect.forkChild(harness.loader.recheck);
+            yield* Queue.take(moving);
+            // Cancelled while the disk holds the removal: the check stops, the removal goes on.
+            yield* Effect.sync(() => refused.interruptUnsafe());
+            assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(refused)));
+            yield* assertAllOff(harness);
 
-          // A grant while that removal is still running: the download waits for it, so the late
-          // removal cannot delete the fresh copy.
-          stall = false;
-          harness.grant();
-          const regranted = yield* Effect.forkChild(harness.loader.recheck);
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(regranted);
-          assert.isTrue(yield* fs.exists(harness.cached));
-          assert.strictEqual(yield* harness.webJs, 200);
-          assert.isTrue(Exit.isSuccess(yield* harness.ping));
-        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+            // A grant while that removal still holds the cache's lock: its check waits for the
+            // lock, so the download comes only after the refused copy is out of the way.
+            harness.grant();
+            const waiting = yield* beginsAfter("20 seconds");
+            const regranted = yield* Effect.forkChild(harness.loader.recheck);
+            yield* waiting;
+            assert.isUndefined(regranted.pollUnsafe());
+            assert.strictEqual(yield* harness.webJs, 404);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(regranted);
+            assert.isTrue(yield* fs.exists(harness.cached));
+            assert.deepStrictEqual(yield* asideIn(harness), []);
+            assert.strictEqual(yield* harness.webJs, 200);
+            assert.isTrue(Exit.isSuccess(yield* harness.ping));
+          }),
+        ).pipe(Effect.scoped, Effect.provide(hostServices)),
       ),
   );
 
