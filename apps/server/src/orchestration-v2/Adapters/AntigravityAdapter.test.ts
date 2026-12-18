@@ -3818,6 +3818,7 @@ describe("AntigravityAdapter quota cooldown", () => {
         assert.equal(terminal.failure.resetAt, "2026-12-20T13:49:56.000Z");
         assert.deepEqual(terminal.modelCooldown, {
           resetAt: "2026-12-20T13:49:56.000Z",
+          windowId: "3p-",
         });
       }).pipe(Effect.provide(layerSession)),
   );

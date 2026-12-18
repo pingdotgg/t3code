@@ -457,8 +457,9 @@ export function makeAntigravityAcpAdapterFlavor(
     modelCooldownForFailure: ({ failure, model, appliedModel }) => {
       if (failure.class !== "usage_limit" || !failure.resetAt) return undefined;
       const resolved = model === ANTIGRAVITY_DEFAULT_MODEL ? appliedModel : model;
-      if (!resolved || antigravityModelPool(resolved) === undefined) return undefined;
-      return { resetAt: failure.resetAt };
+      const pool = resolved ? antigravityModelPool(resolved) : undefined;
+      if (pool === undefined) return undefined;
+      return { resetAt: failure.resetAt, windowId: `${pool}-` };
     },
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.

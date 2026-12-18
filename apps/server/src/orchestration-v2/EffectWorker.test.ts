@@ -200,7 +200,10 @@ it.effect(
       const resetAt = "2026-12-20T13:49:56.000Z";
       yield* TestClock.setTime(nowMs);
 
-      const makeProvider = (checkedAt: string, threePWeeklyPercent: number): ServerProvider => ({
+      const makeProvider = (
+        checkedAt: string,
+        threePWeeklyPercent: number | null,
+      ): ServerProvider => ({
         instanceId,
         driver: ProviderDriverKind.make("antigravity"),
         enabled: true,
@@ -229,29 +232,40 @@ it.effect(
             isCustom: false,
             capabilities: null,
           },
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: null,
+          },
         ],
         slashCommands: [],
         skills: [],
-        usageLimits: {
-          checkedAt,
-          windows: [
-            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
-            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 6 },
-            // 3p-5h sits before 3p-weekly at 0% (disabled) while 3p-weekly is at 100%.
-            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-            {
-              id: "3p-weekly",
-              kind: "weekly",
-              label: "Claude and GPT weekly",
-              usedPercent: threePWeeklyPercent,
-              resetsAt: resetAt,
-            },
-          ],
-        },
+        ...(threePWeeklyPercent === null
+          ? {}
+          : {
+              usageLimits: {
+                checkedAt,
+                windows: [
+                  { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
+                  { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 6 },
+                  // 3p-5h sits before 3p-weekly at 0% (disabled) while 3p-weekly is at 100%.
+                  { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+                  {
+                    id: "3p-weekly",
+                    kind: "weekly",
+                    label: "Claude and GPT weekly",
+                    usedPercent: threePWeeklyPercent,
+                    resetsAt: resetAt,
+                  },
+                ],
+              },
+            }),
       });
 
+      // Start with no usageLimits probe (reproduces unavailable/denied usage probes).
       const snapshotRef = yield* SubscriptionRef.make<ServerProvider>(
-        makeProvider("2026-12-18T00:00:00.000Z", 100),
+        makeProvider("2026-12-18T00:00:00.000Z", null),
       );
       const instanceRegistry = ProviderInstanceRegistry.ProviderInstanceRegistry.of({
         listInstances: Effect.succeed([
@@ -306,7 +320,7 @@ it.effect(
           {
             timedRetries: new Map(),
             model: "claude-opus-5-5",
-            modelCooldown: { model: "claude-opus-5-5", resetAt },
+            modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p-" },
           },
         );
 
@@ -332,8 +346,7 @@ it.effect(
           );
         assert.isTrue(defaultStarted);
 
-        // 3p subagents stay held while 3p-weekly is exhausted, even after a fresh probe
-        // where 3p-5h (0%) precedes 3p-weekly (100%).
+        // Other 3p models (Sonnet, GPT) are blocked immediately even before any usage probe arrives.
         const sonnetFiber = yield* launches
           .acquire(instanceId, threadId, RunAttemptId.make("sonnet-1"), slot, "claude-sonnet-5-5")
           .pipe(
@@ -341,23 +354,75 @@ it.effect(
             Effect.scoped,
             Effect.forkScoped,
           );
+        const gptFiber = yield* launches
+          .acquire(instanceId, threadId, RunAttemptId.make("gpt-1"), slot, "gpt-5.4")
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
         yield* TestClock.adjust("5 seconds");
         assert.isUndefined(sonnetFiber.pollUnsafe());
+        assert.isUndefined(gptFiber.pollUnsafe());
 
+        // A fresh usage probe where 3p-5h (0%) precedes 3p-weekly (100%) keeps 3p held.
         yield* SubscriptionRef.set(snapshotRef, makeProvider("2026-12-18T00:25:00.000Z", 100));
         yield* TestClock.adjust("5 seconds");
         assert.isUndefined(sonnetFiber.pollUnsafe());
+        assert.isUndefined(gptFiber.pollUnsafe());
 
         const blocks = yield* launches.quotaBlocks;
         assert.deepEqual(blocks.map(([, model]) => model).toSorted(), [
           "claude-opus-5-5",
           "claude-sonnet-5-5",
+          "gpt-5.4",
         ]);
 
         // Once 3p-weekly refills below 100%, the 3p hold clears and waiting 3p subagents proceed.
         yield* SubscriptionRef.set(snapshotRef, makeProvider("2026-12-18T00:30:00.000Z", 40));
         yield* TestClock.adjust("5 seconds");
         assert.isTrue(yield* Fiber.join(sonnetFiber));
+        assert.isTrue(yield* Fiber.join(gptFiber));
+
+        // On an unbound Antigravity instance, a Gemini pool cooldown also blocks antigravity-default.
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("agy-gemini-limit"),
+            providerThreadId,
+            startedAt: DateTime.makeUnsafe(nowMs),
+            updatedAt: DateTime.makeUnsafe(nowMs),
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "You have reached your Antigravity quota for this period.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model: "gemini-4-neon",
+            modelCooldown: { model: "gemini-4-neon", resetAt, windowId: "gemini-" },
+          },
+        );
+        const blockedDefault = yield* launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make("default-2"),
+            slot,
+            "antigravity-default",
+          )
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(blockedDefault.pollUnsafe());
+        yield* Fiber.interrupt(blockedDefault);
       }).pipe(
         Effect.provide(
           DelegateLaunches.layer.pipe(

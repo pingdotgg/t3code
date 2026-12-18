@@ -37,6 +37,7 @@ export function planUsageWindows(
 
 const SCOPED_WINDOW_PREFIX = "seven_day_";
 const ANTIGRAVITY_POOL_WINDOW = /^(gemini|3p)-/;
+const ANTIGRAVITY_POOL_PREFIX = /^(gemini|3p)-$/;
 const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
 export function claudeScopedWindowId(displayName: string): string {
@@ -48,6 +49,11 @@ export function antigravityModelPool(model: string): "gemini" | "3p" | undefined
   const family = model.toLowerCase().match(/^(gemini|claude|gpt)-/)?.[1];
   if (family === undefined) return undefined;
   return family === "gemini" ? "gemini" : "3p";
+}
+
+/** Whether a window id is an Antigravity pool prefix (`"gemini-"` or `"3p-"`). */
+export function isAntigravityPoolWindowPrefix(id: string): boolean {
+  return ANTIGRAVITY_POOL_PREFIX.test(id);
 }
 
 /** Resolves a provider model alias (such as `antigravity-default`) to its canonical slug. */

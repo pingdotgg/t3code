@@ -15,6 +15,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import {
   exhaustedUsageWindow,
+  isAntigravityPoolWindowPrefix,
   resolveProviderModelSlug,
   windowLimitsModel,
 } from "@t3tools/shared/usageLimits";
@@ -246,25 +247,31 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    const selectPoolWindow = (matching: readonly ServerProviderUsageWindow[]) =>
+      matching
+        .filter(
+          (candidate) =>
+            candidate.usedPercent >= 100 &&
+            (!candidate.resetsAt ||
+              !Number.isFinite(Date.parse(candidate.resetsAt)) ||
+              Date.parse(candidate.resetsAt) > now),
+        )
+        .sort(
+          (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
+        )[0] ?? matching[0];
     let window: ServerProviderUsageWindow | undefined;
     if (model === undefined) {
       window = exhaustedUsageWindow(provider, now, null);
     } else if (typeof model === "string") {
-      const matching = usageLimits.windows.filter(
-        (candidate) => !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model),
+      window = selectPoolWindow(
+        usageLimits.windows.filter(
+          (candidate) => !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model),
+        ),
       );
-      window =
-        matching
-          .filter(
-            (candidate) =>
-              candidate.usedPercent >= 100 &&
-              (!candidate.resetsAt ||
-                !Number.isFinite(Date.parse(candidate.resetsAt)) ||
-                Date.parse(candidate.resetsAt) > now),
-          )
-          .sort(
-            (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
-          )[0] ?? matching[0];
+    } else if (isAntigravityPoolWindowPrefix(model.id)) {
+      window = selectPoolWindow(
+        usageLimits.windows.filter((candidate) => candidate.id.startsWith(model.id)),
+      );
     } else {
       window = usageLimits.windows.find((candidate) => candidate.id === model.id);
     }
@@ -801,14 +808,25 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
+        // Resolve model aliases from the instance snapshot even when accountKey has no credential binding.
+        const models =
+          provider?.models ??
+          (model === undefined
+            ? undefined
+            : (yield* instances
+                .getInstance(instanceId)
+                .pipe(
+                  Effect.flatMap((instance) =>
+                    instance ? instance.snapshot.getSnapshot : Effect.undefined,
+                  ),
+                ))?.models);
+        const canonical = model === undefined ? undefined : resolveProviderModelSlug(models, model);
+        const canonicalModel = canonical === model ? undefined : canonical;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
-            const canonical =
-              model === undefined ? undefined : resolveProviderModelSlug(provider?.models, model);
-            const canonicalModel = canonical === model ? undefined : canonical;
             const queued: Job = {
               parent,
               arrival: ++sequence,
@@ -962,7 +980,12 @@ const make = Effect.gen(function* () {
       };
       if (modelCooldown?.resetAt) {
         const { model, resetAt, windowId } = modelCooldown;
-        const resolvedModel = resolveProviderModelSlug(source.provider?.models, model);
+        const models =
+          source.provider?.models ??
+          (yield* (instance ? Effect.succeed(instance) : instances.getInstance(instanceId)).pipe(
+            Effect.flatMap((inst) => (inst ? inst.snapshot.getSnapshot : Effect.undefined)),
+          ))?.models;
+        const resolvedModel = resolveProviderModelSlug(models, model);
         const end = Date.parse(resetAt);
         const id = windowId ?? resolvedModel;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
