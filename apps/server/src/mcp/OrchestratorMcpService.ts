@@ -1636,7 +1636,11 @@ const make = Effect.gen(function* () {
       model: (instanceId: ModelSelection["instanceId"], model: string) =>
         refusedUntil(instanceId, (blocked) => blocked === model),
       target: ({ instanceId, model }: Pick<ModelSelection, "instanceId" | "model">) =>
-        refusedUntil(instanceId, (blocked) => blocked === null || blocked === model),
+        // A typed alias resolves whatever its case.
+        refusedUntil(
+          instanceId,
+          (blocked) => blocked === null || blocked.toLowerCase() === model.toLowerCase(),
+        ),
     };
   });
 
