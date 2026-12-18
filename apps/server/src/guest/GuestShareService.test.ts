@@ -42,14 +42,17 @@ import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts"
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -136,8 +139,13 @@ const layerAnalytics = AnalyticsService.layer.pipe(
   ),
   Layer.provide(FetchHttpClient.layer),
 );
+const layerThreadManagement = ThreadManagement.layer.pipe(
+  Layer.provide(LegacyV1ThreadImporter.layer),
+  Layer.provide(CommandReceiptStore.layer),
+);
 const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
   GuestShareService.layer.pipe(
+    Layer.provide(layerThreadManagement),
     Layer.provideMerge(
       CommandOutputHub.layer.pipe(
         Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
