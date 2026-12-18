@@ -1058,6 +1058,8 @@ export const INTENT_THEME: ThemeDefinition = {
 body {
   font-family: var(--font-sans);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
 }
 [data-chat-composer-main-surface],
 [data-chat-composer-surface] {
