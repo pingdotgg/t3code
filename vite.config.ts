@@ -274,7 +274,28 @@ const EFFECT_RULES = {
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
-// Used by the regular lint and the standalone copy audit. Both must cover the same files.
+export const lintIgnorePatterns = [
+  ".repos",
+  ".repos/**",
+  "infra/task-cache/vendor/**",
+  "dist",
+  "dist-electron",
+  "node_modules",
+  "pnpm-lock.yaml",
+  "*.tsbuildinfo",
+  "**/routeTree.gen.ts",
+  "**/*.graphql.ts",
+  "packages/source-control-github/schema/**",
+  "apps/server/schema/**",
+  "apps/mobile/android/**",
+  "apps/mobile/ios/**",
+  "apps/mobile/uniwind-types.d.ts",
+  // These re-export nitrogen output, which exists only after a native prepare.
+  "apps/mobile-nitro/Modules/**/*.nitro.ts",
+];
+
+// Registered always so a disable comment for intentional English counts as used.
+// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
 export const untranslatedCopy = {
   files: [
     "apps/web/src/**",
@@ -407,25 +428,7 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: [
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
-      // These re-export nitrogen output, which exists only after a native prepare.
-      "apps/mobile-nitro/Modules/**/*.nitro.ts",
-    ],
+    ignorePatterns: lintIgnorePatterns,
     plugins: [
       "eslint",
       "oxc",
