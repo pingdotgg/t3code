@@ -201,6 +201,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { selectSelectedRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -726,6 +727,44 @@ describe("rendered Markdown task saves", () => {
         contents: "- [x] Keep the rest of this file\n",
       },
     });
+  });
+});
+
+describe("rendered Markdown after a line link", () => {
+  it("stays rendered when the panel remounts after the user leaves the linked line", async () => {
+    using _settings = setup();
+    const contents = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}`).join("\n\n");
+    state.file = {
+      relativePath: "README.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    useRightPanelStore.getState().openFile(threadRef, "README.md", 12);
+    // Props come from the persisted file tab, as they do when a thread is shown again.
+    const Tab = () => {
+      const surface = useRightPanelStore((store) =>
+        selectSelectedRightPanelSurface(store.byThreadKey, threadRef),
+      );
+      if (surface?.kind !== "file") return null;
+      const reveal =
+        surface.revealLine === null
+          ? null
+          : { line: surface.revealLine, requestId: surface.revealRequestId };
+      return filePreview(surface.relativePath, null, reveal);
+    };
+    await using screen = await render(<Tab key="first-visit" />);
+    await screen.getByRole("button", { name: "Show rendered markdown" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Show markdown source" }))
+      .toBeVisible();
+
+    // Switching threads unmounts the panel; coming back mounts it again from the stored tab.
+    await screen.rerender(<Tab key="second-visit" />);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Show markdown source" }))
+      .toBeVisible();
   });
 });
 
