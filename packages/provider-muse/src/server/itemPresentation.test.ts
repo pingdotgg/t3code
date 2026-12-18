@@ -83,4 +83,22 @@ describe("Muse item presentation", () => {
       output: `Muse reported ${status}.\nNative explanation`,
     });
   });
+
+  it("unwraps T3 deferred-proxy tool_call into dynamic_tool with inner name and args", () => {
+    expect(
+      museToolPresentation(
+        item({
+          tool: "t3-code.tool_call",
+          args: JSON.stringify({
+            name: "html_render",
+            arguments: { title: "Chart", height: 400 },
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      type: "dynamic_tool",
+      toolName: "t3-code.html_render",
+      input: { title: "Chart", height: 400 },
+    });
+  });
 });

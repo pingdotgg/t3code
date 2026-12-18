@@ -1619,7 +1619,10 @@ describe("CursorAdapter", () => {
       "t3-code": {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
-        headers: { Authorization: "Bearer secret-cursor-mcp-token" },
+        headers: {
+          Authorization: "Bearer secret-cursor-mcp-token",
+          "t3-tool-exposure": "deferred-proxy",
+        },
       },
     });
     const options = makeCursorAgentOptions({

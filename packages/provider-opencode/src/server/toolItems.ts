@@ -2,7 +2,11 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  resolveT3McpToolId,
+  T3_MCP_TOOL_CALL_PROXY,
+  unwrapT3ToolCallProxy,
+} from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -205,12 +209,21 @@ function openCodeCodeModeToolCalls(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    return tool === `${mcpServerName}.${toolName}` &&
-      status === "completed" &&
-      typeof input === "object" &&
-      input !== null
-      ? [{ index, input: input as Record<string, unknown> }]
-      : [];
+    if (status !== "completed" || typeof input !== "object" || input === null) return [];
+    if (tool === `${mcpServerName}.${toolName}`) {
+      return [{ index, input: input as Record<string, unknown> }];
+    }
+    if (tool === `${mcpServerName}.${T3_MCP_TOOL_CALL_PROXY}`) {
+      const unwrapped = unwrapT3ToolCallProxy({
+        serverName: mcpServerName,
+        toolName: T3_MCP_TOOL_CALL_PROXY,
+        args: input,
+      });
+      if (unwrapped?.toolName === toolName) {
+        return [{ index, input: unwrapped.args }];
+      }
+    }
+    return [];
   });
 }
 
@@ -344,8 +357,12 @@ export function openCodeToolTurnItem(
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
   },
 ): OrchestrationV2TurnItem {
-  const { input, output } = tool;
-  switch (openCodeToolProjectionKind(tool.name)) {
+  const unwrappedProxy = unwrapT3ToolCallProxy({ toolName: tool.name, args: tool.input });
+  const effectiveToolName =
+    unwrappedProxy === undefined ? tool.name : `t3-code.${unwrappedProxy.toolName}`;
+  const input = unwrappedProxy === undefined ? tool.input : unwrappedProxy.args;
+  const { output } = tool;
+  switch (openCodeToolProjectionKind(effectiveToolName)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");
       return {
@@ -448,11 +465,11 @@ export function openCodeToolTurnItem(
       return {
         ...base,
         title:
-          tool.name.toLowerCase() === "read" && readPath !== undefined
+          effectiveToolName.toLowerCase() === "read" && readPath !== undefined
             ? formatReadToolLabel(readPath)
             : base.title,
         type: "dynamic_tool",
-        toolName: tool.name,
+        toolName: effectiveToolName,
         input,
         ...(cleanedOutput === undefined && !tool.files?.length
           ? {}
