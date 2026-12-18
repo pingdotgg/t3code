@@ -338,6 +338,10 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
 }
 
 function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
+  // Pandoc's MathML follows a function name with an invisible U+2061, as in \sin^2 x.
+  const [name, apply, other] = children(operand);
+  if (!token && operand.name === "mrow" && name?.name === "mi" && !other && apply?.name === "mo")
+    if (apply.children.join("").trim() === "\u2061") token = name;
   const [value] = token?.children ?? [];
   if (
     token?.children.length === 1 &&
