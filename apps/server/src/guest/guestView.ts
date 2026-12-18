@@ -38,11 +38,14 @@ const guestPullRequestWatch = (watch: ThreadPullRequestWatch): ThreadPullRequest
   ...(watch.until === undefined ? {} : { until: watch.until }),
 });
 
-// The working indicator reads a link's source, state and watch. A digest stands in for the
-// repository, so an update still replaces the link it belongs to.
+// The working indicator reads a link's source, state and watch. A keyed digest stands in for the
+// repository, so an update still replaces the link it belongs to and a guest cannot confirm a guess.
+const PULL_REQUEST_DIGEST_KEY = NodeCrypto.randomBytes(32);
 const guestPullRequestLink = (link: ThreadPullRequestLink): ThreadPullRequestLink => ({
   host: HIDDEN,
-  repository: NodeCrypto.hash("sha256", threadPullRequestKeyOf(link), "hex"),
+  repository: NodeCrypto.createHmac("sha256", PULL_REQUEST_DIGEST_KEY)
+    .update(threadPullRequestKeyOf(link))
+    .digest("hex"),
   number: link.number,
   url: HIDDEN,
   source: link.source,
