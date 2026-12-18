@@ -21,15 +21,15 @@ const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
 export const FailureCode: unique symbol = Symbol.for("t3/mcp/FailureCode");
 
 /**
- * A declared failure's closed code: the orchestrator's `code`, else the code the error declares
- * under `FailureCode`, else its tag. Any other field can hold a value, so none is read.
+ * A declared failure's closed code: the code the error declares under `FailureCode`, else the
+ * orchestrator's `code`, else its tag. Any other field can hold a value, so none is read.
  */
 export const declaredFailureCode = (error: unknown) => {
-  if (isOrchestratorFailure(error)) return error.code;
   if (typeof error === "object" && error !== null && FailureCode in error) {
     const code = error[FailureCode];
     if (typeof code === "string") return code;
   }
+  if (isOrchestratorFailure(error)) return error.code;
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
   return typeof tag === "string" ? tag : undefined;
 };

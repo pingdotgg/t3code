@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads the agent-device help text at module load and hashes seeds into stable fake ids
 /**
  * T3's device tools over a case's world. McpHttpServer's device toolkit runs T3's handlers on its
  * DeviceService, whose hosts are fakes holding the world's devices, so every result and error the
@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -683,6 +684,23 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   }
   const config = ServerConfig.layerTest(environment.cwd, `${home}/.t3`);
   const files = FileSystem.layerNoop({
+    lstat: () =>
+      Effect.succeed({
+        type: "Directory" as const,
+        mode: 0o700,
+        size: ByteSize.zero,
+        dev: 0n,
+        mtime: Option.none(),
+        atime: Option.none(),
+        birthtime: Option.none(),
+        ino: Option.none(),
+        nlink: Option.none(),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        blksize: Option.none(),
+        blocks: Option.none(),
+      }),
     makeDirectory: () => Effect.void,
     writeFileString: () => Effect.void,
     chmod: () => Effect.void,
