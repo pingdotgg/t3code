@@ -997,6 +997,22 @@ it.effect("saves the last page state when stopping a recording", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("the thread's next agent session can close a hidden tab the thread opened", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      yield* broker.invoke({
+        scope: asSession("agent-a-next-session"),
+        tabId,
+        operation: "close",
+        input: {},
+      });
+      expect(page.isClosed()).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
