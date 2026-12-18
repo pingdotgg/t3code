@@ -43,6 +43,9 @@ const OFFICE_MATH_NAMESPACES = new Set([
 const OFFICE_MATH_ELEMENTS = new Set([
   "acc",
   "accPr",
+  "bar",
+  "barPr",
+  "pos",
   "phant",
   "phantPr",
   "show",
@@ -61,6 +64,8 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "m",
   "mr",
   "f",
+  "func",
+  "fName",
   "num",
   "den",
   "fPr",
@@ -399,6 +404,36 @@ function formatOfficeMathDelimiter(node: XmlNode) {
   if (open || close || (args.length > 1 && separator)) node.hasText = true;
 }
 
+function formatOfficeMathFunction(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const name = parts.find((part) => part.name === "fName");
+  const argument = parts.find((part) => part.name === "e");
+  if (!name || !argument || !hasVisibleText(name) || !hasVisibleText(argument)) return;
+  for (const child of node.children) {
+    if (child === name || child === argument) continue;
+    if (typeof child === "string" || child.hasText) return;
+  }
+
+  node.mathExpression = true;
+  const [operator, otherOperator] = children(name).filter((child) => child.hasText);
+  // Display limits are conventionally written with a space before their argument.
+  if (!otherOperator && operator?.mathExpression && ["limLow", "limUpp"].includes(operator.name)) {
+    node.children = [name, " ", ...groupOfficeMathOperand(argument)];
+    return;
+  }
+
+  const [operand, otherOperand] = children(argument).filter((child) => child.hasText);
+  const token = operand?.name === "r" ? childNamed(operand, "t") : undefined;
+  const [value, extraValue] = token?.children ?? [];
+  const literalParentheses =
+    typeof value === "string" && extraValue === undefined && /^\([^()]*\)$/u.test(value.trim());
+  // Retain explicit parentheses instead of adding a second set.
+  node.children =
+    !otherOperand && (operand?.officeMath === "parenthesized" || literalParentheses)
+      ? [name, argument]
+      : [name, "(", argument, ")"];
+}
+
 function formatOfficeMathFraction(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const numerator = parts.find((child) => child.name === "num");
@@ -524,15 +559,21 @@ function isPrimeScript(node: XmlNode) {
 
 function formatOfficeMathAccent(node: XmlNode) {
   const parts = children(node).filter((part) => part.officeMath === "element");
-  const properties = parts.find((part) => part.name === "accPr");
+  const properties = parts.find((part) => part.name === "accPr" || part.name === "barPr");
   const base = parts.find((part) => part.name === "e");
   if (!base || properties?.hasText || !hasVisibleText(base)) return;
   if (node.children.some((part) => part !== properties && part !== base)) return;
 
   // An omitted chr supplies a circumflex. An explicit empty chr omits the accent.
+  // A bar is an overline with pos top, else an underline.
   const mark =
-    children(properties).find((part) => part.name === "chr" && part.officeMathChar !== undefined)
-      ?.officeMathChar ?? "\u0302";
+    node.name === "bar"
+      ? children(properties).find((part) => part.name === "pos")?.attrs.val === "top"
+        ? "\u0305"
+        : "\u0332"
+      : (children(properties).find(
+          (part) => part.name === "chr" && part.officeMathChar !== undefined,
+        )?.officeMathChar ?? "\u0302");
   if (!mark) return;
 
   // A combining mark after x+y would apply to y alone. Show its scope explicitly instead.
@@ -1509,10 +1550,11 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
         if (node.name === "nary") formatOfficeMathNary(node);
-        else if (node.name === "acc") formatOfficeMathAccent(node);
+        else if (node.name === "acc" || node.name === "bar") formatOfficeMathAccent(node);
         else if (node.name === "phant") formatOfficeMathPhantom(node);
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
+        else if (node.name === "func") formatOfficeMathFunction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "eqArr") formatOfficeMathEquationArray(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);

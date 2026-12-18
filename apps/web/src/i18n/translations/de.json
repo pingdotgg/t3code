@@ -12880,6 +12880,7 @@
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",
   "b9c414af6d2a3ed0": "Der Besitzer hat die Freigabe dieses Threads beendet.",
   "f6edcb17e2af24fe": "Dein Name",
+  "04251538afa1eaf4": "Besitzer",
   "f5506b73a24c8877": "Du",
   "9133aab202ae40be": ["Modell: ", ["model"]],
   "d850daf1b6b2ef12": "Angehängte Dateien",
@@ -23805,5 +23806,38 @@
   "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
   "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
   "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
-  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
+  "ecc1823f3b7b99dc": [["label"], " Konto für ", ["owner"], " auf ", ["host"]],
+  "371d90deafc56de4": [["label"], " Konto für ", ["repository"], " auf ", ["host"]],
+  "54603e12d94d2b7d": [["label"], " Konto · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], " Konto"],
+  "639231705b9eebf8": "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird das Standardkonto verwendet.",
+  "cdea84304882e4b6": [
+    "Die Anmeldung, mit der Pull Requests in ",
+    ["repository"],
+    " gelesen und geschrieben werden. Standard folgt dem Besitzer ",
+    ["owner"],
+    " in den Versionskontrolle-Einstellungen."
+  ],
+  "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
+  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "affaa9baf4210546": "Standard",
+  "9074ac3bf0bf490a": [
+    "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
+    { "i": 1, "v": "v" },
+    " das Standardkonto."
+  ],
+  "4e1b110c75783939": "Überschreibung entfernen",
+  "8c55d525001ecbb6": "Repository-Besitzer",
+  "4e15e440ba9dc3f5": "Repositorys",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " ist auf dem Server gesetzt und überschreibt diese Auswahl, bis es entfernt wird."
+  ],
+  "aaa9c9ba42349d8f": ["Überschreibung entfernen für ", ["name"]],
+  "a53fb5c2c4ea1862": "Standardkonto",
+  "db7510b9fd01d062": "Überschreibungen",
+  "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
+  "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
+  "d474542c17ada902": "Überschreibung hinzufügen"
 }

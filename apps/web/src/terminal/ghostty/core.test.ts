@@ -13,16 +13,16 @@ import {
   terminalPromptNavigationData,
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "./core";
-import { loadGhosttyRuntime } from "./runtime";
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t3tools/terminal-ghostty/core";
+import { loadGhosttyRuntime } from "@t3tools/terminal-ghostty/runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
-import { trackKeyboardLayout } from "../../keyboardLayout";
+import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 
-vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
-  default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
 }));
-vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
-  default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
 
 describe("GhosttyTerminalCore snapshots", () => {
@@ -215,6 +215,17 @@ describe("GhosttyTerminalCore snapshots", () => {
     core.clearSelection();
     core.setSelection({ x: 0, y: 2 }, { x: 2, y: 2 });
     expect(core.selectionText()).toBe("end");
+  });
+
+  it("reports the current selection range across repeated queries", async () => {
+    const core = await createCore();
+    core.write("abc\r\ndef");
+    core.setSelection({ x: 0, y: 0 }, { x: 2, y: 0 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 2, y: 0 } });
+    core.setSelection({ x: 1, y: 1 }, { x: 2, y: 1 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 1, y: 1 }, end: { x: 2, y: 1 } });
+    core.clearSelection();
+    expect(core.selectionRange()).toBeNull();
   });
 
   it("maps points between viewport and screen across repeated conversions", async () => {
