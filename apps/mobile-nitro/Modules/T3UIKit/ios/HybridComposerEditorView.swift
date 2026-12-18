@@ -122,11 +122,32 @@ private struct ChipToken {
 private final class ComposerTextAttachment: NSTextAttachment {
   let token: ChipToken
 
-  init(token: ChipToken, image: UIImage, baselineOffset: CGFloat) {
+  private let ascender: CGFloat
+  private let render: (CGFloat) -> UIImage
+  private var renderedWidth: CGFloat = 0
+
+  init(token: ChipToken, ascender: CGFloat, render: @escaping (CGFloat) -> UIImage) {
     self.token = token
+    self.ascender = ascender
+    self.render = render
     super.init(data: nil, ofType: nil)
-    self.image = image
-    bounds = CGRect(x: 0, y: baselineOffset, width: image.size.width, height: image.size.height)
+  }
+
+  // TextKit can route every tap to the next character if a chip exceeds the line by even a
+  // fraction of a point. Fit each new line width without replacing the draft or its undo history.
+  override func attachmentBounds(
+    for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect,
+    glyphPosition position: CGPoint, characterIndex charIndex: Int
+  ) -> CGRect {
+    let width = floor(lineFrag.width - 2 * (textContainer?.lineFragmentPadding ?? 0))
+    guard width > 0 else { return .zero }
+    if width != renderedWidth {
+      renderedWidth = width
+      let chip = render(width)
+      image = chip
+      bounds = CGRect(x: 0, y: ascender - chip.size.height, width: chip.size.width, height: chip.size.height)
+    }
+    return bounds
   }
 
   required init?(coder: NSCoder) {
@@ -504,7 +525,6 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var isApplyingDocument = false
   private var lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
   private var needsSelectionReveal = false
-  private var chipsNeedMeasuredWidth = false
   /// Chips that arrived during an IME composition; applied once it commits.
   private var deferredChips: (text: String, chips: [ComposerChip])?
 
@@ -739,16 +759,18 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func attachmentString(_ token: ChipToken) -> NSAttributedString {
     let color = cssColor(token.chip.color) ?? textColor
     let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
-    let image = renderChip(token.chip, color: color, font: font)
-    let attachment = ComposerTextAttachment(
-      token: token, image: image, baselineOffset: font.ascender - image.size.height)
+    let attachment = ComposerTextAttachment(token: token, ascender: font.ascender) { width in
+      Self.renderChip(token.chip, color: color, font: font, maximumWidth: width)
+    }
     let string = NSMutableAttributedString(attachment: attachment)
     string.addAttributes(baseAttributes(), range: NSRange(location: 0, length: string.length))
     return string
   }
 
   /// apps/mobile's chip: its icon and label in the accent color, no fill.
-  private func renderChip(_ chip: ComposerChip, color: UIColor, font: UIFont) -> UIImage {
+  private static func renderChip(
+    _ chip: ComposerChip, color: UIColor, font: UIFont, maximumWidth: CGFloat
+  ) -> UIImage {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .left
     paragraph.lineBreakMode = .byTruncatingMiddle
@@ -779,15 +801,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let iconSlot: CGFloat = icon == nil ? 0 : iconSide * 1.25
     let padding: CGFloat = 4
     let height = ceil(font.ascender - font.descender)
-    // A long path would draw a chip wider than the composer; cap the label to the line.
-    let available =
-      textView.textContainer.size.width > 0
-      ? textView.textContainer.size.width - textView.textContainer.lineFragmentPadding * 2
-      : (window?.bounds.width ?? bounds.width)
-    if available <= 0 { chipsNeedMeasuredWidth = true }
-    let maximumLabelWidth = max(font.pointSize * 3, available - padding * 2 - iconSlot)
-    let labelWidth = min(ceil(label.size().width), maximumLabelWidth)
-    let width = ceil(padding * 2 + iconSlot + labelWidth)
+    let chrome = padding * 2 + iconSlot
+    let width = min(maximumWidth, ceil(chrome + label.size().width))
+    let labelWidth = max(0, width - chrome)
     let format = UIGraphicsImageRendererFormat.preferred()
     format.opaque = false
     return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
@@ -1051,10 +1067,6 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     super.layoutSubviews()
     let previousSize = textView.bounds.size
     textView.frame = bounds
-    if chipsNeedMeasuredWidth, bounds.width > 0 {
-      chipsNeedMeasuredWidth = false
-      rebuild()
-    }
     if textView.isScrollEnabled, bounds.width > 0, bounds.height > 0,
       needsSelectionReveal || (previousSize != bounds.size && textView.isFirstResponder)
     {
