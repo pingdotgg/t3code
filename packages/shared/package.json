@@ -212,6 +212,10 @@
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
     },
+    "./voiceUpdatesText": {
+      "types": "./src/voiceUpdatesText.ts",
+      "import": "./src/voiceUpdatesText.ts"
+    },
     "./appLinks": {
       "types": "./src/appLinks.ts",
       "import": "./src/appLinks.ts"
