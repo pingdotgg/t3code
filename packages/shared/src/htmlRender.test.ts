@@ -148,6 +148,18 @@ describe("readHtmlRenderImageRequest", () => {
 describe("htmlRenderFromToolItem", () => {
   const result = { htmlRender: reference, message: "Rendered above your reply." };
 
+  it("reads persisted ACP gateway results only for html_render", () => {
+    const item = {
+      toolName: "mcp_call",
+      input: { toolName: "mcp__t3-code__html_render" },
+      output: { htmlRender: reference },
+    };
+    expect(htmlRenderFromToolItem(item)).toEqual(reference);
+    expect(
+      htmlRenderFromToolItem({ ...item, input: { toolName: "mcp__t3-code__html_preview" } }),
+    ).toBeUndefined();
+  });
+
   it("reads the reference from each provider's result envelope", () => {
     for (const [toolName, output] of [
       ["mcp__t3-code__html_render", [{ type: "text", text: JSON.stringify(result) }]],

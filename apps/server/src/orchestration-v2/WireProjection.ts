@@ -19,10 +19,12 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
+  isHtmlRenderGatewayCall,
   omitToolOutputImageData,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
@@ -369,7 +371,7 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
     : bounded;
 }
 
-function summarizeDynamicValue(value: unknown): unknown {
+function summarizeDynamicValue(value: unknown, toolName?: string): unknown {
   let serialized: string;
   try {
     if (typeof value === "string" && value.length > MAX_DYNAMIC_VALUE_BYTES) {
@@ -404,6 +406,7 @@ function summarizeDynamicValue(value: unknown): unknown {
   return {
     summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
+    ...(toolName === undefined ? {} : { toolName }),
   };
 }
 
@@ -509,7 +512,10 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
       return {
         ...projected,
-        input: summarizeDynamicValue(item.input),
+        input: summarizeDynamicValue(
+          item.input,
+          isHtmlRenderGatewayCall(item.toolName, item.input) ? HTML_RENDER_TOOL_NAME : undefined,
+        ),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };
