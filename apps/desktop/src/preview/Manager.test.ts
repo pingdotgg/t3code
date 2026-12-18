@@ -2028,14 +2028,26 @@ describe("PreviewManager", () => {
     ),
   );
 
+  const emitScreencastFrame = (wc: TestPreviewWebContents, width: number, height: number) => {
+    const listener = vi
+      .mocked(wc.debugger.on)
+      .mock.calls.findLast(([event]) => event === "message")?.[1] as
+      | ((event: unknown, method: string, params: unknown) => void)
+      | undefined;
+    listener?.({}, "Page.screencastFrame", {
+      sessionId: 7,
+      data: Buffer.from("png").toString("base64"),
+      metadata: { deviceWidth: width, deviceHeight: height },
+    });
+  };
+
   effectIt.effect(
     "streams a popped-out webview to its host and accepts input only while open",
     () =>
       withManager((manager) =>
         Effect.gen(function* () {
           const send = vi.fn();
-          const image = { ...makeStillImage(), toBitmap: () => Buffer.from("same pixels") };
-          const capturePage = vi.fn(async () => image);
+          const capturePage = vi.fn(async () => makeStillImage());
           const host = { ...makeTestHostWebContents(), send, setBackgroundThrottling: vi.fn() };
           const contents = makeTestStillImageWebContents(capturePage, 42, host);
           let zoom = 1;
@@ -2043,6 +2055,9 @@ describe("PreviewManager", () => {
             once: vi.fn(),
             openDevTools: vi.fn(),
             getZoomFactor: () => zoom,
+            setZoomFactor: (next: number) => {
+              zoom = next;
+            },
           });
           fromId.mockReturnValue(contents);
           yield* manager.setMainWindow({
@@ -2062,21 +2077,23 @@ describe("PreviewManager", () => {
           );
 
           yield* manager.openPictureInPicture(tabId);
-          yield* TestClock.adjust(200);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith(
+            "Page.startScreencast",
+            expect.objectContaining({ format: "png" }),
+          );
+          emitScreencastFrame(contents, 50, 40);
           expect(send).toHaveBeenCalledExactlyOnceWith(
             "desktop:preview-pip-frame",
-            expect.objectContaining({ width: 50, height: 40 }),
+            expect.objectContaining({ tabId, width: 50, height: 40, png: expect.any(ArrayBuffer) }),
           );
-          zoom = 1.25;
-          yield* TestClock.adjust(100);
-          expect(send).toHaveBeenCalledWith(
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Page.screencastFrameAck", {
+            sessionId: 7,
+          });
+          // An unchanged page sends no new frame after zoom, so the last one is resent at the new CSS size.
+          yield* manager.setZoomFactor(tabId, 1.25);
+          expect(send).toHaveBeenLastCalledWith(
             "desktop:preview-pip-frame",
-            expect.objectContaining({
-              tabId,
-              width: 40,
-              height: 32,
-              jpeg: expect.any(ArrayBuffer),
-            }),
+            expect.objectContaining({ tabId, width: 40, height: 32 }),
           );
           yield* manager.openDevTools(tabId);
           yield* manager.pictureInPictureInput(tabId, input);
@@ -2085,46 +2102,50 @@ describe("PreviewManager", () => {
           });
 
           yield* manager.closePictureInPicture(tabId);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Page.stopScreencast");
           vi.mocked(contents.debugger.sendCommand).mockClear();
+          send.mockClear();
           yield* manager.pictureInPictureInput(tabId, input);
           expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
             "Input.insertText",
             expect.anything(),
           );
-          const capturesAfterClose = capturePage.mock.calls.length;
-          yield* TestClock.adjust(200);
-          expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
+          emitScreencastFrame(contents, 50, 40);
+          expect(send).not.toHaveBeenCalled();
         }),
       ),
   );
 
-  effectIt.effect("releases capture and permits a retry after pop-out input setup times out", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const { wc, capturePage } = yield* setupStill(manager);
-        const attaching = yield* Deferred.make<void>();
-        const first = Promise.withResolvers<void>();
-        vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method, params) => {
-          if (method === "Target.setAutoAttach" && params?.autoAttach) {
-            Deferred.doneUnsafe(attaching, Effect.void);
-            return first.promise;
-          }
-        });
-        const open = manager.openPictureInPicture("tab_still");
-        const opening = yield* open.pipe(Effect.exit, Effect.forkChild);
-        yield* Deferred.await(attaching);
-        yield* TestClock.adjust(1_001);
-        first.resolve();
-        expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
-        capturePage.mockClear();
-        yield* TestClock.adjust(200);
-        expect(capturePage).not.toHaveBeenCalled();
-        yield* open;
-        yield* TestClock.adjust(100);
-        expect(capturePage).toHaveBeenCalledOnce();
-        yield* manager.closePictureInPicture("tab_still");
-      }),
-    ),
+  effectIt.effect(
+    "stops the screencast and permits a retry after pop-out input setup times out",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const { wc } = yield* setupStill(manager);
+          const attaching = yield* Deferred.make<void>();
+          const first = Promise.withResolvers<void>();
+          vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method, params) => {
+            if (method === "Target.setAutoAttach" && params?.autoAttach) {
+              Deferred.doneUnsafe(attaching, Effect.void);
+              return first.promise;
+            }
+          });
+          const open = manager.openPictureInPicture("tab_still");
+          const opening = yield* open.pipe(Effect.exit, Effect.forkChild);
+          yield* Deferred.await(attaching);
+          yield* TestClock.adjust(1_001);
+          first.resolve();
+          expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+          expect(wc.debugger.sendCommand).toHaveBeenLastCalledWith("Page.stopScreencast");
+          vi.mocked(wc.debugger.sendCommand).mockClear();
+          yield* open;
+          expect(wc.debugger.sendCommand).toHaveBeenCalledWith(
+            "Page.startScreencast",
+            expect.anything(),
+          );
+          yield* manager.closePictureInPicture("tab_still");
+        }),
+      ),
   );
 
   effectIt.effect("a paste waits for the pop-out click that focuses its field", () =>

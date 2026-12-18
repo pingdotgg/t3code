@@ -1,6 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeZlib from "node:zlib";
 import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
@@ -42,7 +41,6 @@ import {
   type Session,
   clipboard,
   nativeImage,
-  screen,
   shell,
   webContents,
 } from "electron";
@@ -143,8 +141,6 @@ const ZOOM_LEVELS: ReadonlyArray<number> = [
 const DEFAULT_ZOOM_FACTOR = 1.0;
 const ZOOM_EPSILON = 0.001;
 const RECORDING_ARM_GRACE_MS = 10_000;
-const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
-const PICTURE_IN_PICTURE_JPEG_QUALITY = 80;
 // Cold guests can reject capturePage with UnknownVizError or stall; bound each attempt.
 const CAPTURE_PAGE_RETRY_ATTEMPTS = 3;
 const CAPTURE_PAGE_RETRY_DELAY_MS = 120;
@@ -307,23 +303,6 @@ const cropAnnotationScreenshot = (
   return { dataUrl: cropped.toDataURL(), width: size.width, height: size.height, cropRect };
 };
 
-// An invalid color space skips costly P3-to-sRGB conversion; fingerprints need no color accuracy.
-const FINGERPRINT_BITMAP_OPTIONS: Electron.ToBitmapOptions = {
-  colorSpace: { primaries: "invalid", transfer: "invalid", matrix: "invalid", range: "invalid" },
-};
-
-/** Empty readPixels results have no fingerprint and must be treated as changed frames. */
-const fingerprintCapturedFrame = (image: Electron.NativeImage, size: Electron.Size) => {
-  let bitmap: Buffer;
-  try {
-    bitmap = image.toBitmap(FINGERPRINT_BITMAP_OPTIONS);
-  } catch {
-    return null;
-  }
-  if (bitmap.byteLength === 0) return null;
-  return `${size.width}x${size.height}:${NodeZlib.crc32(bitmap)}`;
-};
-
 const findZoomStep = (current: number): number => {
   const index = ZOOM_LEVELS.findIndex(
     (level) => Math.abs(level - current) < ZOOM_EPSILON || level > current,
@@ -367,10 +346,8 @@ type FrameCaptureConsumer = "picture-in-picture" | "recording" | symbol;
 
 interface FrameCaptureSession {
   readonly recordingInputOptions?: RecordingInputOptions;
-  readonly scope: Scope.Closeable | null;
   readonly consumers: ReadonlySet<FrameCaptureConsumer>;
   readonly unthrottledWebContentsIds: ReadonlySet<number>;
-  readonly lastPictureInPictureFingerprint: string | null;
 }
 
 interface PendingRecording {
@@ -389,9 +366,16 @@ const decodeAnnotationVoiceEvent = Schema.decodeUnknownOption(
   DesktopPreviewAnnotationVoiceEventSchema,
 );
 
+interface PopoutSession extends ReturnType<typeof createFrameRoutes> {
+  readonly tabId: string;
+  ready: boolean;
+  // Resent on zoom: a zoom that leaves the pixels unchanged produces no screencast frame.
+  last: { readonly png: ArrayBuffer; readonly width: number; readonly height: number } | null;
+}
+
 interface BrowserControlSession {
   readonly webContentsId: number;
-  popoutFrames: (ReturnType<typeof createFrameRoutes> & { ready: boolean }) | null;
+  popoutFrames: PopoutSession | null;
   // Retain the attached Debugger to prevent GC crashes (electron/electron#53376); wc.debugger throws after destruction.
   readonly debugger: Electron.Debugger;
   readonly semaphore: Semaphore.Semaphore;
@@ -400,8 +384,22 @@ interface BrowserControlSession {
     event: Electron.Event,
     method: string,
     params: Record<string, unknown>,
+    sessionId?: string,
   ) => void;
 }
+
+// Screencast sizes are DIPs; page input takes CSS pixels.
+const sendPopoutFrame = (wc: Electron.WebContents, popout: PopoutSession) => {
+  const host = wc.hostWebContents;
+  if (!popout.last || wc.isDestroyed() || !host || host.isDestroyed()) return;
+  const zoom = wc.getZoomFactor();
+  host.send(PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, {
+    tabId: popout.tabId,
+    png: popout.last.png,
+    width: popout.last.width / zoom,
+    height: popout.last.height / zoom,
+  } satisfies DesktopPreviewPopoutFrame);
+};
 
 const setPopoutFrameAttachment = (
   debuggee: Electron.Debugger,
@@ -814,12 +812,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     tabId: string,
     consumer: FrameCaptureConsumer,
   ) {
-    yield* SynchronizedRef.modifyEffect(frameCaptureSessionsRef, (sessions) =>
+    yield* SynchronizedRef.updateEffect(frameCaptureSessionsRef, (sessions) =>
       Effect.gen(function* () {
         const current = sessions.get(tabId);
-        if (!current || !current.consumers.has(consumer)) {
-          return [undefined, sessions] as const;
-        }
+        if (!current || !current.consumers.has(consumer)) return sessions;
         if (consumer === "recording") {
           yield* Effect.forEach(current.unthrottledWebContentsIds, (id) =>
             attempt({ operation: "recording.cursor", tabId, webContentsId: id }, () => {
@@ -832,20 +828,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const consumers = new Set(current.consumers);
         consumers.delete(consumer);
         if (consumers.size > 0) {
-          return [
-            consumer === "picture-in-picture" ? current.scope : undefined,
-            replaceMap(sessions, (copy) => {
-              copy.set(tabId, {
-                ...current,
-                scope: consumer === "picture-in-picture" ? null : current.scope,
-                consumers,
-                lastPictureInPictureFingerprint:
-                  consumer === "picture-in-picture"
-                    ? null
-                    : current.lastPictureInPictureFingerprint,
-              });
-            }),
-          ] as const;
+          return replaceMap(sessions, (copy) => {
+            copy.set(tabId, { ...current, consumers });
+          });
         }
         const remainingSessions = replaceMap(sessions, (copy) => {
           copy.delete(tabId);
@@ -861,14 +846,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ),
           );
         }
-        return [current.scope, remainingSessions] as const;
+        return remainingSessions;
       }),
-    ).pipe(
-      Effect.flatMap((captureScope) =>
-        captureScope ? Scope.close(captureScope, Exit.void).pipe(Effect.ignore) : Effect.void,
-      ),
-      Effect.uninterruptible,
-    );
+    ).pipe(Effect.uninterruptible);
   });
 
   const stopAllRecordings = Effect.fn("PreviewManager.stopAllRecordings")(function* () {
@@ -1133,7 +1113,27 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               yield* Queue.offer(consoleReleases, undefined);
             }
           });
-          const onMessage: BrowserControlSession["onMessage"] = (_event, method, params) => {
+          const onMessage: BrowserControlSession["onMessage"] = (
+            _event,
+            method,
+            params,
+            sessionId,
+          ) => {
+            if (method === "Page.screencastFrame" && !sessionId) {
+              void wcDebugger
+                .sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId })
+                .catch(() => {});
+              const popout = control.popoutFrames;
+              const metadata = params.metadata as { deviceWidth: number; deviceHeight: number };
+              if (!popout || typeof params.data !== "string") return;
+              popout.last = {
+                png: new Uint8Array(Buffer.from(params.data, "base64")).buffer,
+                width: metadata.deviceWidth,
+                height: metadata.deviceHeight,
+              };
+              sendPopoutFrame(wc, popout);
+              return;
+            }
             const frame = control.popoutFrames?.track(method, params);
             // Auto-attach only covers immediate children.
             if (frame) void setPopoutFrameAttachment(wcDebugger, true, frame).catch(() => {});
@@ -2633,9 +2633,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (tab.webContentsId != null) {
       const wc = webContents.fromId(tab.webContentsId);
       if (wc && !wc.isDestroyed()) {
-        yield* attempt({ operation: "applyZoom", tabId, webContentsId: wc.id }, () =>
-          wc.setZoomFactor(next),
-        );
+        const popout = (yield* SynchronizedRef.get(controlSessionsRef)).get(wc.id)?.popoutFrames;
+        yield* attempt({ operation: "applyZoom", tabId, webContentsId: wc.id }, () => {
+          wc.setZoomFactor(next);
+          if (popout) sendPopoutFrame(wc, popout);
+        });
       }
     }
     yield* update(tabId, { zoomFactor: next });
@@ -2956,120 +2958,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
-  const capturePreviewFrame = Effect.fn("PreviewManager.capturePreviewFrame")(function* (
-    tabId: string,
-  ) {
-    const captureSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
-    if (!captureSession?.consumers.has("picture-in-picture") || captureSession.scope === null)
-      return;
-    const wc = yield* requireWebContents(tabId);
-    const captureContext = { operation: "frameCapture.capturePage", tabId, webContentsId: wc.id };
-    const image = yield* attemptPromise(captureContext, () => wc.capturePage()).pipe(
-      Effect.timeout(CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS),
-      Effect.catchTags({
-        TimeoutError: (cause) =>
-          Effect.fail(new PreviewOperationError({ ...captureContext, cause })),
-      }),
-    );
-    const currentCaptureSession = yield* Effect.all(
-      [SynchronizedRef.get(frameCaptureSessionsRef), SynchronizedRef.get(tabsRef)],
-      { concurrency: 2 },
-    ).pipe(
-      Effect.map(([captureSessions, tabs]) => {
-        const current = captureSessions.get(tabId);
-        return current?.scope === captureSession.scope &&
-          tabs.get(tabId)?.webContentsId === wc.id &&
-          !wc.isDestroyed()
-          ? current
-          : undefined;
-      }),
-    );
-    if (!currentCaptureSession) return;
-    const viewport = yield* attempt(
-      {
-        operation: "frameCapture.measureFrame",
-        tabId,
-        webContentsId: wc.id,
-      },
-      () => {
-        // capturePage uses the guest's display, even if the pop-out is on another display.
-        const scale = currentMainWindow
-          ? screen.getDisplayMatching(currentMainWindow.getBounds()).scaleFactor
-          : 1;
-        const pixelsPerCssPixel = scale * wc.getZoomFactor();
-        const size = image.getSize();
-        return { width: size.width / pixelsPerCssPixel, height: size.height / pixelsPerCssPixel };
-      },
-    );
-    if (
-      !Number.isFinite(viewport.width) ||
-      !Number.isFinite(viewport.height) ||
-      viewport.width <= 0 ||
-      viewport.height <= 0
-    ) {
-      return;
-    }
-    const frameSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
-    if (frameSession?.scope !== captureSession.scope) return;
-    // Unchanged frames skip JPEG and IPC. Unreadable frames must still be sent.
-    const fingerprint = fingerprintCapturedFrame(image, viewport);
-    const pictureInPicture =
-      frameSession.consumers.has("picture-in-picture") &&
-      (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
-    if (!pictureInPicture) return;
-    const encoded = yield* attempt(
-      {
-        operation: "frameCapture.encodeFrame",
-        tabId,
-        webContentsId: wc.id,
-      },
-      () => image.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY),
-    );
-    const host = wc.hostWebContents;
-    if (!host || host.isDestroyed()) return;
-    yield* Effect.gen(function* () {
-      yield* attempt(
-        { operation: "pictureInPicture.deliverFrame", tabId, webContentsId: wc.id },
-        () => {
-          host.send(PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, {
-            tabId,
-            jpeg: new Uint8Array(encoded).buffer,
-            ...viewport,
-          } satisfies DesktopPreviewPopoutFrame);
-        },
-      );
-      yield* SynchronizedRef.update(frameCaptureSessionsRef, (sessions) => {
-        if (sessions.get(tabId) !== frameSession) return sessions;
-        return replaceMap(sessions, (copy) => {
-          copy.set(tabId, {
-            ...frameSession,
-            lastPictureInPictureFingerprint: fingerprint,
-          });
-        });
-      });
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Picture-in-picture frame delivery failed.", {
-          tabId,
-          error,
-        }),
-      ),
-    );
-  });
-
   const startFrameCapture = Effect.fn("PreviewManager.startFrameCapture")(function* (
     tabId: string,
     consumer: FrameCaptureConsumer,
   ) {
-    const captureNextFrame = Effect.sleep(PICTURE_IN_PICTURE_FRAME_INTERVAL_MS).pipe(
-      Effect.andThen(capturePreviewFrame(tabId)),
-      Effect.catch((error) =>
-        Effect.logWarning("Background preview frame capture failed.", {
-          tabId,
-          error,
-        }),
-      ),
-    );
     yield* SynchronizedRef.updateEffect(frameCaptureSessionsRef, (sessions) => {
       return Effect.gen(function* () {
         if (!frameCaptureWindowOpen) {
@@ -3088,15 +2980,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (!current.unthrottledWebContentsIds.has(wc.id)) {
             yield* setFrameCaptureWebContentsBackgroundThrottling(wc, false);
           }
-          let scope = current.scope;
-          if (consumer === "picture-in-picture" && scope === null) {
-            scope = yield* Scope.fork(parentScope, "sequential");
-            yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
-          }
           return replaceMap(sessions, (copy) => {
             copy.set(tabId, {
               ...current,
-              scope,
               consumers: new Set([...current.consumers, consumer]),
               unthrottledWebContentsIds: new Set([...current.unthrottledWebContentsIds, wc.id]),
             });
@@ -3112,17 +2998,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               : Effect.void,
           ),
         );
-        const scope =
-          consumer === "picture-in-picture" ? yield* Scope.fork(parentScope, "sequential") : null;
-        if (scope !== null) {
-          yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
-        }
         return replaceMap(sessions, (copy) => {
           copy.set(tabId, {
-            scope,
             consumers: new Set([consumer]),
             unthrottledWebContentsIds: new Set([wc.id]),
-            lastPictureInPictureFingerprint: null,
           });
         });
       });
@@ -3143,6 +3022,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Promise.all([
         control.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled }),
         setPopoutFrameAttachment(control.debugger, enabled),
+        enabled
+          ? // PNG keeps a guest's transparent base, which the white override misses on a
+            // document that loaded before it. JPEG would turn those pixels black.
+            control.debugger.sendCommand("Page.startScreencast", { format: "png" })
+          : control.debugger.sendCommand("Page.stopScreencast"),
       ]),
     ).pipe(
       Effect.timeout(BUSY_PAGE_PROBE_MS),
@@ -3157,7 +3041,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     control: BrowserControlSession,
   ) {
     // Chromium announces existing frames before acknowledging auto-attach.
-    const frames = { ...createFrameRoutes(control.debugger), ready: false };
+    const frames: PopoutSession = {
+      ...createFrameRoutes(control.debugger),
+      tabId,
+      ready: false,
+      last: null,
+    };
     control.popoutFrames = frames;
     yield* setPopoutInput(tabId, control, true).pipe(
       Effect.onError(() => setPopoutInput(tabId, control, false).pipe(Effect.ignore)),

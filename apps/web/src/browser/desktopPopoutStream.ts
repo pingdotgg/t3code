@@ -32,7 +32,7 @@ export function createDesktopPopoutStream(
   const unsubscribe = stream.onFrame((frame) => {
     if (stopped || paused || frame.tabId !== tabId) return;
     events.onViewport({ width: frame.width, height: frame.height });
-    events.onFrame(frame.jpeg);
+    events.onFrame(frame.png);
   });
   const setPaused = (next: boolean) => {
     if (paused === next) return;

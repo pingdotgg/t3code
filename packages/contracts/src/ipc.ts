@@ -748,7 +748,7 @@ export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnn
 
 export interface DesktopPreviewPopoutFrame {
   readonly tabId: string;
-  readonly jpeg: ArrayBuffer;
+  readonly png: ArrayBuffer;
   readonly width: number;
   readonly height: number;
 }
