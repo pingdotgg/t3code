@@ -1,6 +1,8 @@
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   createLegacyTextEncodingDetector,
+  FILE_TEXT_SAMPLE_BYTES,
+  filePreviewEncoding,
   type LegacyTextEncoding,
 } from "@t3tools/shared/filePreview";
 import {
@@ -17,6 +19,7 @@ const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Uint32Array[] = [new Uint32Array(65536)];
 let entries = 1;
 let size = 0;
+let downloaded = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
@@ -35,7 +38,7 @@ function meta() {
     columns: Math.min(LARGE_TEXT_MAX_COLUMNS, columns),
     columnsTruncated: columns > LARGE_TEXT_MAX_COLUMNS,
     complete,
-    sizeBytes: size,
+    sizeBytes: downloaded,
   });
 }
 function at(index: number) {
@@ -84,6 +87,54 @@ async function page(index: number) {
         .map((line) => [line]);
   reply({ type: "page", index, rows });
 }
+
+function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>) {
+  try {
+    return decoder.decode(bytes, { stream: bytes !== undefined });
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
+}
+
+// The row index scans single-byte delimiters. Transcode UTF-16 before CSV detection
+// and indexing, keeping the original byte count for transfer limits and completeness.
+async function* textChunks(
+  reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
+  limit: number,
+) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  while (length < FILE_TEXT_SAMPLE_BYTES) {
+    const next = await reader.read();
+    if (next.done) break;
+    parts.push(next.value);
+    length += next.value.length;
+  }
+  if (!parts.length) return;
+  const prefix =
+    parts.length === 1 ? parts[0]! : new Uint8Array(await new Blob(parts).arrayBuffer());
+  parts.length = 0;
+  const detected = filePreviewEncoding(prefix);
+  if (detected === "binary") throw new PreviewError({ code: "text-binary" });
+  // Keep the BOM here. The first page and Copy each strip it when reading the index.
+  const decoder =
+    detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true, ignoreBOM: true });
+  const encoder = new TextEncoder();
+  let chunk = prefix;
+  while (true) {
+    downloaded += chunk.length;
+    if (downloaded > limit) throw new PreviewError({ code: "text-too-large" });
+    if (decoder) {
+      const text = decodeUtf16Chunk(decoder, chunk);
+      if (text) yield encoder.encode(text);
+    } else if (chunk.length) yield chunk;
+    const next = await reader.read();
+    if (next.done) break;
+    chunk = next.value;
+  }
+  if (decoder) decodeUtf16Chunk(decoder);
+}
+
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
   let response =
@@ -108,6 +159,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     throw new PreviewError({ code: "text-too-large" });
   }
   const reader = response.body.getReader();
+  const stream = textChunks(reader, LARGE_TEXT_MAX_BYTES);
   let state = 0;
   let fieldStart = true;
   let cr = false;
@@ -141,7 +193,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
-        const next = await reader.read();
+        const next = await stream.next();
         if (next.done) {
           detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
@@ -154,11 +206,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       delimiter = detected ?? detector.finish(false);
     }
     while (true) {
-      const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await stream.next();
       prefix = undefined;
-      if (done) break;
-      if (size + value.length > LARGE_TEXT_MAX_BYTES)
-        throw new PreviewError({ code: "text-too-large" });
+      if (next.done) break;
+      const value = next.value;
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
@@ -220,7 +271,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkEncoding();
-    if (total > 0 && size !== total) throw new PreviewError({ code: "text-download-incomplete" });
+    if (total > 0 && downloaded !== total)
+      throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
       set(entries++, size);

@@ -29,6 +29,7 @@ const PREVIEW_FAILURE_MESSAGES = {
   "database-too-many-tables": msg("Database previews are limited to 100 tables."),
   "text-too-large": msg("Text previews support files up to 256 MB."),
   "text-binary": msg("This file contains binary data."),
+  "text-not-utf8": msg("This file is not UTF-8 text. Open it in another app to view its contents."),
   "text-line-too-long": msg("A line or record exceeds the 1 MB preview limit."),
   "text-too-many-rows": msg("Text previews support up to 5 million rows."),
   "text-download-incomplete": msg("The file download was incomplete. Close it and try again."),
