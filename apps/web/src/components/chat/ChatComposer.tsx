@@ -5025,7 +5025,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !voiceInputActive &&
     !speechInput.freezesEditor &&
     !composerSuggestionsVisible &&
+    !isComposerModelPickerOpen &&
     !isStashMenuOpen &&
+    !messageHasPreparingImages &&
     prompt.trim().length === 0 &&
     !composerDraftHasUserContent(composerDraft);
   const shortcutChips = showShortcutChips
