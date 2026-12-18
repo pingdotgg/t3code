@@ -9541,6 +9541,8 @@
   "cd4d7b3556bc9fdf": "Das eingefügte Bild ist noch nicht vollständig kopiert. Füge es gleich noch einmal ein.",
   "3a630343c380cc91": "Terminal-Ausgabe kann nicht zu einer Antwort auf eine Frage hinzugefügt werden.",
   "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge sie dann zum Chat hinzu.",
+  "f375755981ab2e2b": "Behebe vor dem Senden doppelte Schlüsselnamen.",
+  "32137d14e14a2f21": "Schütze oder entferne die ausstehenden Schlüssel vor dem Senden.",
   "8178a60ae9696668": "Aktualisiere diesen Server, um Dateien mit Antworten auf Fragen zu senden",
   "ed9c6eb7c5321dcf": "Hänge die unterbrochene Datei erneut an oder entferne sie",
   "9c1fd8d1616cfe23": "Hänge die unterbrochenen Dateien erneut an oder entferne sie",
@@ -9562,6 +9564,8 @@
   "bbe74fb72b580e54": "Ordner kann nicht hinzugefügt werden",
   "3d8f1885a3a44cc6": "Ordner können nur auf einem Server referenziert werden, der auf diesem Computer läuft",
   "06b27eebdd3f33be": "Ordnerauswahl konnte nicht geöffnet werden",
+  "107939c6a1f8b95e": "Diese Antwort erfordert eine Auswahl. Prüfe die eingefügten Schlüssel nach dem Antworten in deinem Entwurf.",
+  "ceb38970ff933095": "Nicht alle Schlüssel konnten geschützt werden. Versuche es erneut.",
   "e09777ac514010b6": "Thread-Kontext wird geladen…",
   "479375e8d537cea3": [
     [
@@ -9594,6 +9598,8 @@
   "dda50387fe076103": "Wähle oben ein Projekt, um einen Thread zu starten",
   "94722bcbd8fb621e": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
   "aa043d5d3cbc027c": "Vorgeschlagenen Prompt verwenden",
+  "6f4555929091e289": "Schlüssel schützen",
+  "c26bcadea290b1d5": ["Alle schützen (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     "Wechseln zu",
     " ",
@@ -10351,6 +10357,11 @@
   "c49793ad30124210": "Panel maximieren",
   "624adfca6a962529": ["Panelgröße wiederherstellen (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Panel maximieren (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Schlüsselname",
+  "0754bbb9be3c7dbc": "Unverändert einfügen",
+  "9b20df3e21a3d401": "Umbenennen",
+  "8cbef9d49220e19b": "Doppelter Schlüsselname",
+  "8322e484448eb9c1": "Vorhandenen ersetzen",
   "6235ffd3f9e6e53e": "Die Zwischenablage-API ist beim Kopieren des Plans nicht verfügbar.",
   "b2087513c8c98673": "Der Plan konnte nicht in die Zwischenablage kopiert werden.",
   "4ec45d8f95fdcfe2": "Plan konnte nicht kopiert werden",
@@ -10507,6 +10518,7 @@
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
   "c9036646186708d6": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
   "d11234c744676a1e": [["label"], " anzeigen"],
+  "fe7cbb7c366db384": "Der vollständige Schlüssel erscheint im Entwurf und nach dem Senden im Chatverlauf.",
   "993dcd04611f9571": "Sicher speichern",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
   "a64b88f40d61fcbb": "Dadurch wird sein Gesprächsverlauf dauerhaft gelöscht.",
@@ -10675,7 +10687,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "74e11fa4858279e7": "Arbeitsspeicher",
   "1c528b5b00db717f": [["available"], " verfügbar"],
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
@@ -11699,6 +11710,7 @@
   "742ce4cd7cd769fd": "Einige Anhänge wurden nicht wiederhergestellt",
   "6ca648b265e746d8": "Ablage-Eintrag kommt möglicherweise zurück",
   "989a6088ad746efc": "Der Browserspeicher hat das Löschen abgelehnt, daher könnte dieser Prompt nach dem Neuladen wieder erscheinen.",
+  "fca93266dde179b4": "Schütze oder entferne die ausstehenden Schlüssel vor dem Zurücklegen.",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
   "eb62502ae9bd9efb": "Ein eingefügtes Bild wird noch komprimiert.",
   "007822d7fd32df98": "Lege erneut ab, sobald die Komprimierung abgeschlossen ist.",
@@ -13925,6 +13937,12 @@
     " ",
     "konnte nicht geladen werden"
   ],
+  "8ee720af9d54a762": "Vorschau nicht verfügbar",
+  "21143872c444ccc5": "Artefakte konnten nicht geladen werden",
+  "8a1f9bbe21d7c3c8": "Zurück",
+  "5eb8c8980296dbfb": "Weiter",
+  "c317fa79a76d4963": "Quelltext",
+  "552a619e54d5a384": "Keine Artefakte für diese Version",
   "92bb23bf0e906311": ["Dieser Branch ist nicht auf dem Stand von ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -14284,6 +14302,7 @@
   "024ec064a9f0b185": "Leitfaden",
   "74e3163daa24f352": "Zeitleiste",
   "260d3f90ee2189e8": "Code",
+  "fbbc0fcfaa7c13a2": "Artefakte",
   "2b93a48530141456": "Checkout-Befehl konnte nicht kopiert werden",
   "3024842038c65a19": [
     [
@@ -15917,8 +15936,11 @@
   "8945d4f46f6f548f": "Anzeige des Aufwands auf Standard zurücksetzen",
   "ed11c79aa6b8865d": "Aufwandsanzeige",
   "09e3374ce6e149d0": "Wort (Standard)",
+  "45b09710cf223ed7": "Erkannte E-Mail-Adressen, IP-Adressen und API-Schlüssel auf dem Bildschirm ausblenden. Einige Details können sichtbar bleiben. Gesendeter und kopierter Text bleibt unverändert.",
   "b39959839820cb3f": "LaTeX-Formeln wie $x^2$ oder \\[x^2\\] in Nachrichten und Markdown-Vorschauen setzen. Im Eingabefeld bleibt der TeX-Quelltext bearbeitbar.",
   "fbf55f7b88a7ed01": "Mathe-Darstellung auf Standard zurücksetzen",
+  "a81738c75c1f0847": "Übertragungsmodus",
+  "2b918a120ee107fa": "Streaming Bildschirmfreigabe Datenschutz Geheimnisse",
   "742e09370bcf1022": "Formeln darstellen",
   "d63c0bde4186681f": "Lege fest, wie schnell Panels sich öffnen und schließen.",
   "a7bf434e6b31c8fd": "Dauer der Panel-Animation",
@@ -16318,6 +16340,25 @@
     "Ein anderes t3 unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von T3 Code zu verwenden."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Die CLI von T3 Code als `t3` in jedem Terminal in WSL (",
+    ["distro"],
+    ") ausführen."
+  ],
+  "985671631c3dd1db": [
+    "In WSL (",
+    ["distro"],
+    ") unter ",
+    ["path"],
+    " installiert. Öffne ein neues WSL-Terminal, um es zu verwenden."
+  ],
+  "b5de56eab5cea1d8": [
+    "In WSL (",
+    ["distro"],
+    ") unter ",
+    ["path"],
+    " installiert, das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
   ],
   "003d296d65c98d09": "Die CLI von T3 Code als `t3` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
@@ -21548,11 +21589,14 @@
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
   "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
   "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
+  "5941295d99a5750d": ["Wartezeiten bei Datenträgerzugriffen auf ", ["count"], " Rechnern"],
   "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
   "a5f1381358ff85c4": "Wenig Arbeitsspeicher",
   "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
   "73c1c19ec2b2398d": "Speicherplatz fast voll",
   "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
+  "761dcc4ab9495a43": "Wartezeiten bei Datenträgerzugriffen",
+  "7a223883fd320bba": ["Wartezeiten bei Datenträgerzugriffen auf ", ["name"]],
   "d931ea4a823c5243": "Rechner überlastet",
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
@@ -21562,8 +21606,8 @@
     ["free"],
     " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
-  "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
+  "a2ef71d438eccb33": "Einige Aufgaben warten auf eine freie CPU.",
+  "17fa2f20e4ca5c3f": "Einige Aufgaben warten auf Lese- oder Schreibvorgänge.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23246,6 +23290,9 @@
   "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
   "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
+  "1e8399e4f616e26d": "Datenträger-I/O",
+  "e8b1eff0331c7115": "Hohe Wartezeit",
+  "4c87b38125336ea7": "Erhöhte Wartezeit",
   "8c4d63afc3ec27fc": "Wenig Speicherplatz",
   "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
   "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",
@@ -23751,6 +23798,12 @@
     { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
+  "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
+  "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
+  "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
 }

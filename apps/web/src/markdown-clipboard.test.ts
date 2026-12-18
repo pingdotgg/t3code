@@ -313,6 +313,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
+  it("keeps numeric subscripts distinct from ordinary digits when pasted back", () => {
+    const sub = (value: string) => new FakeElement("SUB").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("log"),
+      sub("2"),
+      new FakeText("16 and a"),
+      sub("-1"),
+    );
+    const expected = "log₂16 and a₋₁";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
+
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
@@ -471,6 +488,21 @@ describe("copying a table as HTML", () => {
 });
 
 describe("copying a table as CSV", () => {
+  it("keeps a footnote number apart from the value it annotates", () => {
+    const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Qty")))),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("12"), new FakeElement("SUP").append(ref.append(new FakeText("1"))))),
+      ),
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Qty\n12[1]");
+    expect(serializeTableElementToHtml(table).includes(">12[1]</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\n12[1]")).toBe(true);
+    expect(serializeTableElementToMarkdown(table).includes("| 12[^1] |")).toBe(true);
+  });
+
   const row = (...cells: FakeElement[]) => new FakeElement("TR").append(...cells);
   const td = (...children: Array<FakeElement | FakeText>) =>
     new FakeElement("TD").append(...children);

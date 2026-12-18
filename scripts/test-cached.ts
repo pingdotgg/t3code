@@ -56,8 +56,8 @@ const filters = positionals.map((path) => NodePath.relative(root, NodePath.resol
 const isSelectable = (file: string) =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
   !file.startsWith(".repos/") &&
-  NodeFS.existsSync(NodePath.join(root, file)) &&
-  matchesTestPath(file, filters);
+  matchesTestPath(file, filters) &&
+  NodeFS.existsSync(NodePath.join(root, file));
 if (values.shard) {
   const rejected = candidates.filter((file) => !isSelectable(file));
   if (rejected.length)
