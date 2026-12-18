@@ -53,7 +53,9 @@ const DIAGNOSTICS_PER_SECOND = 200;
 const DIAGNOSTIC_SIZE_PER_SECOND = 1024 * 1024;
 // A page throwing in a loop makes Chromium queue far more in the main process than any
 // listener drains; only closing the relay, which turns the tab's Runtime domain off, stops it.
+// A burst that ends, such as a few thousand logs from one click, must not close it.
 const DIAGNOSTIC_FLOOD_PER_SECOND = 2_000;
+const DIAGNOSTIC_FLOOD_SECONDS = 3;
 
 interface CdpCommand {
   readonly id: number;
@@ -135,6 +137,7 @@ export function createCdpRelayConnection(
   let diagnosticsLeft = 0;
   let diagnosticSizeLeft = 0;
   let diagnosticsSeen = 0;
+  let floodedWindows = 0;
   const send = (message: Record<string, unknown>) => {
     if (closed) return false;
     const method = message["method"];
@@ -444,12 +447,18 @@ export function createCdpRelayConnection(
       if (DIAGNOSTIC_EVENTS.has(method)) {
         const now = performance.now();
         if (now >= diagnosticWindowEnd) {
+          const unbroken = now < diagnosticWindowEnd + 1_000;
+          floodedWindows =
+            unbroken && diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND ? floodedWindows + 1 : 0;
           diagnosticWindowEnd = now + 1_000;
           diagnosticsLeft = DIAGNOSTICS_PER_SECOND;
           diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
           diagnosticsSeen = 0;
         }
-        if (++diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND) {
+        if (
+          ++diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND &&
+          floodedWindows >= DIAGNOSTIC_FLOOD_SECONDS - 1
+        ) {
           closeRelay();
           return;
         }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -364,10 +364,14 @@ describe("DesktopBrowserHost", () => {
           }),
         );
         yield* settle;
+        using now = vi.spyOn(performance, "now").mockReturnValue(0);
         for (let i = 0; i < 200; i++) guest.emit("Runtime.exceptionThrown", {});
         guest.emit("Page.frameNavigated", { frame: { id: "F" } });
-        // A page throwing in a loop detaches the tab and stops the debugger reporting it.
-        for (let i = 0; i < 2_001; i++) guest.emit("Runtime.exceptionThrown", {});
+        // A page throwing in a loop for seconds detaches the tab and stops the debugger reporting it.
+        for (const time of [0, 1_000, 2_000]) {
+          now.mockReturnValue(time);
+          for (let i = 0; i < 2_001; i++) guest.emit("Runtime.exceptionThrown", {});
+        }
         expect(guest.methods).toContain("Runtime.disable");
         yield* Deferred.succeed(resume, undefined);
 

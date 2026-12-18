@@ -166,8 +166,23 @@ describe("CDP relay", () => {
       sessionId,
     });
 
-    // A page throwing in a loop closes the relay so the host can turn its Runtime domain off.
-    for (let i = 0; i < 2_000; i++) relay.event("Runtime.exceptionThrown", exception, "");
+    // A burst that ends, like a click that logs a few thousand rows, keeps the session.
+    for (let i = 0; i < 2_000; i++) relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    written.length = 0;
+    relay.receive(JSON.stringify({ id: 3, method: "Runtime.evaluate", sessionId }));
+    relay.event("Page.loadEventFired", { timestamp: 2 }, "");
+    await settle();
+    expect(written.map((message) => message["method"] ?? message["id"])).toEqual([
+      "Page.loadEventFired",
+      3,
+    ]);
+    expect(close).not.toHaveBeenCalled();
+
+    // A page throwing in a loop for seconds closes the relay so the host can turn Runtime off.
+    for (const time of [2_000, 3_000]) {
+      now.mockReturnValue(time);
+      for (let i = 0; i < 2_001; i++) relay.event("Runtime.exceptionThrown", exception, "");
+    }
     expect(close).toHaveBeenCalledOnce();
   });
 
