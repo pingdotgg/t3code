@@ -88,6 +88,9 @@ describe("GhosttyTerminalSurface visibility", () => {
       private readonly captures = new Set<number>();
 
       setAttribute() {}
+      closest() {
+        return null;
+      }
       append(...children: TerminalTestElement[]) {
         for (const child of children) child.parentElement = this;
       }

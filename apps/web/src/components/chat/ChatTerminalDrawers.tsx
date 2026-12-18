@@ -4,7 +4,14 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { createContext, use, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useInsertionEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { HiddenThreadContext } from "./backgroundThread";
 import { useShallow } from "zustand/react/shallow";
@@ -93,14 +100,15 @@ function TerminalPortal({ threadKey, children }: { threadKey: string; children: 
     node.className = "contents";
     return node;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach a newly opened terminal to its mounted chat column
-  useLayoutEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach the portal before a cached drawer measures its chat column in a child layout effect
+  useInsertionEffect(() => {
     if (!host) return;
     host.containers.set(threadKey, container);
     const node = host.hosts.get(threadKey);
     if (node && container.parentElement !== node) node.append(container);
     return () => {
       host.containers.delete(threadKey);
+      container.remove();
     };
   }, [host, threadKey, container]);
   return host ? createPortal(children, container) : children;
