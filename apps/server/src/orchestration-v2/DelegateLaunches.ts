@@ -801,8 +801,10 @@ const make = Effect.gen(function* () {
         const account = accounts.get(key);
         if (driverKind !== "opencode") {
           if (account && quotaDeadline(account.quota) > now) {
-            blocked.push([instanceId, null, limitedUntil(account, undefined, now) ?? null]);
-            continue;
+            const until = limitedUntil(account, undefined, now);
+            blocked.push([instanceId, null, until ?? null]);
+            // A short account hold must not hide a longer model reset.
+            if (until !== undefined) continue;
           }
           if (!account?.modelResets.size) continue;
         }

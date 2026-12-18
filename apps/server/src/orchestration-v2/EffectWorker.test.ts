@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -270,6 +271,62 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a short account hold does not hide a longer model reset from new delegations", () => {
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const instance = {
+    instanceId,
+    driverKind: "claudeAgent",
+    snapshot: {
+      getSnapshot: Effect.succeed({
+        models: [{ slug: "claude-opus" }, { slug: "claude-haiku" }],
+      }),
+    },
+  } as unknown as ProviderInstance;
+  const instances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+      ...empty,
+      getInstance: () => Effect.succeed(instance),
+      listInstances: Effect.succeed([instance]),
+    })),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    const at = (duration: Duration.Input) =>
+      DateTime.formatIso(DateTime.addDuration(now, Duration.fromInputUnsafe(duration)));
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("limit:opus"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Opus weekly limit reached.",
+          retryable: false,
+          resetAt: at("3 days"),
+        },
+      },
+      {
+        timedRetries: new Map(),
+        modelCooldown: {
+          model: "claude-opus",
+          resetAt: at("3 days"),
+          accountResetAt: at("2 minutes"),
+        },
+      },
+    );
+    const blocks = yield* launches.quotaBlocks;
+    assert.deepInclude(blocks, [instanceId, null, null]);
+    assert.deepInclude(blocks, [instanceId, "claude-opus", Date.parse(at("3 days"))]);
+    assert.deepInclude(blocks, [instanceId, "claude-haiku", null]);
+  }).pipe(Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(instances))));
+});
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
