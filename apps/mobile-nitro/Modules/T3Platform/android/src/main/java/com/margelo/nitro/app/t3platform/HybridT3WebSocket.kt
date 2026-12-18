@@ -4,8 +4,11 @@ import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
+import java.net.InetAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -224,7 +227,9 @@ class HybridT3WebSocket private constructor(
     private const val MAX_PENDING_MESSAGES = 64
     private const val MAX_PENDING_BYTES = 1_048_576
 
+    // TCP_NODELAY prevents Nagle stalls on pipelined RPC bursts and interactive terminal frames.
     private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+      .socketFactory(TcpNoDelaySocketFactory)
       .pingInterval(25, TimeUnit.SECONDS)
       .readTimeout(0, TimeUnit.MILLISECONDS)
       .build()
@@ -232,4 +237,24 @@ class HybridT3WebSocket private constructor(
     override fun constructor(url: String, headers: Map<String, String>) =
       HybridT3WebSocket(url, headers)
   }
+}
+
+private object TcpNoDelaySocketFactory : SocketFactory() {
+  private val delegate = getDefault()
+
+  private fun configure(socket: Socket): Socket = socket.apply { tcpNoDelay = true }
+
+  override fun createSocket(): Socket = configure(delegate.createSocket())
+  override fun createSocket(host: String, port: Int): Socket =
+    configure(delegate.createSocket(host, port))
+  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+    configure(delegate.createSocket(host, port, localHost, localPort))
+  override fun createSocket(host: InetAddress, port: Int): Socket =
+    configure(delegate.createSocket(host, port))
+  override fun createSocket(
+    address: InetAddress,
+    port: Int,
+    localAddress: InetAddress,
+    localPort: Int,
+  ): Socket = configure(delegate.createSocket(address, port, localAddress, localPort))
 }
