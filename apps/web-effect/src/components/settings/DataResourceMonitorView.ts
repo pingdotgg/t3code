@@ -356,7 +356,7 @@ const IconStat = <M>(
           h.span
             .class("text-muted-foreground/55 transition-colors group-hover:text-foreground/65")
             .children(icon(h, options.icon, "size-3.5")),
-          h.span.class("truncate").children(options.label),
+          h.span.class("min-w-0 break-words").children(options.label),
         ),
       h.div
         .class(
@@ -803,81 +803,85 @@ export const ResourceMonitorSections = <M>(
                   : m(msg("Sampling every ...")),
               ),
           ),
-        h.div.class("grid grid-cols-2 divide-x divide-y divide-border/55 md:grid-cols-3").children(
-          IconStat(h, {
-            icon: Cpu,
-            label: m(msg("Current CPU")),
-            value: allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "...",
-            detail: allT3
-              ? m(msg`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, m) }} observed CPU time`)
-              : undefined,
-          }),
-          IconStat(h, {
-            icon: MemoryStick,
-            label: m(msg("Resident memory")),
-            value: allT3 ? formatBytes(allT3.currentRssBytes) : "...",
-            detail: allT3
-              ? m(msg`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`)
-              : undefined,
-          }),
-          IconStat(h, {
-            icon: Activity,
-            label: m(msg("Process count")),
-            value: allT3 ? String(allT3.processCount) : "...",
-            detail: allT3
-              ? m(
-                  msg`${plural(
-                    { processStarts: allT3.processStarts },
-                    {
-                      one: part`${{ processStarts: allT3.processStarts }} start`,
-                      other: part`${{ processStarts: allT3.processStarts }} starts`,
-                    },
-                  )} · ${plural(
-                    { processExits: allT3.processExits },
-                    {
-                      one: part`${{ processExits: allT3.processExits }} exit`,
-                      other: part`${{ processExits: allT3.processExits }} exits`,
-                    },
-                  )}`,
-                )
-              : undefined,
-          }),
-          IconStat(h, {
-            icon: HardDrive,
-            label: m(msg("Read throughput")),
-            value: allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "...",
-            detail: allT3
-              ? m(msg`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed`)
-              : undefined,
-          }),
-          IconStat(h, {
-            icon: Database,
-            label: m(msg("Write throughput")),
-            value: allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "...",
-            detail: allT3
-              ? m(msg`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed`)
-              : undefined,
-            tone:
-              allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
-                ? "danger"
-                : allT3 && allT3.ioWriteBytesPerSecond >= 1_024 * 1_024
-                  ? "warning"
-                  : "default",
-          }),
-          IconStat(h, {
-            icon: Gauge,
-            label: m(msg("CPU speed limit")),
-            value: snapshot
-              ? speedLimit === null
-                ? m(msg("Unknown"))
-                : `${speedLimit.toFixed(0)}%`
-              : "...",
-            detail: snapshot
-              ? m(msg`${{ thermalState: snapshot.power.thermalState }} thermal state`)
-              : undefined,
-            tone: speedLimit !== null && speedLimit < 80 ? "warning" : "default",
-          }),
-        ),
+        h.div
+          .class(
+            "grid grid-cols-1 divide-x divide-y divide-border/55 sm:grid-cols-2 lg:grid-cols-3",
+          )
+          .children(
+            IconStat(h, {
+              icon: Cpu,
+              label: m(msg("Current CPU")),
+              value: allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "...",
+              detail: allT3
+                ? m(msg`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, m) }} observed CPU time`)
+                : undefined,
+            }),
+            IconStat(h, {
+              icon: MemoryStick,
+              label: m(msg("Resident memory")),
+              value: allT3 ? formatBytes(allT3.currentRssBytes) : "...",
+              detail: allT3
+                ? m(msg`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`)
+                : undefined,
+            }),
+            IconStat(h, {
+              icon: Activity,
+              label: m(msg("Process count")),
+              value: allT3 ? String(allT3.processCount) : "...",
+              detail: allT3
+                ? m(
+                    msg`${plural(
+                      { processStarts: allT3.processStarts },
+                      {
+                        one: part`${{ processStarts: allT3.processStarts }} start`,
+                        other: part`${{ processStarts: allT3.processStarts }} starts`,
+                      },
+                    )} · ${plural(
+                      { processExits: allT3.processExits },
+                      {
+                        one: part`${{ processExits: allT3.processExits }} exit`,
+                        other: part`${{ processExits: allT3.processExits }} exits`,
+                      },
+                    )}`,
+                  )
+                : undefined,
+            }),
+            IconStat(h, {
+              icon: HardDrive,
+              label: m(msg("Read throughput")),
+              value: allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "...",
+              detail: allT3
+                ? m(msg`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed`)
+                : undefined,
+            }),
+            IconStat(h, {
+              icon: Database,
+              label: m(msg("Write throughput")),
+              value: allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "...",
+              detail: allT3
+                ? m(msg`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed`)
+                : undefined,
+              tone:
+                allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
+                  ? "danger"
+                  : allT3 && allT3.ioWriteBytesPerSecond >= 1_024 * 1_024
+                    ? "warning"
+                    : "default",
+            }),
+            IconStat(h, {
+              icon: Gauge,
+              label: m(msg("CPU speed limit")),
+              value: snapshot
+                ? speedLimit === null
+                  ? m(msg("Unknown"))
+                  : `${speedLimit.toFixed(0)}%`
+                : "...",
+              detail: snapshot
+                ? m(msg`${{ thermalState: snapshot.power.thermalState }} thermal state`)
+                : undefined,
+              tone: speedLimit !== null && speedLimit < 80 ? "warning" : "default",
+            }),
+          ),
         state.telemetryError ? ErrorBanner(h, state.telemetryError, "border-t") : null,
         snapshot
           ? h.div
