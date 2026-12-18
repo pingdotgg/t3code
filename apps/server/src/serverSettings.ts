@@ -207,6 +207,10 @@ export function redactServerSettingsForClient(
             ([, source]) => source.kind === "cliproxy",
           ),
         ),
+    // An older client reads a global "auto" as unset and would start threads local.
+    ...(!client.autoThreadEnvMode && shaped.defaultThreadEnvMode === "auto"
+      ? { defaultThreadEnvMode: "worktree" as const }
+      : {}),
     // Older clients reject the whole payload on a project's "auto"; New worktree keeps its isolation.
     projectSettingsOverrides: client.autoThreadEnvMode
       ? shaped.projectSettingsOverrides
@@ -241,6 +245,37 @@ function withEchoedObservabilityUrls(
       const saved = current.observability[key];
       return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
     }),
+  };
+}
+
+/**
+ * An older client is shown a saved "auto" as "worktree" and sends that back with other edits.
+ * It cannot pick "worktree" as a change from what it shows, so the saved "auto" stays.
+ */
+export function withEchoedAutoEnvMode<
+  P extends Pick<ServerSettingsPatch, "defaultThreadEnvMode" | "projectSettingsOverrides">,
+>(current: ServerSettings, patch: P): P {
+  const keepsAuto = (saved: unknown, sent: unknown) => saved === "auto" && sent === "worktree";
+  const overrides = patch.projectSettingsOverrides;
+  const saved = new Map(Object.entries(current.projectSettingsOverrides));
+  return {
+    ...patch,
+    ...(keepsAuto(current.defaultThreadEnvMode, patch.defaultThreadEnvMode)
+      ? { defaultThreadEnvMode: "auto" }
+      : {}),
+    ...(overrides === undefined
+      ? {}
+      : {
+          projectSettingsOverrides: Object.fromEntries(
+            Object.entries(overrides).map(([projectId, entry]) => [
+              projectId,
+              entry !== null &&
+              keepsAuto(saved.get(projectId)?.defaultThreadEnvMode, entry.defaultThreadEnvMode)
+                ? { ...entry, defaultThreadEnvMode: "auto" }
+                : entry,
+            ]),
+          ),
+        }),
   };
 }
 

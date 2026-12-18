@@ -2464,7 +2464,10 @@ export const layerServerConfigWsRpc = (options: {
                   Effect.provide(deviceHostContext),
                 )
               : undefined;
-            const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const sentPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const nextPatch = settingsClient.autoThreadEnvMode
+              ? sentPatch
+              : ServerSettings.withEchoedAutoEnvMode(yield* serverSettings.getSettings, sentPatch);
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);

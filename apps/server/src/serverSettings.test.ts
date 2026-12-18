@@ -2583,16 +2583,50 @@ it.effect("publishes edits made before the restored settings watch is registered
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it("shows a project's Auto default to older clients as New worktree", () => {
+it("shows an Auto default to older clients as New worktree", () => {
   const projectId = ProjectId.make("project-auto");
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    defaultThreadEnvMode: "auto" as const,
     projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "auto" as const } },
   };
-  const modeFor = (client: ServerSettingsModule.SettingsClient) =>
-    ServerSettingsModule.redactServerSettingsForClient(settings, client).projectSettingsOverrides[
-      projectId
-    ]?.defaultThreadEnvMode;
-  assert.equal(modeFor({ secretReferences: true }), "worktree");
-  assert.equal(modeFor({ secretReferences: true, autoThreadEnvMode: true }), "auto");
+  const modesFor = (client: ServerSettingsModule.SettingsClient) => {
+    const shown = ServerSettingsModule.redactServerSettingsForClient(settings, client);
+    return [
+      shown.defaultThreadEnvMode,
+      shown.projectSettingsOverrides[projectId]?.defaultThreadEnvMode,
+    ];
+  };
+  assert.deepStrictEqual(modesFor({ secretReferences: true }), ["worktree", "worktree"]);
+  assert.deepStrictEqual(modesFor({ secretReferences: true, autoThreadEnvMode: true }), [
+    "auto",
+    "auto",
+  ]);
+});
+
+it("keeps a saved Auto default when an older client sends back New worktree", () => {
+  const projectId = ProjectId.make("project-auto");
+  const otherId = ProjectId.make("project-worktree");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultThreadEnvMode: "auto" as const,
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "auto" as const },
+      [otherId]: { defaultThreadEnvMode: "local" as const },
+    },
+  };
+  const sent: ServerSettingsPatch = {
+    defaultThreadEnvMode: "worktree",
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true },
+      [otherId]: { defaultThreadEnvMode: "worktree" },
+    },
+  };
+  assert.deepStrictEqual(ServerSettingsModule.withEchoedAutoEnvMode(settings, sent), {
+    defaultThreadEnvMode: "auto",
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "auto", newWorktreesStartFromOrigin: true },
+      [otherId]: { defaultThreadEnvMode: "worktree" },
+    },
+  });
 });
