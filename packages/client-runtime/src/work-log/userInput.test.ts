@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js";
+import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
+
+import { getQuestionAnswerHistory } from "./userInput.js";
 
 // agy's ask_question submits 1-based option values that differ from the labels shown.
 const numberedQuestion = {
@@ -20,7 +22,7 @@ describe("answers to questions whose option values differ from their labels", ()
       "Add focused tests, Refactor the module",
     );
     expect(
-      getQuestionAnswerPreview(
+      getQuestionAnswerHistory(
         {
           requestId: "request-1",
           answers: { q1: "1" },
@@ -28,7 +30,7 @@ describe("answers to questions whose option values differ from their labels", ()
           questionTextById: { q1: "What should happen next?" },
         },
         [numberedQuestion],
-      ),
+      ).preview,
     ).toBe("Add focused tests");
   });
 });

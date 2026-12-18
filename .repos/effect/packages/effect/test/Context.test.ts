@@ -1,12 +1,15 @@
-import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it, vi } from "@effect/vitest"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
-import { describe, it } from "vitest"
+import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
   readonly _flat: unknown
+  readonly base: unknown
 }
 
 describe("Context", () => {
@@ -120,6 +123,27 @@ describe("Context", () => {
     strictEqual(Context.get(context, Ref), undefined)
   })
 
+  it("exposes the key of a missing service on the thrown defect", () => {
+    const Database = Context.Service<{ query: (sql: string) => string }>("Database")
+
+    throws(() => Context.getUnsafe(Context.empty(), Database), (error) => {
+      assertTrue(Context.isServiceNotFoundError(error))
+      strictEqual(error.key, "Database")
+      strictEqual(error.message, "Service not found: Database")
+    })
+    assertFalse(Context.isServiceNotFoundError(new Error("Service not found: Database")))
+  })
+
+  it("reads services and reference defaults from contexts built by another copy of effect", async () => {
+    vi.resetModules()
+    const OtherContext: typeof Context = await import("effect/Context")
+    const Ref = Context.Reference<string>("ContextTest/OtherCopyRef", { defaultValue: () => "default" })
+    const context = OtherContext.add(OtherContext.empty(), A, 1)
+
+    strictEqual(Context.get(context, A), 1)
+    strictEqual(Context.get(context, Ref), "default")
+  })
+
   it("bounds deep overlay chains without changing values or order", () => {
     const keys = Array.from({ length: 20 }, (_, i) => Context.Service<number>(`ContextTest/Deep${i}`))
     let context = Context.empty()
@@ -198,6 +222,31 @@ describe("Context", () => {
     strictEqual((context as unknown as { depth: number }).depth, 0)
   })
 
+  it("merges a small context without copying the left-hand map", () => {
+    const Cached = Context.Reference<number>("ContextTest/MergeCached", { fiberCached: true, defaultValue: () => 0 })
+    const base = new Map([[A.key, 1]])
+    const left = Context.makeUnsafe<never>(base)
+
+    strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
+    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+  })
+
+  it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+    "merge does not retain a replaced service",
+    () =>
+      Effect.gen(function*() {
+        const S = Context.Service<object>("ContextTest/Replaced")
+        const next = {}
+        const [ref, merged] = (() => {
+          const old = {}
+          return [new WeakRef(old), Context.merge(Context.make(S, old), Context.make(S, next))] as const
+        })()
+        yield* collectGarbage
+        strictEqual(ref.deref(), undefined)
+        strictEqual(Context.getUnsafe(merged, S), next)
+      })
+  )
+
   it("keeps maxDepth when picking zero or one key", () => {
     const source = Context.makeUnsafe(new Map([[A.key, 1]]), { maxDepth: 2 })
     for (let context of [Context.pick()(source), Context.pick(A)(source)]) {
@@ -219,12 +268,20 @@ describe("Context", () => {
     ]
     for (let context of contexts) {
       for (let i = 0; i < 8; i++) {
-        context = Context.add(context, A, i)
+        context = Context.add(context, Context.Service<number>(`ContextTest/Depth${i}`), i)
       }
       strictEqual((context as unknown as { depth: number }).depth, 8)
       context = Context.add(context, B, 8)
       strictEqual((context as unknown as { depth: number }).depth, 0)
     }
+  })
+
+  it("reuses the overlay slot when an overlaid key is added again", () => {
+    const context = Context.makeUnsafe<never>(new Map(), { maxDepth: 1 }).pipe(
+      Context.add(A, 1),
+      Context.add(A, 2)
+    )
+    strictEqual((context as unknown as { depth: number }).depth, 1)
   })
 
   it("flattens after repeated base fall-throughs", () => {
@@ -240,6 +297,9 @@ describe("Context", () => {
     assertTrue(impl._flat instanceof Map)
     strictEqual(impl.overlay, undefined)
     strictEqual(impl.depth, 0)
+    // The flattened context reads the former overlay entries from its base
+    strictEqual(Context.getUnsafe(context, B), 2)
+    assertTrue(Option.isNone(Context.getOption(context, C)))
 
     const added = Context.add(context, C, 3) as any
     strictEqual(added._flat, undefined)

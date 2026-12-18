@@ -8,6 +8,7 @@ import {
   getEnvironmentSpeechStatus,
   installEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
+  removeEnvironmentSpeechModel,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
@@ -39,7 +40,7 @@ import {
   type VoiceGrant,
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
-import { m } from "../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -191,7 +192,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend()) {
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: m(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             }
             return platformFetch(url, { ...options, redirect: "error" });
@@ -225,7 +226,7 @@ function makeEnvironmentTranscriber(
       if (status.state === "missing-model") {
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),
@@ -349,6 +350,11 @@ export const installVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
 export const selectVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:voice:select-model",
   execute: ({ prepared, modelId }: ModelTarget) => selectEnvironmentSpeechModel(prepared, modelId),
+});
+
+export const removeVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:remove-model",
+  execute: ({ prepared, modelId }: ModelTarget) => removeEnvironmentSpeechModel(prepared, modelId),
 });
 
 export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRuntime, {

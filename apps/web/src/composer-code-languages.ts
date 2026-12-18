@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export const CODE_BLOCK_LANGUAGES = [
   { id: "", label: msg("Plain text") },
@@ -55,6 +55,7 @@ export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 const LANGUAGE_ALIASES: Record<string, string> = {
   assembly: "asm",
   cs: "csharp",
+  "c#": "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",
@@ -108,7 +109,7 @@ export function filterCodeLanguages<T extends CodeBlockLanguage>(
   return aliased ? [aliased, ...matches] : matches;
 }
 
-export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {
+export function codeLanguageLabel(language: string, resolve: MessageResolver = mSource): string {
   const label = codeLanguageEntry(language)?.label;
   return label === undefined ? language : resolve(label);
 }
