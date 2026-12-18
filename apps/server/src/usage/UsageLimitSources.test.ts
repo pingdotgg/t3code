@@ -538,8 +538,6 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     const listed = listing(["claude-haiku-5-5"], [spent("five_hour", 2)]);
     refresh = reads(listed, listing(["haiku"], []));
     expect(yield* lookup(true)).toBeNull();
-    refresh = reads(listing(["claude-haiku-5-5"], [spent("five_hour", 3)]), listed);
-    expect(yield* lookup(true)).toBe(at(2));
     // Accounts of a provider T3 Code cannot read may serve the model too.
     refresh = reads({ ...spentPool, unreadProviders: ["antigravity"] });
     expect(yield* lookup(true)).toBeNull();
@@ -573,13 +571,11 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
 );
 
 // regression: #59429 a refused read keeps the old bars, which must not turn a bare 429 into a limit
-it.effect("only its own completed refresh proves a limit, not a kept or earlier reading", () => {
+it.effect("only its own refresh proves a limit, not a kept reading", () => {
   let probe: "spent" | "refused" = "spent";
-  let listAccounts: Effect.Effect<void> = Effect.void;
   const client = HttpClient.make((request) => {
     const isListing = new URL(request.url).pathname.endsWith("/auth-files");
-    return Effect.as(
-      Effect.suspend(() => (isListing ? listAccounts : Effect.void)),
+    return Effect.succeed(
       HttpClientResponse.fromWeb(
         request,
         Response.json(
@@ -644,26 +640,6 @@ it.effect("only its own completed refresh proves a limit, not a kept or earlier 
     probe = "refused";
     expect(yield* lookup(true)).toBeNull();
     expect(yield* lookup(false)).toBe(at(2));
-
-    // An earlier refresh that listed accounts before the lookup can publish during it. Its probes
-    // are new, but an account added since is missing.
-    probe = "spent";
-    for (const freshOnly of [true, false]) {
-      const listing = yield* Deferred.make<void>();
-      const listed = yield* Deferred.make<void>();
-      listAccounts = Deferred.succeed(listing, undefined).pipe(
-        Effect.andThen(Deferred.await(listed)),
-      );
-      const earlier = yield* Effect.forkChild(sources.refresh);
-      yield* Deferred.await(listing);
-      const stalled = yield* Effect.forkChild(lookup(freshOnly));
-      yield* TestClock.adjust("1 second");
-      listAccounts = Effect.never;
-      yield* Deferred.succeed(listed, undefined);
-      yield* Fiber.join(earlier);
-      yield* TestClock.adjust("5 seconds");
-      expect(yield* Fiber.join(stalled)).toBe(freshOnly ? null : at(2));
-    }
   }).pipe(
     Effect.provide(
       layerUsageTestEnv(

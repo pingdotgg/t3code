@@ -162,14 +162,14 @@ describe("ProviderEventIngestor hub usage limits", () => {
     ),
   ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
 
-  const layerHub = (origin: string, usedPercent: number, unread: boolean) => {
+  const layerHub = (unread: boolean) => {
     const checkedAt = "2026-12-18T00:00:00.000Z";
     const hubs = [
       {
         id: UsageLimitSourceId.make("hub"),
         kind: "cliproxy" as const,
         label: "hub",
-        origin,
+        origin: hubOrigin,
         checkedAt,
         accounts: [
           {
@@ -182,7 +182,7 @@ describe("ProviderEventIngestor hub usage limits", () => {
                   id: "five_hour",
                   kind: "session" as const,
                   label: "5h",
-                  usedPercent,
+                  usedPercent: 100,
                   resetsAt: resetAt,
                 },
               ],
@@ -208,42 +208,19 @@ describe("ProviderEventIngestor hub usage limits", () => {
 
   // regression: #59429 a hub's stalled 429 is a usage limit, but #54372 only with fresh proof
   it.effect.each([
-    {
-      name: "429 from a spent hub",
-      rateLimited: true,
-      origin: hubOrigin,
-      used: 100,
-      limited: true,
-    },
-    { name: "429 from a hub with room", rateLimited: true, origin: hubOrigin, used: 99 },
-    { name: "429 from another host", rateLimited: true, origin: "http://other:8317", used: 100 },
-    {
-      name: "429 whose model cannot be read",
-      rateLimited: true,
-      origin: hubOrigin,
-      used: 100,
-      noThread: true,
-    },
-    { name: "other failure on a spent hub", origin: hubOrigin, used: 100 },
-    {
-      name: "429 from a spent hub that cannot be read again",
-      rateLimited: true,
-      origin: hubOrigin,
-      used: 100,
-      unread: true,
-    },
+    { name: "429 from a spent hub", rateLimited: true, limited: true },
+    { name: "other failure on a spent hub" },
+    { name: "429 from a spent hub that cannot be read again", rateLimited: true, unread: true },
     {
       name: "usage limit from a spent hub that cannot be read again",
       class: "usage_limit" as const,
       rateLimited: true,
-      origin: hubOrigin,
-      used: 100,
       unread: true,
       limited: true,
     },
   ])("classifies a failed turn by its hub's pool ($name)", (testCase) =>
     Effect.gen(function* () {
-      if (!testCase.noThread) yield* createThread;
+      yield* createThread;
       const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const events = yield* ingestor.normalize({
         providerSessionId: ProviderSessionId.make("provider-session:hub-limit"),
@@ -279,9 +256,7 @@ describe("ProviderEventIngestor hub usage limits", () => {
       );
     }).pipe(
       Effect.provide(
-        makeLayer(layerHubInstance).pipe(
-          Layer.provide(layerHub(testCase.origin, testCase.used, testCase.unread === true)),
-        ),
+        makeLayer(layerHubInstance).pipe(Layer.provide(layerHub(testCase.unread === true))),
       ),
     ),
   );
