@@ -19,6 +19,19 @@ import * as ServiceProtection from "./serviceProtection.ts";
 const temporaryDirectory = () =>
   NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-service-protection-"));
 
+it("asks systemd-oomd to avoid the server unless uresourced is loaded", () => {
+  const input = { uid: 1000, userUnitDir: "/home/me/.config/systemd/user", remoteAccessUnits: [] };
+  const withUresourced = { ...input, avoidManagedOom: false };
+  const server = (plan: ServiceProtection.ProtectionPlan) =>
+    plan.user.find(({ unit }) => unit === "t3code.service")?.contents;
+  expect(server(ServiceProtection.protectionPlan(input))).toBe(
+    "[Service]\nOOMScoreAdjust=-900\nManagedOOMPreference=avoid\n",
+  );
+  expect(server(ServiceProtection.protectionPlan(withUresourced))).toBe(
+    "[Service]\nOOMScoreAdjust=-900\n",
+  );
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivilegedScript", () => {
   it("writes and removes only its drop-ins and gives running main processes their score", () => {
     const root = temporaryDirectory();

@@ -1,6 +1,7 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SqlError from "effect/sql/SqlError";
 
 import {
@@ -21,6 +23,7 @@ import {
   orchestrationEffectClaimsTotal,
   orchestrationEffectQueueWait,
 } from "../observability/Metrics.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
@@ -849,11 +852,9 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-type ClaimFilter = Omit<
-  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
-  "workerId"
-> & {
+type ClaimFilter = EffectOutbox.ClaimOptions & {
   readonly launchSlot?: LaunchSlot | undefined;
+  readonly turnAdmission?: Effect.Success<ReturnType<typeof makeTurnAdmission>>;
 };
 
 export interface OrchestrationEffectWorkerV2Shape {
@@ -986,8 +987,11 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* ({ launchSlot, ...filter }: ClaimFilter = {}) {
-          const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
+        function* ({ launchSlot, turnAdmission, ...filter }: ClaimFilter = {}) {
+          const input = { workerId, ...filter };
+          const claimExit = yield* Effect.exit(
+            turnAdmission ? turnAdmission.claim(outbox.claimNext, input) : outbox.claimNext(input),
+          );
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
               ? "error"
@@ -1164,6 +1168,7 @@ export interface OrchestrationEffectLaneOptions {
 
 export interface OrchestrationEffectDaemonOptions {
   readonly livenessPollIntervalMs?: number;
+  readonly restartContinuationPaceMs?: number;
   readonly lanes?: Partial<
     Record<EffectOutbox.EffectLane, Partial<OrchestrationEffectLaneOptions>>
   >;
@@ -1180,6 +1185,57 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
   };
 const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;
+
+type ClaimNext = EffectOutbox.EffectOutboxV2Shape["claimNext"];
+
+const makeTurnAdmission = Effect.fn("EffectWorker.makeTurnAdmission")(function* (paceMs?: number) {
+  const host = Option.getOrUndefined(yield* Effect.serviceOption(HostResources.HostResources));
+  if (!host && paceMs === undefined) return;
+  const clock = yield* Clock.Clock;
+  const lock = yield* Semaphore.make(1);
+  let nextContinuationAt = 0;
+  let memory = host ? (yield* host.readPressure).memory : ("none" as const);
+  let pressureEased = Deferred.makeUnsafe<void>();
+  if (host) {
+    yield* host.pressure.pipe(
+      Stream.runForEach((pressure) => {
+        if (pressure.memory === memory) return Effect.void;
+        const eased = memory === "severe" || pressure.memory === "none";
+        memory = pressure.memory;
+        if (!eased) return Effect.void;
+        const waiting = pressureEased;
+        pressureEased = Deferred.makeUnsafe<void>();
+        return Deferred.succeed(waiting, undefined);
+      }),
+      Effect.forkScoped,
+    );
+  }
+
+  const snapshot = () => {
+    const paced = memory === "none" && nextContinuationAt > clock.currentTimeMillisUnsafe();
+    return {
+      filter: {
+        excludeRestartContinuations: memory !== "none" || paced,
+        ...(memory === "severe" ? { delegateFilter: "foreground" as const } : {}),
+      },
+      resumeAt: paced ? nextContinuationAt : undefined,
+      eased: memory === "none" ? undefined : pressureEased,
+    };
+  };
+
+  // Serialize only the claim and deadline update. Provider executions still run concurrently.
+  const claim = Effect.fnUntraced(function* (
+    claimNext: ClaimNext,
+    input: Parameters<ClaimNext>[0],
+  ) {
+    const claimed = yield* claimNext({ ...input, ...snapshot().filter });
+    if (Option.isSome(claimed) && claimed.value.request.type === "provider-runtime.continue") {
+      nextContinuationAt = clock.currentTimeMillisUnsafe() + (paceMs ?? 2_000);
+    }
+    return claimed;
+  }, lock.withPermits(1));
+  return { claim, snapshot };
+});
 
 export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions = {}) =>
   Effect.scoped(
@@ -1200,6 +1256,10 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
+        const turnAdmission =
+          lane === "turns"
+            ? yield* makeTurnAdmission(options.restartContinuationPaceMs)
+            : undefined;
         // Parked starts keep a hard permit. Leave room for other providers and a foreground turn.
         const delegateFilter = Effect.fnUntraced(function* (free: number) {
           if (lane !== "turns" || config.hardCap <= 1) return;
@@ -1221,6 +1281,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                   worker
                     .runOnce({
                       lane,
+                      turnAdmission,
                       delegateFilter: yield* delegateFilter(free),
                       launchSlot:
                         lane === "turns"
@@ -1275,11 +1336,10 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
               continue;
             }
 
+            const delegates = yield* delegateFilter(config.hardCap - inFlight);
+            const admission = turnAdmission?.snapshot();
             const nextClaimableAt = yield* worker
-              .nextClaimableAt({
-                lane,
-                delegateFilter: yield* delegateFilter(config.hardCap - inFlight),
-              })
+              .nextClaimableAt({ lane, delegateFilter: delegates, ...admission?.filter })
               .pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning(
@@ -1288,7 +1348,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                   ).pipe(Effect.as(Option.none<DateTime.Utc>())),
                 ),
               );
-            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            const now = yield* Clock.currentTimeMillis;
             const sleepMs = Option.match(nextClaimableAt, {
               onNone: () => livenessPollIntervalMs,
               onSome: (availableAt) => {
@@ -1296,10 +1356,16 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 return Math.min(livenessPollIntervalMs, untilAvailable > 0 ? untilAvailable : 25);
               },
             });
-            yield* Effect.raceFirst(
-              worker.awaitWork(lane).pipe(Effect.as("notified" as const)),
-              Effect.sleep(Duration.millis(sleepMs)).pipe(Effect.as("scheduled" as const)),
-            );
+            const delay =
+              admission?.resumeAt === undefined
+                ? sleepMs
+                : Math.min(sleepMs, admission.resumeAt - now);
+            if (delay <= 0) continue;
+            yield* Effect.raceAllFirst([
+              worker.awaitWork(lane),
+              Effect.sleep(Duration.millis(delay)),
+              ...(admission?.eased ? [Deferred.await(admission.eased)] : []),
+            ]);
           }
         });
 

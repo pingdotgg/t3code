@@ -13,6 +13,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 const PROTECT_DROP_IN = "90-t3code-protect.conf";
 const SYSTEM_UNIT_DIR = "/etc/systemd/system";
 export const REMOTE_ACCESS_UNITS = ["tailscaled.service", "ssh.service", "sshd.service"];
+const URESOURCED_UNIT = "uresourced.service";
 
 // Covers app.slice (the server's 1536M) and init.scope (the user manager's 256M).
 const USER_CHAIN_LOW = "MemoryLow=2G";
@@ -62,6 +63,7 @@ export function protectionPlan(input: {
   readonly uid: number;
   readonly userUnitDir: string;
   readonly remoteAccessUnits: ReadonlyArray<string>;
+  readonly avoidManagedOom?: boolean;
   readonly systemUnitDir?: string;
 }): ProtectionPlan {
   const manager = `user@${input.uid}.service`;
@@ -90,7 +92,10 @@ export function protectionPlan(input: {
     user: [
       user("app.slice", "Slice", ["MemoryLow=1536M"]),
       user("init.scope", "Scope", ["MemoryLow=256M"]),
-      user(BOOT_SERVICE_UNIT_FILE, "Service", [PROTECTED_OOM_SCORE]),
+      user(BOOT_SERVICE_UNIT_FILE, "Service", [
+        PROTECTED_OOM_SCORE,
+        ...(input.avoidManagedOom === false ? [] : ["ManagedOOMPreference=avoid"]),
+      ]),
     ],
     oomUnits: [manager, ...remote],
   };
@@ -172,15 +177,6 @@ function parseUnits(text: string): Array<Map<string, string>> {
     .filter((values) => values.size > 0);
 }
 
-/** Loaded remote-access units by canonical name, so an alias such as sshd.service counts once. */
-function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<string> {
-  const units = parseUnits(systemctlShow)
-    .filter((values) => values.get("LoadState") === "loaded")
-    .map((values) => values.get("Id") ?? "")
-    .filter((id) => REMOTE_ACCESS_UNITS.includes(id));
-  return [...new Set(units)];
-}
-
 const run = Effect.fn("ServiceProtection.run")(function* (
   step: string,
   command: string,
@@ -200,15 +196,27 @@ const userSettingsError = (cause: unknown) =>
   new ServiceProtectionError({ step: "change systemd user settings", cause });
 
 /** Undefined when there is no systemd system manager to ask. */
-export const detectRemoteAccessUnits = run("list remote-access services", "systemctl", [
+export const detectProtectionUnits = run("list system services", "systemctl", [
   "show",
   "--property=Id,LoadState",
   ...REMOTE_ACCESS_UNITS,
+  URESOURCED_UNIT,
 ]).pipe(
-  Effect.map(loadedRemoteAccessUnits),
+  Effect.map((output) => {
+    const loaded = new Set(
+      parseUnits(output)
+        .filter((values) => values.get("LoadState") === "loaded")
+        .map((values) => values.get("Id")),
+    );
+    return {
+      remoteAccessUnits: REMOTE_ACCESS_UNITS.filter((unit) => loaded.has(unit)),
+      // uresourced 0.5.4 loops when a user service sets ManagedOOMPreference.
+      avoidManagedOom: !loaded.has(URESOURCED_UNIT),
+    };
+  }),
   Effect.option,
   Effect.map(Option.getOrUndefined),
-  Effect.withSpan("ServiceProtection.detectRemoteAccessUnits"),
+  Effect.withSpan("ServiceProtection.detectProtectionUnits"),
 );
 
 const reloadUserManager = Effect.andThen(

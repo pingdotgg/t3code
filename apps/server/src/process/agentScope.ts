@@ -47,6 +47,7 @@ function agentSliceMemoryLimits(totalBytes: number, hasSwap: boolean) {
   return {
     high: hasSwap ? Math.max(totalBytes - 6 * GiB, Math.floor(totalBytes / 2)) : "infinity",
     max: Math.max(totalBytes - 4 * GiB, Math.floor(totalBytes * 0.75)),
+    swapMax: hasSwap ? Math.floor(totalBytes * 0.25) : undefined,
   };
 }
 
@@ -301,6 +302,9 @@ export const make = Effect.gen(function* () {
           const applied = yield* setProperties(AGENT_SLICE, [
             `MemoryHigh=${limits.high}`,
             `MemoryMax=${limits.max}`,
+            ...(supportsMemoryCaps && limits.swapMax !== undefined
+              ? [`MemorySwapMax=${limits.swapMax}`]
+              : []),
           ]);
           if (!applied) return;
           if (appliedTotal !== undefined) {

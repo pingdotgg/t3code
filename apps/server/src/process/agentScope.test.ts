@@ -347,6 +347,7 @@ describe("AgentScope service", () => {
             "app-t3code-agents.slice",
             expect.stringMatching(/^MemoryHigh=\d+$/),
             expect.stringMatching(/^MemoryMax=\d+$/),
+            `MemorySwapMax=${4 * GiB}`,
           ],
           [
             "--user",
@@ -392,7 +393,7 @@ describe("AgentScope service", () => {
     "still launches scopes on a systemd that rejects memory caps (OOM policy %s)",
     (oomPolicy) =>
       withFakeSystemd(
-        ({ scope }) =>
+        ({ scope, calls }) =>
           Effect.gen(function* () {
             const agent = yield* scope.wrap({
               command: "agent",
@@ -406,6 +407,10 @@ describe("AgentScope service", () => {
               false,
             );
             expect(agent.args.includes("--property=OOMPolicy=stop")).toBe(oomPolicy);
+            expect(calls.find((args) => args[3] === "app-t3code-agents.slice")?.slice(4)).toEqual([
+              `MemoryHigh=${10 * GiB}`,
+              `MemoryMax=${12 * GiB}`,
+            ]);
           }),
         { memoryCaps: false, oomPolicy },
       ),
@@ -423,7 +428,12 @@ describe("AgentScope service", () => {
             .map((args) => args.slice(4));
         yield* launch;
         yield* launch;
-        expect(memoryLimits()).toEqual([[`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`]]);
+        const initial = [
+          `MemoryHigh=${10 * GiB}`,
+          `MemoryMax=${12 * GiB}`,
+          `MemorySwapMax=${4 * GiB}`,
+        ];
+        expect(memoryLimits()).toEqual([initial]);
 
         // A VM balloon or `pct set --memory` grows RAM while the server keeps running.
         memory.total = 22 * GiB;
@@ -433,13 +443,12 @@ describe("AgentScope service", () => {
         failingVerbs.delete("set-property");
         yield* launch;
         yield* launch;
-        const grown = [`MemoryHigh=${16 * GiB}`, `MemoryMax=${18 * GiB}`];
-        expect(memoryLimits()).toEqual([
-          [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
-          grown,
-          grown,
-          grown,
-        ]);
+        const grown = [
+          `MemoryHigh=${16 * GiB}`,
+          `MemoryMax=${18 * GiB}`,
+          `MemorySwapMax=${5.5 * GiB}`,
+        ];
+        expect(memoryLimits()).toEqual([initial, grown, grown, grown]);
 
         // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
         memory.swapKb = 0;

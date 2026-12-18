@@ -428,9 +428,9 @@ const serviceProtectCommand = Command.make("protect", {
         flags,
         Effect.gen(function* () {
           const uid = yield* HostProcess.UserId;
-          const remote = yield* ServiceProtection.detectRemoteAccessUnits;
+          const units = yield* ServiceProtection.detectProtectionUnits;
           const { unitPath } = yield* (yield* BootService.BootService).status;
-          if (uid === undefined || remote === undefined || unitPath === "") {
+          if (uid === undefined || units === undefined || unitPath === "") {
             return yield* Console.log(unsupported);
           }
           const userUnitDir = (yield* Path.Path).dirname(unitPath);
@@ -471,6 +471,7 @@ const serviceProtectCommand = Command.make("protect", {
               "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
             ].join("\n"),
           );
+          const remote = units.remoteAccessUnits;
           const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
           const protectRemote =
             remote.length > 0 &&
@@ -482,6 +483,7 @@ const serviceProtectCommand = Command.make("protect", {
             uid,
             userUnitDir,
             remoteAccessUnits: protectRemote ? remote : [],
+            avoidManagedOom: units.avoidManagedOom,
           });
           yield* Console.log(
             [

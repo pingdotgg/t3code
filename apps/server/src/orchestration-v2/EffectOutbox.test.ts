@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CALM_HOST_PRESSURE,
   CheckpointId,
   CheckpointScopeId,
   CommandId,
   EventId,
+  type HostPressure,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -21,10 +23,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -32,11 +36,13 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
+  makeMessage,
   makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
@@ -626,6 +632,139 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         );
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "admits foreground turns under severe memory pressure and wakes deferred work as it eases",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const commandId = CommandId.make("command:pressure");
+        const parentThreadId = ThreadId.make("thread:parent");
+        const childId = ThreadId.make("thread:child");
+        const child = makeThread(childId, now, {
+          lineage: {
+            parentThreadId,
+            rootThreadId: parentThreadId,
+            relationshipToParent: "subagent",
+          },
+        });
+        const run = makeRun(childId, RunId.make("run:child"), now, { status: "starting" });
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("event:child", child),
+            runEvent("event:run", "run.created", run),
+            messageUpdatedEvent(
+              "event:message",
+              makeMessage(childId, run.userMessageId, now, {
+                role: "user",
+                createdBy: "agent",
+                creationSource: "mcp",
+                runId: run.id,
+              }),
+            ),
+          ],
+        });
+        yield* outbox.enqueue([
+          {
+            id: "a-continue",
+            commandId,
+            threadId: ThreadId.make("thread:recovery"),
+            request: { type: "provider-runtime.continue", sourceRunId: RunId.make("run:recovery") },
+          },
+          {
+            id: "b-delegate",
+            commandId,
+            threadId: childId,
+            request: { type: "provider-turn.start", runId: run.id },
+          },
+          {
+            id: "c-foreground",
+            commandId,
+            threadId: parentThreadId,
+            request: { type: "provider-turn.start", runId: RunId.make("run:parent") },
+          },
+        ]);
+        const pressure = yield* Queue.unbounded<HostPressure>();
+        const started = yield* Queue.unbounded<string>();
+        yield* EffectWorker.runDaemonWithOptions({
+          lanes: { turns: { concurrency: 1, hardCap: 1 } },
+        }).pipe(
+          Effect.provide(
+            makeWorkerLayer("pressure", outbox, (effect) =>
+              Queue.offer(started, effect.id).pipe(Effect.asVoid),
+            ),
+          ),
+          Effect.provideService(HostResources.HostResources, {
+            read: Effect.never,
+            readPressure: Effect.succeed<HostPressure>({ ...CALM_HOST_PRESSURE, memory: "severe" }),
+            pressure: Stream.fromQueue(pressure),
+          }),
+          Effect.forkScoped,
+        );
+
+        assert.equal(yield* Queue.take(started), "c-foreground");
+        yield* outbox.awaitSettled("c-foreground");
+        yield* TestClock.adjust(1);
+        assert.equal(Option.getOrThrow(yield* outbox.get("b-delegate")).status, "pending");
+        yield* Queue.offer(pressure, { ...CALM_HOST_PRESSURE, memory: "elevated" });
+        assert.equal(yield* Queue.take(started), "b-delegate");
+        yield* outbox.awaitSettled("b-delegate");
+        yield* TestClock.adjust(1);
+        assert.equal(Option.getOrThrow(yield* outbox.get("a-continue")).status, "pending");
+        yield* Queue.offer(pressure, CALM_HOST_PRESSURE);
+        assert.equal(yield* Queue.take(started), "a-continue");
+        yield* outbox.awaitSettled("a-continue");
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("paces restart claims across turn workers without delaying foreground work", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const commandId = CommandId.make("command:pace");
+      yield* outbox.enqueue([
+        ...["a", "b", "c"].map((id) => ({
+          id,
+          commandId,
+          threadId: ThreadId.make(`thread:${id}`),
+          request: {
+            type: "provider-runtime.continue" as const,
+            sourceRunId: RunId.make(`run:${id}`),
+          },
+        })),
+        {
+          id: "foreground",
+          commandId,
+          threadId: ThreadId.make("thread:foreground"),
+          request: { type: "provider-turn.start", runId: RunId.make("run:foreground") },
+        },
+      ]);
+      const release = yield* Deferred.make<void>();
+      const worker = makeWorkerLayer("pace", outbox, (effect) =>
+        effect.id === "a" ? Deferred.await(release) : Effect.void,
+      );
+      const options = { restartContinuationPaceMs: 500, lanes: { turns: { concurrency: 3 } } };
+      yield* EffectWorker.runDaemonWithOptions(options).pipe(
+        Effect.provide(worker),
+        Effect.forkScoped,
+      );
+      const status = (id: string) =>
+        outbox.get(id).pipe(Effect.map((row) => Option.getOrThrow(row).status));
+      yield* outbox.awaitSettled("foreground");
+      assert.equal(yield* status("a"), "running");
+      yield* TestClock.adjust(499);
+      assert.equal(yield* status("b"), "pending");
+      yield* TestClock.adjust(1);
+      yield* outbox.awaitSettled("b");
+      yield* TestClock.adjust(499);
+      assert.equal(yield* status("c"), "pending");
+      yield* TestClock.adjust(1);
+      yield* outbox.awaitSettled("c");
+      yield* Deferred.succeed(release, undefined);
+      yield* outbox.awaitSettled("a");
+    }).pipe(Effect.scoped, Effect.provide(layerIsolatedOutbox)),
   );
 
   it.effect("starts turns while slow title generations hold every title slot", () =>
@@ -1238,11 +1377,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         assert.equal(cleanup.request.type, "terminal.cleanup");
         yield* outbox.succeed({ effectId: cleanup.id, workerId: "recovery" });
 
-        assert.isTrue(
-          Option.isNone(
-            yield* outbox.claimNext({ workerId: "recovery", excludeRestartContinuations: true }),
-          ),
-        );
+        const filter = { lane: "turns", excludeRestartContinuations: true } as const;
+        assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt(filter)));
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "recovery", ...filter })));
         assert.equal(
           Option.getOrThrow(yield* outbox.get("effect:outbox-activation-a-restart")).status,
           "pending",

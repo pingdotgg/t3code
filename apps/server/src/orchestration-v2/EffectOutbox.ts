@@ -288,6 +288,7 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface ClaimOptions {
   readonly lane?: EffectLane;
+  readonly excludeRestartContinuations?: boolean;
   readonly delegateFilter?: "foreground" | readonly [string, string | null][] | undefined;
 }
 
@@ -339,7 +340,6 @@ export interface EffectOutboxV2Shape {
   readonly claimNext: (
     input: ClaimOptions & {
       readonly workerId: string;
-      readonly excludeRestartContinuations?: boolean;
     },
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (
@@ -445,10 +445,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     };
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
+      { lane, delegateFilter, excludeRestartContinuations }: ClaimOptions,
       availableBefore?: string,
-      excludeRestartContinuations = false,
-      lane?: EffectLane,
-      delegateFilter?: ClaimOptions["delegateFilter"],
     ) =>
       sql`
         ${
@@ -457,6 +455,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
         AND ${
           delegateFilter
             ? sql`NOT EXISTS (
@@ -788,16 +787,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, lane, excludeRestartContinuations = false, delegateFilter }) {
+        function* ({ workerId, ...options }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
-              AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
+            WHERE ${claimableCandidatePredicate(options, nowIso)}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
-          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
+          const demoteDeletedThreadCleanup =
+            options.lane === undefined || options.lane === "housekeeping";
           const deletedThreadCleanup = sql`
             candidate.effect_type IN (
               'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
@@ -867,11 +866,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       nextClaimableAt: Effect.fnUntraced(
-        function* ({ lane, delegateFilter }: ClaimOptions = {}) {
+        function* (options: ClaimOptions = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(options)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
