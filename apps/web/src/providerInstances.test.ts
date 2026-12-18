@@ -112,7 +112,7 @@ describe("matchingProviderInstance", () => {
         auth: { status: "authenticated", type, email: "work@example.com", workspaceId },
       });
       const source = account("laptop");
-      const exact = account("laptop");
+      const exact = { ...source, auth: { ...source.auth, workspaceId: "other" } };
       const settings = { providerInstances: {} };
       const match = (other: ServerProvider) =>
         matchingProviderInstance(

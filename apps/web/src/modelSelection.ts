@@ -332,7 +332,13 @@ export function sameScopedModelSelection(
   other: ModelSelection | null,
   to: ScopedModelTarget,
 ): boolean {
-  if (!selection || !other || selection.instanceId === other.instanceId) {
+  // Text generators and providers still loading may have no snapshot.
+  if (
+    !selection ||
+    !other ||
+    !from.providers.some((provider) => provider.instanceId === selection.instanceId) ||
+    !to.providers.some((provider) => provider.instanceId === other.instanceId)
+  ) {
     return Equal.equals(selection, other);
   }
   const local = matchingProviderInstance(selection, from, to);

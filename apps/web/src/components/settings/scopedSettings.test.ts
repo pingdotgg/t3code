@@ -9,6 +9,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -16,6 +17,7 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { defaultModelSelectionsAreMixed } from "../../modelSelection";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
@@ -895,7 +897,7 @@ describe("partial object patches at project scope", () => {
 
 describe("model selections across environments", () => {
   const local: ServerProvider = {
-    instanceId: ProviderInstanceId.make("codex_laptop"),
+    instanceId: ProviderInstanceId.make("codex"),
     driver: ProviderDriverKind.make("codex"),
     enabled: true,
     installed: true,
@@ -917,6 +919,7 @@ describe("model selections across environments", () => {
     instanceId: ProviderInstanceId.make("codex_server"),
     auth: { ...local.auth, email: "Work@example.com" },
   };
+  const otherWorkspace = { ...local, auth: { ...local.auth, workspaceId: "other" } };
   const selection = {
     instanceId: local.instanceId,
     model: "gpt-5.5",
@@ -941,13 +944,40 @@ describe("model selections across environments", () => {
     },
   });
 
-  it("writes the destination account's instance id and preserves options", () => {
+  it("saves the matching account even when the same ID belongs to another workspace", () => {
     const patch = { defaultModelSelection: selection, textGenerationModelSelection: selection };
-    const plan = planScopedSettingsPatch(all, configured, patch, options([remote]));
+    const plan = planScopedSettingsPatch(all, configured, patch, options([otherWorkspace, remote]));
     expect(plan.serverWrites.map((write) => write.patch)).toEqual([
       patch,
       { defaultModelSelection: onServer, textGenerationModelSelection: onServer },
     ]);
+  });
+
+  it("compares workspaces and model options consistently from either environment", () => {
+    const mixed = (choice: typeof selection, shown: number) =>
+      defaultModelSelectionsAreMixed(
+        DEFAULT_CLIENT_SETTINGS,
+        [
+          {
+            projectId: null,
+            providers: [local],
+            settings: { ...localSettings, defaultModelSelection: selection },
+          },
+          {
+            projectId: null,
+            providers: [otherWorkspace, remote],
+            settings: { ...remoteSettings, defaultModelSelection: choice },
+          },
+        ],
+        shown,
+      );
+    for (const shown of [0, 1]) {
+      expect(mixed(onServer, shown)).toBe(false);
+      expect(mixed(selection, shown)).toBe(true);
+      expect(
+        mixed({ ...onServer, options: [{ id: "reasoningEffort", value: "high" }] }, shown),
+      ).toBe(true);
+    }
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {
@@ -1004,6 +1034,8 @@ describe("model selections across environments", () => {
     const other = { ...remote, instanceId: ProviderInstanceId.make("other") };
     const invalid: ServerProvider[][] = [
       [],
+      [otherWorkspace],
+      [{ ...local, auth: { ...local.auth, email: "another@example.com" } }],
       [remote, other],
       [{ ...remote, auth: { status: "authenticated" } }],
       [{ ...remote, auth: { ...remote.auth, status: "unknown" } }],

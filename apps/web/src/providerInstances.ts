@@ -78,7 +78,7 @@ function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, m
   return getProviderClient(provider.driver)?.sharedModelScope?.(auth, config, model);
 }
 
-/** Match a setting, never a session or credentials. Explicit IDs take precedence. */
+/** Match a setting, never a session or credentials. */
 export function matchingProviderInstance(
   selection: Pick<ModelSelection, "instanceId" | "model">,
   from: ScopedModelTarget,
@@ -86,23 +86,31 @@ export function matchingProviderInstance(
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
   if (!source) return undefined;
+  const { auth } = source;
+  const email = auth.email?.trim().toLowerCase();
+  const sameAccount = (provider: ServerProvider) =>
+    (!auth.workspaceId || provider.auth.type === auth.type) &&
+    provider.auth.workspaceId === auth.workspaceId &&
+    provider.auth.email?.trim().toLowerCase() === email;
+  const scope = sharedModelScope(source, from, selection.model);
   const exact = to.providers.find((provider) => provider.instanceId === source.instanceId);
   if (exact) {
     if (exact.driver !== source.driver) return undefined;
-    // A disabled registry placeholder must not mask the one active catalog.
-    if (exact.enabled || source.auth.workspaceId || !isImplicitDefault(exact, to)) return exact;
+    // Only providers that identify both accounts can disprove an exact ID match.
+    const differentAccount =
+      scope !== undefined &&
+      !sameAccount(exact) &&
+      sharedModelScope(exact, to, selection.model) !== undefined;
+    const placeholder =
+      source.enabled && !auth.workspaceId && !exact.enabled && isImplicitDefault(exact, to);
+    if (!differentAccount && !placeholder) return exact;
   }
-  const scope = sharedModelScope(source, from, selection.model);
   if (!scope) return undefined;
-  const { auth } = source;
-  const email = auth.email?.trim().toLowerCase();
   const candidatesFor = (target: ScopedModelTarget) =>
     target.providers.filter(
       (provider) =>
         provider.driver === source.driver &&
-        (!auth.workspaceId || provider.auth.type === auth.type) &&
-        provider.auth.workspaceId === auth.workspaceId &&
-        provider.auth.email?.trim().toLowerCase() === email &&
+        sameAccount(provider) &&
         sharedModelScope(provider, target, selection.model) === scope,
     );
   const candidates = candidatesFor(to);
