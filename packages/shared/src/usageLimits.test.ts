@@ -148,10 +148,6 @@ describe("new thread model fallback", () => {
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });
   describe("without a usable configured fallback", () => {
-    const limits = (usedPercent: number) => ({
-      checkedAt: limited.checkedAt,
-      windows: [{ ...window, usedPercent }],
-    });
     const model = (slug: string, isDefault = false) => ({
       slug,
       name: slug,
@@ -163,14 +159,26 @@ describe("new thread model fallback", () => {
       provider({
         instanceId: ProviderInstanceId.make(id),
         models: [model("gpt-6.1-luna", true), model(selection.model)],
-        usageLimits: limits(usedPercent),
+        usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent }] },
       });
-    const claude = provider({
-      instanceId: fallback.instanceId,
-      driver: ProviderDriverKind.make("claudeAgent"),
+    const cursor = (id: string, api: number, auto: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("cursor"),
+        models: [model("gpt-5.5", true)],
+        usageLimits: {
+          checkedAt: limited.checkedAt,
+          windows: [
+            { ...window, id: "apiPercentUsed", usedPercent: api },
+            { ...window, id: "autoPercentUsed", usedPercent: auto },
+          ],
+        },
+      });
+    const claude = {
+      ...available,
       models: [model("claude-sonnet-5-5"), model("claude-opus-5-5", true)],
-      usageLimits: limits(0),
-    });
+      usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent: 0 }] },
+    };
     const resolve = (providers: ServerProvider[], fallbackToAvailableAccounts = true) =>
       resolveNewThreadModelSelection({
         defaultSelection: { ...selection, options: [{ id: "reasoningEffort", value: "high" }] },
@@ -249,20 +257,9 @@ describe("new thread model fallback", () => {
         { instanceId: ProviderInstanceId.make("codex_split"), model: "gpt-6.1-luna" },
       ],
       [
-        "an account that reports only Cursor's API pool",
-        [
-          codexAccount("codex_a", 100),
-          provider({
-            instanceId: ProviderInstanceId.make("cursor"),
-            driver: ProviderDriverKind.make("cursor"),
-            models: [model("auto", true)],
-            usageLimits: {
-              checkedAt: limited.checkedAt,
-              windows: [{ ...window, id: "apiPercentUsed", usedPercent: 37 }],
-            },
-          }),
-        ],
-        { instanceId: ProviderInstanceId.make("cursor"), model: "auto" },
+        "the most API headroom for a third-party Cursor model regardless of Auto usage",
+        [cursor("cursor_a", 10, 100), cursor("cursor_b", 85, 10)],
+        { instanceId: ProviderInstanceId.make("cursor_a"), model: "gpt-5.5" },
       ],
       ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
     ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {

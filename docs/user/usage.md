@@ -56,16 +56,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
-
-### Continue on another account
-
-Turn on **Switch to an account with usage left** in **Settings → Threads** to let T3 Code choose another login when an account runs out. This is off by default.
-
-When choosing a new thread’s default, T3 Code tries your **Fallback model** first. An explicit choice skips that step. When you send a message or launch a thread, T3 Code checks the selected account again without consulting the fallback model. It can switch even an explicit choice. Scheduled and webhook tasks, including **Run now**, still launch with their saved selection.
-
-Automatic switching prefers the same model and options on another login, then that provider’s default model on another login, then another provider’s default. Within each group, accounts with the most reported usage left come first. Sends by agents or to agent-created threads keep the same provider and model. Steering stays with the active run.
-
-If a run stops at a usage limit, T3 Code looks for another login with the **same provider and model** for up to ten minutes or until the limit resets, whichever comes first. While it looks, automatic snoozing and arming a new auto-resume wait. If the limit resets first, normal recovery applies on the original account. To switch back later, choose the original account in the model picker.
+- **Continue on another account**. Turn on **Switch to an account with usage left** in **Settings → Threads** (off by default). New thread defaults try your **Fallback model** first. Sends and launches can switch even an explicit choice, preferring the same model and options, then the provider’s default, then another provider’s default. The account with the most usage left in each group wins. Agent sends and sends to agent-created threads keep the provider and model. Steering stays on the active run. Scheduled and webhook tasks, including **Run now**, keep their saved selection. Interrupted runs look for the same provider and model on another account for up to ten minutes or until the limit resets, whichever comes first. Normal recovery then resumes.
 
 ## Connect a CLIProxyAPI hub
 

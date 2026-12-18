@@ -267,7 +267,9 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+};
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -6854,6 +6856,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const nowIso = DateTime.formatIso(options.now);
+        const notAbandonedSubagent = sql`NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads parent
+          WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+            AND (
+              json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+              OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+              OR parent.deleted_at IS NOT NULL
+            )
+        )`;
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -6869,7 +6882,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            CASE WHEN ${refusedContinuation}
+            -- A chain that gave up (c3) is no retry, even when it still moves accounts.
+            CASE WHEN ${refusedContinuation} AND c3.run_id IS NULL
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
@@ -6928,9 +6942,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             AND ${
               options.activeLimitsOnly
-                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
-                      AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
+                      AND julianday(r.completed_at) > julianday(${nowIso}, '-7 days')))`
                 : sql`t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND (
@@ -6940,18 +6954,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) >= julianday(${DateTime.formatIso(options.switchAccountsSince ?? options.now)})
                 AND (
                   json_extract(item.payload_json, '$.failure.resetAt') IS NULL
-                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                 )
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
-                    )
-                )
+                AND ${notAbandonedSubagent}
               )
               OR (
                 (${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
@@ -6966,10 +6971,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND (
                       ${booleanInt(options.includePendingResumes === true)}
                       OR (
-                        julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                        julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${nowIso})
                         AND (
                           json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
                         )
                       )
                     )
@@ -6984,7 +6989,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                     AND (
                       ${booleanInt(options.autoResume)}
-                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso}))
                       -- A per-thread resume of the run a refused continuation retries carries over.
                       OR (
                         ${refusedContinuation}
@@ -6993,16 +6998,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                     )
                     -- A subagent of a settled, archived or deleted parent is abandoned work.
-                    AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_threads parent
-                      WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                        AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                        AND (
-                          json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                          OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                          OR parent.deleted_at IS NOT NULL
-                        )
-                    )
+                    AND ${notAbandonedSubagent}
                   )
                 )
               )

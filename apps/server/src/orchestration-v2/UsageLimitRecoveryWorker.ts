@@ -2,6 +2,7 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
@@ -12,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -28,12 +28,8 @@ import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 // Only limits hit this recently move accounts, so turning the setting on never wakes old threads.
 const ACCOUNT_SWITCH_WINDOW_MS = 10 * 60 * 1000;
 
-type LimitSwitchCandidate = ProjectionStore.ProjectionLimitRecoveryCandidate & {
-  readonly latestRunModel: string;
-};
-
 /** A recent failure proves the thread's account ran out, whatever model it picks now. */
-function justRanOut(thread: LimitSwitchCandidate, nowMs: number) {
+function justRanOut(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
   return (
     thread.status === "failed" &&
     thread.lastErrorClass === "usage_limit" &&
@@ -46,7 +42,7 @@ function justRanOut(thread: LimitSwitchCandidate, nowMs: number) {
   );
 }
 
-function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
+function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
   // A model picked since the failure is no longer the run being continued.
   return (
     thread.latestRunModel === thread.modelSelection.model &&
@@ -57,7 +53,7 @@ function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */
 export function limitSwitchCommand(
-  thread: LimitSwitchCandidate,
+  thread: ProjectionStore.LimitRecoveryRow,
   input: {
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly settings: ServerSettingsValue;
@@ -66,9 +62,8 @@ export function limitSwitchCommand(
   },
 ) {
   if (!thread.latestRunId || !canSwitchAccount(thread, input.nowMs)) return null;
-  const selection = thread.modelSelection;
   const next = availableAccountSelection({
-    selection,
+    selection: thread.modelSelection,
     providers: input.providers,
     excludedInstances: input.excludedInstances,
     sameModelOnly: true,
@@ -137,11 +132,8 @@ const makeSweep = Effect.gen(function* () {
     });
     const providers =
       switchAccounts && candidates.length > 0 ? yield* registry.value.getProviders : [];
-    for (const [id, expiry] of attemptedSwitches) {
-      if (expiry <= nowMs) attemptedSwitches.delete(id);
-    }
-    for (const [id, expiry] of limited) {
-      if (expiry <= nowMs) limited.delete(id);
+    for (const map of [attemptedSwitches, limited]) {
+      for (const [id, expiry] of map) if (expiry <= nowMs) map.delete(id);
     }
     // A sweep shares one usage snapshot. Give each login at most one continuation
     // before reading usage again, even if several instances share that login.
@@ -173,7 +165,6 @@ const makeSweep = Effect.gen(function* () {
           }),
           Effect.tap(() =>
             Effect.sync(() => {
-              excludedInstances.add(thread.modelSelection.instanceId);
               limited.set(
                 thread.modelSelection.instanceId,
                 resetMs > nowMs

@@ -147,22 +147,19 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
     .pipe(Effect.orElseSucceed(() => null));
   if (records === null) return { command, fallback: undefined };
   const { thread } = records;
-  const selection = command.modelSelection ?? thread.modelSelection;
   const next = choose(
-    selection,
+    command.modelSelection ?? thread.modelSelection,
     thread.projectId,
     thread.createdBy === "agent" || command.createdBy === "agent",
   );
+  if (next === null) return { command, fallback: undefined };
   return {
-    command: next === null ? command : { ...command, modelSelection: next },
-    fallback:
-      next === null
-        ? undefined
-        : {
-            commandId: command.commandId,
-            threadSelection: thread.modelSelection,
-            requestedSelection: command.modelSelection,
-          },
+    command: { ...command, modelSelection: next },
+    fallback: {
+      commandId: command.commandId,
+      threadSelection: thread.modelSelection,
+      requestedSelection: command.modelSelection,
+    },
   };
 });
 
@@ -206,7 +203,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const prepared =
+  const { command, fallback } =
     incoming.type === "message.dispatch"
       ? yield* withAvailableAccount(yield* withGuestAttachments(incoming))
       : {
@@ -216,7 +213,6 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
               : incoming,
           fallback: undefined,
         };
-  const { command } = prepared;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -343,7 +339,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         : {}),
     })
     .pipe(
-      Effect.provideService(AccountFallback, prepared.fallback),
+      Effect.provideService(AccountFallback, fallback),
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -413,18 +409,10 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const choose = yield* readAccountChoice();
-  const input =
-    choose === null
-      ? requested
-      : {
-          ...requested,
-          modelSelection:
-            choose(
-              requested.modelSelection,
-              requested.projectId,
-              requested.createdBy === "agent",
-            ) ?? requested.modelSelection,
-        };
+  const next =
+    choose?.(requested.modelSelection, requested.projectId, requested.createdBy === "agent") ??
+    null;
+  const input = next === null ? requested : { ...requested, modelSelection: next };
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

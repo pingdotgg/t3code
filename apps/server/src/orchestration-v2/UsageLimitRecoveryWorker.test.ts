@@ -501,33 +501,16 @@ describe("limitSwitchCommand", () => {
         model: "claude-opus-5-5",
       },
     });
-    const other = { ...providers[1]!, models: [{ ...providers[1]!.models[0]!, slug: "sonnet" }] };
-    assert.isNull(
-      UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, {
-        ...input,
-        providers: [providers[0]!, other],
-      }),
-    );
+    assert.isNull(UsageLimitRecoveryWorker.limitSwitchCommand(failedThread(60_000, 0), input));
     assert.isNull(
       UsageLimitRecoveryWorker.limitSwitchCommand(
         { ...justLimited, latestRunModel: "sonnet" },
         input,
       ),
     );
-    // A saved alias matches the model another account advertises under its own slug.
-    const aliased = {
-      ...providers[1]!,
-      models: [{ ...providers[1]!.models[0]!, slug: "opus", aliases: ["claude-opus-5-5"] }],
-    };
-    assert.deepInclude(
-      UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, {
-        ...input,
-        providers: [providers[0]!, aliased],
-      })?.modelSelection,
-      { instanceId: ProviderInstanceId.make("claude_personal"), model: "claude-opus-5-5" },
-    );
-    // Each account resolves a default alias to its own model: keep the one that ran.
-    const opus = { ...providers[0]!.models[0]!, aliases: ["default"] };
+
+    const model = providers[0]!.models[0]!;
+    const opus = { ...model, aliases: ["default"] };
     const sonnet = { ...opus, slug: "sonnet" };
     const viaDefault = {
       ...justLimited,
@@ -535,46 +518,28 @@ describe("limitSwitchCommand", () => {
       latestRunModel: "default",
     };
     const work = { ...providers[0]!, models: [opus] };
-    assert.deepInclude(
-      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
+    // Each login resolves "default" independently. Keep the model that ran.
+    const cases: ReadonlyArray<
+      readonly [typeof justLimited, ServerProvider, ServerProvider["models"], string | null]
+    > = [
+      [justLimited, providers[0]!, [{ ...model, slug: "sonnet" }], null],
+      [justLimited, providers[0]!, [{ ...model, slug: "opus", aliases: [model.slug] }], model.slug],
+      [viaDefault, work, [sonnet, model], model.slug],
+      [viaDefault, work, [sonnet], null],
+      [viaDefault, work, [opus], "default"],
+    ];
+    for (const [thread, source, models, expected] of cases) {
+      const result = UsageLimitRecoveryWorker.limitSwitchCommand(thread, {
         ...input,
-        providers: [work, { ...providers[1]!, models: [sonnet, providers[1]!.models[0]!] }],
-      })?.modelSelection,
-      { instanceId: ProviderInstanceId.make("claude_personal"), model: "claude-opus-5-5" },
-    );
-    assert.isNull(
-      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
-        ...input,
-        providers: [work, { ...providers[1]!, models: [sonnet] }],
-      }),
-    );
-    // Where both accounts resolve the alias to the same model, the alias is kept.
-    assert.deepInclude(
-      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
-        ...input,
-        providers: [work, { ...providers[1]!, models: [opus] }],
-      })?.modelSelection,
-      { instanceId: ProviderInstanceId.make("claude_personal"), model: "default" },
-    );
-  });
-
-  it("leaves a due auto-resume on its original account", () => {
-    const thread = failedThread(60_000, 0);
-    const armed = {
-      ...thread,
-      limitRecovery: {
-        runId: thread.latestRunId!,
-        resetAt: thread.usageLimitResetAt!,
-        autoResume: true,
-      },
-    };
-    const preferences = { ...settings, autoResumeLimitedThreads: true };
-    assert.isNull(
-      UsageLimitRecoveryWorker.limitSwitchCommand(armed, { ...input, settings: preferences }),
-    );
-    assert.deepInclude(limitRecoveryCommand(armed, true, nowMs), {
-      usageLimitContinuationOfRunId: armed.limitRecovery.runId,
-    });
+        providers: [source, { ...providers[1]!, models }],
+      });
+      if (expected === null) assert.isNull(result);
+      else
+        assert.deepInclude(result?.modelSelection, {
+          instanceId: providers[1]!.instanceId,
+          model: expected,
+        });
+    }
   });
 
   it.effect("retries a burst and a missing target before snoozing", () =>
@@ -584,7 +549,7 @@ describe("limitSwitchCommand", () => {
       const armed = yield* Queue.unbounded<string>();
       const first = failedThread(60_000, -30_000);
       const second = {
-        ...failedThread(60_000, -30_000),
+        ...first,
         id: ThreadId.make("thread:second"),
         latestRunId: RunId.make("run:second"),
       };
@@ -592,7 +557,7 @@ describe("limitSwitchCommand", () => {
       // and its account still counts as spent, also once recovery snoozes it.
       const personal = ProviderInstanceId.make("claude_personal");
       const changed = {
-        ...failedThread(60_000, -30_000),
+        ...first,
         id: ThreadId.make("thread:changed"),
         providerInstanceId: personal,
         modelSelection: { instanceId: personal, model: "sonnet" },

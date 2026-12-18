@@ -51,116 +51,79 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+const CURSOR_AUTO_MODEL = /^(auto|default|grok|composer)/;
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
 ) {
-  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
-  // Claude's monthly spend cap covers extra usage when the account has plan windows.
-  const hasClaudePlanWindows =
-    provider?.driver === "claudeAgent" &&
-    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
-  const exhausted = windows.filter(
-    (window) =>
-      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      (window.usedPercent ?? 0) >= 100 &&
-      (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model == null ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
-  );
-  if (model === undefined) return exhausted[0];
+  if (!provider) return undefined;
+  const exhausted = modelUsageWindows(provider, model).filter((window) => {
+    const resetsAt = resetMillis(window);
+    return (window.usedPercent ?? 0) >= 100 && (resetsAt === null || resetsAt > now);
+  });
+  if (model !== null) {
+    if (model === undefined || provider.driver !== "cursor") return exhausted[0];
+    // The total caps every model. Auto can fall back to the API pool.
+    const pool = (id: string) => exhausted.find((window) => window.id === id);
+    const api = pool("apiPercentUsed");
+    return (
+      pool("totalPercentUsed") ??
+      (CURSOR_AUTO_MODEL.test(model) ? pool("autoPercentUsed") && api : api)
+    );
+  }
   // A null model asks when the first usable pool reopens for the account.
   // Within a pool, every exhausted window must reset before it is usable.
-  if (model === null) {
-    const limits = exhausted
-      .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
-    switch (provider?.driver) {
-      case "claudeAgent": {
-        // Extra spend is a fallback when the subscription includes rolling allowances.
-        const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
-        return limits.find(
-          ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
-        );
-      }
-      case "cursor":
-        return (
-          limits.find(({ id }) => id === "totalPercentUsed") ??
-          limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1]
-        );
-      case "antigravity": {
-        const pools = new Set<string>();
-        return limits.find(({ id }) => {
-          const pool = /^(gemini|3p)-/.exec(id)?.[1];
-          if (!pool) return true;
-          pools.add(pool);
-          return pools.size === 2;
-        });
-      }
-      default:
-        return limits[0];
-    }
-  }
-  switch (provider?.driver) {
+  const limits = exhausted
+    .filter((window) => !window.modelIds && !window.providerIds)
+    .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+  switch (provider.driver) {
     case "claudeAgent":
-      return exhausted.find((window) => windowLimitsModel(window, model));
-    case "cursor": {
-      // The total caps every model; Auto models fall back to the API pool. Unreported pools are not spent.
-      const pool = (id: string) => exhausted.find((window) => window.id === id);
-      const api = pool("apiPercentUsed");
+      return limits.find(({ id }) => !id.startsWith(SCOPED_WINDOW_PREFIX));
+    case "cursor":
       return (
-        pool("totalPercentUsed") ??
-        (/^(auto|default|grok|composer)/.test(model) ? pool("autoPercentUsed") && api : api)
+        limits.find(({ id }) => id === "totalPercentUsed") ??
+        limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1]
       );
-    }
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
+      const pools = new Set<string>();
+      return limits.find(({ id }) => {
+        const pool = /^(gemini|3p)-/.exec(id)?.[1];
+        if (!pool) return true;
+        pools.add(pool);
+        return pools.size === 2;
       });
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
     default:
-      return exhausted[0];
+      return limits[0];
   }
 }
 
-/** The windows that meter `model` on this account, to compare headroom between accounts. */
-function modelUsageWindows(provider: ServerProvider, model: string) {
+/** Without a specific model, keep all plan windows for the account-level checks. */
+function modelUsageWindows(provider: ServerProvider, model?: string | null) {
   const windows = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
   const hasClaudePlanWindows =
     provider.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  // Antigravity's saved default aliases the model advertised by this account.
+  const family =
+    provider.driver === "antigravity" && model != null
+      ? (provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model).match(
+          /^(gemini|claude|gpt)-/,
+        )?.[1]
+      : undefined;
   return windows.filter((window) => {
+    if (hasClaudePlanWindows && window.id === "monthly_spend") return false;
+    if (model == null) return true;
     if (window.modelIds && !window.modelIds.includes(model)) return false;
     if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
     switch (provider.driver) {
+      case "cursor":
+        return window.id !== "autoPercentUsed" || CURSOR_AUTO_MODEL.test(model);
       case "claudeAgent":
-        return (
-          !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-          windowLimitsModel(window, model)
-        );
+        return windowLimitsModel(window, model);
       case "antigravity": {
-        // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-        // A saved default is an alias of the model the instance advertises as its default.
-        const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-        const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return (
           pool === undefined ||
@@ -201,36 +164,6 @@ function isUsableSelection(candidate: ModelSelection, input: AccountChoiceInput)
   );
 }
 
-/**
- * With `fallbackToAvailableAccounts` on and the selection's account out of usage (`exhausted`
- * when a turn just said so), prefer the same model, then a same-provider default, then other providers.
- */
-export function availableAccountSelection(
-  input: AccountChoiceInput & {
-    readonly selection: ModelSelection;
-    readonly exhausted?: boolean;
-    readonly sameModelOnly?: boolean;
-    readonly excludedInstances?: ReadonlySet<ProviderInstanceId>;
-  },
-): ModelSelection | null {
-  if (!input.settings?.fallbackToAvailableAccounts) return null;
-  const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
-  if (!provider) return null;
-  if (!input.exhausted && !exhaustedUsageWindow(provider, input.now, input.selection.model)) {
-    return null;
-  }
-  return (
-    automaticFallbackSelections(
-      input.selection,
-      provider,
-      input.providers,
-      input.now,
-      input.sameModelOnly,
-      input.excludedInstances,
-    ).find((candidate) => isUsableSelection(candidate, input)) ?? null
-  );
-}
-
 export function resolveNewThreadModelSelection(
   input: AccountChoiceInput & {
     readonly defaultSelection: ModelSelection | null;
@@ -260,28 +193,29 @@ export function resolveNewThreadModelSelection(
   };
 }
 
-/** Other accounts of the exhausted provider first, then other providers, most headroom first. */
-function automaticFallbackSelections(
-  selection: ModelSelection,
-  exhausted: ServerProvider,
-  providers: readonly ServerProvider[],
-  now: number,
-  sameModelOnly = false,
-  excludedInstances?: ReadonlySet<ProviderInstanceId>,
-): ModelSelection[] {
-  // Only accounts that report limits: an unknown balance could be pay-per-use or already spent.
-  const headroom = (entry: ServerProvider, model: string) => {
-    const windows = entry.usageLimits?.unavailable ? [] : modelUsageWindows(entry, model);
-    if (windows.length === 0) return null;
-    const left = windows.map((window) =>
-      window.resetsAt && Date.parse(window.resetsAt) <= now ? 100 : remainingPercent(window),
-    );
-    return Math.min(...left);
-  };
+/**
+ * With `fallbackToAvailableAccounts` on and the selection's account out of usage (`exhausted`
+ * when a turn just said so), prefer the same model, then a same-provider default, then other providers.
+ */
+export function availableAccountSelection(
+  input: AccountChoiceInput & {
+    readonly selection: ModelSelection;
+    readonly exhausted?: boolean;
+    readonly sameModelOnly?: boolean;
+    readonly excludedInstances?: ReadonlySet<ProviderInstanceId>;
+  },
+): ModelSelection | null {
+  if (!input.settings?.fallbackToAvailableAccounts) return null;
+  const { selection, providers, now, sameModelOnly, excludedInstances } = input;
+  const exhausted = providers.find((entry) => entry.instanceId === selection.instanceId);
+  if (!exhausted || (!input.exhausted && !exhaustedUsageWindow(exhausted, now, selection.model))) {
+    return null;
+  }
+
+  const matchesModel = (item: ServerProvider["models"][number], id: string) =>
+    item.slug === id || item.aliases?.includes(id) === true;
   const sourceModel =
-    exhausted.models.find(
-      (item) => item.slug === selection.model || item.aliases?.includes(selection.model),
-    )?.slug ?? selection.model;
+    exhausted.models.find((item) => matchesModel(item, selection.model))?.slug ?? selection.model;
   const resolveAccountKey = accountKeyResolver(providers.map(nativeReport));
   const excludedLogins = new Set(
     providers.flatMap((entry) => {
@@ -290,7 +224,7 @@ function automaticFallbackSelections(
       return key === null ? [] : [key];
     }),
   );
-  return providers
+  const ranked = providers
     .flatMap((entry) => {
       const login = resolveAccountKey(nativeReport(entry));
       if (
@@ -305,9 +239,7 @@ function automaticFallbackSelections(
       // An alias names a model per account (each account's own default), so match on the
       // model it resolves to on the exhausted account.
       const sameModel = sameDriver
-        ? entry.models.find(
-            (item) => item.slug === sourceModel || item.aliases?.includes(sourceModel),
-          )
+        ? entry.models.find((item) => matchesModel(item, sourceModel))
         : undefined;
       const fallbackModel = sameModelOnly
         ? undefined
@@ -315,21 +247,26 @@ function automaticFallbackSelections(
       // Same model first, then the account's default as its own candidate.
       return [sameModel, fallbackModel === sameModel ? undefined : fallbackModel].flatMap(
         (model) => {
-          if (!model) return [];
-          const left = headroom(entry, model.slug);
-          if (left === null) return [];
+          if (!model || entry.usageLimits?.unavailable) return [];
+          // An unknown balance could be pay-per-use or already spent.
+          const windows = modelUsageWindows(entry, model.slug);
+          if (windows.length === 0) return [];
           const keepsModel = model === sameModel;
           const candidate: ModelSelection = keepsModel
             ? {
                 ...selection,
                 instanceId: entry.instanceId,
                 // Send the concrete slug where this account resolves the alias elsewhere.
-                model:
-                  model.slug === selection.model || model.aliases?.includes(selection.model)
-                    ? selection.model
-                    : model.slug,
+                model: matchesModel(model, selection.model) ? selection.model : model.slug,
               }
             : { instanceId: entry.instanceId, model: model.slug };
+          if (!isUsableSelection(candidate, input)) return [];
+          const left = Math.min(
+            ...windows.map((window) => {
+              const resetsAt = resetMillis(window);
+              return resetsAt !== null && resetsAt <= now ? 100 : remainingPercent(window);
+            }),
+          );
           return [{ candidate, sameDriver, keepsModel, left }];
         },
       );
@@ -339,8 +276,8 @@ function automaticFallbackSelections(
         Number(b.sameDriver) - Number(a.sameDriver) ||
         Number(b.keepsModel) - Number(a.keepsModel) ||
         b.left - a.left,
-    )
-    .map(({ candidate }) => candidate);
+    );
+  return ranked[0]?.candidate ?? null;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

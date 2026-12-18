@@ -10578,6 +10578,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           found,
         );
       }
+      // A limit without a reset still moves accounts, though no retry branch takes it.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', json('null'))
+        WHERE run_id = ${original.id} AND type = 'error'`;
+      for (const switchAccountsSince of [undefined, DateTime.subtract(now, { minutes: 1 })]) {
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({
+            ...recoveryOptions,
+            autoResume: true,
+            ...(switchAccountsSince === undefined ? {} : { switchAccountsSince }),
+          })).some((row) => row.id === threadId),
+          switchAccountsSince !== undefined,
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE run_id = ${original.id} AND type = 'error'`;
       // A subagent whose parent was archived is not moved to another account.
       const parentId = ThreadId.make("thread:limit-shell:archived-parent");
       yield* store.apply(
