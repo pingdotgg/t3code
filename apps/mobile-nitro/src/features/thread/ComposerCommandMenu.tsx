@@ -269,6 +269,7 @@ function slashItems(input: {
 }): CommandItem[] {
   const { resolve } = input;
   const query = input.trigger.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -307,7 +308,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -1022,13 +1024,14 @@ export const ComposerCommandMenu = memo(
     useEffect(() => {
       if (!cwd || !instanceId) return;
       let unmount: (() => void) | null = null;
+      const refreshAtom = providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd });
       const start = () => {
-        unmount = appAtomRegistry.mount(
-          providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }),
-        );
+        unmount = appAtomRegistry.mount(refreshAtom);
       };
       if (open) {
         start();
+        // A mount reuses the atom's last plan; opening the menu is the check that renews it.
+        appAtomRegistry.refresh(refreshAtom);
         return () => unmount?.();
       }
       const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);

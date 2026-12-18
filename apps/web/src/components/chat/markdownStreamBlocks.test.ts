@@ -2,7 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -97,6 +97,16 @@ describe("splitMarkdownBlocks", () => {
 
   it("keeps splitting when a later chunk resumes from the last finished block", () => {
     splitMarkdownBlocks("# One\n\n## Two\n\n");
+    const first = splitMarkdownStreamBlocks("# One\n\n## Two\n\nPara");
+    const second = splitMarkdownStreamBlocks("# One\n\n## Two\n\nParagraph continues");
+    expect(first).toEqual({
+      finished: ["# One\n\n", "## Two\n\n"],
+      finishedLength: "# One\n\n## Two\n\n".length,
+      tail: "Para",
+    });
+    expect(second?.finished).toBe(first?.finished);
+    expect(second?.finishedLength).toBe(first?.finishedLength);
+    expect(second?.tail).toBe("Paragraph continues");
     expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
       "# One\n\n",
       "## Two\n\n",

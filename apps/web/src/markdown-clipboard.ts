@@ -389,10 +389,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     let start: number | undefined;
     let end = 0;
+    const item = node.parentElement?.closest("li");
     for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
       let match = characters.exec(plain);
       // List markers are not HTML text, but some apps write them into the plain text.
-      const item = node.parentElement?.closest("li");
       if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
         LIST_MARKER.lastIndex = match.index;
         if (LIST_MARKER.test(plain)) {
@@ -469,8 +469,17 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
-  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
-    return shown;
+  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
+    if (!inTableCell) return shown;
+    // Copy as Markdown has no HTML fallback. A neighboring "+" can become part of
+    // the local name, and a trailing word can extend the domain.
+    let start = anchor;
+    while (!start.previousSibling && start.parentElement?.tagName === "SPAN") {
+      start = start.parentElement;
+    }
+    const before = start.previousSibling?.textContent ?? "";
+    if (!/[\w.+-]$/.test(before) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
+  }
   return markdownAnchor(label, href, inTableCell);
 }
 
@@ -609,6 +618,11 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
         );
       }
       return protectVerbatim(wrapInlineCode(content));
+    }
+    case "SUP":
+    case "SUB": {
+      const content = serializeChildren(element, inTableCell, following);
+      return scriptNumber(element, content) ?? content;
     }
     case "STRONG":
     case "B":
@@ -935,6 +949,21 @@ const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
+/**
+ * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
+ * distinct from 109 in plain text. Linked footnotes and other markup are left alone.
+ */
+function scriptNumber(element: Element, text: string): string | null {
+  if (element.tagName !== "SUP" && element.tagName !== "SUB") return null;
+  if (element.children.length || !/^[+−-]?\d+$/.test(text)) return null;
+  const [digits, plus, minus] =
+    element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+  return text
+    .replace("+", plus)
+    .replace(/[−-]/, minus)
+    .replace(/\d/g, (digit) => digits[Number(digit)]!);
+}
+
 /** Preformatted text keeps its lines and spacing as breaks and nonbreaking spaces. */
 function preformattedCellText(text: string): string {
   return text
@@ -958,8 +987,20 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(checkboxMarker(element));
       continue;
     }
+    if (element.hasAttribute("data-footnote-ref")) {
+      // Bracketed so a reference after a number ("12" + "1") does not copy as "121".
+      parts.push("[");
+      collectHtmlCellText(element, parts, preformatted);
+      parts.push("]");
+      continue;
+    }
     if (element.hasAttribute("data-markdown-math")) {
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
+      continue;
+    }
+    const scripted = scriptNumber(element, element.textContent ?? "");
+    if (scripted !== null) {
+      parts.push(scripted);
       continue;
     }
     if (element.tagName === "BR") {

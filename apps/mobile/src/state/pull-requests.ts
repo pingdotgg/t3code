@@ -48,7 +48,15 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
 export const filesViewedReadsKey = (target: {
   readonly environmentId: EnvironmentId;
   readonly input: PullRequestRef;
-}) => JSON.stringify([target.environmentId, target.input]);
+}) =>
+  // Field by field: the query hands its answer handler a normalized reference, not the caller's.
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Completed server reads of each viewed-files query; unchanged answers are structurally shared. */
 export const filesViewedReadsFamily = Atom.family((_key: string) =>

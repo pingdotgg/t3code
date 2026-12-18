@@ -84,13 +84,13 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
 
 /**
  * Moves threads into or out of groups, each on its own environment. A thread that changed group
- * since the caller read it keeps its newer group.
+ * since the caller read it keeps its newer group. Returns the changes that failed.
  */
 export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly GroupChange[]) => {
+  return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -109,6 +109,7 @@ export function useSetThreadGroups() {
           gt`Check the connection and try again.`,
       });
     }
+    return changes.filter((_, index) => results[index]?._tag === "Failure");
   };
 }
 
@@ -151,6 +152,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       : undefined,
   );
   const [busy, setBusy] = useState(false);
+  // After a partial failure, retry only the threads that did not move: the moved ones no longer
+  // match their snapshot group, so resending them would fail the server's membership check.
+  const [pendingThreads, setPendingThreads] = useState(
+    request.kind === "add" ? request.threads : [],
+  );
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
   // Match only offered groups so typing a name cannot silently reopen a settled group.
@@ -164,10 +170,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
       request.kind === "add"
-        ? request.threads
+        ? pendingThreads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
-    await setGroups(targets.map((thread) => ({ thread, group: target })));
-    close();
+    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (failed.length === 0) {
+      close();
+      return;
+    }
+    setPendingThreads(failed.map((change) => change.thread));
+    setBusy(false);
   };
 
   const title =
