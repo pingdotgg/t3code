@@ -788,7 +788,21 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               ...global.stdout.split("\n").filter(Boolean),
               ...(system.exitCode === 0 ? system.stdout.split("\n").filter(Boolean) : []),
             ];
-            return sources.every((file) => path.isAbsolute(file));
+            if (!sources.every((file) => path.isAbsolute(file))) return false;
+            // The driver rereads config that pulls in files it does not watch, such as an inherited includeIf.
+            const unwatched = yield* vcsProcess.run({
+              operation: "test.git",
+              command: "git",
+              cwd,
+              args: [
+                "config",
+                "--name-only",
+                "--get-regexp",
+                "^(include\\..*|includeif\\..*|extensions\\.worktreeconfig)$",
+              ],
+              allowNonZeroExit: true,
+            });
+            return unwatched.stdout.trim() === "";
           }).pipe(Effect.orDie);
         const write = (file: string, contents: string) =>
           fileSystem
