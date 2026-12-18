@@ -3,10 +3,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -35,20 +32,9 @@ import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { isStudioChildThread } from "./studioThreads";
+import { isStudioChildThread, studioThreadBucket } from "./studioThreads";
 
 type StudioThreadFilter = "all" | "needs-you" | "active" | "resolved";
-
-function threadBucket(
-  thread: EnvironmentThreadShell,
-): "needs-you" | "active" | "idle" | "resolved" {
-  if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
-    return "needs-you";
-  }
-  if (threadRuntimeIsActive(thread.runtime)) return "active";
-  if (thread.settledAt !== null) return "resolved";
-  return "idle";
-}
 
 function StudioThreadGroupSection({
   title,
@@ -144,10 +130,10 @@ export function StudioThreadsPanel({
       )
     : studioThreads;
 
-  const needsYou = searched.filter((thread) => threadBucket(thread) === "needs-you");
-  const active = searched.filter((thread) => threadBucket(thread) === "active");
-  const idle = searched.filter((thread) => threadBucket(thread) === "idle");
-  const resolved = searched.filter((thread) => threadBucket(thread) === "resolved");
+  const needsYou = searched.filter((thread) => studioThreadBucket(thread) === "needs-you");
+  const active = searched.filter((thread) => studioThreadBucket(thread) === "active");
+  const idle = searched.filter((thread) => studioThreadBucket(thread) === "idle");
+  const resolved = searched.filter((thread) => studioThreadBucket(thread) === "resolved");
 
   const openInSideTab = (thread: EnvironmentThreadShell) => {
     useRightPanelStore.getState().openThread(threadRef, thread.id);
@@ -175,7 +161,7 @@ export function StudioThreadsPanel({
   };
 
   const renderRow = (thread: EnvironmentThreadShell) => {
-    const bucket = threadBucket(thread);
+    const bucket = studioThreadBucket(thread);
     const isOpenInPane = openSideThreadIds.has(thread.id);
     const attention = thread.hasPendingApprovals
       ? gt`Approval`

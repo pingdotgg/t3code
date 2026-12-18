@@ -33,8 +33,20 @@ export function SidebarProjectRow(props: {
   readonly menuLabel?: string;
   /** `MenuItem`s of the "…" menu; without them the row has no menu. */
   readonly menuItems?: ReactNode;
+  /** Optional disclosure toggle kept anchored at the trailing edge of the row. */
+  readonly disclosure?: ReactNode;
 }) {
-  const { label, icon, isActive, newChatLabel, onSelect, onNewChat, menuLabel, menuItems } = props;
+  const {
+    label,
+    icon,
+    isActive,
+    newChatLabel,
+    onSelect,
+    onNewChat,
+    menuLabel,
+    menuItems,
+    disclosure,
+  } = props;
   const [menuOpen, setMenuOpen] = useState(false);
 
   // The menu popup is portaled, but its React events still bubble through
@@ -124,6 +136,7 @@ export function SidebarProjectRow(props: {
             <TooltipPopup side="top">{newChatLabel}</TooltipPopup>
           </Tooltip>
         </span>
+        {disclosure}
       </SidebarMenuButton>
     </SidebarCompactTooltip>
   );

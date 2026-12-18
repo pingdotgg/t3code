@@ -1,11 +1,22 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   isStudioProject,
   type EnvironmentId,
@@ -17,30 +28,54 @@ import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
   LayersIcon,
+  PanelRightIcon,
   PlusIcon,
+  RotateCcwIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import { SidebarCompactTooltip } from "~/adaptiveSidebar/adaptiveSidebar";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
+import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
+import {
+  resolveThreadStatusPresentation,
+  TopStatusIcon,
+} from "~/components/sidebar/SidebarThreadRow";
 import { Collapsible, CollapsiblePanel } from "~/components/ui/collapsible";
-import { MenuItem } from "~/components/ui/menu";
-import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   useSidebar,
 } from "~/components/ui/sidebar";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
+import { claimSidebarThreads } from "~/product/sidebarThreadClaims";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
+  SIDEBAR_ACTION_BUTTON,
+  SIDEBAR_ICON_SIZE,
   SIDEBAR_MENU_SCOPE,
   SIDEBAR_SECTION_GAP,
   SIDEBAR_SECTION_HEADER_GAP,
@@ -52,20 +87,210 @@ import {
 } from "~/sidebarProjects/SidebarSectionHeader";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
+import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { useUiStateStore } from "~/uiStateStore";
+import {
+  collectClaimedStudioThreadKeys,
+  isStudioChildThread,
+  selectVisibleStudioSidebarThreads,
+  sortStudioSidebarThreads,
+  studioThreadBucket,
+} from "./studioThreads";
 
 const SIDEBAR_STUDIOS_OPEN_STORAGE_KEY = "cue:sidebar-studios-open";
+const SIDEBAR_STUDIO_COLLAPSED_STORAGE_KEY = "cue:sidebar-studio-collapsed-ids";
+const DEFAULT_VISIBLE_STUDIO_THREADS = 6;
+const EMPTY_STRING_ARRAY: ReadonlyArray<string> = [];
+const CollapsedStudioIdsSchema = Schema.Array(Schema.String);
+
+function SidebarStudioChildRow({
+  thread,
+  isActive,
+  linkedProjectTitle,
+  lastVisitedAt,
+  onOpen,
+  onOpenInSidePanel,
+  onToggleSettled,
+  onArchive,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly isActive: boolean;
+  readonly linkedProjectTitle: string | undefined;
+  readonly lastVisitedAt: string | undefined;
+  readonly onOpen: () => void;
+  readonly onOpenInSidePanel: () => void;
+  readonly onToggleSettled: () => void;
+  readonly onArchive: () => void;
+}) {
+  const gt = useGT();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const rowWithVisit = { ...thread, lastVisitedAt };
+  const rowStatus = resolveThreadListRowStatus(rowWithVisit);
+  const unread = rowStatus === "ready" && hasUnseenCompletion(rowWithVisit);
+  const statusPresentation = resolveThreadStatusPresentation(gt, {
+    status: rowStatus,
+    goal: thread.goal?.status === "active",
+    woke: false,
+    unread,
+  });
+  const bucket = studioThreadBucket(thread);
+  const isSettled = thread.settledAt !== null;
+  const isEmphasized = isActive || bucket === "needs-you" || bucket === "active" || unread;
+
+  const isRowEvent = (event: ReactMouseEvent | ReactKeyboardEvent) => {
+    const target = event.target as Element;
+    return event.currentTarget.contains(target) && target.closest("button") === null;
+  };
+
+  const tooltipLines = [
+    thread.title,
+    [linkedProjectTitle, statusPresentation?.label].filter(Boolean).join(" · "),
+  ].filter((line) => line.length > 0);
+
+  return (
+    <SidebarMenuSubItem>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <SidebarMenuSubButton
+              size="sm"
+              isActive={isActive}
+              render={
+                <div
+                  role="button"
+                  tabIndex={0}
+                  data-testid={`sidebar-studio-thread-${thread.id}`}
+                  className={cn(
+                    "group/sidebar-row",
+                    menuOpen && !isActive && "bg-sidebar-row-hover",
+                  )}
+                />
+              }
+              onClick={(event) => {
+                if (isRowEvent(event)) onOpen();
+              }}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                onOpen();
+              }}
+              onContextMenu={(event) => {
+                if (!event.currentTarget.contains(event.target as Element)) return;
+                event.preventDefault();
+                setMenuOpen(true);
+              }}
+            />
+          }
+        >
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
+            {statusPresentation !== null ? (
+              <TopStatusIcon
+                icon={statusPresentation.icon}
+                className={statusPresentation.className}
+              />
+            ) : isSettled ? (
+              <CircleCheckIcon
+                aria-hidden
+                className="size-3.5 shrink-0 text-sidebar-muted-foreground/55"
+              />
+            ) : (
+              <span aria-hidden className="size-1.5 rounded-full bg-sidebar-muted-foreground/35" />
+            )}
+          </span>
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              isEmphasized
+                ? "font-medium text-sidebar-foreground"
+                : isSettled
+                  ? "text-sidebar-muted-foreground/70"
+                  : "text-sidebar-muted-foreground",
+            )}
+          >
+            {thread.title}
+          </span>
+          <span
+            className={cn(
+              "items-center",
+              menuOpen
+                ? "flex"
+                : "hidden group-focus-within/sidebar-row:flex group-any-hover/sidebar-row:flex",
+            )}
+          >
+            <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+              <MenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={gt`Actions for ${{ thread: thread.title }}`}
+                    className={SIDEBAR_ACTION_BUTTON}
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup side="bottom" align="end">
+                <MenuItem onClick={onOpenInSidePanel}>
+                  <PanelRightIcon className="size-4" />
+                  <T>Open in side panel</T>
+                </MenuItem>
+                <MenuItem onClick={onToggleSettled}>
+                  {isSettled ? (
+                    <>
+                      <RotateCcwIcon className="size-4" />
+                      <T>Reopen thread</T>
+                    </>
+                  ) : (
+                    <>
+                      <CircleCheckIcon className="size-4" />
+                      <T>Mark resolved</T>
+                    </>
+                  )}
+                </MenuItem>
+                <MenuItem onClick={onArchive}>
+                  <ArchiveIcon className="size-4" />
+                  <T>Archive thread</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup side="right" className="max-w-64">
+          <div className="flex flex-col gap-0.5">
+            <span className="font-medium">{tooltipLines[0]}</span>
+            {tooltipLines[1] ? (
+              <span className="text-2xs text-muted-foreground">{tooltipLines[1]}</span>
+            ) : null}
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+    </SidebarMenuSubItem>
+  );
+}
 
 export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, state: sidebarState } = useSidebar();
   const handleNewThread = useNewThreadHandler();
   const updateProject = useAtomCommand(projectEnvironment.update);
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const settleThread = useAtomCommand(threadEnvironment.settle);
+  const unsettleThread = useAtomCommand(threadEnvironment.unsettle);
+  const archiveThread = useAtomCommand(threadEnvironment.archive);
   const [open, setOpen] = useLocalStorage(SIDEBAR_STUDIOS_OPEN_STORAGE_KEY, true, Schema.Boolean);
+  const [collapsedStudioIds, setCollapsedStudioIds] = useLocalStorage(
+    SIDEBAR_STUDIO_COLLAPSED_STORAGE_KEY,
+    EMPTY_STRING_ARRAY,
+    CollapsedStudioIdsSchema,
+  );
+  const [showAllStudioKeys, setShowAllStudioKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
 
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -73,6 +298,45 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
   const studios = projects
     .filter((project) => project.archivedAt == null && isStudioProject(project))
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+
+  const projectTitlesByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+  );
+
+  // Claim active Studio threads (main chat + nested children) so they live under
+  // their Studio folder instead of cluttering the flat Threads list below.
+  const claimedStudioKeys = collectClaimedStudioThreadKeys(studios, threads);
+  const claimedStudioSignature = claimedStudioKeys.join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Studio threads in the external sidebar claim store while this section is mounted
+  useEffect(() => {
+    if (claimedStudioSignature.length === 0) return;
+    return claimSidebarThreads("studios", claimedStudioSignature.split("\n"));
+  }, [claimedStudioSignature]);
+
+  const collapsedSet = new Set(collapsedStudioIds);
+  const isCompactRail = !isMobile && sidebarState === "collapsed";
+
+  const toggleStudioExpanded = (studioKey: string) => {
+    setCollapsedStudioIds((current) =>
+      current.includes(studioKey)
+        ? current.filter((key) => key !== studioKey)
+        : [...current, studioKey],
+    );
+  };
+
+  const expandStudio = (studioKey: string) => {
+    setCollapsedStudioIds((current) =>
+      current.includes(studioKey) ? current.filter((key) => key !== studioKey) : current,
+    );
+  };
+
+  const toggleStudioShowAll = (studioKey: string) => {
+    setShowAllStudioKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(studioKey)) next.add(studioKey);
+      return next;
+    });
+  };
 
   const openStudiosHome = (create = false) => {
     if (isMobile) setOpenMobile(false);
@@ -93,6 +357,28 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
     void router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(ref),
+    });
+  };
+
+  const openStudioChildThread = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    if (isMobile) setOpenMobile(false);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+    });
+  };
+
+  const openStudioChildInSidePanel = (
+    environmentId: EnvironmentId,
+    mainThreadId: ThreadId,
+    childThreadId: ThreadId,
+  ) => {
+    if (isMobile) setOpenMobile(false);
+    const mainRef = scopeThreadRef(environmentId, mainThreadId);
+    useRightPanelStore.getState().openThread(mainRef, childThreadId);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(mainRef),
     });
   };
 
@@ -157,6 +443,11 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
     }
   };
 
+  const activeThreadKey =
+    threads
+      .filter((thread) => pathname === `/${thread.environmentId}/${thread.id}`)
+      .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))[0] ?? null;
+
   return (
     <Collapsible
       open={open}
@@ -192,7 +483,7 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                       isActive={pathname === "/studios"}
                       onClick={() => openStudiosHome(false)}
                     >
-                      <LayersIcon className="size-3.5 text-muted-foreground" />
+                      <LayersIcon className="text-muted-foreground" />
                       <span className="flex-1 truncate">
                         <T>All studios</T>
                       </span>
@@ -204,39 +495,74 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
               {studios.map((studio) => {
                 const mainThreadId = studio.studioMainThreadId;
                 if (mainThreadId == null) return null;
-                const studioThreads = threads.filter(
+                const studioKey = `${studio.environmentId}:${studio.id}`;
+                const mainThread = threads.find(
                   (thread) =>
-                    thread.environmentId === studio.environmentId && thread.projectId === studio.id,
+                    thread.environmentId === studio.environmentId && thread.id === mainThreadId,
                 );
-                const activeCount = studioThreads.filter((thread) =>
+                const childThreads = sortStudioSidebarThreads(
+                  threads.filter((thread) =>
+                    isStudioChildThread(thread, {
+                      environmentId: studio.environmentId,
+                      projectId: studio.id,
+                      mainThreadId,
+                    }),
+                  ),
+                );
+                const allStudioThreads = mainThread ? [mainThread, ...childThreads] : childThreads;
+                const activeCount = allStudioThreads.filter((thread) =>
                   threadRuntimeIsActive(thread.runtime),
                 ).length;
-                const needsInputCount = studioThreads.filter(
+                const needsInputCount = allStudioThreads.filter(
                   (thread) => thread.hasPendingApprovals || thread.hasPendingUserInput,
                 ).length;
-                const isActive = studioThreads.some(
+                const mainNeedsInput =
+                  mainThread !== undefined &&
+                  (mainThread.hasPendingApprovals || mainThread.hasPendingUserInput);
+                const mainIsActiveRuntime =
+                  mainThread !== undefined && threadRuntimeIsActive(mainThread.runtime);
+
+                const isOnMainChat = pathname === `/${studio.environmentId}/${mainThreadId}`;
+                const isOnChildThread = childThreads.some(
                   (thread) => pathname === `/${thread.environmentId}/${thread.id}`,
                 );
+                const hasChildren = childThreads.length > 0;
+                const isExpanded = hasChildren && !collapsedSet.has(studioKey);
+                const isParentActive =
+                  isOnMainChat || (isOnChildThread && (!isExpanded || isCompactRail));
 
-                const badge =
-                  needsInputCount > 0 ? (
+                const showSummaryDot =
+                  !isExpanded || isCompactRail
+                    ? needsInputCount > 0 || activeCount > 0
+                    : mainNeedsInput || mainIsActiveRuntime;
+                const dotIsWarning =
+                  !isExpanded || isCompactRail ? needsInputCount > 0 : mainNeedsInput;
+
+                const badge = showSummaryDot ? (
+                  dotIsWarning ? (
                     <span
-                      aria-label={gt`${{ count: needsInputCount }} waiting on you`}
+                      aria-label={gt`${{ count: needsInputCount || 1 }} waiting on you`}
                       className="size-1.5 shrink-0 rounded-full bg-warning"
                     />
-                  ) : activeCount > 0 ? (
+                  ) : (
                     <span
-                      aria-label={gt`${{ count: activeCount }} active`}
+                      aria-label={gt`${{ count: activeCount || 1 }} active`}
                       className="size-1.5 shrink-0 rounded-full bg-info"
                     />
-                  ) : null;
+                  )
+                ) : null;
 
                 const icon = (
-                  <span className="relative flex size-4 shrink-0 items-center justify-center">
+                  <span
+                    className={cn(
+                      "relative flex shrink-0 items-center justify-center",
+                      SIDEBAR_ICON_SIZE,
+                    )}
+                  >
                     {studio.projectIcon || studio.faviconPath ? (
-                      <ProjectFavicon project={studio} className="size-4" />
+                      <ProjectFavicon project={studio} className={SIDEBAR_ICON_SIZE} />
                     ) : (
-                      <LayersIcon className="size-3.5 text-muted-foreground" />
+                      <LayersIcon className="size-4 text-muted-foreground" />
                     )}
                     {badge ? (
                       <span className="absolute -top-0.5 -right-0.5 flex">{badge}</span>
@@ -244,18 +570,54 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                   </span>
                 );
 
+                const disclosure = hasChildren ? (
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-label={
+                      isExpanded
+                        ? gt`Collapse threads in ${{ studio: studio.title }}`
+                        : gt`Expand threads in ${{ studio: studio.title }}`
+                    }
+                    data-testid={`sidebar-studio-toggle-${studio.id}`}
+                    onClick={() => toggleStudioExpanded(studioKey)}
+                    className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1 text-2xs text-sidebar-muted-foreground/75 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    {!isExpanded ? (
+                      <span className="tabular-nums">{childThreads.length}</span>
+                    ) : null}
+                    {isExpanded ? (
+                      <ChevronDownIcon aria-hidden className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon aria-hidden className="size-3.5" />
+                    )}
+                  </button>
+                ) : undefined;
+
+                const expandedAll = showAllStudioKeys.has(studioKey);
+                const { visible: visibleChildren, hiddenCount } = selectVisibleStudioSidebarThreads(
+                  childThreads,
+                  {
+                    expandedAll,
+                    activeThreadKey,
+                    defaultLimit: DEFAULT_VISIBLE_STUDIO_THREADS,
+                  },
+                );
+
                 return (
-                  <SidebarMenuItem key={`${studio.environmentId}:${studio.id}`}>
+                  <SidebarMenuItem key={studioKey}>
                     <SidebarProjectRow
                       label={studio.title}
                       icon={icon}
-                      isActive={isActive}
+                      isActive={isParentActive}
                       newChatLabel={gt`New thread in ${{ studio: studio.title }}`}
                       onSelect={() => openStudio(studio.environmentId, mainThreadId)}
                       onNewChat={() => {
                         if (isMobile) setOpenMobile(false);
+                        expandStudio(studioKey);
                         void handleNewThread(scopeProjectRef(studio.environmentId, studio.id));
                       }}
+                      disclosure={disclosure}
                       menuLabel={gt`Actions for ${{ studio: studio.title }}`}
                       menuItems={
                         <>
@@ -289,6 +651,75 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                         </>
                       }
                     />
+                    {isExpanded ? (
+                      <SidebarMenuSub data-testid={`sidebar-studio-threads-${studio.id}`}>
+                        {visibleChildren.map((thread) => {
+                          const threadKey = scopedThreadKey(
+                            scopeThreadRef(thread.environmentId, thread.id),
+                          );
+                          const linkedProjectTitle =
+                            thread.projectId !== studio.id
+                              ? projectTitlesByKey.get(
+                                  `${thread.environmentId}:${thread.projectId}`,
+                                )
+                              : undefined;
+                          const lastVisitedAt = resolveThreadLastVisitedAt(
+                            thread.lastVisitedAt,
+                            localLastVisitedAtById[threadKey],
+                          );
+                          return (
+                            <SidebarStudioChildRow
+                              key={threadKey}
+                              thread={thread}
+                              isActive={pathname === `/${thread.environmentId}/${thread.id}`}
+                              linkedProjectTitle={linkedProjectTitle}
+                              lastVisitedAt={lastVisitedAt}
+                              onOpen={() => openStudioChildThread(thread.environmentId, thread.id)}
+                              onOpenInSidePanel={() =>
+                                openStudioChildInSidePanel(
+                                  studio.environmentId,
+                                  mainThreadId,
+                                  thread.id,
+                                )
+                              }
+                              onToggleSettled={() => {
+                                if (thread.settledAt !== null) {
+                                  void unsettleThread({
+                                    environmentId: thread.environmentId,
+                                    input: { threadId: thread.id, reason: "user" },
+                                  });
+                                } else {
+                                  void settleThread({
+                                    environmentId: thread.environmentId,
+                                    input: { threadId: thread.id },
+                                  });
+                                }
+                              }}
+                              onArchive={() => {
+                                void archiveThread({
+                                  environmentId: thread.environmentId,
+                                  input: { threadId: thread.id },
+                                });
+                              }}
+                            />
+                          );
+                        })}
+                        {hiddenCount > 0 ||
+                        (expandedAll && childThreads.length > DEFAULT_VISIBLE_STUDIO_THREADS) ? (
+                          <SidebarMenuSubItem>
+                            <button
+                              type="button"
+                              onClick={() => toggleStudioShowAll(studioKey)}
+                              className="flex h-6 w-full cursor-pointer items-center rounded-md px-2 text-left text-2xs text-sidebar-muted-foreground/75 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              {hiddenCount > 0
+                                ? gt`Show ${{ count: hiddenCount }} more`
+                                : gt`Show less`}
+                            </button>
+                          </SidebarMenuSubItem>
+                        ) : null}
+                      </SidebarMenuSub>
+                    ) : null}
                   </SidebarMenuItem>
                 );
               })}
@@ -300,7 +731,7 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                       isActive={pathname === "/studios"}
                       onClick={() => openStudiosHome(true)}
                     >
-                      <PlusIcon className="size-3.5 text-muted-foreground" />
+                      <PlusIcon className="text-muted-foreground" />
                       <span className="flex-1 truncate text-muted-foreground">
                         <T>New Studio</T>
                       </span>
