@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as WorktreeCreationLock from "./worktreeCreationLock.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
@@ -105,6 +106,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly operation: string;
   readonly cwd: string;
   readonly worktreePath: string;
+  readonly stateDir: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
@@ -234,30 +236,43 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
     return yield* notAWorktree;
-  // Git counts the file's existence as a lock. T3 passes at most one
-  // `--force`, which never removes a locked worktree. Anything but a
-  // confirmed absence refuses.
+  // Git treats even an empty file as a lock. Only a regular file can be ours.
   const lockFile = path.join(adminDir, "locked");
-  const locked = yield* fileSystem.stat(lockFile).pipe(
-    Effect.as(true),
-    Effect.catch((error) =>
-      error.reason._tag === "NotFound"
-        ? Effect.succeed(false)
-        : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
-    ),
-  );
-  if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
+  const inspectFailed = (cause: unknown) =>
+    refuse(`cannot inspect the lock of '${worktreePath}'`, cause);
+  const readLock = fileSystem
+    .lstat(lockFile)
+    .pipe(
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(inspectFailed(error)),
+      ),
     );
+  const lock = yield* readLock;
+  const readReason = fileSystem.readFileString(lockFile).pipe(
+    Effect.map((text) => text.replace(/\r?\n$/, "")),
+    Effect.mapError(inspectFailed),
+  );
+  const reason = lock?.type === "File" ? yield* readReason : "";
+  const abandonedMarker = WorktreeCreationLock.abandonedMarker(
+    input.stateDir,
+    reason,
+    commonDir,
+    worktreePath,
+  );
+  const marker = lock && (yield* abandonedMarker);
+  if (lock && !marker) {
+    if (reason.startsWith("t3-create-"))
+      return yield* refuse(
+        `cannot remove a locked working tree, lock reason: ${reason}. If you own this lock and checkout has stopped, run 'git worktree unlock -- <path>' and retry cleanup.`,
+      );
     return yield* refuse(
       reason === ""
         ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
         : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
     );
   }
-  if (!input.force) {
+  // A crash can leave files that were never claimed by the thread.
+  if (!input.force || marker) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
     const submodules = refuse("working trees containing submodules cannot be moved or removed");
@@ -278,7 +293,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         "status",
         "--porcelain",
         // Leave untracked files for the removal worker so a refusal or rollback keeps them.
-        input.allowUntracked ? "--untracked-files=no" : "--untracked-files=normal",
+        input.allowUntracked && !marker ? "--untracked-files=no" : "--untracked-files=normal",
         "--ignore-submodules=none",
       ],
       maxOutputBytes: STATUS_CHECK_MAX_BYTES,
@@ -288,9 +303,29 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     });
     if (status.stdout !== "" || status.stdoutTruncated)
       return yield* refuse(
-        `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
+        marker
+          ? `'${worktreePath}' contains modified or untracked files. Save them and retry cleanup.`
+          : `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );
   }
+
+  // Status may run filters or take minutes. Recheck ownership and the actual lock
+  // immediately before unlinking it, without a second Git process resolving the path.
+  const changed = refuse(`the lock of '${worktreePath}' changed during removal`);
+  if (lock && marker) {
+    if ((yield* abandonedMarker) !== marker) return yield* changed;
+    const current = yield* readLock;
+    if (
+      current?.type !== "File" ||
+      current.dev !== lock.dev ||
+      Option.getOrUndefined(current.ino) !== Option.getOrUndefined(lock.ino) ||
+      (yield* readReason) !== reason
+    )
+      return yield* changed;
+    yield* fileSystem.remove(lockFile).pipe(Effect.mapError(inspectFailed));
+    yield* fileSystem.remove(marker, { force: true }).pipe(Effect.ignore);
+  }
+  if (yield* readLock) return yield* changed;
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* removeFolder(worktreePath).pipe(

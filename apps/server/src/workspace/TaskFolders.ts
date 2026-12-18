@@ -39,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -47,6 +48,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorktreeCreationLock from "../vcs/worktreeCreationLock.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   removeEmptyDirectory,
@@ -1460,6 +1462,16 @@ const make = Effect.gen(function* () {
         } else {
           yield* linkFolder(taskPlan.projectRoot, empty.projectPath, taskPlan.trackedRepositories);
         }
+        // Persist each claim before Git releases its creation lock. Sibling checkouts
+        // finish concurrently, and a crash can prevent the final folder write.
+        const claims = yield* Semaphore.make(1);
+        const claim = (worktree: TaskFolderRepository) =>
+          claims.withPermits(1)(
+            Effect.suspend(() => {
+              created.push(worktree);
+              return store.put(current()).pipe(Effect.ignoreCause({ log: true }));
+            }),
+          );
         let finished = 0;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
         const skipped: string[] = [];
@@ -1491,7 +1503,7 @@ const make = Effect.gen(function* () {
                     input.startFromOrigin,
                     input.baseBranch,
                     recordBranch(repository.path),
-                    (worktree) => Effect.sync(() => created.push(worktree)),
+                    claim,
                   )
               ).pipe(
                 // A failed checkout removes its own folder; one that went is no longer the thread's.
@@ -1813,7 +1825,41 @@ const make = Effect.gen(function* () {
   const remove: TaskFolders["Service"]["remove"] = Effect.fnUntraced(function* (input) {
     const taskFolder = yield* store.findContaining(input.root);
     if (taskFolder === null || taskFolder.root !== input.root) return { removed: [], kept: [] };
-    return yield* removeLocked(taskFolder, input);
+    if (!input.inspect) return yield* removeLocked(taskFolder, input);
+    // A crash in post-checkout precedes the claim. Only recover a checkout
+    // mapped into this folder whose registration still carries our exact lock.
+    const markers = yield* fileSystem
+      .readDirectory(path.join(config.stateDir, WorktreeCreationLock.directory))
+      .pipe(Effect.orElseSucceed(() => []));
+    const repositories = [...taskFolder.repositories];
+    for (const reason of markers) {
+      const owner = yield* WorktreeCreationLock.readAbandoned(config.stateDir, reason).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      if (!owner) continue;
+      const { repositoryPath, worktreePath } = owner;
+      if (
+        worktreePath === taskFolder.projectPath ||
+        !isWithinRoot(path, worktreePath, taskFolder.root) ||
+        mapped(taskFolder, repositoryPath) !== worktreePath ||
+        repositories.some((entry) => entry.worktreePath === worktreePath)
+      )
+        continue;
+      const admin = yield* linkedGitDir(owner);
+      if (admin === null || (yield* real(path.dirname(path.dirname(admin)))) !== owner.commonDir)
+        continue;
+      const lock = yield* fileSystem
+        .readFileString(path.join(admin, "locked"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      if (lock.replace(/\r?\n$/, "") === reason)
+        repositories.push({ repositoryPath, worktreePath, name: path.basename(repositoryPath) });
+    }
+    if (repositories.length === taskFolder.repositories.length)
+      return yield* removeLocked(taskFolder, input);
+    const recovered = { ...taskFolder, repositories };
+    yield* store.put(recovered);
+    return yield* removeLocked(recovered, input);
   });
 
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.

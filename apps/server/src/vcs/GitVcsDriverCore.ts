@@ -68,6 +68,7 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import * as WorktreeCreationLock from "./worktreeCreationLock.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -1786,6 +1787,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // Synchronous spawn throws (such as E2BIG) arrive as defects.
             Effect.catchDefect((cause) => Effect.fail(spawnError(cause))),
           );
+
+        const recordChild = yield* WorktreeCreationLock.OnSpawn;
+        if (recordChild) yield* recordChild(child.pid);
 
         // A reader that stops early leaves Git blocked on a full pipe, and an uninterruptible
         // caller cannot interrupt the exit wait. Forked so the reader's own error is reported.
@@ -9995,7 +9999,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     const lockReason =
       addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `t3-create-${yield* random.uuidV4()}`
+        ? `t3-create-${yield* WorktreeCreationLock.RunId}-${yield* random.uuidV4()}`
         : undefined;
 
     const checkoutRef = newRefName ?? input.refName;
@@ -10035,8 +10039,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
+    const commonDir = yield* resolveCommonDir;
+    const markers = path.join(stateDir, WorktreeCreationLock.directory);
+    const marker = lockReason && path.join(markers, lockReason);
     const worktreePath = yield* withWorktreeCreationLock(
-      `${yield* resolveCommonDir}\0${targetBranch}`,
+      `${commonDir}\0${targetBranch}`,
       Effect.gen(function* () {
         if (newRefName) {
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
@@ -10068,6 +10075,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
+        const recordChild =
+          marker && commonDir
+            ? Effect.fnUntraced(
+                function* (gitPid: number) {
+                  const record = yield* WorktreeCreationLock.encodeMarker({
+                    repositoryPath: input.cwd,
+                    commonDir,
+                    worktreePath,
+                    gitPid,
+                  });
+                  yield* fileSystem.makeDirectory(markers, { recursive: true });
+                  yield* fileSystem.writeFileString(marker, record);
+                },
+                Effect.catch((cause) =>
+                  Effect.logWarning("could not record a worktree creation", { cause }),
+                ),
+              )
+            : undefined;
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -10140,6 +10165,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : stockCheckout
         ).pipe(
           Effect.andThen(sparseCheckout),
+          Effect.provideService(WorktreeCreationLock.OnSpawn, recordChild),
           Effect.andThen(
             fastCheckout ? checkoutCache.schedule(worktreePath, cacheGeneration) : Effect.void,
           ),
@@ -10182,6 +10208,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.onExit(() =>
           lockReason
             ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
+                Effect.andThen(marker ? fileSystem.remove(marker, { force: true }) : Effect.void),
                 Effect.catch((cause) =>
                   Effect.logWarning("could not unlock a created worktree", { cause }),
                 ),
@@ -10778,6 +10805,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
       worktreePath: target,
+      stateDir,
       force: input.force === true,
       allowUntracked: input.allowUntracked === true,
       execute,
