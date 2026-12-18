@@ -18,6 +18,11 @@ import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { issueTarget, type IssueParams } from "./issueParams";
 
+/** A team key already includes its scope, while an issue number needs its repository. */
+export function issueDisplayKey({ scope, displayKey }: Pick<IssueDetail, "scope" | "displayKey">) {
+  return displayKey.startsWith(`${scope}-`) ? displayKey : `${scope} ${displayKey}`;
+}
+
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
 export function issueStatus(state: IssueState): {
