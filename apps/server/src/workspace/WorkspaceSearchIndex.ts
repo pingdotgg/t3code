@@ -1831,15 +1831,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
     if (Option.isNone(passes)) return Option.none();
+    // Git's -i follows the host locale. Use the ready index's explicit folds for accented literals.
+    const foldedLiteral =
+      !input.useRegex && !input.caseSensitive && foldsCase(input.query)
+        ? foldCaseForLiteralSearch(input.query)
+        : undefined;
     const options = {
-      ignoreCase: !input.caseSensitive,
+      ignoreCase: !input.caseSensitive && foldedLiteral === undefined,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
       onlyMatching: false,
       wholeWord: prefilterWholeWord,
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
+    let result = yield* runGitGrep(
+      foldedLiteral ?? input.query,
+      { ...options, regexMode: regexMode || foldedLiteral !== undefined },
+      passes.value,
+    );
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
@@ -1902,7 +1911,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     const literal = regexMode
       ? undefined
-      : new RegExp(escapeRegExp(input.query), input.caseSensitive ? "gu" : "giu");
+      : new RegExp(
+          foldedLiteral ?? escapeRegExp(input.query),
+          input.caseSensitive || foldedLiteral !== undefined ? "gu" : "giu",
+        );
 
     const isExcludedByIgnoreFiles = makeIgnoreFileFilter();
     const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];

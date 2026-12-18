@@ -213,6 +213,24 @@ interface ClaudeTurnOptions {
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
 }
 
+// A Claude home holding a saved conversation for each id, so resumeThread accepts them.
+const savedClaudeHome = Effect.fn("ClaudeAdapter.test.savedClaudeHome")(function* (
+  ...nativeIds: ReadonlyArray<string>
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-saved-" });
+  const projectDir = path.join(configDir, "projects", "-workspace");
+  yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+  for (const nativeId of nativeIds) {
+    yield* fileSystem.writeFileString(
+      path.join(projectDir, `${nativeId}.jsonl`),
+      `{"type":"user","message":{"role":"user","content":"hello"},"sessionId":"${nativeId}"}\n`,
+    );
+  }
+  return { CLAUDE_CONFIG_DIR: configDir };
+});
+
 const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* (
   options: ClaudeHarnessOptions = {},
 ) {
@@ -1351,7 +1369,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   );
 
   it.effect(
-    "resumeThread fails for empty or missing imported transcripts and accepts saved ones",
+    "resumeThread fails for empty or missing transcripts in this Claude home and accepts saved ones",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1392,17 +1410,50 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           providerThread: withNative("native-thread-saved"),
         });
         assert.equal(saved.nativeThreadRef?.nativeId, "native-thread-saved");
-        const missing = yield* h.runtime.resumeThread({
-          providerThread: withNative("native-thread-missing"),
+        const missing = yield* Effect.flip(
+          h.runtime.resumeThread({ providerThread: withNative("native-thread-missing") }),
+        );
+        assert.equal(missing._tag, "ProviderAdapterResumeThreadError");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "a thread moved to an instance whose Claude home has no transcript for its session does not resume that session",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-other-home-",
         });
-        assert.equal(missing.nativeThreadRef?.nativeId, "native-thread-missing");
-        const missingImport = yield* Effect.flip(
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          query: { sessionId: "native-thread-fresh" },
+        });
+        const providerThread: OrchestrationV2ProviderThread = {
+          ...h.providerThread,
+          providerSessionId: null,
+          nativeThreadRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: "native-thread-not-in-this-home",
+            strength: "strong",
+          },
+          status: "not_loaded",
+        };
+        const resumed = yield* Effect.result(
           h.runtime.resumeThread({
-            providerThread: withNative("native-thread-missing"),
-            importedNativeSession: true,
+            threadId: h.threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            providerThread,
           }),
         );
-        assert.equal(missingImport._tag, "ProviderAdapterResumeThreadError");
+        if (resumed._tag === "Failure") return;
+        yield* h.startTurn("continue", {
+          providerThread: resumed.success,
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        });
+        assert.notEqual(h.claude.latestOptions()?.resume, "native-thread-not-in-this-home");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -2779,7 +2830,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
               )
             : persisted;
 
-        const resumed = yield* makeClaudeHarness();
+        const resumed = yield* makeClaudeHarness({
+          environment: yield* savedClaudeHome(inherited.nativeThreadRef?.nativeId ?? ""),
+        });
         const providerThread = yield* resumed.runtime.resumeThread({ providerThread: inherited });
         yield* fileSystem.writeFile(
           path.join(resumed.attachmentsDir, attachmentRelativePath(document)!),
@@ -4878,6 +4931,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             let linearStatus: "needs-auth" | "connected" = "needs-auth";
             const counts: Array<number> = [];
             const h = yield* makeClaudeHarness({
+              environment: yield* savedClaudeHome(NATIVE_SESSION),
               query: {
                 mcp: {
                   mcpServerStatus: Effect.sync(() => [{ name: "linear", status: linearStatus }]),
