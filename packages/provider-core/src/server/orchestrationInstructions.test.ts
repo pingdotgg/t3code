@@ -125,4 +125,36 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("delivers deferred-proxy instructions on non-ACP prompts including resumed threads", () => {
+    const sys = t3OrchestrationSystemPrompt(true, false, false, "deferred-proxy");
+    assert.include(sys ?? "", "tool_call({ name, arguments })");
+    assert.notInclude(t3OrchestrationSystemPrompt(true, false, false) ?? "", "tool_call(");
+
+    const resumed = t3OrchestrationPrompt({
+      prompt: "Continue.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: true,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      toolExposure: "deferred-proxy",
+      toolExposureDelivered: false,
+    });
+    assert.include(resumed, "tool_call({ name, arguments })");
+
+    const alreadyTold = t3OrchestrationPrompt({
+      prompt: "Continue.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: true,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      toolExposure: "deferred-proxy",
+      toolExposureDelivered: true,
+    });
+    assert.equal(alreadyTold, "Continue.");
+  });
 });

@@ -7,7 +7,12 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import {
+  openCodeCodeModeHtmlRenders,
+  openCodeCodeModeSentMessages,
+  openCodeToolOutput,
+  openCodeToolTurnItem,
+} from "./toolItems.ts";
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -250,5 +255,58 @@ describe("openCodeToolTurnItem", () => {
         { fileName: "/repo/src/two.ts", line: 1, preview: "export const second = 2;" },
       ],
     });
+  });
+
+  it("unwraps deferred-proxy tool_call for direct and Code Mode T3 tools", () => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("proxy-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "tool_call",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: "t3-code-0123456789abcdef_tool_call",
+        input: { name: "html_render", arguments: { title: "Diagram", height: 500 } },
+        output: '{"htmlRender":{"title":"Diagram"}}',
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({
+      type: "dynamic_tool",
+      toolName: "t3-code.html_render",
+      input: { title: "Diagram", height: 500 },
+    });
+
+    const meta = {
+      toolCalls: [
+        {
+          tool: "t3-code-0123456789abcdef.tool_call",
+          status: "completed",
+          input: { name: "html_render", arguments: { title: "Nested", height: 320 } },
+        },
+        {
+          tool: "t3-code-0123456789abcdef.tool_call",
+          status: "completed",
+          input: { name: "send_to_user", arguments: { message: "Done" } },
+        },
+      ],
+    };
+    expect(openCodeCodeModeHtmlRenders(meta, "t3-code-0123456789abcdef")).toEqual([
+      { index: 0, input: { title: "Nested", height: 320 } },
+    ]);
+    expect(openCodeCodeModeSentMessages(meta, "t3-code-0123456789abcdef")).toEqual([
+      { index: 1, input: { message: "Done" } },
+    ]);
   });
 });
