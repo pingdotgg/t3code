@@ -12,6 +12,10 @@ const SWIPE_AXIS_LOCK_DISTANCE = 8;
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
 const MOMENTUM_SAMPLE_SIZE = 5;
+// Safety net for unbracketed wheels or a dropped gestureScrollEnd: long enough that brief
+// pauses mid-swipe do not cancel, short enough that a stray indicator clears quickly.
+const SWIPE_IDLE_TIMEOUT_MS = 800;
+const SWIPE_HIDE_DURATION_MS = 200;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
 type SwipeGesture =
@@ -120,8 +124,43 @@ export function HistorySwipeNavigation() {
   useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
     let gesture: SwipeGesture | null = null;
-    const hideIndicator = () =>
+    let scrollActive = false;
+    let endFrame: number | null = null;
+    let idleTimer: number | null = null;
+    let hideTimer: number | null = null;
+    const clearEndFrame = () => {
+      if (endFrame === null) return;
+      window.cancelAnimationFrame(endFrame);
+      endFrame = null;
+    };
+    const clearIdleTimer = () => {
+      if (idleTimer === null) return;
+      window.clearTimeout(idleTimer);
+      idleTimer = null;
+    };
+    const clearHideTimer = () => {
+      if (hideTimer === null) return;
+      window.clearTimeout(hideTimer);
+      hideTimer = null;
+    };
+    const hideIndicator = () => {
       setSwipe((current) => (current === null ? null : { ...current, tracking: false }));
+      clearHideTimer();
+      hideTimer = window.setTimeout(() => {
+        hideTimer = null;
+        setSwipe((current) => (current?.tracking ? current : null));
+      }, SWIPE_HIDE_DURATION_MS);
+    };
+    const expireIdle = () => {
+      idleTimer = null;
+      scrollActive = false;
+      if (gesture?.kind === "tracking") hideIndicator();
+      gesture = null;
+    };
+    const resetIdleTimer = () => {
+      clearIdleTimer();
+      idleTimer = window.setTimeout(expireIdle, SWIPE_IDLE_TIMEOUT_MS);
+    };
     // The fingers lifted: navigate if the swipe went far enough, then ignore its momentum.
     const release = () => {
       if (gesture?.kind === "tracking" && gesture.distance >= SWIPE_TRIGGER_DISTANCE) {
@@ -132,24 +171,53 @@ export function HistorySwipeNavigation() {
     };
     // Chromium brackets each trackpad scroll, momentum included, with these.
     const unsubscribeScrollBegin = window.desktopBridge?.onTrackpadScrollBegin(() => {
-      if (gesture?.kind === "ignored") gesture = null;
+      if (endFrame !== null) {
+        clearEndFrame();
+      } else if (scrollActive) {
+        clearIdleTimer();
+        if (gesture?.kind === "tracking") hideIndicator();
+        gesture = null;
+      }
+      scrollActive = true;
     });
     const unsubscribeScrollEnd = window.desktopBridge?.onTrackpadScrollEnd(() => {
+      scrollActive = false;
+      clearIdleTimer();
       if (gesture?.kind === "tracking") release();
       gesture = null;
+      clearEndFrame();
+      // IPC can outrun passive wheel events buffered for the next frame; ignore trailing
+      // events from this scroll until that frame finishes so they cannot stick a new indicator.
+      endFrame = window.requestAnimationFrame(() => {
+        endFrame = null;
+      });
     });
     const onWheel = (event: WheelEvent) => {
+      if (endFrame !== null) return;
+      if (event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) {
+        if (gesture !== null || scrollActive) {
+          if (gesture?.kind === "tracking") hideIndicator();
+          gesture = { kind: "ignored" };
+          resetIdleTimer();
+        }
+        return;
+      }
       if (event.shiftKey) {
         if (gesture?.kind === "tracking") hideIndicator();
         gesture = { kind: "ignored" };
+        resetIdleTimer();
         return;
       }
       if (gesture === null) {
-        gesture =
-          event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
-            ? { kind: "ignored" }
-            : { kind: "pending", path: event.composedPath(), y: event.clientY, sumX: 0, sumY: 0 };
+        gesture = {
+          kind: "pending",
+          path: event.composedPath(),
+          y: event.clientY,
+          sumX: 0,
+          sumY: 0,
+        };
       }
+      resetIdleTimer();
       if (gesture.kind === "ignored") return;
       if (gesture.kind === "pending") {
         gesture.sumX += event.deltaX;
@@ -170,6 +238,7 @@ export function HistorySwipeNavigation() {
         if (isMomentumTail(gesture.deltas)) return release();
         gesture.distance = Math.max(0, gesture.distance + delta);
       }
+      clearHideTimer();
       setSwipe({
         direction: gesture.direction,
         progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
@@ -180,6 +249,9 @@ export function HistorySwipeNavigation() {
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => {
+      clearEndFrame();
+      clearIdleTimer();
+      clearHideTimer();
       unsubscribeScrollBegin?.();
       unsubscribeScrollEnd?.();
       window.removeEventListener("wheel", onWheel, { capture: true });
@@ -193,7 +265,7 @@ export function HistorySwipeNavigation() {
 function SwipeIndicator({ direction, progress, y, bounds, tracking }: SwipeIndicatorState) {
   const armed = progress >= 1;
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
-  const hidden = 100 - progress * 50;
+  const hidden = tracking ? 100 - progress * 50 : 100;
   return (
     <div
       aria-hidden="true"
