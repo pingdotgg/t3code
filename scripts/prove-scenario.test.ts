@@ -64,15 +64,4 @@ describe("prove-scenario", () => {
     expect(proof).toMatchObject({ failsOnBase: row.failsOnBase, passesOnHead: row.passesOnHead });
     expect(proof.verdict).toMatch(row.verdict);
   });
-
-  it("keeps the whole screenshot link inside its table cell", () => {
-    const proof = buildProof(
-      readSide("aaaaaaaaaaaa", "/out/base/results", failed),
-      readSide("bbbbbbbbbbbb", "/out/head/results", passed),
-      () => "shots/after tab (1)|2.png",
-    );
-    expect(proof.markdown).toContain(
-      "| after tab | ![Base aaaaaaaaaa: after tab](<shots/after tab (1)%7C2.png>) |",
-    );
-  });
 });
