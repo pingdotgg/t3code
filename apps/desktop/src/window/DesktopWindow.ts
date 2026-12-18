@@ -39,7 +39,6 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   BOT_SHORTCUT_CHANNEL,
-  FLOATING_BOT_BLUR_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
@@ -1234,12 +1233,11 @@ export const make = Effect.gen(function* () {
         );
         floatingBotGlassReady = glassPromise;
         popout.on("blur", () => {
-          if (floatingBotGestureFiber !== null) {
-            if (floatingBotGlass?.isPrimaryMouseButtonDown() === true) return;
+          if (
+            floatingBotGestureFiber !== null &&
+            floatingBotGlass?.isPrimaryMouseButtonDown() !== true
+          ) {
             stopFloatingBotGesture();
-          }
-          if (!window.isDestroyed()) {
-            window.webContents.send(FLOATING_BOT_BLUR_CHANNEL);
           }
         });
         popout.webContents.setWindowOpenHandler(openWebLink);

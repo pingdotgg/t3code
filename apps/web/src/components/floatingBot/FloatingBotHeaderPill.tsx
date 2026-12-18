@@ -12,7 +12,6 @@ import {
   ChevronUpIcon,
   FolderCogIcon,
   Maximize2Icon,
-  PinIcon,
   SettingsIcon,
   XIcon,
 } from "lucide-react";
@@ -67,7 +66,6 @@ export function FloatingBotHeaderPill({
   environmentId,
   status,
   expanded,
-  pinned,
   draggable,
   onPointerDown,
   onPointerMove,
@@ -76,7 +74,6 @@ export function FloatingBotHeaderPill({
   onLostPointerCapture,
   onDoubleClick,
   onToggleExpanded,
-  onTogglePin,
   onOpenMain,
   onClose,
 }: {
@@ -84,7 +81,6 @@ export function FloatingBotHeaderPill({
   readonly environmentId: EnvironmentId;
   readonly status: ThreadListStatus | null;
   readonly expanded: boolean;
-  readonly pinned: boolean;
   readonly draggable: boolean;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -93,7 +89,6 @@ export function FloatingBotHeaderPill({
   readonly onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
   readonly onToggleExpanded: () => void;
-  readonly onTogglePin: () => void;
   readonly onOpenMain: () => void;
   readonly onClose: () => void;
 }) {
@@ -210,21 +205,6 @@ export function FloatingBotHeaderPill({
           }
         >
           {expanded ? <ChevronDownIcon /> : <ChevronUpIcon />}
-        </SharedTooltipTrigger>
-        <SharedTooltipTrigger
-          label={pinned ? gt`Unpin floating bot` : gt`Pin floating bot`}
-          side="bottom"
-          render={
-            <Button
-              size="icon-xs-pill"
-              variant={pinned ? "secondary" : "ghost"}
-              aria-label={pinned ? gt`Unpin floating bot` : gt`Pin floating bot`}
-              aria-pressed={pinned}
-              onClick={onTogglePin}
-            />
-          }
-        >
-          <PinIcon />
         </SharedTooltipTrigger>
         <SharedTooltipTrigger
           label={gt`Open in main window`}

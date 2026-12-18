@@ -24,7 +24,6 @@ interface FloatingBotState {
   readonly open: boolean;
   readonly mounted: boolean;
   readonly expanded: boolean;
-  readonly pinned: boolean;
   /** The size the user gave the desktop panel by dragging its edges; expanding grows from it. */
   readonly size: FloatingBotContentSize;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
@@ -59,7 +58,6 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
   open: false,
   mounted: false,
   expanded: false,
-  pinned: false,
   size: readStoredSize(),
   nativeGlassKind: "none",
   surface: null,
@@ -299,10 +297,6 @@ export async function commitFloatingBotResize(
   try {
     window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size));
   } catch {}
-}
-
-export function toggleFloatingBotPinned(): void {
-  useFloatingBotStore.setState((state) => ({ pinned: !state.pinned }));
 }
 
 export function destroyFloatingBotSurface(): void {

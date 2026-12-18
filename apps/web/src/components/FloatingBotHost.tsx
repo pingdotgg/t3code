@@ -31,11 +31,11 @@ import {
   commitFloatingBotResize,
   destroyFloatingBotSurface,
   ensureFloatingBotSurface,
+  focusedFloatingBotWindow,
   markFloatingBotClosed,
   readFloatingBotContentSize,
   setFloatingBotExpanded,
   toggleFloatingBot,
-  toggleFloatingBotPinned,
   useFloatingBotStore,
   type FloatingBotSurface,
 } from "../floatingBotStore";
@@ -110,8 +110,6 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { edge: "sw", className: "-bottom-1.5 -left-1.5 size-4 cursor-nesw-resize" },
   { edge: "se", className: "-right-1.5 -bottom-1.5 size-4 cursor-nwse-resize" },
 ];
-let floatingBotGesturePressed = false;
-let floatingBotFilePickerActive = false;
 
 function isNonEmptyEditableElement(el: Element | null): boolean {
   if (el === null) return false;
@@ -131,9 +129,6 @@ function hasOpenPopup(doc: Document): boolean {
 
 function createFloatingBotRouter(router: AppRouter): AppRouter {
   const navigate = (options: NavigateOptions) => {
-    if (!useFloatingBotStore.getState().pinned) {
-      closeFloatingBot();
-    }
     void window.desktopBridge?.revealWindow();
     return router.navigate(options);
   };
@@ -179,6 +174,10 @@ export function FloatingBotHost() {
     if (!isElectron) return;
     const stopToggle = window.desktopBridge?.onBotShortcut?.((shortcutTarget) => {
       if (shortcutTarget === "floating") {
+        if (useFloatingBotStore.getState().open && focusedFloatingBotWindow() === undefined) {
+          void window.desktopBridge?.showFloatingBot?.();
+          return;
+        }
         void toggleFloatingBot();
         return;
       }
@@ -186,19 +185,8 @@ export function FloatingBotHost() {
       // A pop-out had the focus, so the pane is in the main window behind it.
       if (!document.hasFocus()) void window.desktopBridge?.revealWindow();
     });
-    const stopBlur = window.desktopBridge?.onFloatingBotBlur?.(() => {
-      if (floatingBotGesturePressed || floatingBotFilePickerActive) return;
-      const state = useFloatingBotStore.getState();
-      if (!state.open || state.pinned) return;
-      const doc = state.surface?.window.document;
-      if (doc && hasOpenPopup(doc)) return;
-      closeFloatingBot();
-    });
     return () => {
       stopToggle?.();
-      stopBlur?.();
-      floatingBotGesturePressed = false;
-      floatingBotFilePickerActive = false;
       destroyFloatingBotSurface();
     };
   }, [router]);
@@ -336,7 +324,6 @@ function FloatingBotAirFloatShell({
   const router = useRouter();
   const open = useFloatingBotStore((state) => state.open);
   const expanded = useFloatingBotStore((state) => state.expanded);
-  const pinned = useFloatingBotStore((state) => state.pinned);
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const threadKey = scopedThreadKey(threadRef);
@@ -509,7 +496,6 @@ function FloatingBotAirFloatShell({
         rafIdRef.current = null;
         if (spring.target === 0 && spring.x === 0 && !useFloatingBotStore.getState().open) {
           pointerSessionRef.current = null;
-          floatingBotGesturePressed = false;
           endGesture();
           if (desktopPanel) {
             window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
@@ -531,7 +517,6 @@ function FloatingBotAirFloatShell({
     lastIgnoreMouseRef.current = null;
     if (!open) {
       pointerSessionRef.current = null;
-      floatingBotGesturePressed = false;
       endGesture();
     }
     openSpringRef.current.target = open ? 1 : 0;
@@ -584,8 +569,6 @@ function FloatingBotAirFloatShell({
         errorTimerRef.current = null;
       }
       pointerSessionRef.current = null;
-      floatingBotGesturePressed = false;
-      floatingBotFilePickerActive = false;
       endGesture();
       if (desktopPanel) {
         window.desktopBridge?.setFloatingBotFrame?.(
@@ -626,7 +609,7 @@ function FloatingBotAirFloatShell({
     };
   }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Esc, Cmd+ArrowUp height toggle, focus sync, popup click-through, and web outside-click close
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Esc, Cmd+ArrowUp height toggle, focus sync, and popup click-through
   useEffect(() => {
     const doc = ownerWindow.document;
     const isBotToggleEvent = (event: KeyboardEvent): boolean => {
@@ -697,7 +680,6 @@ function FloatingBotAirFloatShell({
 
     const clearStaleGesture = () => {
       pointerSessionRef.current = null;
-      floatingBotGesturePressed = false;
       endGesture();
     };
 
@@ -741,9 +723,6 @@ function FloatingBotAirFloatShell({
       lastIgnoreMouseRef.current = null;
     };
     const onWindowFocus = () => {
-      if (gestureRef.current === null && pointerSessionRef.current === null) {
-        floatingBotGesturePressed = false;
-      }
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
       const active = doc.activeElement;
       if (active === null || active === doc.body || active === doc.documentElement) {
@@ -751,20 +730,7 @@ function FloatingBotAirFloatShell({
       }
     };
     const onWindowBlur = () => {
-      if (gestureRef.current === null) {
-        pointerSessionRef.current = null;
-        floatingBotGesturePressed = false;
-      }
-    };
-    const onWebOutsidePointerDown = (event: PointerEvent) => {
-      const state = useFloatingBotStore.getState();
-      if (!state.open || state.pinned || floatingBotFilePickerActive) return;
-      if (hasOpenPopup(doc)) return;
-      const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-      if (targetEl === null) return;
-      if (stackRef.current?.contains(targetEl)) return;
-      if (targetEl.closest(FLOATING_OPEN_POPUP_SELECTOR)) return;
-      closeFloatingBot();
+      if (gestureRef.current === null) pointerSessionRef.current = null;
     };
 
     const popupObserver = desktopPanel
@@ -788,8 +754,6 @@ function FloatingBotAirFloatShell({
       ownerWindow.addEventListener("pointermove", onPointerMove);
       ownerWindow.addEventListener("pointerup", onWindowPointerUp);
       doc.documentElement.addEventListener("pointerleave", onPointerLeave);
-    } else {
-      doc.addEventListener("pointerdown", onWebOutsidePointerDown, true);
     }
     return () => {
       popupObserver?.disconnect();
@@ -801,8 +765,6 @@ function FloatingBotAirFloatShell({
         ownerWindow.removeEventListener("pointermove", onPointerMove);
         ownerWindow.removeEventListener("pointerup", onWindowPointerUp);
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
-      } else {
-        doc.removeEventListener("pointerdown", onWebOutsidePointerDown, true);
       }
     };
   }, [ownerWindow, popupContainer, desktopPanel, endGesture]);
@@ -816,7 +778,6 @@ function FloatingBotAirFloatShell({
       lastIgnoreMouseRef.current = false;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
     }
-    floatingBotGesturePressed = true;
     pointerSessionRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -841,7 +802,6 @@ function FloatingBotAirFloatShell({
     const session = pointerSessionRef.current;
     if (session === null || session.pointerId !== event.pointerId) return;
     pointerSessionRef.current = null;
-    floatingBotGesturePressed = false;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -852,7 +812,6 @@ function FloatingBotAirFloatShell({
     (edge: FloatingBotResizeEdge) => (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      floatingBotGesturePressed = true;
       resizeStartSizeRef.current = readFloatingBotContentSize();
       gestureRef.current = edge;
       window.desktopBridge?.setFloatingBotGesture?.(edge);
@@ -861,7 +820,6 @@ function FloatingBotAirFloatShell({
 
   const finishResizePointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (gestureRef.current === null || gestureRef.current === "move") return;
-    floatingBotGesturePressed = false;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -875,7 +833,7 @@ function FloatingBotAirFloatShell({
   };
 
   const openInMainApp = () => {
-    if (!useFloatingBotStore.getState().pinned) closeFloatingBot();
+    closeFloatingBot();
     void window.desktopBridge?.revealWindow();
     openBotPane(router);
   };
@@ -920,10 +878,6 @@ function FloatingBotAirFloatShell({
         [threadKey]: next,
       };
     });
-  });
-
-  const handleFilePickerActiveChange = useStableCallback((active: boolean) => {
-    floatingBotFilePickerActive = active;
   });
 
   return (
@@ -974,7 +928,6 @@ function FloatingBotAirFloatShell({
           environmentId={target.environmentId}
           status={status}
           expanded={expanded}
-          pinned={pinned}
           draggable={desktopPanel}
           onPointerDown={handleHeaderPointerDown}
           onPointerMove={handleHeaderPointerMove}
@@ -983,7 +936,6 @@ function FloatingBotAirFloatShell({
           onLostPointerCapture={finishHeaderPointer}
           onDoubleClick={handleHeaderDoubleClick}
           onToggleExpanded={toggleExpanded}
-          onTogglePin={toggleFloatingBotPinned}
           onOpenMain={openInMainApp}
           onClose={closeFloatingBot}
         />
@@ -1038,7 +990,6 @@ function FloatingBotAirFloatShell({
               textareaRef={textareaRef}
               onOptimisticMessage={addOptimisticMessage}
               onRemoveOptimisticMessage={removeOptimisticMessage}
-              onFilePickerActiveChange={handleFilePickerActiveChange}
               onError={showHudError}
               onGeometryChange={scheduleGeometrySync}
             />

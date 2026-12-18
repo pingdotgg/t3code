@@ -1240,7 +1240,6 @@ export interface DesktopBridge {
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
   /** The global bot shortcut fired. A focused app window gets its pane, anything else the panel. */
   onBotShortcut?: (listener: (target: BotShortcutTarget) => void) => () => void;
-  onFloatingBotBlur?: (listener: () => void) => () => void;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

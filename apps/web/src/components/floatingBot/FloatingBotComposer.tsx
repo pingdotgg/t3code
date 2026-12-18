@@ -68,7 +68,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { cn, newMessageId } from "../../lib/utils";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../../providerInstances";
@@ -188,7 +188,6 @@ export function FloatingBotComposer({
   textareaRef,
   onOptimisticMessage,
   onRemoveOptimisticMessage,
-  onFilePickerActiveChange,
   onError,
   onGeometryChange,
 }: {
@@ -197,13 +196,11 @@ export function FloatingBotComposer({
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onOptimisticMessage: (threadKey: string, message: FloatingBotOptimisticMessage) => void;
   readonly onRemoveOptimisticMessage: (threadKey: string, messageId: string) => void;
-  readonly onFilePickerActiveChange: (active: boolean) => void;
   readonly onError: (message: string) => void;
   readonly onGeometryChange: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const ownerWindow = useOwnerWindow();
   const threadKey = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
@@ -238,19 +235,6 @@ export function FloatingBotComposer({
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native file-picker blur guard when the OS dialog cancels, returns focus, or unmounts
-  useEffect(() => {
-    const inputEl = fileInputRef.current;
-    const clearPickerGuard = () => onFilePickerActiveChange(false);
-    inputEl?.addEventListener("cancel", clearPickerGuard);
-    ownerWindow.addEventListener("focus", clearPickerGuard);
-    return () => {
-      inputEl?.removeEventListener("cancel", clearPickerGuard);
-      ownerWindow.removeEventListener("focus", clearPickerGuard);
-      onFilePickerActiveChange(false);
-    };
-  }, [ownerWindow, onFilePickerActiveChange]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes staged preview object URLs and cancels held uploads on unmount without deleting attachments already sent to startThreadTurn
   useEffect(() => {
@@ -613,7 +597,6 @@ export function FloatingBotComposer({
   };
 
   const openFilePicker = () => {
-    onFilePickerActiveChange(true);
     fileInputRef.current?.click();
   };
 
@@ -639,7 +622,6 @@ export function FloatingBotComposer({
         multiple
         className="hidden"
         onChange={(event) => {
-          onFilePickerActiveChange(false);
           if (event.target.files) ingestFiles(event.target.files);
           event.target.value = "";
         }}
