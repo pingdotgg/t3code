@@ -526,6 +526,28 @@ describe("limitSwitchCommand", () => {
       })?.modelSelection,
       { instanceId: ProviderInstanceId.make("claude_personal"), model: "claude-opus-5-5" },
     );
+    // Each account resolves a default alias to its own model: keep the one that ran.
+    const opus = { ...providers[0]!.models[0]!, aliases: ["default"] };
+    const sonnet = { ...opus, slug: "sonnet" };
+    const viaDefault = {
+      ...justLimited,
+      modelSelection: { ...justLimited.modelSelection, model: "default" },
+      latestRunModel: "default",
+    };
+    const work = { ...providers[0]!, models: [opus] };
+    assert.deepInclude(
+      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
+        ...input,
+        providers: [work, { ...providers[1]!, models: [sonnet, providers[1]!.models[0]!] }],
+      })?.modelSelection,
+      { instanceId: ProviderInstanceId.make("claude_personal"), model: "claude-opus-5-5" },
+    );
+    assert.isNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
+        ...input,
+        providers: [work, { ...providers[1]!, models: [sonnet] }],
+      }),
+    );
   });
 
   it("leaves a due auto-resume on its original account", () => {
@@ -558,6 +580,12 @@ describe("limitSwitchCommand", () => {
         id: ThreadId.make("thread:second"),
         latestRunId: RunId.make("run:second"),
       };
+      // A model picked since the failure skips the switch, not the usual recovery.
+      const changed = {
+        ...failedThread(60_000, -30_000),
+        id: ThreadId.make("thread:changed"),
+        latestRunModel: "sonnet",
+      };
       const runtime = ProviderReplayHarness.layerWithRegistry(
         { name: "account-recovery" },
         ProviderAdapterRegistry.layerFromAdapters([]),
@@ -568,7 +596,7 @@ describe("limitSwitchCommand", () => {
           ...store,
           getLimitRecoveryCandidates: () =>
             Clock.currentTimeMillis.pipe(
-              Effect.map((now) => (now === nowMs ? [first, second] : [second])),
+              Effect.map((now) => (now === nowMs ? [first, second, changed] : [second])),
             ),
           getLimitRecoveryWakeAt: () => Effect.succeed(null),
         })),
@@ -604,7 +632,7 @@ describe("limitSwitchCommand", () => {
       yield* Effect.gen(function* () {
         assert.equal(yield* Queue.take(dispatched), first.id);
         yield* TestClock.adjust("5 seconds");
-        assert.equal(yield* Queue.size(armed), 0);
+        assert.deepEqual(yield* Queue.takeAll(armed), [changed.id]);
         assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
       }).pipe(Effect.provide(layer));
     }),
