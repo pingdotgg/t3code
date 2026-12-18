@@ -149,8 +149,12 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
+            const parent =
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            // An editor re-renders a node whose attributes change, which would mask it again forever.
+            const owner = parent?.closest("[contenteditable]:not([contenteditable=false])")
+              ? null
+              : parent;
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }

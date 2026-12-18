@@ -61,3 +61,29 @@ it("masks pasted and streamed credentials without editing the underlying message
   preview.remove();
   await expectMasked();
 });
+
+it("masks an editor that redraws a node whose attributes change without looping", async () => {
+  const editor = document.createElement("div");
+  editor.contentEditable = "true";
+  editor.innerHTML = "<p>mail demo@example.org</p>";
+  document.body.append(editor);
+  using _editor = { [Symbol.dispose]: () => editor.remove() };
+  let redraws = 0;
+  // ProseMirror redraws a paragraph when something else changes its attributes.
+  const redraw = new MutationObserver(() => {
+    redraws += 1;
+    if (redraws < 50) editor.innerHTML = "<p>mail demo@example.org</p>";
+  });
+  redraw.observe(editor, { subtree: true, attributes: true });
+  using _redraw = { [Symbol.dispose]: () => redraw.disconnect() };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  await vi.waitFor(() =>
+    expect(
+      Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
+        range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
+      ),
+    ).toEqual(["demo@example.org"]),
+  );
+  expect(redraws).toBe(0);
+});
