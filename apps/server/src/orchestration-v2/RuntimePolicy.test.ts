@@ -7,6 +7,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -77,8 +78,10 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
 ]);
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -241,9 +244,10 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
+      const claude = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
       const gateFor = (thread: OrchestrationV2AppThread) =>
         policy
-          .resolve({ thread, modelSelection, includeWorkspace: false })
+          .resolve({ thread, modelSelection: claude, includeWorkspace: false })
           .pipe(Effect.map((resolved) => resolved.autoWorktree));
 
       const local = makeThread({ now, worktreePath: null });
@@ -255,6 +259,13 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
           autoWorktree: true,
         }),
       );
+
+      // A provider without the edit gate would edit the checkout, so its turn is refused.
+      const refused = yield* policy
+        .resolve({ thread: { ...local, autoWorktree: true }, modelSelection })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "RuntimePolicyResolveError");
+      assert.include(String(refused.cause), "switch the thread back to Claude");
     }),
   );
 });

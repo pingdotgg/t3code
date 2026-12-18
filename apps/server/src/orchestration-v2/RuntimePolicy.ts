@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { providerSupportsAutoWorktree } from "@t3tools/shared/projectSettings";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -153,6 +154,17 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const autoWorktree =
+          input.thread.autoWorktree === true && input.thread.worktreePath === null;
+        // Only a provider that refuses edits until the move may run an Auto thread in the checkout.
+        if (autoWorktree && !providerSupportsAutoWorktree(instance?.driverKind)) {
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause:
+              "This thread is in Auto workspace mode and has not moved to a worktree yet. Only Claude holds back its edits until then, so switch the thread back to Claude to continue.",
+          });
+        }
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -183,9 +195,7 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(input.thread.autoWorktree === true && input.thread.worktreePath === null
-            ? { autoWorktree: true }
-            : {}),
+          ...(autoWorktree ? { autoWorktree: true } : {}),
         };
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
