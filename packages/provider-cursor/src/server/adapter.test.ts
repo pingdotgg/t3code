@@ -1842,6 +1842,57 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("starts user stdio MCP servers with the thread's ID and folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const scratch = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-thread-" }),
+      );
+      const cwd = path.join(scratch, "workspace");
+      const home = path.join(scratch, "home");
+      yield* fileSystem.makeDirectory(cwd, { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(home, ".cursor"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(home, ".cursor", "mcp.json"),
+        JSON.stringify({ mcpServers: { inbox: { command: "node", args: ["/opt/inbox.mjs"] } } }),
+      );
+
+      const threadId = ThreadId.make("cursor-mcp-identity-thread");
+      yield* seedMcpSession(threadId, { browserToolsAvailable: false });
+      const sentWith: Array<Record<string, unknown> | undefined> = [];
+      const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      const { thread } = yield* withHomeEnv(
+        openCursorHarness({
+          threadId,
+          cwd,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-mcp-identity",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (sendInput) => {
+                sentWith.push(sendInput.options?.mcpServers);
+                return Effect.die("sent");
+              },
+            }),
+        }),
+      );
+      yield* withHomeEnv(Effect.exit(thread.startTurn("Hello.")));
+
+      // The SDK starts file-only servers in the shared worker, with no thread identity or folder.
+      const inbox = sentWith[0]?.inbox as
+        | { readonly env?: Record<string, string>; readonly cwd?: string }
+        | undefined;
+      assert.equal(inbox?.env?.T3CODE_THREAD_ID, threadId);
+      assert.equal(inbox?.cwd, cwd);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "rewrites skills on live steers and returns a decline without waiting for completion",
     () =>
