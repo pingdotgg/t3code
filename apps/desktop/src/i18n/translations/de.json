@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
+  "7aa73731950e12e8": "T3 Code als Client öffnen?",
+  "c882575a3d883517": "Die Option „Lokale Umgebung“ wird deaktiviert. Der Hintergrunddienst läuft weiter. Falls deine Projekte nicht angezeigt werden, verwende T3 Connect oder kopple die App mit dem Dienst.",
   "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
   "0ce4afa127b42905": [
     "Beim Wechsel wird ",
@@ -37,6 +39,7 @@
   "c92718b6fe31d19d": "T3 Code konnte nicht starten",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
+  "f6aabad7adba3d46": "Als Client öffnen",
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [

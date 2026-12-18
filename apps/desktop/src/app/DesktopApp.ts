@@ -249,10 +249,31 @@ const startLocalBackend = Effect.gen(function* () {
     yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("This T3 home is unavailable")),
-      DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
-    );
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const title = m(msg("This T3 home is unavailable"));
+    const detail = DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir);
+    if (Option.isSome(owner) && owner.value.serviceManaged) {
+      const { response } = yield* dialog.showMessageBox({
+        type: "warning",
+        title,
+        message: m(msg("Open T3 Code as a client?")),
+        detail: `${m(
+          msg(
+            "This turns off Local environment and keeps the background service running. If your projects don't appear, use T3 Connect or pair with the service.",
+          ),
+        )}\n\n${detail}`,
+        buttons: [m(msg({ context: "button, quits the app" })`Quit`), m(msg("Open as client"))],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response === 1) {
+        // Bootstrap reads the setting again before opening the first window.
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        return false;
+      }
+    } else {
+      yield* dialog.showErrorBox(title, detail);
+    }
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
