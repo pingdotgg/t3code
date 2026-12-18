@@ -640,6 +640,7 @@ export class GhosttyTerminalSurface {
   private cursorOn = true;
   private renderedCursorY: number | null = null;
   private forceFullRender = true;
+  private readonly hoverRows = new Set<number>();
   private scrollbarDirty = true;
   private scrollbarState: GhosttyScrollbar | null = null;
   private scrollbarPointerId: number | null = null;
@@ -1936,7 +1937,12 @@ export class GhosttyTerminalSurface {
     this.canvas.style.cursor = link ? "pointer" : "";
     if (unchanged) return;
     this.hoveredLink = link;
-    this.forceFullRender = true;
+    // Repaint both underlines, including any intermediate moves before
+    // the next frame. Output and geometry changes still dirty their own rows.
+    for (const range of [previous?.range, link?.range]) {
+      if (!range) continue;
+      for (let y = range.start.y; y <= range.end.y; y += 1) this.hoverRows.add(y);
+    }
     this.requestRender();
   }
 
@@ -2351,9 +2357,14 @@ export class GhosttyTerminalSurface {
     }
     this.updateLinkRowStability(geometryChanged);
     this.refreshHoveredLink();
+    const snapshot =
+      this.hoverRows.size === 0 || this.forceFullRender
+        ? this.snapshot
+        : { ...this.snapshot, dirtyRows: new Set([...this.snapshot.dirtyRows, ...this.hoverRows]) };
+    this.hoverRows.clear();
     renderGhosttySnapshot({
       context: this.context,
-      snapshot: this.snapshot,
+      snapshot,
       metrics: this.metrics,
       fontSize: this.fontSize,
       fontFamily: this.fontFamily,
