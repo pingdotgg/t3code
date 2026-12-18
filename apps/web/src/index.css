@@ -2945,6 +2945,10 @@ html[data-floating-bot-window="true"] body {
   font-size: 0.8125rem;
 }
 
+.chat-markdown.floating-bot-md .chat-markdown-codeblock pre {
+  padding-block: 0.25rem 0.625rem;
+}
+
 @layer components {
   /* Individual Air-Float Liquid Glass islands (header pill, bubbles, pending card, input capsule). */
   .floating-bot-glass-island {
