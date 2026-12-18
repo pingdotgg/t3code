@@ -52,6 +52,7 @@ function skillMetadata(
 export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function* (
   cwd: string | null | undefined,
   environment: NodeJS.ProcessEnv,
+  advertisedCommands?: ReadonlySet<string>,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -79,7 +80,8 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
     directory: string,
     scope: "project" | "user",
     depth: number,
-  ) => Effect.Effect<void> = Effect.fnUntraced(function* (directory, scope, depth) {
+    allowedNames?: ReadonlySet<string>,
+  ) => Effect.Effect<void> = Effect.fnUntraced(function* (directory, scope, depth, allowedNames) {
     if (depth > MAX_SCAN_DEPTH || remainingEntries <= 0) return;
     const resolved = yield* fileSystem.realPath(directory).pipe(Effect.option);
     if (Option.isNone(resolved) || seenRoots.has(resolved.value)) return;
@@ -102,7 +104,11 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
           ? { name: folderName }
           : undefined;
       if (metadata) {
-        skills.set(metadata.name.toLowerCase(), {
+        const key = metadata.name.toLowerCase();
+        if (allowedNames && (!allowedNames.has(key) || skills.get(key)?.scope === "project")) {
+          return;
+        }
+        skills.set(key, {
           name: metadata.name,
           path: skillPath,
           scope,
@@ -124,13 +130,18 @@ export const discoverCopilotSkills = Effect.fn("discoverCopilotSkills")(function
       const child = path.join(directory, entry);
       const info = yield* fileSystem.stat(child).pipe(Effect.option);
       if (Option.isNone(info) || info.value.type !== "Directory") continue;
-      yield* visit(child, scope, depth + 1);
+      yield* visit(child, scope, depth + 1, allowedNames);
     }
   });
 
   for (const root of roots) {
     remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
     yield* visit(root.directory, root.scope, 0);
+  }
+  // Only newer CLIs load this root, and only in trusted workspaces.
+  if (cwd && advertisedCommands?.size) {
+    remainingEntries = MAX_SCAN_ENTRIES_PER_ROOT;
+    yield* visit(path.join(cwd, ".copilot", "skills"), "project", 0, advertisedCommands);
   }
   return [...skills.values()];
 });

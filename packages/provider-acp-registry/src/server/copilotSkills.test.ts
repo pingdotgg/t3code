@@ -40,6 +40,7 @@ describe("Copilot skills", () => {
         path.join(workspace, ".github", "skills", "shared"),
         "---\ndescription: Project shared\n---\n",
       );
+      yield* writeSkill(path.join(workspace, ".copilot", "skills", "shared"), "# Duplicate\n");
       yield* writeSkill(
         path.join(workspace, ".github", "skills", "build"),
         "---\ndescription: Build skill\n---\n",
@@ -64,7 +65,7 @@ describe("Copilot skills", () => {
         "no skill",
       );
 
-      const skills = yield* discoverCopilotSkills(workspace, { HOME: home });
+      const skills = yield* discoverCopilotSkills(workspace, { HOME: home }, new Set(["shared"]));
       const byName = new Map(skills.map((skill) => [skill.name, skill]));
       expect(byName.get("personal")).toMatchObject({
         path: path.join(home, ".agents", "skills", "personal", "SKILL.md"),
@@ -103,6 +104,30 @@ describe("Copilot skills", () => {
       });
       expect(byName.has("not-a-skill")).toBe(false);
       expect(byName.has("skills")).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rewrites .copilot skills only in the project and session that offer them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped();
+      const other = yield* fileSystem.makeTempDirectoryScoped();
+      const directory = path.join(workspace, ".copilot", "skills", "check-docs");
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "# Check docs\n");
+
+      const rewrite = (cwd: string, commands: ReadonlySet<string> | undefined) =>
+        discoverCopilotSkills(cwd, {}, commands).pipe(
+          Effect.map((skills) =>
+            rewriteCopilotSkillMentions("$check-docs $unknown", new Set(skills.map((s) => s.name))),
+          ),
+        );
+      const advertised = new Set(["check-docs"]);
+      expect(yield* rewrite(workspace, advertised)).toBe("/check-docs $unknown");
+      expect(yield* rewrite(other, advertised)).toBe("$check-docs $unknown");
+      expect(yield* rewrite(workspace, new Set(["other"]))).toBe("$check-docs $unknown");
+      expect(yield* rewrite(workspace, undefined)).toBe("$check-docs $unknown");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -492,6 +492,7 @@ export interface AcpAdapterV2Flavor {
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+    advertisedCommands: ReadonlySet<string> | undefined,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -11312,7 +11313,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
+                  .rewriteUserText(
+                    turnInput.message.text,
+                    turnInput,
+                    (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId),
+                  )
                   .pipe(
                     Effect.provideService(
                       ChildProcessSpawner.ChildProcessSpawner,
@@ -13023,7 +13028,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.rewriteUserText === undefined
                   ? turnInput.message.text
                   : yield* flavor
-                      .rewriteUserText(turnInput.message.text, context.input)
+                      .rewriteUserText(
+                        turnInput.message.text,
+                        context.input,
+                        (yield* SubscriptionRef.get(advertisedCommandNames)).get(
+                          context.nativeThreadId,
+                        ),
+                      )
                       .pipe(
                         Effect.provideService(
                           ChildProcessSpawner.ChildProcessSpawner,
