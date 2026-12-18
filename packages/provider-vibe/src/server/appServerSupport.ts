@@ -277,7 +277,7 @@ export function stripT3PromptInstructions(text: string): string {
   return T3_PROMPT_ENVELOPE.exec(text)?.[1] ?? text;
 }
 
-export const DEFAULT_VIBE_MODEL = "mistral-medium-3.5";
+export const DEFAULT_VIBE_MODEL = "mistral-large-4-0";
 
 export class VibeSignInRequiredError extends Schema.TaggedError<VibeSignInRequiredError>()(
   "VibeSignInRequiredError",

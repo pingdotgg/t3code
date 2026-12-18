@@ -196,6 +196,8 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
+      // Windows cannot replace the app server's files while a session runs it.
+      requiresInstallationWhileRunning: true,
       getCapabilities: () => Effect.succeed(VibeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./adapter.ts"),

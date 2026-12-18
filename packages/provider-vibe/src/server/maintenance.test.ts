@@ -83,11 +83,14 @@ function requireLookup(capabilities: ProviderMaintenanceCapabilities) {
   return lookup;
 }
 
-const receipt = (requirement = '{ name = "mistral-vibe" }') => `
+const receipt = (
+  requirement = '{ name = "mistral-vibe" }',
+  installPath = "/home/u/.local/bin/vibe-app-server",
+) => `
 [tool]
 requirements = [${requirement}]
 entrypoints = [
-    { name = "vibe-app-server", install-path = "/home/u/.local/bin/vibe-app-server" },
+    { name = "vibe-app-server", install-path = "${installPath}", from = "mistral-vibe" },
 ]
 `;
 
@@ -132,7 +135,7 @@ interface UvFixture {
 
 function uvFixture(tempDir: string, receipt: string): UvFixture {
   const uvBinDir = NodePath.join(tempDir, "uv-bin");
-  const uvPath = NodePath.join(uvBinDir, "uv");
+  const uvPath = NodePath.join(uvBinDir, canManageUvOnHost ? "uv" : "uv.exe");
   writeExecutable(uvPath);
   const toolDir = NodePath.join(tempDir, "uv-tools");
   const toolEnvBinary = NodePath.join(toolDir, VIBE_PYPI_PACKAGE_NAME, "bin", "vibe-app-server");
@@ -197,6 +200,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
           expect(yield* requireLookup(capabilities)).toBe("9.9.9");
         }),
       { skip: !canManageUvOnHost || !symlinksSupported },
+    );
+
+    it.effect("selects the uv upgrade for the launcher uv copied on Windows", () =>
+      Effect.gen(function* () {
+        const tempDir = makeTempDir("vibe-uv-windows");
+        const launcher = NodePath.join(tempDir, "bin", "vibe-app-server.exe");
+        writeExecutable(launcher);
+        const fixture = uvFixture(tempDir, receipt(undefined, launcher.replaceAll("\\", "/")));
+        const resolve = (env: NodeJS.ProcessEnv) =>
+          makeVibeMaintenanceResolver(PYPI_STUB)
+            .resolve({
+              binaryPath: "vibe-app-server",
+              resolvedCommandPath: launcher,
+              realCommandPath: launcher,
+              env: { PATH: fixture.uvBinDir, PATHEXT: ".EXE", ...env },
+              platform: "win32",
+            })
+            .pipe(
+              Effect.provideService(
+                ChildProcessSpawner.ChildProcessSpawner,
+                stubSpawner(uvAnswers(fixture.toolDir)),
+              ),
+            );
+        expect((yield* resolve({})).update?.args).toEqual([
+          "tool",
+          "upgrade",
+          VIBE_PYPI_PACKAGE_NAME,
+        ]);
+        NodeFS.mkdirSync(NodePath.join(tempDir, "uv"));
+        NodeFS.writeFileSync(NodePath.join(tempDir, "uv", "uv.toml"), "");
+        expect((yield* resolve({ APPDATA: tempDir })).update).toBeNull();
+      }),
     );
 
     it.effect("keeps an unrelated executable manual even when uv reports a Vibe tool", () =>

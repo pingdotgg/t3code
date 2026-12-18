@@ -45,7 +45,7 @@ const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
 const FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
     slug: DEFAULT_VIBE_MODEL,
-    name: "Mistral Medium 3.5",
+    name: "Mistral Large 4",
     isCustom: false,
     isDefault: true,
     capabilities: EMPTY_CAPABILITIES,
@@ -266,9 +266,10 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
       (client, serverInfo) =>
         Effect.gen(function* () {
           version = serverInfo.version;
-          const config = yield* client.configRead();
+          let config = yield* client.configRead();
+          let account: VibeAccountStatus | undefined;
           // `account/read` only answers for a session; an ephemeral one is deleted right after.
-          const account = yield* client
+          yield* client
             .sessionStart({
               kind: "ephemeral",
               agentConfig: {
@@ -283,7 +284,14 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
             })
             .pipe(
               Effect.flatMap(({ state }) =>
-                readVibeAccountStatus(client, state.session.id).pipe(
+                Effect.gen(function* () {
+                  account = yield* readVibeAccountStatus(client, state.session.id).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  );
+                  // Vibe fetches its model catalog for a session; before that it lists only its built-in model.
+                  yield* client.sessionReadyWait(state.session.id).pipe(Effect.ignore);
+                  config = yield* client.configRead();
+                }).pipe(
                   Effect.ensuring(
                     client
                       .sessionDelete(state.session.id)
@@ -292,8 +300,7 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
                 ),
               ),
               Effect.timeoutOption("5 seconds"),
-              Effect.map(Option.getOrUndefined),
-              Effect.orElseSucceed(() => undefined),
+              Effect.ignore,
             );
           return {
             version,

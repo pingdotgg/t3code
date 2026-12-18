@@ -208,6 +208,7 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     sessionRead: (input: { sessionId: string; history?: unknown; turns?: unknown }) =>
       typed("session/read", SessionStateResult, input),
     sessionList: (params?: unknown) => typed("session/list", SessionListResult, params ?? {}),
+    sessionReadyWait: (sessionId: string) => request("session/ready/wait", { sessionId }),
     sessionDelete: (sessionId: string) => request("session/delete", { sessionId }),
     sessionStop: (input: { sessionId: string }) => request("session/stop", input),
     turnStart: (input: {

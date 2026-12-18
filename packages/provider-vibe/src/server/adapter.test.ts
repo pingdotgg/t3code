@@ -480,7 +480,19 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             }
             return configFails
               ? { error: { code: "internal_error", message: "Configuration unavailable" } }
-              : { result: { config: {} } };
+              : {
+                  result: {
+                    // Vibe lists its catalog only once a session is ready.
+                    config: {
+                      models: [
+                        { alias: "mistral-large-4-0", name: "mistral-large-4-0" },
+                        ...(methods.includes("session/ready/wait")
+                          ? [{ alias: "mistral-5-flash", name: "mistral-5-flash" }]
+                          : []),
+                      ],
+                    },
+                  },
+                };
           }
           if (method === "session/start") probeSessions.push(params["kind"]);
           if (method === "session/delete") probeSessions.push(params["sessionId"]);
@@ -526,6 +538,10 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           usageLimits: { windows: [{ usedPercent: 12 }] },
         });
         expect(probeSessions).toEqual(["ephemeral", "native-session"]);
+        expect(healthy.models.map((model) => model.slug)).toEqual([
+          "mistral-large-4-0",
+          "mistral-5-flash",
+        ]);
         // The probe still reads 12%, but a live update published during the probe is newer.
         raceLive = {
           ...healthy.usageLimits!,
@@ -543,12 +559,16 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           "session/start",
           "account/read",
           "identity/read",
+          "session/ready/wait",
+          "config/read",
           "session/delete",
           "initialize",
           "config/read",
           "session/start",
           "account/read",
           "identity/read",
+          "session/ready/wait",
+          "config/read",
           "session/delete",
         ]);
       }),

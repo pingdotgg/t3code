@@ -42,6 +42,13 @@ function isUnconstrainedVibeUvReceipt(receipt: string): boolean {
   );
 }
 
+// uv copies its launchers on Windows, so only the receipt ties one to the tool environment.
+function vibeUvReceiptInstallPath(receipt: string): string | undefined {
+  return /name[ \t]*=[ \t]*"vibe-app-server",[ \t]*install-path[ \t]*=[ \t]*"([^"]+)"/.exec(
+    receipt,
+  )?.[1];
+}
+
 function pipxOwnsCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
   const normalizeDirectory = (directory: string) =>
     normalizeCommandPath(directory).replace(/\/+$/, "");
@@ -153,7 +160,8 @@ export const makeVibeMaintenanceResolver = (
 
     const env = { ...(yield* HostProcess.Environment), ...context.env };
     const uvPath = yield* resolveCommandPath("uv", { env });
-    if (uvPath !== null && context.platform !== "win32") {
+    if (uvPath !== null) {
+      const isWindows = context.platform === "win32";
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const toolDirOutput = yield* runProviderMaintenanceProbe(
@@ -170,18 +178,26 @@ export const makeVibeMaintenanceResolver = (
           .pipe(Effect.orElseSucceed(() => null));
         if (realToolDir !== null) {
           const installDir = path.join(realToolDir, VIBE_PYPI_PACKAGE_NAME);
-          if (context.realCommandPath === path.join(installDir, "bin", "vibe-app-server")) {
-            const receipt = yield* fileSystem
-              .readFileString(path.join(installDir, "uv-receipt.toml"))
-              .pipe(Effect.orElseSucceed(() => null));
+          const receipt = yield* fileSystem
+            .readFileString(path.join(installDir, "uv-receipt.toml"))
+            .pipe(Effect.orElseSucceed(() => null));
+          const ownsCommand = isWindows
+            ? [
+                path.join(installDir, "Scripts", "vibe-app-server.exe"),
+                (receipt && vibeUvReceiptInstallPath(receipt)) || "",
+              ]
+                .map(normalizeCommandPath)
+                .includes(normalizeCommandPath(context.realCommandPath))
+            : context.realCommandPath === path.join(installDir, "bin", "vibe-app-server");
+          if (ownsCommand) {
             // `uv tool` also reads user and system uv.toml, which can redirect or cap a resolve.
             const userConfigDir =
               env.XDG_CONFIG_HOME || (env.HOME ? path.join(env.HOME, ".config") : "");
-            const configDirs = [
-              userConfigDir,
-              ...(env.XDG_CONFIG_DIRS || "/etc/xdg").split(":"),
-              "/etc",
-            ].filter((dir) => dir !== "");
+            const configDirs = (
+              isWindows
+                ? [env.APPDATA ?? "", env.PROGRAMDATA ?? env.ProgramData ?? ""]
+                : [userConfigDir, ...(env.XDG_CONFIG_DIRS || "/etc/xdg").split(":"), "/etc"]
+            ).filter((dir) => dir !== "");
             const configured = yield* Effect.forEach(configDirs, (dir) =>
               fileSystem
                 .exists(path.join(dir, "uv", "uv.toml"))
