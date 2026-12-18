@@ -190,6 +190,65 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    // mise 2026.12 resolves a shim's tool from its data dir under $HOME and exits 1 when it is missing.
+    it.effect("reads usage when agy is a mise shim that needs the user's home", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-home-" });
+        const installed = path.join(userHome, ".local/share/mise/installs/agy/1.5.30/bin/agy");
+        yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
+        yield* fs.writeFileString(
+          installed,
+          [
+            "#!/bin/sh",
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        );
+        yield* fs.chmod(installed, 0o755);
+        const mise = path.join(userHome, ".local/bin/mise");
+        yield* fs.makeDirectory(path.dirname(mise), { recursive: true });
+        yield* fs.writeFileString(
+          mise,
+          [
+            "#!/bin/sh",
+            `tool="\${MISE_DATA_DIR:-$HOME/.local/share/mise}/installs/agy/1.5.30/bin/agy"`,
+            `if [ "$(basename "$0")" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
+            `[ -x "$tool" ] || { echo "mise ERROR agy is not a valid shim." >&2; exit 1; }`,
+            `exec "$tool" "$@"`,
+          ].join("\n"),
+        );
+        yield* fs.chmod(mise, 0o755);
+        const shim = path.join(userHome, ".local/share/mise/shims/agy");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.symlink(mise, shim);
+
+        const profileDirectory = path.join(userHome, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: {
+            PATH: `${path.dirname(shim)}:${path.dirname(mise)}:/usr/bin:/bin`,
+            HOME: userHome,
+          },
+          executable: Effect.succeed({ executablePath: shim, version: "1.5.30" }),
+        });
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
