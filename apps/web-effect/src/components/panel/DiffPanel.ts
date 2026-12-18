@@ -2804,7 +2804,7 @@ export const DiffPanelNoDeps = Html.component({
                 .children(
                   IconButton(h, tips, {
                     id: `copy:${path}`,
-                    label: m(msg("Copy file path")),
+                    label: model.copiedPath === path ? m(msg("Copied")) : m(msg("Copy file path")),
                     tooltip: model.copiedPath === path ? m(msg("Copied")) : m(msg("Copy path")),
                     onPress: DiffPanelMessage.PressedCopyPath({ path }),
                     size: "icon-micro",
