@@ -56,10 +56,13 @@ const DrawerContext = createContext<{
 
 export function TerminalDrawerHost({ children }: { children: ReactNode }) {
   const [props, show] = useState<ChatTerminalDrawersProps | null>(null);
-  const [hosts] = useState(() => new Map<string, HTMLElement>());
-  const [containers] = useState(() => new Map<string, HTMLElement>());
+  const [host] = useState(() => ({
+    hosts: new Map<string, HTMLElement>(),
+    containers: new Map<string, HTMLElement>(),
+    show,
+  }));
   return (
-    <DrawerContext value={{ hosts, containers, show }}>
+    <DrawerContext value={host}>
       {children}
       {props && <Drawers {...props} />}
     </DrawerContext>
