@@ -168,6 +168,9 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   success: Schema.Struct({
     matched: Schema.Array(Schema.String),
     unmatched: Schema.Array(Schema.String),
+    progressHintSkipped: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "Matched tasks whose output T3 cannot read, so the hint does nothing for them.",
+    }),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",

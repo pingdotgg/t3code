@@ -53,8 +53,6 @@ const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
 const COMMAND_PROGRESS_FRAME_INTERVAL_MS = 1000;
 /** A shorter observation gives a time-left estimate that jumps around. */
 const COMMAND_PROGRESS_MIN_ETA_WINDOW_MS = 5000;
-/** Recognizers read only the end of the screen; the first parse reads the whole tail. */
-const COMMAND_PROGRESS_SCAN_CHARS = 4096;
 /** Output this long with no new OSC 9;4 report means the tool that sent it is done. */
 const COMMAND_PROGRESS_OSC94_STALE_MS = 30_000;
 /** Longer than any OSC 9;4 report, so one split across chunks is found. */
@@ -179,12 +177,9 @@ export const make = Effect.gen(function* () {
     if (entry === undefined) return undefined;
     const tail = tails.get(key) ?? finished.get(key);
     if (tail !== undefined && tail !== entry.parsedTail) {
-      const screen = terminalOutputPlainText(
-        formatTerminalOutput(
-          tail,
-          entry.sample === undefined ? TERMINAL_OUTPUT_TAIL_CHARS : COMMAND_PROGRESS_SCAN_CHARS,
-        ).text,
-      );
+      // The whole tail, so counts collected across a run (failures, resources, layers) miss no
+      // line between two parses; recognizers still read only its end.
+      const screen = terminalOutputPlainText(formatTerminalOutput(tail).text);
       const osc94Fresh =
         entry.osc94At !== undefined &&
         (entry.lastOutputAt ?? now) - entry.osc94At < COMMAND_PROGRESS_OSC94_STALE_MS;
@@ -208,7 +203,8 @@ export const make = Effect.gen(function* () {
         recognizer !== climb.recognizer ||
         (fraction !== undefined && fraction < (entry.lastFraction ?? 0)) ||
         (current !== undefined && current < (entry.lastCurrent ?? 0)) ||
-        (climb.current === undefined && current !== undefined)
+        (climb.current === undefined && current !== undefined) ||
+        (climb.fraction === undefined && fraction !== undefined)
       ) {
         entry.climb =
           fraction === undefined && current === undefined
@@ -220,7 +216,9 @@ export const make = Effect.gen(function* () {
                 ...(recognizer === undefined ? {} : { recognizer }),
               };
       } else if (at - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS) {
+        // Steps vary too much in length for a rate or an estimate to mean anything.
         if (
+          unit !== "steps" &&
           fraction !== undefined &&
           climb.fraction !== undefined &&
           fraction > climb.fraction &&
@@ -230,7 +228,6 @@ export const make = Effect.gen(function* () {
             ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
           );
         }
-        // Steps vary too much in length for a rate to mean anything.
         if (current !== undefined && climb.current !== undefined && unit !== "steps") {
           entry.rate = ((current - climb.current) * 1000) / (at - climb.at);
         }

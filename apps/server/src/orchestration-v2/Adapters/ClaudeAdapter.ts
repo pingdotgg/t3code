@@ -7,7 +7,12 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
-import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
+import {
+  CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS,
+  CLAUDE_TASK_OUTPUT_POLL_MS,
+  claudeTaskOutputRoot,
+  tailClaudeTaskOutput,
+} from "./ClaudeTaskOutputTail.ts";
 import {
   commandDescription,
   dynamicToolTitle,
@@ -6842,6 +6847,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly stop: Deferred.Deferred<void>;
             readonly taskId: string;
             readonly nativeThreadId: string;
+            /** Background work polls slower; a command moved there slows down too. */
+            readonly poll: { ms: number };
           }
         >();
         // Waits for the tail's last read so its output lands before the call settles.
@@ -10410,6 +10417,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               typeof Reflect.get(input.output.value, "backgroundTaskId") === "string");
           if (!handedToBackground) {
             yield* stopTaskOutputTail(toolCall.nativeItemId);
+          } else {
+            const tail = taskOutputTails.get(toolCall.nativeItemId);
+            if (tail !== undefined) tail.poll.ms = CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS;
           }
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
@@ -13460,13 +13470,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   nativeItemId: tailedCall.nativeItemId,
                 });
                 const stop = yield* Deferred.make<void>();
+                const poll = {
+                  ms:
+                    message.is_backgrounded === true
+                      ? CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS
+                      : CLAUDE_TASK_OUTPUT_POLL_MS,
+                };
                 const fiber = yield* tailClaudeTaskOutput({
                   root: liveQuery.taskOutputRoot,
                   sessionId: message.session_id,
                   taskId: message.task_id,
                   stop,
-                  // Background work runs unwatched for hours; progress shows at most once a second.
-                  ...(message.is_backgrounded === true ? { pollMs: 1000 } : {}),
+                  pollMs: () => poll.ms,
                   onChunk: (chunk) =>
                     emitProviderEvent({
                       type: "command_output.delta",
@@ -13485,6 +13500,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   stop,
                   taskId: message.task_id,
                   nativeThreadId: liveQuery.nativeThreadId,
+                  poll,
                 });
               }
               context.ignoredTaskIds.add(message.task_id);

@@ -614,7 +614,12 @@ export interface ThreadManagementServiceShape {
     /** How to read progress from the matched commands' output; never persisted. */
     readonly progressHint?: OrchestrationV2CommandProgressHint;
   }) => Effect.Effect<
-    { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
+    {
+      readonly matched: ReadonlyArray<string>;
+      readonly unmatched: ReadonlyArray<string>;
+      /** Matched tasks the hint could not reach, having no command output T3 reads. */
+      readonly progressHintSkipped?: ReadonlyArray<string>;
+    },
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
@@ -2149,6 +2154,7 @@ const make = Effect.gen(function* () {
       });
     }
     const matchedIds = new Set(matched);
+    let hintedIds = new Set<string>();
     // Unmarking drops a hint too, so a wrong one has a way out.
     if (hint !== undefined || !input.awaited) {
       const targetIds = input.awaited ? matchedIds : new Set(input.taskIds);
@@ -2159,10 +2165,13 @@ const make = Effect.gen(function* () {
       let targets = commands(providerThread);
       if (hint !== undefined && targets.length < targetIds.size) {
         // The adapter matched its live roster; the projection read above can trail a new task.
+        // Best effort: the wait already took effect, so a failed read must not report an error.
         const latest = yield* orchestrator
           .getThreadRecords(input.threadId, ["providerThreads"])
-          .pipe(Effect.mapError(unavailable));
-        const current = latest.providerThreads.find((thread) => thread.id === providerThread.id);
+          .pipe(Effect.option);
+        const current = Option.getOrUndefined(latest)?.providerThreads.find(
+          (thread) => thread.id === providerThread.id,
+        );
         if (current !== undefined) targets = commands(current);
       }
       yield* Effect.forEach(
@@ -2175,8 +2184,14 @@ const make = Effect.gen(function* () {
           }),
         { discard: true },
       );
+      hintedIds = new Set(targets.map((task) => task.taskId));
     }
-    return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+    const unmatched = input.taskIds.filter((taskId) => !matchedIds.has(taskId));
+    if (hint === undefined || !input.awaited) return { matched, unmatched };
+    const progressHintSkipped = matched.filter((taskId) => !hintedIds.has(taskId));
+    return progressHintSkipped.length === 0
+      ? { matched, unmatched }
+      : { matched, unmatched, progressHintSkipped };
   });
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.

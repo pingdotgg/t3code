@@ -8,7 +8,9 @@ import * as Path from "effect/Path";
 /** The SDK withholds stdout until tool results; tail task_started files for live output.
  * The private Claude layout can change; failures omit live output and retain the final result. */
 
-const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
+export const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
+/** Background work runs unwatched for hours, and its progress shows at most once a second. */
+export const CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS = 1000;
 /** Bound discovery when Claude never writes the file. */
 const MAX_LOCATE_ATTEMPTS = 40;
 /** Skip ahead of fast writers; only the tail is displayed. */
@@ -68,15 +70,18 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   readonly taskId: string;
   readonly stop: Deferred.Deferred<void>;
   readonly onChunk: (chunk: string) => Effect.Effect<void>;
-  readonly pollMs?: number;
+  /** Read before each wait, so a command moved to the background can slow its tail. */
+  readonly pollMs?: () => number;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const pause = Deferred.await(input.stop).pipe(
-    Effect.as(true),
-    Effect.timeoutOrElse({
-      duration: input.pollMs ?? CLAUDE_TASK_OUTPUT_POLL_MS,
-      orElse: () => Effect.succeed(false),
-    }),
+  const pause = Effect.suspend(() =>
+    Deferred.await(input.stop).pipe(
+      Effect.as(true),
+      Effect.timeoutOrElse({
+        duration: input.pollMs?.() ?? CLAUDE_TASK_OUTPUT_POLL_MS,
+        orElse: () => Effect.succeed(false),
+      }),
+    ),
   );
   let file = Option.none<string>();
   for (let attempt = 0; Option.isNone(file); attempt += 1) {
