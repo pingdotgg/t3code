@@ -1739,7 +1739,8 @@ function xml(
       // Resolved here so notes and paragraphs around the formula see it as text.
       const math = odfFormula(node.attrs.href);
       if (math) {
-        node.children = [math];
+        // An Impress formula is a shape of its own, not part of a paragraph, so it ends its line.
+        node.children = extension === ".odp" ? [math, "\n"] : [math];
         node.hasText = true;
       }
     }
@@ -3186,10 +3187,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.paragraph = odfFamily();
         }
       }
-      // Writer saves each formula as MathML in its own object folder, read like EPUB MathML.
+      // Writer and Impress save each formula as MathML in its own object folder, read like EPUB MathML.
       const formulas = new Map<string, XmlNode | undefined>();
       const odfFormula =
-        extension === ".odt"
+        extension === ".odt" || extension === ".odp"
           ? (href: string) => {
               const name = part(`${NodePath.posix.normalize(href).replace(/\/$/, "")}/content.xml`);
               if (!formulas.has(name)) {
@@ -3235,13 +3236,15 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
               field.children = [name && name !== `page${index}` ? name : `Slide ${index}`];
           }
           const notes = children(part).find((child) => child.name === "notes");
-          yield* paragraphs({
-            ...part,
-            children: part.children.filter((child) => child !== notes),
-          });
+          yield* separateMathExpressions(
+            paragraphs({
+              ...part,
+              children: part.children.filter((child) => child !== notes),
+            }),
+          );
           if (notes && hasCellText(notes)) {
             yield "\nNotes:\n";
-            yield* paragraphs(notes);
+            yield* separateMathExpressions(paragraphs(notes));
           }
         }
       }
