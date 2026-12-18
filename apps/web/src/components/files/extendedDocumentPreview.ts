@@ -547,16 +547,19 @@ export async function openDocument(
     const tables = find(root, "table:table");
     if (!tables.length || tables.length > 100) throw new PreviewError({ code: "ods-sheet-count" });
     const hidden = new Set<string>();
-    for (const style of find(root, "style:style", "office:body"))
-      if (style.attrs["style:family"] === "table" && style.attrs["style:name"])
-        if (find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false")
-          hidden.add(style.attrs["style:name"]);
+    const textStyles = new Map<string, XmlNode>();
+    for (const style of find(root, "style:style", "office:body")) {
+      const name = style.attrs["style:name"];
+      if (!name) continue;
+      if (style.attrs["style:family"] === "text") textStyles.set(`auto\ntext\n${name}`, style);
+      if (
+        style.attrs["style:family"] === "table" &&
+        find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false"
+      )
+        hidden.add(name);
+    }
     const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
     if (!visible.length) throw new PreviewError({ code: "ods-sheet-count" });
-    const textStyles = new Map<string, XmlNode>();
-    for (const style of find(root, "style:style", "office:body"))
-      if (style.attrs["style:family"] === "text" && style.attrs["style:name"])
-        textStyles.set(`auto\ntext\n${style.attrs["style:name"]}`, style);
     let cellBytes = 0;
     return {
       type: "ods",
