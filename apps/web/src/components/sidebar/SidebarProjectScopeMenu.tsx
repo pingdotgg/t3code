@@ -5,8 +5,8 @@ import type {
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
-import { BanIcon, CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
+import { part, plural, T, useGT } from "gt-react";
+import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -22,7 +22,6 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -109,6 +108,20 @@ export function SidebarProjectScopeMenu({
   );
   const filtered = selected.length < environments.length;
   const showEnvironmentFilter = environments.length > 1 || filtered;
+  const environmentLabel = !filtered
+    ? gt`All environments`
+    : selected.length === 0
+      ? gt`No environments`
+      : selected.length === 1
+        ? selected[0]!.label
+        : gt`${plural(
+            { count: selected.length },
+            {
+              one: part`${{ count: selected.length }} environments`,
+              other: part`${{ count: selected.length }} environments`,
+            },
+          )}`;
+
   const projectLabel =
     scopedProjectGroups.length > 0
       ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
@@ -258,63 +271,51 @@ export function SidebarProjectScopeMenu({
       <ComboboxTrigger
         render={
           <SidebarHeaderIconButton
-            className={filtered ? "w-auto" : undefined}
             label={
               filtered
-                ? gt`${{ projects: projectLabel }} · ${{ environments: selected.map((environment) => environment.label).join(", ") || gt`No environments` }}`
+                ? gt`${{ projects: projectLabel }} · ${{ environments: environmentLabel }}`
                 : projectLabel
             }
           />
         }
       >
-        <span className={filtered ? "flex items-center gap-1 px-1.5" : "contents"}>
-          {scopedProjectGroups.length > 1 ? (
-            <span className="flex shrink-0">
-              {scopedProjectGroups.slice(0, 2).map((project, index) => (
-                <span
-                  key={project.projectKey}
-                  className={
-                    index === 0 ? "flex" : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
-                  }
-                >
-                  <ProjectFavicon
-                    project={project}
-                    fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                    className="size-3.5"
-                  />
-                </span>
-              ))}
-            </span>
-          ) : scopedProjectGroups[0] ? (
-            <span className="flex shrink-0">
-              <ProjectFavicon
-                project={scopedProjectGroups[0]}
-                fallbackProjects={groupIconFallbacks(
-                  scopedProjectGroups[0].memberProjects,
-                  scopedProjectGroups[0],
-                )}
-                className="size-4"
-              />
-            </span>
-          ) : (
-            <FolderIcon className="size-4" />
-          )}
-          {filtered &&
-            (selected.length === 0 ? (
-              <BanIcon aria-hidden className="size-4" />
-            ) : (
-              <span className="flex items-center gap-1" aria-hidden>
-                {selected.slice(0, 2).map((environment) => (
-                  <EnvironmentMachineIcon
-                    key={environment.environmentId}
-                    kind={environmentMachineById.get(environment.environmentId) ?? "server"}
-                    className="size-4"
-                  />
-                ))}
-                {selected.length > 2 ? <span className="text-xs">+</span> : null}
+        {scopedProjectGroups.length > 1 ? (
+          <span className="flex shrink-0">
+            {scopedProjectGroups.slice(0, 2).map((project, index) => (
+              <span
+                key={project.projectKey}
+                className={
+                  index === 0 ? "flex" : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
+                }
+              >
+                <ProjectFavicon
+                  project={project}
+                  fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                  className="size-3.5"
+                />
               </span>
             ))}
-        </span>
+          </span>
+        ) : scopedProjectGroups[0] ? (
+          <span className="flex shrink-0">
+            <ProjectFavicon
+              project={scopedProjectGroups[0]}
+              fallbackProjects={groupIconFallbacks(
+                scopedProjectGroups[0].memberProjects,
+                scopedProjectGroups[0],
+              )}
+              className="size-4"
+            />
+          </span>
+        ) : (
+          <FolderIcon className="size-4" />
+        )}
+        {filtered ? (
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-sidebar"
+          />
+        ) : null}
       </ComboboxTrigger>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup
@@ -478,6 +479,8 @@ export function SidebarProjectScopeMenu({
         />
         {showEnvironmentFilter ? (
           <SidebarEnvironmentFilter
+            label={environmentLabel}
+            selectedCount={selected.length}
             environments={environments}
             excludedEnvironmentIds={excludedEnvironmentIds}
             machineByEnvironmentId={environmentMachineById}

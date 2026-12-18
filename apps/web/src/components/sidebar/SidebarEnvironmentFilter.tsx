@@ -1,5 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -7,6 +7,8 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Checkbox } from "../ui/checkbox";
 
 export function SidebarEnvironmentFilter(props: {
+  readonly label: string;
+  readonly selectedCount: number;
   readonly environments: readonly {
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -19,23 +21,7 @@ export function SidebarEnvironmentFilter(props: {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
-  const selected = props.environments.filter(
-    (environment) => !props.excludedEnvironmentIds.has(environment.environmentId),
-  );
-  const allSelected = selected.length === props.environments.length;
-  const label = allSelected
-    ? gt`All environments`
-    : selected.length === 0
-      ? gt`No environments`
-      : selected.length === 1
-        ? selected[0]!.label
-        : gt`${plural(
-            { count: selected.length },
-            {
-              one: part`${{ count: selected.length }} environments`,
-              other: part`${{ count: selected.length }} environments`,
-            },
-          )}`;
+  const allSelected = props.selectedCount === props.environments.length;
 
   return (
     <div className="shrink-0 border-t border-border/70 p-1">
@@ -47,7 +33,7 @@ export function SidebarEnvironmentFilter(props: {
         className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm"
       >
         <ServerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {expanded ? (
           <ChevronUpIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
@@ -64,7 +50,7 @@ export function SidebarEnvironmentFilter(props: {
           <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm">
             <Checkbox
               checked={allSelected}
-              indeterminate={!allSelected && selected.length > 0}
+              indeterminate={!allSelected && props.selectedCount > 0}
               onCheckedChange={(checked) =>
                 props.onChange(
                   checked
@@ -78,7 +64,6 @@ export function SidebarEnvironmentFilter(props: {
             />
             <span>{gt`All environments`}</span>
           </label>
-          <div className="mx-2 my-1 h-px bg-border/70" />
           {props.environments.map((environment) => (
             <label
               key={environment.environmentId}
