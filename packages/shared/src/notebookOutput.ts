@@ -4,9 +4,9 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
+// Window-title (OSC) controls, ended by BEL or ST, or canceled by CAN or SUB.
 const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
+  /(?:\u001b\]|\u009d)[^\u0007\u0018\u001a\u001b\u009c\u009d]*(?:[\u0007\u0018\u001a\u009c]|\u001b\\)/gu;
 export const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
