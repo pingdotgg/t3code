@@ -2,6 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeDns from "node:dns";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A reference default is read synchronously.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 
@@ -62,6 +64,17 @@ export const GlibcVersion = Context.Reference<string | undefined>(
 
 export const Hostname = Context.Reference<string>("@t3tools/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
+});
+
+/** This kernel boot's id, which no other machine shares; Linux only. */
+export const BootId = Context.Reference<string | undefined>("@t3tools/shared/HostProcess/BootId", {
+  defaultValue: () => {
+    try {
+      return NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  },
 });
 
 export const Username = Context.Reference<string | null>("@t3tools/shared/HostProcess/Username", {

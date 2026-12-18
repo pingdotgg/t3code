@@ -317,10 +317,14 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
       if (Option.isNone(state)) {
         continue;
       }
+      // Its pid and loopback origin mean nothing here.
+      const hostname = yield* otherMachineOwner(statePath);
+      if (hostname !== undefined) {
+        ownedElsewhere ??= { hostname, baseDir };
+        continue;
+      }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
       if (!isProcessAlive(state.value.pid)) {
-        const hostname = yield* otherMachineOwner(statePath);
-        if (hostname !== undefined) ownedElsewhere ??= { hostname, baseDir };
         continue;
       }
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);

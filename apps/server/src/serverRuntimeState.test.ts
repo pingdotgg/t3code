@@ -204,17 +204,30 @@ describe("server ownership", () => {
       );
       const refuse = ServerOwnership.acquireServerOwnership(statePath).pipe(
         Effect.provideService(HostProcess.Hostname, "machine-b"),
+        Effect.provideService(HostProcess.BootId, "boot-b"),
         Effect.flip,
       );
-      // The recorded pid is not alive on this machine.
-      yield* owner.publish({ ...state, pid: 4_194_305 });
+      // Another boot; the recorded pid is alive here only as an unrelated process.
+      yield* owner.publish({ ...state, bootId: "boot-a" });
       const refused = yield* refuse;
       assert.equal(refused._tag, "ServerAlreadyRunningError");
       assert.include(refused.message, "server on machine-a");
       assert.notInclude(refused.message, "Stop that server");
-      // A live pid here is this machine's own server, even after its hostname changed.
-      yield* owner.publish(state);
+      // This boot's own server, after its hostname changed.
+      yield* owner.publish({ ...state, bootId: "boot-b" });
       assert.notInclude((yield* refuse).message, "machine-a");
+      // Without boot ids, only a pid that is not alive here counts as another machine's.
+      const { bootId: _bootId, ...withoutBootId } = state;
+      yield* owner.publish(withoutBootId);
+      assert.notInclude(
+        (yield* refuse.pipe(Effect.provideService(HostProcess.BootId, undefined))).message,
+        "machine-a",
+      );
+      yield* owner.publish({ ...withoutBootId, pid: 4_194_305 });
+      assert.include(
+        (yield* refuse.pipe(Effect.provideService(HostProcess.BootId, undefined))).message,
+        "server on machine-a",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
   );
 

@@ -275,14 +275,10 @@ const openOwnershipLockFor = (statePath: string) =>
     Effect.catchTags({ ServerAlreadyRunningError: nameHolderMachine(statePath) }),
   );
 
-/**
- * The machine whose server holds this home's lock, when that is not this machine.
- * A hostname can change under a running server, so it counts only when the recorded
- * pid is not alive here.
- */
+/** The machine whose server holds this home's lock, when that is not this machine. */
 export const otherMachineOwner = Effect.fn("otherMachineOwner")(function* (statePath: string) {
   const state = yield* readPersistedServerRuntimeState(statePath);
-  if (Option.isNone(state) || isProcessAlive(state.value.pid)) return undefined;
+  if (Option.isNone(state)) return undefined;
   const hostname = yield* recordedOnOtherMachine(state.value);
   return hostname !== undefined && isServerOwnershipHeld(statePath) ? hostname : undefined;
 });

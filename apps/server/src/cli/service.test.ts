@@ -116,18 +116,23 @@ it.layer(layerTest)("service commands", (it) => {
         statePath,
         JSON.stringify({
           version: 1,
-          pid: 4_194_305,
+          // Another boot; the pid is alive here only as this test process.
+          pid: process.pid,
           hostname: "machine-a",
+          bootId: "boot-a",
           port: 3773,
           origin: "http://127.0.0.1:3773",
           startedAt: "2026-06-20T00:00:00.000Z",
         }),
       );
-      const unowned = yield* otherBaseDirError({ installedBaseDir, baseDir: "/srv/other" });
+      const otherBaseDir = otherBaseDirError({ installedBaseDir, baseDir: "/srv/other" }).pipe(
+        Effect.provideService(HostProcess.BootId, "boot-b"),
+      );
+      const unowned = yield* otherBaseDir;
       expect(unowned.message).toContain("t3 service uninstall");
 
       yield* ServerOwnership.holdServerOwnershipLock(statePath);
-      const shared = yield* otherBaseDirError({ installedBaseDir, baseDir: "/srv/other" });
+      const shared = yield* otherBaseDir;
       expect(shared.message).toContain("whose server runs on machine-a");
       expect(shared.message).not.toContain("uninstall");
     }),

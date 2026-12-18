@@ -60,10 +60,11 @@ it.each([
   expect(planRoutes(setup, flags)).toEqual(expected);
 });
 
-// A pid not alive on this machine, written by a server on another one.
+// Written in another boot; the pid is alive here only as this test process.
 const RUNTIME_RECORD = {
   version: 1,
-  pid: 4_194_305,
+  pid: process.pid,
+  bootId: "boot-a",
   port: 3773,
   origin: "http://127.0.0.1:3773",
   startedAt: "2026-06-20T00:00:00.000Z",
@@ -345,6 +346,7 @@ it.layer(
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
         Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.BootId, "boot-b"),
         input.answer === undefined
           ? (effect) => effect
           : Effect.provideService(Terminal.Terminal, answering(input.answer)),

@@ -21,6 +21,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
   pid: Schema.Int,
   // A shared $HOME (NFS) shows this record to several machines; `pid` means something only on this one.
   hostname: Schema.optional(Schema.String),
+  bootId: Schema.optional(Schema.String),
   ownerId: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   privateNetworkOnly: Schema.optional(Schema.Boolean),
@@ -80,20 +81,25 @@ export const makePersistedServerRuntimeState = (input: {
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
 }): Effect.Effect<PersistedServerRuntimeState> =>
-  Effect.zipWith(DateTime.now, HostProcess.Hostname, (now, hostname) => ({
-    version: 1,
-    pid: process.pid,
-    hostname,
-    ...(input.config.host ? { host: input.config.host } : {}),
-    ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
-    port: input.port,
-    origin: runtimeOriginForConfig(input.config, input.port),
-    ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
-    startedAt: DateTime.formatIso(now),
-    ...(input.serviceManaged ? { serviceManaged: true } : {}),
-    serverVersion: packageJson.version,
-    ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
-  }));
+  Effect.zipWith(
+    DateTime.now,
+    Effect.all([HostProcess.Hostname, HostProcess.BootId]),
+    (now, [hostname, bootId]) => ({
+      version: 1,
+      pid: process.pid,
+      hostname,
+      ...(bootId === undefined ? {} : { bootId }),
+      ...(input.config.host ? { host: input.config.host } : {}),
+      ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
+      port: input.port,
+      origin: runtimeOriginForConfig(input.config, input.port),
+      ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
+      startedAt: DateTime.formatIso(now),
+      ...(input.serviceManaged ? { serviceManaged: true } : {}),
+      serverVersion: packageJson.version,
+      ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
+    }),
+  );
 
 export const persistServerRuntimeState = (input: {
   readonly path: string;
@@ -150,11 +156,22 @@ export const isProcessAlive = (pid: number): boolean => {
   }
 };
 
-/** The machine that wrote the record, when it is not this one. Older records name no machine. */
-export const recordedOnOtherMachine = (state: PersistedServerRuntimeState) =>
-  Effect.map(HostProcess.Hostname, (hostname) =>
-    state.hostname !== undefined && state.hostname !== hostname ? state.hostname : undefined,
-  );
+/**
+ * The machine that wrote the record, when it is not this one. A live local pid may be an
+ * unrelated process and a hostname can change under a running server, so boot ids decide
+ * where both sides have one. Older records name no machine.
+ */
+export const recordedOnOtherMachine = Effect.fn("serverRuntimeState.recordedOnOtherMachine")(
+  function* (state: PersistedServerRuntimeState) {
+    if (state.hostname === undefined) return undefined;
+    const bootId = yield* HostProcess.BootId;
+    const other =
+      state.bootId !== undefined && bootId !== undefined
+        ? state.bootId !== bootId
+        : state.hostname !== (yield* HostProcess.Hostname) && !isProcessAlive(state.pid);
+    return other ? state.hostname : undefined;
+  },
+);
 
 export const readPersistedServerRuntimeState = Effect.fn(
   "serverRuntimeState.readPersistedServerRuntimeState",

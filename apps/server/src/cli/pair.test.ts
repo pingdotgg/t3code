@@ -415,12 +415,14 @@ describe("t3 pair", () => {
         });
         yield* persistServerRuntimeState({
           path: statePath,
-          state: { ...state, hostname: "machine-a", pid: 4_194_305 },
+          // Another boot; the pid is alive here only as this test process.
+          state: { ...state, hostname: "machine-a", bootId: "boot-a" },
         });
         yield* ServerOwnership.holdServerOwnershipLock(statePath);
         const pairError = provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
         ).pipe(
+          Effect.provideService(HostProcess.BootId, "boot-b"),
           Effect.map((error) =>
             String(
               typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
@@ -432,10 +434,10 @@ describe("t3 pair", () => {
         assert.include(rendered, "A T3 Code server on machine-a owns");
         assert.notInclude(rendered, "No running T3 Code server found.");
 
-        // A live pid here is this machine's own server, even after its hostname changed.
+        // This boot's own server, after its hostname changed.
         yield* persistServerRuntimeState({
           path: statePath,
-          state: { ...state, hostname: "machine-a" },
+          state: { ...state, hostname: "machine-a", bootId: "boot-b" },
         });
         assert.notInclude(yield* pairError, "machine-a");
       }).pipe(Effect.scoped),
