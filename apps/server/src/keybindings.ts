@@ -114,23 +114,32 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
+function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+  const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
+  if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
+  return rule;
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
-  readonly alongside: KeybindingRule;
-  readonly rule: KeybindingRule;
+  readonly match: KeybindingRule;
+  readonly add?: KeybindingRule;
+  readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "thread.next:ctrl+tab",
+    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:ctrl+shift+tab",
+    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  {
     id: "composer.sendBackground:mod+enter",
-    alongside: {
-      key: "mod+alt+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
-    rule: {
-      key: "mod+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
+    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
 ];
 
@@ -552,16 +561,19 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
+        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      );
+      for (const { add } of matchedDefaults) {
         if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+              hasSameShortcutContext(entry, add) ||
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          missingDefaults.push(add);
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -599,12 +611,20 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
+      const replacements = matchedDefaults.filter(
+        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+      );
+      if (defaultsToAppend.length > 0 || replacements.length > 0) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
-        yield* writeConfigAtomically([...defaultsToAppend, ...runtimeConfig.entries]);
+        const updatedConfig = customConfig.map(
+          (entry, index) =>
+            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
+            runtimeConfig.entries[index],
+        );
+        yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
+        (late) => !late.add || !skippedDefaults.includes(late.add),
       );
       if (settledLateDefaults.length > 0) {
         yield* recordAppliedMigrations([
