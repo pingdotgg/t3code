@@ -140,17 +140,22 @@ describe("resolveComposerShortcutChips", () => {
     const activeThreadChips = resolveComposerShortcutChips({
       display: "always",
       defaultAction: "send",
-      limit: 3,
+      limit: 4,
       pinned,
       availableSkills: skills,
-      usage: { council: { count: 10, lastUsedAt: 500 } },
+      usage: {
+        "catch-up": { count: 99, lastUsedAt: 900 },
+        council: { count: 10, lastUsedAt: 500 },
+      },
       isNewThread: false,
     });
 
+    // catch-up is pinned with scope="new-thread" and must not leak back as an auto chip on active threads.
     expect(activeThreadChips.map((chip) => chip.label)).toEqual([
       "Full send",
       "Review diff",
       "council",
+      "file-pr",
     ]);
     expect(activeThreadChips[0]?.action).toBe("insert");
   });

@@ -78,6 +78,12 @@ export function resolveComposerShortcutChips(
   }
 
   const resolved: ResolvedComposerShortcutChip[] = [];
+  const pinnedSkillKeys = new Set<string>();
+  for (const entry of input.pinned) {
+    if (entry.kind === "skill") {
+      pinnedSkillKeys.add(normalizeSkillKey(entry.value));
+    }
+  }
   const usedSkillKeys = new Set<string>();
 
   for (const entry of input.pinned) {
@@ -124,7 +130,7 @@ export function resolveComposerShortcutChips(
   }
 
   const remainingSkills = invocableSkills
-    .filter((skill) => !usedSkillKeys.has(normalizeSkillKey(skill.name)))
+    .filter((skill) => !pinnedSkillKeys.has(normalizeSkillKey(skill.name)))
     .toSorted((left, right) => {
       const leftUsage = input.usage[normalizeSkillKey(left.name)];
       const rightUsage = input.usage[normalizeSkillKey(right.name)];
