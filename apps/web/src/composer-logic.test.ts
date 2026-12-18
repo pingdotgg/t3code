@@ -262,6 +262,9 @@ describe("enterFinishesDictation", () => {
     ["a held key repeat", { repeat: true }, noKeyboard],
     ["Shift+Enter", { shiftKey: true }, noKeyboard],
     ["Alt+Enter", { altKey: true }, noKeyboard],
+    // A deliberate send: like the send button, it finishes and sends in one go.
+    ["Cmd+Enter", { metaKey: true }, noKeyboard],
+    ["Ctrl+Enter", { ctrlKey: true }, noKeyboard],
     ["the open on-screen keyboard's Enter", {}, { ...noKeyboard, isSoftwareKeyboardOpen: true }],
     [
       "an on-screen keyboard's Enter with no physical key behind it",

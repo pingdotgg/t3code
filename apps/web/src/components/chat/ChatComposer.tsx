@@ -2867,14 +2867,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
-    // Like Claude and Codex, Enter while recording only finishes the recording into the
-    // composer; a second Enter sends, queued until transcription settles if it is still
-    // running. The send button still finishes and sends in one go.
-    if (voiceInputActive && options?.fromShortcut && speechInput.state.phase === "recording") {
-      event?.preventDefault();
-      void speechInput.stop();
-      return false;
-    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3036,20 +3028,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  // Like Claude and Codex, plain Enter while recording only finishes the recording into the
+  // composer; a second Enter sends, queued until transcription settles if it is still running.
+  // Both key paths check this first: the window listener, and the editor's own key handler,
+  // which would otherwise see no send intent under a Mod+Enter send shortcut and keep recording.
+  const finishDictationOnEnter = (event: KeyboardEvent) => {
+    if (
+      !voiceInputActive ||
+      !enterFinishesDictation({
+        event,
+        phase: speechInput.state.phase,
+        isSoftwareKeyboardOpen,
+        hasSoftwareKeyboard,
+      })
+    ) {
+      return false;
+    }
+    event.preventDefault();
+    void speechInput.stop();
+    return true;
+  };
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
-      if (
-        enterFinishesDictation({
-          event,
-          phase: speechInput.state.phase,
-          isSoftwareKeyboardOpen,
-          hasSoftwareKeyboard,
-        })
-      ) {
-        event.preventDefault();
+      if (finishDictationOnEnter(event)) {
         event.stopImmediatePropagation();
-        void speechInput.stop();
         return;
       }
       const intent = composerSubmissionIntentForKey({
@@ -3213,6 +3216,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    if (finishDictationOnEnter(event)) return true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,

@@ -51,10 +51,9 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
 }
 
 /**
- * Enter while recording finishes dictation into the composer and sends nothing, so plain
- * Enter does it whatever the send shortcut. Once recording stops, Enter submits as usual,
- * queued until the transcript settles. A software keyboard's Enter is told apart the same way
- * composerSubmissionIntentForKey does it, and is left alone.
+ * Plain Enter while recording finishes dictation and sends nothing, whatever the send shortcut.
+ * Cmd or Ctrl+Enter is a deliberate send, so like the send button it finishes and sends.
+ * A software keyboard's Enter is told apart as in composerSubmissionIntentForKey and left alone.
  */
 export function enterFinishesDictation(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
@@ -71,6 +70,8 @@ export function enterFinishesDictation(input: {
     event.key === "Enter" &&
     !event.shiftKey &&
     !event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
     !event.isComposing &&
     event.keyCode !== 229 &&
     !event.repeat &&
