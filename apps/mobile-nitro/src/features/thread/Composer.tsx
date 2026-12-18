@@ -649,6 +649,7 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const [sendInFlight, setSendInFlight] = useState(false);
   const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
@@ -1010,7 +1011,8 @@ export const Composer = memo(function Composer(props: {
     !modelUnavailable &&
     !savingEdit &&
     !uploading &&
-    !handingOff;
+    !handingOff &&
+    !sendInFlight;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1257,6 +1259,10 @@ export const Composer = memo(function Composer(props: {
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
     const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    if (reviewComments.text.length === 0 && references.length === 0) {
+      settle(null);
+      return;
+    }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
@@ -1316,32 +1322,48 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     sendInFlightRef.current = true;
+    setSendInFlight(true);
     let handOffSucceeded = false;
     try {
       handOffSucceeded =
         (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
         true;
     } finally {
-      if (!handOffSucceeded) sendInFlightRef.current = false;
+      if (!handOffSucceeded) {
+        sendInFlightRef.current = false;
+        setSendInFlight(false);
+      }
     }
   };
 
-  const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
+  const queuedFollowUp = useRef<{
+    readonly draftKey: string;
+    readonly followUp: ActiveTurnComposerAction | undefined;
+  } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = followUp;
+      queuedFollowUp.current = { draftKey, followUp };
     }
   };
   const sendAfterDictation = useEffectEvent(() => {
-    if (!attachmentsCurrent() || !dictation.takeQueuedSend()) return;
-    void send(queuedFollowUp.current);
+    if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
+    const queued = queuedFollowUp.current;
+    if (!dictation.takeQueuedSend()) return;
+    queuedFollowUp.current = null;
+    if (queued !== null && queued.draftKey !== draftKey) return;
+    void send(queued?.followUp);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
-    if (dictation.sendReady && !importsPending && attachments === readDraftAttachments(draftKey)) {
+    if (
+      dictation.sendReady &&
+      sendOpen &&
+      !importsPending &&
+      attachments === readDraftAttachments(draftKey)
+    ) {
       sendAfterDictation();
     }
-  }, [dictation.sendReady, importsPending, attachments, draftKey]);
+  }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;
@@ -1590,7 +1612,7 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSend}
-          busy={dictation.sendQueued}
+          busy={dictation.sendQueued || sendInFlight}
           onSend={(followUp) => void send(followUp)}
         />
       )}
