@@ -7,6 +7,7 @@ import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSur
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
+import { keptDocuments } from "./keptDocuments";
 import {
   layerFont,
   lineHeight,
@@ -17,11 +18,72 @@ import {
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
+type Engine = ReturnType<typeof createWorkerClient<WordMethods>>;
+
 type Opened = {
   pages: readonly WordPageSize[];
   paint: PaintPage;
-  engine: ReturnType<typeof createWorkerClient<WordMethods>>;
+  engine: Engine;
 };
+
+/** A document worker and how far it has laid out the document it holds. */
+type Session = {
+  readonly bytes: ArrayBuffer;
+  readonly engine: Engine;
+  readonly paint: PaintPage;
+  /** Set once the document opened. */
+  pages?: readonly WordPageSize[];
+  laidOut: boolean;
+  /** Reports a worker failure to the viewer showing the document. */
+  fail: (error: unknown) => void;
+};
+
+const keptSessions = keptDocuments<Session>((session) => session.engine.close());
+
+function openSession(bytes: ArrayBuffer): Session {
+  const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
+  const engine = createWorkerClient<WordMethods>(worker);
+  const paint = async (
+    index: number,
+    canvas: HTMLCanvasElement,
+    scale: number,
+    signal: AbortSignal,
+    again = false,
+  ): Promise<void> => {
+    const painted = await engine.call(
+      "paint",
+      { index, scale, ratio: window.devicePixelRatio || 1 },
+      { key: `paint:${index}`, signal },
+    );
+    void engine
+      .call("build", { index: index + 1 }, { key: "build", signal })
+      .catch(() => undefined);
+    if (!painted) return;
+    const context = canvas.getContext("bitmaprenderer");
+    if (!context || signal.aborted) {
+      painted.bitmap.close();
+      return;
+    }
+    canvas.width = painted.bitmap.width;
+    canvas.height = painted.bitmap.height;
+    context.transferFromImageBitmap(painted.bitmap);
+    if (again || !painted.vectors.length) return;
+    const bitmaps = await Promise.all(painted.vectors.map(rasterize));
+    if (signal.aborted) {
+      bitmaps.forEach((value) => value.bitmap?.close());
+      return;
+    }
+    await engine.call("vectors", bitmaps, {
+      transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
+      signal,
+    });
+    if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+  };
+  const session: Session = { bytes, engine, paint, laidOut: false, fail: () => undefined };
+  worker.addEventListener("error", (error) => session.fail(error));
+  worker.addEventListener("messageerror", (error) => session.fail(error));
+  return session;
+}
 
 export default function WordDocument(props: {
   bytes: ArrayBuffer;
@@ -49,102 +111,67 @@ export default function WordDocument(props: {
     bookmarks.request++;
     bookmarks.laidOut = false;
     bookmarks.pending = undefined;
-    const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
-    const engine = createWorkerClient<WordMethods>(worker);
+    const session = keptSessions.take((kept) => kept.bytes === bytes) ?? openSession(bytes);
+    let failed = false;
     const fail = (error: unknown) => {
+      failed = true;
       if (!controller.signal.aborted) onError(error);
     };
-    worker.addEventListener("error", fail);
-    worker.addEventListener("messageerror", fail);
-    const buffer = bytes.slice(0);
-    const paint = async (
-      index: number,
-      canvas: HTMLCanvasElement,
-      scale: number,
-      signal: AbortSignal,
-      again = false,
-    ): Promise<void> => {
-      const painted = await engine.call(
-        "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
-        { key: `paint:${index}`, signal },
-      );
-      void engine
-        .call("build", { index: index + 1 }, { key: "build", signal })
-        .catch(() => undefined);
-      if (!painted) return;
-      const context = canvas.getContext("bitmaprenderer");
-      if (!context || signal.aborted) {
-        painted.bitmap.close();
-        return;
-      }
-      canvas.width = painted.bitmap.width;
-      canvas.height = painted.bitmap.height;
-      context.transferFromImageBitmap(painted.bitmap);
-      if (again || !painted.vectors.length) return;
-      const bitmaps = await Promise.all(painted.vectors.map(rasterize));
-      if (signal.aborted) {
-        bitmaps.forEach((value) => value.bitmap?.close());
-        return;
-      }
-      await engine.call("vectors", bitmaps, {
-        transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
-        signal,
-      });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
-    };
-    void engine
-      .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
-      .then(async (first) => {
-        if (controller.signal.aborted) return;
-        setOpened({ pages: first.pages, paint, engine });
-        onDetails(
-          first.loading
-            ? readMessages()(msg`${{ count: String(first.pages.length) }}+ pages`)
-            : readMessages()(
-                msg`${plural(
-                  { count: first.pages.length },
-                  {
-                    one: part`${{ count: first.pages.length }} page`,
-                    other: part`${{ count: first.pages.length }} pages`,
-                  },
-                )}`,
-              ),
-        );
-        bookmarks.laidOut = !first.loading;
-        if (!first.loading) return;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        while (!controller.signal.aborted) {
-          const step = await engine.call("layout", undefined, { signal: controller.signal });
-          if (!step.done) continue;
-          if (step.pages.length > 1000)
-            throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
-          setOpened({ pages: step.pages, paint, engine });
-          onDetails(
-            readMessages()(
+    session.fail = fail;
+    const { engine, paint } = session;
+    const show = (pages: readonly WordPageSize[], loading: boolean) => {
+      setOpened({ pages, paint, engine });
+      onDetails(
+        loading
+          ? readMessages()(msg`${{ count: String(pages.length) }}+ pages`)
+          : readMessages()(
               msg`${plural(
-                { count: step.pages.length },
+                { count: pages.length },
                 {
-                  one: part`${{ count: step.pages.length }} page`,
-                  other: part`${{ count: step.pages.length }} pages`,
+                  one: part`${{ count: pages.length }} page`,
+                  other: part`${{ count: pages.length }} pages`,
                 },
               )}`,
             ),
-          );
-          bookmarks.laidOut = true;
-          const { pending, request } = bookmarks;
-          bookmarks.pending = undefined;
-          if (pending === undefined) break;
-          const target = await engine.call("bookmark", { name: pending });
-          if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
-            scroll.current?.(target.index, target.y);
-          break;
-        }
-      })
-      .catch(fail);
+      );
+      bookmarks.laidOut = !loading;
+    };
+    void (async () => {
+      if (!session.pages) {
+        const buffer = bytes.slice(0);
+        const first = await engine.call(
+          "open",
+          { bytes: buffer },
+          { transfer: [buffer], signal: controller.signal },
+        );
+        session.pages = first.pages;
+        session.laidOut = !first.loading;
+      }
+      if (controller.signal.aborted) return;
+      show(session.pages, !session.laidOut);
+      if (session.laidOut) return;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      while (!controller.signal.aborted) {
+        const step = await engine.call("layout", undefined, { signal: controller.signal });
+        if (!step.done) continue;
+        if (step.pages.length > 1000)
+          throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
+        session.pages = step.pages;
+        session.laidOut = true;
+        show(step.pages, false);
+        const { pending, request } = bookmarks;
+        bookmarks.pending = undefined;
+        if (pending === undefined) break;
+        const target = await engine.call("bookmark", { name: pending });
+        if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
+          scroll.current?.(target.index, target.y);
+        break;
+      }
+    })().catch(fail);
     return () => {
       controller.abort();
-      engine.close();
+      if (session.pages && !failed) keptSessions.keep(session);
+      else engine.close();
     };
   }, [bytes, onDetails, onError]);
   if (!opened) return <FileSurfaceLoading />;

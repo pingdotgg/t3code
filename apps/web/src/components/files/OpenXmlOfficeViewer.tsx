@@ -18,9 +18,26 @@ import {
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
+import { keptDocuments } from "./office/keptDocuments";
 const WordDocument = lazy(() => import("./office/WordDocument"));
 const Spreadsheet = lazy(() => import("./office/Spreadsheet"));
 const Presentation = lazy(() => import("./office/Presentation"));
+
+type Prepared = Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>;
+
+/** Each mount reads the file through a newly signed URL, so the file's bytes are what identify it. */
+const preparedFiles = keptDocuments<{
+  readonly kind: OfficePreviewKind;
+  readonly source: Uint8Array;
+  readonly prepared: Prepared;
+}>(() => undefined);
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let index = 0; index < a.byteLength; index++) if (a[index] !== b[index]) return false;
+  return true;
+}
+
 export default function OfficeViewer(
   props: OfficeFileSource & {
     readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
@@ -32,7 +49,7 @@ export default function OfficeViewer(
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
-  const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
+  const [prepared, setPrepared] = useState<Prepared>();
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
@@ -62,6 +79,9 @@ export default function OfficeViewer(
         30_000,
       );
     let timer = props.allowLargeFile ? undefined : startTimeout();
+    let source: Uint8Array | undefined;
+    let locked = false;
+    let kept: Parameters<typeof preparedFiles.keep>[0] | undefined;
     submitPassword.current = (password) => {
       timer = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
@@ -75,10 +95,14 @@ export default function OfficeViewer(
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       clearTimeout(timer);
-      if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
-      else if (event.data.type === "error")
+      if (event.data.type === "password") {
+        locked = true;
+        setIncorrectPassword(event.data.incorrect);
+      } else if (event.data.type === "error")
         failure(new Error(previewFailureText(event.data, readMessages())));
       else if ("bytes" in event.data) {
+        // A file that needed a password asks for it again on every visit.
+        if (source && !locked) kept = { kind: props.kind, source, prepared: event.data };
         setPrepared(event.data);
         worker.terminate();
       }
@@ -90,10 +114,21 @@ export default function OfficeViewer(
       { sizeBytes: props.sizeBytes },
     )
       .then((bytes) => {
-        if (!controller.signal.aborted) {
-          if (timer === undefined) timer = startTimeout();
-          worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
+        if (controller.signal.aborted) return;
+        const read = new Uint8Array(bytes);
+        const reused = preparedFiles.take(
+          (file) => file.kind === props.kind && sameBytes(file.source, read),
+        );
+        if (reused) {
+          clearTimeout(timer);
+          worker.terminate();
+          kept = reused;
+          setPrepared(reused.prepared);
+          return;
         }
+        source = read.slice();
+        if (timer === undefined) timer = startTimeout();
+        worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -105,6 +140,7 @@ export default function OfficeViewer(
       controller.abort();
       worker.terminate();
       clearTimeout(timer);
+      if (kept) preparedFiles.keep(kept);
     };
   }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile, fail]);
   if (error && downloadTooLarge)
