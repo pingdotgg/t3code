@@ -338,6 +338,15 @@ function withVersionAdvisory(input: {
     };
   }
   if (state.installedVersion == null || state.version === null) return snapshot;
+  // Without an observed runtime (a disabled instance), the version shown is the one last saved,
+  // which can be a PATH agy; the managed update then belongs only in the setup section.
+  if (
+    activeObservation === undefined &&
+    snapshot.version !== null &&
+    snapshot.version !== state.installedVersion
+  ) {
+    return snapshot;
+  }
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
