@@ -10,6 +10,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render as renderUi } from "../../../test/render";
 import { RemoteOpenState } from "../../remoteOpen";
@@ -109,7 +110,7 @@ vi.mock(import("../GitActionsControl"), async () => {
 });
 vi.mock(import("../ProjectScriptsControl"), () => ({ default: () => <></> }));
 vi.mock(import("./RepositoryDetails"), () => ({ RepositoryDetails: () => <></> }));
-vi.mock(import("./BranchIssuesPanel"), () => ({ BranchIssuesPanel: () => null }));
+vi.mock(import("./BranchIssuesPanel"), () => ({ BranchIssuesPanel: () => <></> }));
 vi.mock(import("./GroupedBranchIssuesPanel"), () => ({ GroupedBranchIssuesPanel: () => null }));
 vi.mock(import("./WorkspaceRecoveryControl"), () => ({ WorkspaceRecoveryControl: () => <></> }));
 vi.mock(import("./ThreadAutomationsPanel"), () => ({ ThreadAutomationsPanel: () => null }));
@@ -163,12 +164,17 @@ async function setup() {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      fileManagerAction = "open" as FileManagerAction,
+      overflow = false,
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
       const node = (
         <OpenInPicker
+          overflow={overflow}
           environmentId={selected}
           keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
           availableEditors={availableEditors}
@@ -233,6 +239,28 @@ async function setup() {
 }
 
 describe("host editor access", () => {
+  it("opens the selected editor immediately and remembers it for the closed menu shortcut", async () => {
+    await using fixture = await setup();
+    state.allowed.add(selected);
+    await fixture.renderPicker(["cursor", "vscode"], true, { overflow: true });
+    const trigger = page.getByRole("button", { name: "Open in editor" });
+    await trigger.click();
+    await expect.element(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Choose editor" }).click();
+    await page.getByRole("menuitem", { name: "VS Code", exact: true }).click();
+    const expected = {
+      environmentId: selected,
+      input: { cwd: "/work/project", editor: "vscode", position: {} },
+    };
+    expect(state.run).toHaveBeenCalledExactlyOnceWith(expected);
+    state.run.mockClear();
+    await fixture.pressOpenFavorite();
+    expect(state.run).toHaveBeenCalledExactlyOnceWith(expected);
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "Open in VS Code" }).click();
+    expect(state.run).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the selected grant for both the button and a retained shortcut", async () => {
     await using fixture = await setup();
     const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;

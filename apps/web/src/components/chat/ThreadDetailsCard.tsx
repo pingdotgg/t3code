@@ -29,7 +29,6 @@ export function ThreadDetailsCard({
   wide = false,
   onContextMenu,
   children,
-  supplementary,
 }: {
   threadRef: ScopedThreadRef;
   anchor: RefObject<Element | null>;
@@ -39,7 +38,6 @@ export function ThreadDetailsCard({
   wide?: boolean;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
-  supplementary?: ReactNode;
 }) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
@@ -139,17 +137,6 @@ export function ThreadDetailsCard({
       </ScrollArea>
     </div>
   );
-  const contents = supplementary ? (
-    <div
-      className="flex max-h-full flex-col gap-2 overflow-auto"
-      style={height > 0 ? { maxHeight: height } : undefined}
-    >
-      <div className="min-h-0 shrink-0">{card}</div>
-      {supplementary}
-    </div>
-  ) : (
-    card
-  );
   return (
     <Popover
       handle={handle}
@@ -201,7 +188,7 @@ export function ThreadDetailsCard({
           data-density={density}
           data-thread-details-panel="inline"
         >
-          {contents}
+          {card}
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
@@ -228,7 +215,7 @@ export function ThreadDetailsCard({
       >
         {mode === "popover" ? (
           <div data-density={density} data-thread-details-panel="popover">
-            {contents}
+            {card}
           </div>
         ) : null}
       </PopoverPopup>

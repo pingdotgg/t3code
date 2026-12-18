@@ -3,24 +3,68 @@ import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { OpenInPicker } from "./OpenInPicker";
-import type { ComponentProps } from "react";
-import { Badge } from "../ui/badge";
+import type { ComponentProps, ReactNode } from "react";
 import type {
   EnvironmentId,
   ThreadId,
   ThreadWorkspaceRevision,
   WorkspaceExecutionResource,
 } from "@t3tools/contracts";
-import { ChevronDownIcon, ChevronRightIcon, FolderGit2Icon } from "lucide-react";
-import { useEnvironmentQuery } from "../../state/query";
-import { vcsEnvironment } from "../../state/vcs";
+import { FolderGit2Icon } from "lucide-react";
 import { BranchToolbarBranchSelector } from "../BranchToolbarBranchSelector";
 import GitActionsControl from "../GitActionsControl";
-import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { ProjectLabel } from "../ProjectLabel";
-import { isSensitiveBranchName } from "../../privacy/privacyMode";
 import { BranchIssuesPanel } from "./BranchIssuesPanel";
 import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
+
+export function RepositorySummary({
+  name,
+  path,
+  git,
+  editor,
+  branch,
+  showIcon,
+}: {
+  name: string;
+  path: string;
+  git: ComponentProps<typeof GitActionsControl> | null;
+  editor: ReactNode;
+  branch: ReactNode;
+  showIcon?: boolean;
+}) {
+  return (
+    <section
+      aria-label={name}
+      className="min-w-0 border-border/60 not-first:mt-2 not-first:border-t not-first:pt-2"
+    >
+      <div className="flex min-h-8 items-center gap-1 ps-2.5 pe-1">
+        {showIcon ? (
+          <FolderGit2Icon className="me-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="min-w-0 flex-1 truncate text-sm font-semibold" />}
+          >
+            <ProjectLabel name={name} />
+          </TooltipTrigger>
+          <TooltipPopup>
+            <span data-privacy="project">{path}</span>
+          </TooltipPopup>
+        </Tooltip>
+        {git?.showChanges ? <GitActionsControl {...git} inlinePart="changes" /> : null}
+        {editor}
+      </div>
+      <div className="flex min-w-0 items-start pe-1 empty:hidden">
+        {branch ? <div className="min-w-0 flex-1">{branch}</div> : null}
+        {git?.showActions ? (
+          <div className="ms-auto flex max-w-[48%] shrink-0 items-center self-start py-1 empty:hidden">
+            <GitActionsControl {...git} inlinePart="actions" />
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
 
 export function RepositoryDetails({
   environmentId,
@@ -32,8 +76,6 @@ export function RepositoryDetails({
   showBranch = true,
   showActions = true,
   showChanges = true,
-  expanded,
-  onToggle,
   onOpenChanges,
 }: {
   environmentId: EnvironmentId;
@@ -48,11 +90,8 @@ export function RepositoryDetails({
   showBranch?: boolean;
   showActions?: boolean;
   showChanges?: boolean;
-  expanded: boolean;
-  onToggle: () => void;
   onOpenChanges: () => void;
 }) {
-  const t = useUiTranslation();
   const showTerminalButton = useClientSettings((settings) => settings.showRepositoryTerminalButton);
   const showIcon = useClientSettings((settings) => settings.showRepositoryIcons);
   const showIssues = useClientSettings(
@@ -62,78 +101,34 @@ export function RepositoryDetails({
   );
   const terminals = useThreadTerminalActions({ environmentId, threadId });
   const target = { threadId, workspaceRevisionId: workspace.id, resourceId: resource.id };
-  const status = useEnvironmentQuery(
-    vcsEnvironment.status({ environmentId, input: { cwd: resource.checkoutRoot } }),
-  );
-  const totals = status.data?.branchChanges ?? status.data?.workingTree;
-  const roots = workspace.bindings.filter((binding) => binding.resourceId === resource.id);
-  const name = roots.map((binding) => binding.alias).join(" / ");
+  const name =
+    workspace.bindings
+      .filter((binding) => binding.resourceId === resource.id)
+      .map((binding) => binding.alias)
+      .join(" / ") || resource.name;
   return (
-    <section aria-label={name} className="min-w-0 border-border/50 not-first:border-t">
-      <div className="flex min-w-0 items-start">
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 flex-col gap-1 py-3 pr-2 pl-4 text-left hover:bg-accent/40"
-          onClick={onToggle}
-          aria-expanded={expanded}
-        >
-          <span className="flex w-full min-w-0 items-center gap-2 text-sm font-medium">
-            {showIcon ? (
-              <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            ) : null}
-            <Tooltip>
-              <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
-                <ProjectLabel name={name} />
-              </TooltipTrigger>
-              <TooltipPopup>
-                <span data-privacy="project">{resource.checkoutRoot}</span>
-              </TooltipPopup>
-            </Tooltip>
-            {roots.some((binding) => binding.rootId === workspace.primaryRootId) ? (
-              <Badge variant="secondary" size="sm">
-                {t("Primary repository")}
-              </Badge>
-            ) : null}
-            <span className="flex w-8 shrink-0 items-center justify-center">
-              {expanded ? (
-                <ChevronDownIcon className="size-3.5 shrink-0" />
-              ) : (
-                <ChevronRightIcon className="size-3.5 shrink-0" />
-              )}
-            </span>
-          </span>
-          {!expanded ? (
-            <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs text-muted-foreground">
-              <span
-                data-privacy={
-                  !status.error && isSensitiveBranchName(status.data?.refName) ? "title" : undefined
-                }
-                className="min-w-0 flex-1 truncate"
-              >
-                {status.error
-                  ? t("Status unavailable")
-                  : status.data
-                    ? (status.data.refName ?? t("Detached HEAD"))
-                    : t("Loading...")}
-              </span>
-              {totals && !status.error ? (
-                <span className="shrink-0 tabular-nums">
-                  <span className="text-success">+{totals.insertions}</span>{" "}
-                  <span className="text-destructive">−{totals.deletions}</span>
-                </span>
-              ) : null}
-            </span>
-          ) : null}
-        </button>
-      </div>
-      {expanded ? (
-        <div data-workspace-repository-content className="flex min-w-0 flex-col px-2 pb-2">
-          {showOpenInPicker || showTerminalButton ? (
+    <>
+      <RepositorySummary
+        name={name}
+        path={resource.checkoutRoot}
+        showIcon={showIcon}
+        git={{
+          name: resource.name,
+          gitCwd: resource.checkoutRoot,
+          activeThreadRef: { environmentId, threadId },
+          repositoryTarget: target,
+          showActions,
+          showChanges,
+          onOpenChanges,
+        }}
+        editor={
+          showOpenInPicker || showTerminalButton ? (
             <OpenInPicker
               {...openInOptions}
               environmentId={environmentId}
               openInCwd={resource.checkoutRoot}
               displayMode="panel"
+              overflow
               canOpenTerminal={terminals.canWrite()}
               onOpenTerminal={
                 showTerminalButton
@@ -154,8 +149,10 @@ export function RepositoryDetails({
                   : undefined
               }
             />
-          ) : null}
-          {showBranch ? (
+          ) : null
+        }
+        branch={
+          showBranch ? (
             <BranchToolbarBranchSelector
               repository={{ target, cwd: resource.checkoutRoot }}
               environmentId={environmentId}
@@ -166,22 +163,12 @@ export function RepositoryDetails({
               startFromOrigin={false}
               onStartFromOriginChange={() => {}}
             />
-          ) : null}
-          <GitActionsControl
-            key={`${workspace.id}:${resource.id}`}
-            name={resource.name}
-            gitCwd={resource.checkoutRoot}
-            activeThreadRef={{ environmentId, threadId }}
-            repositoryTarget={target}
-            showActions={showActions}
-            showChanges={showChanges}
-            onOpenChanges={onOpenChanges}
-          />
-          {showIssues ? (
-            <BranchIssuesPanel environmentId={environmentId} cwd={resource.checkoutRoot} />
-          ) : null}
-        </div>
+          ) : null
+        }
+      />
+      {showIssues ? (
+        <BranchIssuesPanel environmentId={environmentId} cwd={resource.checkoutRoot} />
       ) : null}
-    </section>
+    </>
   );
 }

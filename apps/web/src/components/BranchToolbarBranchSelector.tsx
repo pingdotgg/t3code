@@ -1079,7 +1079,7 @@ export function BranchToolbarBranchSelector({
       popupProps={{
         align: displayMode === "panel" ? "start" : "end",
         side: displayMode === "panel" ? "bottom" : "top",
-        className: cn("flex flex-col", displayMode === "panel" ? "w-(--anchor-width)" : "w-80"),
+        className: "flex w-80 max-w-(--available-width) flex-col",
         ...(displayMode === "toolbar" ? composerFloatingLayerProps : {}),
       }}
     >
@@ -1178,7 +1178,9 @@ export function BranchToolbarBranchSelector({
             onActed={() => branchStatusQuery.refresh()}
           />
         ) : null}
-        {displayMode === "panel" ? <ThreadDetailsThreadIssueRows threadRef={threadRef} /> : null}
+        {displayMode === "panel" && !requestedRepository ? (
+          <ThreadDetailsThreadIssueRows threadRef={threadRef} />
+        ) : null}
       </div>
     </BranchPicker>
   );

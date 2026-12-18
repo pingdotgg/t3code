@@ -1,5 +1,8 @@
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ProjectOverflowMenu } from "./ProjectOverflowMenu";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
@@ -23,7 +26,13 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon, TerminalIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  SquareArrowOutUpRightIcon,
+  TerminalIcon,
+} from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import {
@@ -73,7 +82,23 @@ function getOpenInIconClass(kind: OpenInOption["kind"]) {
   return cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
 }
 
+function CopyPathItem({ path }: { path: string | null }) {
+  const t = useUiTranslation();
+  const gt = useGT();
+  const { copyToClipboard } = useCopyToClipboard({
+    onError: () =>
+      toastManager.add(stackedThreadToast({ type: "error", title: gt`Failed to copy path` })),
+  });
+  return (
+    <MenuItem disabled={!path} onClick={() => path && copyToClipboard(path)}>
+      <CopyIcon aria-hidden />
+      <MenuItemLabel>{t("Copy path")}</MenuItemLabel>
+    </MenuItem>
+  );
+}
+
 export const OpenInPicker = memo(function OpenInPicker({
+  overflow = false,
   environmentId,
   keybindings,
   availableEditors,
@@ -87,6 +112,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   onOpenTerminal,
   canOpenTerminal = true,
 }: {
+  overflow?: boolean;
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -112,7 +138,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const menuDenied = isHostEditorDenied && !(onOpenTerminal && canOpenTerminal);
-  const [menuOpen, setMenuOpen] = useComposerMenuState(menuDenied);
+  const [menuOpen, setMenuOpen] = useComposerMenuState(!overflow && menuDenied);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
@@ -165,11 +191,12 @@ export const OpenInPicker = memo(function OpenInPicker({
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
-  const primaryLabel = isPanel
-    ? primaryOption
-      ? t("Open in {name}", { name: primaryOption.label })
-      : t("Open in editor")
-    : t("Open");
+  const primaryLabel =
+    isPanel || overflow
+      ? primaryOption
+        ? t("Open in {name}", { name: primaryOption.label })
+        : t("Open in editor")
+      : t("Open");
 
   const unavailableReason =
     remote.mode === "remote-unavailable"
@@ -211,11 +238,11 @@ export const OpenInPicker = memo(function OpenInPicker({
               disabled={
                 !openInCwd ||
                 !canOpenEditor ||
-                (presentation === "menu" && isEditorUnavailable(value))
+                ((overflow || presentation === "menu") && isEditorUnavailable(value))
               }
               key={value}
               onClick={() => {
-                if (presentation === "menu") {
+                if (overflow || presentation === "menu") {
                   void openInEditor(value);
                 } else {
                   setPreferredEditor(value);
@@ -224,6 +251,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             >
               <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
               <MenuItemLabel>{label}</MenuItemLabel>
+              {overflow && value === preferredEditor && <CheckIcon aria-hidden />}
               {value === preferredEditor && openFavoriteEditorShortcutLabel && (
                 <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
               )}
@@ -242,6 +270,52 @@ export const OpenInPicker = memo(function OpenInPicker({
       )}
     </>
   );
+  const primaryDisabled =
+    !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor);
+  const openPreferred = () => {
+    if (!preferredEditor) return;
+    const label = editorLabelForPlatform(preferredEditor, navigator.platform, messages);
+    void openInEditor(preferredEditor).then((opened) => {
+      if (opened) announce(t("Opened in {label}", { label }));
+    });
+  };
+  if (overflow) {
+    return (
+      <>
+        {enableShortcut && !backgroundThread && (
+          <button
+            type="button"
+            hidden
+            aria-label={primaryLabel}
+            disabled={primaryDisabled}
+            {...{ [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }}
+            onClick={openPreferred}
+          />
+        )}
+        <ProjectOverflowMenu
+          label={t("Open in editor")}
+          chooseLabel={t("Choose editor")}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          primary={
+            primaryOption &&
+            unavailableReason === null && (
+              <MenuItem disabled={primaryDisabled} onClick={openPreferred}>
+                <primaryOption.Icon
+                  aria-hidden
+                  className={getOpenInIconClass(primaryOption.kind)}
+                />
+                <MenuItemLabel>{primaryLabel}</MenuItemLabel>
+              </MenuItem>
+            )
+          }
+          footer={<CopyPathItem path={openInCwd} />}
+        >
+          {editorItems}
+        </ProjectOverflowMenu>
+      </>
+    );
+  }
   if (presentation === "menu") {
     return (
       <>
@@ -279,17 +353,9 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={
-        !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
-      }
+      disabled={primaryDisabled}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
-      onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform, messages);
-        void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(t("Opened in {label}", { label }));
-        });
-      }}
+      onClick={openPreferred}
     >
       {primaryOption?.Icon ? (
         <primaryOption.Icon

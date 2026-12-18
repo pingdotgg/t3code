@@ -1,4 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -23,6 +23,7 @@ const SCRATCH_ROOT = "/home/user/.t3/scratch";
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
+  workspace: null as unknown,
   pullRequests: [] as unknown[],
   issues: [] as unknown[],
   configLoaded: true,
@@ -82,6 +83,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           environmentId: "environment",
           projectId: "project",
           worktreePath: state.folder,
+          workspace: state.workspace,
           branch: null,
           runtime: null,
           source: { pendingRuntimeRequest: null },
@@ -194,6 +196,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useDiffPanelStore } from "../../diffPanelStore";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -223,6 +226,7 @@ function setup(input: {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
+  state.workspace = null;
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
@@ -436,24 +440,58 @@ it("names the Changes row's line counts in words for screen readers", async () =
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
 
+const linkedIssue = decodeIssueLink({
+  tracker: "jira",
+  host: "example.atlassian.net",
+  scope: "PROJ",
+  key: "PROJ-7",
+  projectId: "project",
+  url: "https://example.atlassian.net/browse/PROJ-7",
+  source: "agent",
+  linkedAt: "2026-12-10T00:00:00.000Z",
+  displayKey: "PROJ-7",
+  title: "Linked from a plain folder",
+});
+
+it("keeps all repository branches visible and opens changes for the clicked repository", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/web",
+    folder: "/work/web",
+    repo: { currentBranch: "feature", refs: [] },
+    issues: [linkedIssue],
+    workingTree: { insertions: 7, deletions: 2 },
+  });
+  const names = ["web", "api", "types"];
+  state.workspace = {
+    id: "revision",
+    primaryRootId: "web",
+    resources: names.map((name) => ({ id: name, name, checkoutRoot: `/work/${name}` })),
+    bindings: names.map((alias) => ({ alias, rootId: alias, resourceId: alias })),
+  };
+  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+  for (const name of names) {
+    await expect.element(screen.getByRole("region", { name }).getByRole("combobox")).toBeVisible();
+  }
+  await expect.element(screen.getByRole("link", { name: /Issue PROJ-7/ })).toBeVisible();
+  const previous = useDiffPanelStore.getState().selectedRepositoryByThreadKey;
+  try {
+    await screen
+      .getByRole("region", { name: "api" })
+      .getByRole("button", { name: /^Changes/ })
+      .click();
+    expect(
+      useDiffPanelStore.getState().selectedRepositoryByThreadKey[scopedThreadKey(threadRef)],
+    ).toBe("api");
+  } finally {
+    useDiffPanelStore.setState({ selectedRepositoryByThreadKey: previous });
+  }
+});
+
 it("lists a linked issue when the project root is not a repository", async () => {
   using fixture = setup({
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
-    issues: [
-      decodeIssueLink({
-        tracker: "jira",
-        host: "example.atlassian.net",
-        scope: "PROJ",
-        key: "PROJ-7",
-        projectId: "project",
-        url: "https://example.atlassian.net/browse/PROJ-7",
-        source: "agent",
-        linkedAt: "2026-12-10T00:00:00.000Z",
-        displayKey: "PROJ-7",
-        title: "Linked from a plain folder",
-      }),
-    ],
+    issues: [linkedIssue],
   });
 
   await using _screen = await render(<Panel fixture={fixture} />);

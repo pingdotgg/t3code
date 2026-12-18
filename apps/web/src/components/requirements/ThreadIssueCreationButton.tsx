@@ -18,11 +18,6 @@ import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
-import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_LABEL_CLASS,
-} from "../chat/threadDetailsPanelStyles";
-import { cn } from "~/lib/utils";
 import { IssueCreateDialog } from "./IssueCreateDialog";
 
 export function ThreadIssueCreationButton({
@@ -65,17 +60,16 @@ export function ThreadIssueCreationButton({
   return (
     <div className="space-y-1">
       <ThreadDetailsControl
-        part="row"
+        part="meta"
+        aria-label={t("Create issue")}
         disabled={!canCreate || options.length === 0}
         onClick={() => {
           setFailed(null);
           setOpen(true);
         }}
       >
-        <PlusIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-        <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 truncate")}>
-          {t("Create issue")}
-        </span>
+        <PlusIcon className="size-3.5" />
+        {t("Create")}
       </ThreadDetailsControl>
       {sources.error ? (
         <p role="alert" className="px-2.5 text-xs text-destructive">
