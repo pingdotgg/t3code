@@ -314,6 +314,12 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               action,
               queuedAt,
               seen: seenState(thread),
+              attempted: current.some(
+                (entry) =>
+                  sameThread(entry) &&
+                  entry.action.type === action.type &&
+                  entry.attempted !== false,
+              ),
             },
           ];
     });
@@ -386,7 +392,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       const matching = stored.filter(isTarget);
       if (matching.length === 0) return stored;
       removed = true;
-      attempted = matching.some((entry) => entry.attempted === true);
+      attempted = matching.some((entry) => entry.attempted !== false);
       return stored.filter((entry) => !isTarget(entry));
     });
     const cancelledOnDevice = removed && !attempted;
