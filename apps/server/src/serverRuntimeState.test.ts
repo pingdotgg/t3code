@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -386,4 +387,17 @@ describe("server ownership", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
   });
+});
+
+describe("runtime record on a shared home", () => {
+  // Hosts sharing one $HOME read each other's record; a PID means nothing off its own machine.
+  it.effect("records the machine the server runs on", () =>
+    Effect.gen(function* () {
+      const state = yield* ServerRuntimeState.makePersistedServerRuntimeState({
+        config: { host: undefined, devUrl: undefined },
+        port: 3773,
+      });
+      assert.strictEqual((state as { readonly hostname?: string }).hostname, NodeOS.hostname());
+    }),
+  );
 });
