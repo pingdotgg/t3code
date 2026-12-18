@@ -1129,7 +1129,13 @@ function DeliveryRow({
         </span>
         {track === "meituan" ? (
           <span className="text-2xs tabular-nums text-muted-foreground">
-            {gt`Services`} {summary.releasedServices}/{summary.changedServices}
+            {summary.changedServices === 0 ? (
+              gt`PR-only (no MCM)`
+            ) : (
+              <>
+                {gt`Services`} {summary.releasedServices}/{summary.changedServices}
+              </>
+            )}
           </span>
         ) : null}
         {summary.error !== null ? (

@@ -11,6 +11,7 @@ import {
   type BotWatchdogSnapshot,
   type WorkItemSummary,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -19,6 +20,8 @@ import { render } from "../../../test/render";
 import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
 import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
 import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
+import { BOT_MISSION_CHAT_COLUMN_CLASS, BOT_MISSION_SIDEBAR_CLASS } from "./botMissionLayout";
+import { BotSideSheets } from "./BotSideSheets";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { useBotInboxActions } from "./useBotInboxActions";
 import "../../index.css";
@@ -40,6 +43,7 @@ const state = vi.hoisted(() => ({
   configs: new Map() as ReadonlyMap<string, unknown>,
   settings: null as Record<string, unknown> | null,
   memoryContent: "- Remember the deploy checklist\n",
+  laneContract: null as string | null,
   canActOnTriage: true,
   queryKinds: [] as string[],
   commands: {} as Record<string, ReturnType<typeof vi.fn>>,
@@ -91,6 +95,12 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
         refresh: state.refreshWorkItems,
       };
     }
+    if (atom?.__kind === "laneRead") {
+      return {
+        ...base,
+        data: state.laneContract === null ? null : { exists: true, content: state.laneContract },
+      };
+    }
     if (atom?.__kind === "memory") {
       return {
         ...base,
@@ -113,6 +123,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
     serverEnvironment: {
       botWatchdogSnapshot: query("watchdog"),
       workItemsLive: query("workItems"),
+      botLaneRead: query("laneRead"),
       botMemory: query("memory"),
       botMemoryUpdate: token("memoryUpdate"),
       botWatchdogAction: token("watchdogAction"),
@@ -335,6 +346,7 @@ function reset(overrides: { readonly settings?: Record<string, unknown> } = {}) 
   ];
   state.configs = new Map([[ENV, { settings: state.settings, workItems: true }]]);
   state.memoryContent = "- Remember the deploy checklist\n";
+  state.laneContract = null;
   state.canActOnTriage = true;
   state.queryKinds = [];
   state.commands = {};
@@ -523,6 +535,8 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
     },
   );
   state.workItems = [todoItem()];
+  state.laneContract =
+    "## Goal\n\nKeep the release lane green\n\n## User Constraints\n\n- (none)\n";
   state.commands.watchdogAction = vi.fn(async () => ({ _tag: "Success", value: {} }));
   state.commands.mutateWorkItem = vi.fn(async () => ({ _tag: "Success", value: {} }));
   await using screen = await render(<Harness />, { router: false });
@@ -542,6 +556,8 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
   await userEvent.click(page.getByRole("button", { name: "Diagnosis" }));
   await expect.element(page.getByText("Fault diagnosis")).toBeVisible();
   await expect.element(page.getByText("Repeated failing command")).toBeVisible();
+  await expect.element(page.getByText("Supervision goal")).toBeVisible();
+  await expect.element(page.getByText("Keep the release lane green")).toBeVisible();
   await expect.element(page.getByText("Latest supervision note")).toBeVisible();
   await expect.element(page.getByText("Patch applied")).toBeVisible();
 
@@ -575,6 +591,81 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
     ENV,
     expect.stringContaining("Write release notes"),
   );
+});
+
+it("keeps the mission sidebar at its full width in a narrow 640px layout", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(640, 800);
+  await using screen = await render(
+    <div data-testid="bot-mission-column" className={BOT_MISSION_CHAT_COLUMN_CLASS}>
+      <header className="col-span-2 h-[var(--workspace-topbar-height)]" />
+      <div className="relative flex min-h-0 min-w-0 flex-1" />
+      <aside data-bot-mission-sidebar className={BOT_MISSION_SIDEBAR_CLASS}>
+        <button type="button">Close mission panel</button>
+      </aside>
+    </div>,
+    { router: false },
+  );
+
+  const aside = screen.container.querySelector<HTMLElement>("[data-bot-mission-sidebar]")!;
+  await vi.waitFor(() => {
+    const rect = aside.getBoundingClientRect();
+    expect(Math.round(rect.width)).toBe(432);
+    expect(Math.round(rect.left)).toBe(208);
+  });
+  await expect.element(page.getByRole("button", { name: "Close mission panel" })).toBeVisible();
+});
+
+it("does not repeat a watchdog fingerprint as its detail when both match", async () => {
+  reset();
+  state.overview = overview([
+    {
+      id: "watchdog:duplicate-fingerprint",
+      kind: "watchdog_confirmation",
+      targetThreadId: THREAD_ID,
+      targetTitle: "Stalled work",
+      laneThreadId: null,
+      summary: "Automatic resume withheld",
+      detail: "  deadbeef  ",
+      requestId: null,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      resolvedAt: null,
+      watchdog: { fingerprint: "deadbeef", tier2Stagnant: false, withheldReason: "Waiting" },
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  const card = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="watchdog:duplicate-fingerprint"]',
+  )!;
+  expect(card.textContent?.match(/deadbeef/g) ?? []).toHaveLength(1);
+});
+
+it("localizes the shared scratch project label in Chinese", async () => {
+  reset({ settings: { botGlobalSupervision: true } });
+  const scratchId = ProjectId.make("proj:scratch");
+  state.projects = [
+    {
+      environmentId: ENV,
+      id: scratchId,
+      title: "No project",
+      workspaceRoot: "/scratch",
+      isScratch: true,
+      archivedAt: null,
+    },
+  ];
+  state.shellThreads = [threadShell({ projectId: scratchId })];
+  await using screen = await render(<Harness />, { router: false, locale: "zh" });
+
+  const fleetTab = screen.container.querySelectorAll<HTMLElement>('[role="tab"]')[1]!;
+  await userEvent.click(fleetTab);
+  await vi.waitFor(() => {
+    expect(screen.container.textContent).toContain("无项目");
+    expect(screen.container.textContent).not.toContain("No project");
+  });
 });
 
 it("renders Memory & instructions as a panel, switches tabs, and returns via Back", async () => {
@@ -644,6 +735,343 @@ it("keeps triage details expandable for read-only viewers and defers fleet queri
   await expect.element(page.getByText("src/invoice.ts")).toBeVisible();
 });
 
+function deliveryAttentionItem({
+  id = "delivery:1",
+  ...overrides
+}: { readonly id?: string } & Record<string, unknown> = {}): BotRouterInboxItem {
+  return {
+    id,
+    kind: "delivery_attention",
+    targetThreadId: null,
+    targetTitle: "Ship the delivery",
+    laneThreadId: null,
+    summary: "Raw server English summary",
+    detail: null,
+    requestId: null,
+    createdAt: new Date(NOW - 3 * 60 * 1000).toISOString(),
+    resolvedAt: null,
+    delivery: {
+      workItemId: WORK_ITEM_ID,
+      projectId: PROJECT_ID,
+      workItemVersion: 1,
+      scopeRevision: 1,
+      provider: "meituan",
+      issueId: "42",
+      issueUrl: "https://ones.example/42",
+      repository: "repo",
+      reason: "needs_confirmation",
+      progress: "needs_confirmation",
+      requiredPullRequests: 1,
+      mergedPullRequests: 1,
+      changedServices: 0,
+      releasedServices: 0,
+      canConfirmScope: true,
+      canRefreshDelivery: true,
+      pullRequests: [{ url: "https://github.com/acme/app/pull/118", merged: true }],
+      ...overrides,
+    },
+  } as unknown as BotRouterInboxItem;
+}
+
+it("renders delivery metadata chips and localized summary with inline actions", async () => {
+  reset();
+  state.overview = overview([
+    deliveryAttentionItem(),
+    deliveryAttentionItem({
+      id: "delivery:2",
+      reason: "awaiting_plan",
+      progress: "awaiting_plan",
+      changedServices: 1,
+      canConfirmScope: false,
+      canCreateMcm: true,
+      canSkipRelease: true,
+      pullRequests: [{ url: "https://github.com/acme/app/pull/119", merged: false }],
+      services: [{ appkey: "app.foo", target: "prod", released: false }],
+    }),
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  const first = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="delivery:1"]',
+  )!;
+  expect(first.textContent).not.toContain("Raw server English summary");
+  expect(first.textContent).toContain(
+    "Confirm PR-only delivery for #42 (1/1 PRs merged, no MCM services).",
+  );
+  expect(first.textContent).toContain("app #118 · Merged");
+  expect(first.textContent).toContain("No MCM services (PR-only)");
+  expect(first.textContent).toContain("Confirm scope");
+  expect(first.textContent).toContain("View requirement");
+  expect(first.textContent).not.toContain("Open thread");
+
+  const second = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="delivery:2"]',
+  )!;
+  expect(second.textContent).toContain("app #119 · Awaiting merge");
+  expect(second.textContent).toContain("app.foo");
+  expect(second.textContent).toContain("Create MCM");
+  expect(second.textContent).toContain("Skip release & finish");
+});
+
+it("explains when an approval can no longer be answered inline", async () => {
+  reset();
+  const approval = approvalItem();
+  state.overview = overview([
+    {
+      ...approval,
+      approval: { ...approval.approval!, responseCapability: "not_resumable" },
+    } as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  expect(screen.container.textContent).toContain(
+    "This request can no longer be approved here. Open the thread to continue.",
+  );
+  expect(page.getByRole("button", { name: "Allow" }).query()).toBeNull();
+  await expect.element(page.getByRole("button", { name: "Open thread" })).toBeVisible();
+});
+
+it("shows a compact issue preview for issue_create_confirm", async () => {
+  reset();
+  state.overview = overview([
+    {
+      id: "issue-create:1",
+      kind: "issue_create_confirm",
+      targetThreadId: THREAD_ID,
+      targetTitle: "Fix crash on save",
+      laneThreadId: null,
+      summary: "",
+      detail: null,
+      requestId: null,
+      createdAt: new Date(NOW - 2 * 60 * 1000).toISOString(),
+      resolvedAt: null,
+      issueCreate: {
+        projectId: PROJECT_ID,
+        projectTitle: "Project One",
+        tracker: "github",
+        scope: "acme/app",
+        title: "Fix crash on save",
+        body: "Steps to reproduce the crash",
+        labels: ["bug", "urgent"],
+      },
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  const card = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="issue-create:1"]',
+  )!;
+  expect(card.textContent).toContain(
+    "Confirm creating GitHub issue in acme/app: Fix crash on save",
+  );
+  expect(card.textContent).toContain("Project One · acme/app");
+  expect(card.textContent).toContain("Steps to reproduce the crash");
+  expect(card.textContent).toContain("bug");
+  expect(card.textContent).toContain("urgent");
+  await expect.element(page.getByRole("button", { name: "Confirm create" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Dismiss" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open thread" })).toBeVisible();
+});
+
+it("offers Open supervision and Dismiss for a lane_attention item", async () => {
+  reset();
+  const laneThreadId = ThreadId.make("bot:lane:thread-1");
+  state.lanes = [
+    {
+      targetThreadId: THREAD_ID,
+      laneThreadId,
+      targetTitle: "Fix lane",
+      laneStatus: "failed",
+      laneExists: true,
+      bypassedEventCount: 0,
+      escalatedEventCount: 0,
+      lastEventAt: null,
+      lastEventSummary: null,
+      lanePath: null,
+      targetStatus: "running",
+    } as unknown as BotSupervisionLaneSummary,
+  ];
+  state.commands.dismissInboxItem = vi.fn(async () => ({ _tag: "Success", value: { ok: true } }));
+  state.overview = overview([
+    {
+      id: "lane:1",
+      kind: "lane_attention",
+      targetThreadId: null,
+      targetTitle: "Fix lane",
+      laneThreadId,
+      summary: "Supervision error detail",
+      detail: null,
+      requestId: null,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      resolvedAt: null,
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  expect(screen.container.textContent).toContain("Supervision error detail");
+  await userEvent.click(page.getByRole("button", { name: "Open supervision" }));
+  expect(state.onOpenLane).toHaveBeenCalledWith(laneThreadId);
+  await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
+  await vi.waitFor(() =>
+    expect(state.commands.dismissInboxItem).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemId: "lane:1" },
+    }),
+  );
+});
+
+it("confirms delivery scope, triggers a delivery refresh, and reports refresh failures", async () => {
+  reset();
+  state.overview = overview([deliveryAttentionItem()]);
+  state.commands.mutateWorkItem = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  const refreshDelivery = vi.fn(async () => ({
+    _tag: "Failure",
+    cause: Cause.fail(new Error("PR provider unavailable")),
+  }));
+  state.commands.refreshWorkItemDelivery = refreshDelivery;
+  await using _screen = await render(<Harness />, { router: false });
+
+  await userEvent.click(page.getByRole("button", { name: "Confirm scope" }));
+  await vi.waitFor(() =>
+    expect(refreshDelivery).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { id: WORK_ITEM_ID },
+    }),
+  );
+  await vi.waitFor(() => expect(state.refreshOverview).toHaveBeenCalled());
+  expect(state.toasts).toEqual([
+    expect.objectContaining({
+      type: "error",
+      title: "Delivery scope confirmed, but refreshing delivery status failed.",
+    }),
+  ]);
+});
+
+it("shows delivery service targets as separate chips and caps overflow with +N badges", async () => {
+  reset();
+  state.overview = overview([
+    deliveryAttentionItem({
+      id: "delivery:overflow",
+      reason: "awaiting_plan",
+      progress: "awaiting_plan",
+      requiredPullRequests: 8,
+      mergedPullRequests: 0,
+      changedServices: 8,
+      canConfirmScope: false,
+      canCreateMcm: true,
+      canSkipRelease: true,
+      pullRequests: Array.from({ length: 6 }, (_, index) => ({
+        url: `https://github.com/acme/app/pull/${index + 1}`,
+        merged: false,
+      })),
+      services: [
+        { appkey: "acme.api", target: "prod", released: false },
+        { appkey: "acme.api", target: "staging", released: true },
+        ...Array.from({ length: 4 }, (_, index) => ({
+          appkey: `acme.app${index}`,
+          target: "prod",
+          released: false,
+        })),
+      ],
+    }),
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  const card = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="delivery:overflow"]',
+  )!;
+  expect(card.textContent).toContain("acme.api · prod");
+  expect(card.textContent).toContain("acme.api · staging");
+  expect(card.textContent?.match(/acme\.api/g)).toHaveLength(2);
+  expect(card.textContent?.match(/\+2/g)).toHaveLength(2);
+});
+
+it("shows disabled watchdog as Off instead of Healthy in the settings sheet", async () => {
+  reset();
+  state.watchdog = { ...watchdogSnapshot([]), enabled: false } as BotWatchdogSnapshot;
+  await using _screen = await render(
+    <BotSideSheets
+      environmentId={ENV}
+      botName="Bot"
+      botIcon="cat"
+      open="settings"
+      onOpenChange={() => {}}
+      memoryTab="memory"
+      onMemoryTabChange={() => {}}
+    />,
+  );
+  await expect.element(page.getByText("Off")).toBeVisible();
+  expect(page.getByText("Healthy").query()).toBeNull();
+});
+
+it("shows a collapsed pending badge and toggles the mission panel from the header", async () => {
+  reset();
+  const onOpenSettings = vi.fn();
+  const onToggleMissionPanel = vi.fn();
+  await using _screen = await render(
+    <BotRouterHeaderTrailing
+      onOpenMemory={() => {}}
+      onOpenSettings={onOpenSettings}
+      missionPanelOpen={false}
+      pendingCount={2}
+      hasDanger={false}
+      onToggleMissionPanel={onToggleMissionPanel}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Bot settings" }));
+  expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  const toggle = page.getByRole("button", { name: "Toggle mission panel" });
+  await expect.element(toggle).toBeVisible();
+  expect(toggle.element().textContent).toContain("2");
+  await userEvent.click(toggle);
+  expect(onToggleMissionPanel).toHaveBeenCalledTimes(1);
+});
+
+it("opens the memory and bot settings side sheets", async () => {
+  reset();
+  state.commands.updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  const onOpenChange = vi.fn();
+  await using screen = await render(
+    <BotSideSheets
+      environmentId={ENV}
+      botName="Bot"
+      botIcon="cat"
+      open="memory"
+      onOpenChange={onOpenChange}
+      memoryTab="memory"
+      onMemoryTabChange={() => {}}
+    />,
+  );
+  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
+
+  await screen.rerender(
+    <BotSideSheets
+      environmentId={ENV}
+      botName="Bot"
+      botIcon="cat"
+      open="settings"
+      onOpenChange={onOpenChange}
+      memoryTab="memory"
+      onMemoryTabChange={() => {}}
+    />,
+  );
+  await expect
+    .element(page.getByText("Health check every 45s · pauses auto-retry after 3 failures"))
+    .toBeVisible();
+  const supervisionSwitch = page.getByRole("switch", { name: "Supervision scope" });
+  await expect.element(supervisionSwitch).toBeVisible();
+  await userEvent.click(supervisionSwitch);
+  await vi.waitFor(() =>
+    expect(state.commands.updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { patch: { botGlobalSupervision: false } },
+    }),
+  );
+  await expect.element(page.getByRole("link", { name: "Open full settings" })).toBeVisible();
+});
+
 function FallbackPopoverHarness() {
   const headerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -700,6 +1128,8 @@ function FallbackPopoverHarness() {
             onOpenLedger: () => state.onOpenLedger(),
           },
           view,
+          open,
+          onOpenChange: setOpen,
           missionTab,
           memoryTab,
           onViewChange: setView,

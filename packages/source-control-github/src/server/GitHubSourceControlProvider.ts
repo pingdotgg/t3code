@@ -54,6 +54,7 @@ import {
   parseGitHubRepositorySelector,
   parsePullRequestReference,
   resolveGitHubRepository,
+  resolveStaticGitHubHostHint,
   type GitHubRepositoryLocator,
 } from "./gitHubRepositoryResolution.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -629,6 +630,28 @@ export function pullRequestCheckoutBranchName(input: {
 const contextHost = (context: SourceControlProvider.SourceControlProviderContext | undefined) =>
   context === undefined ? undefined : new URL(context.provider.baseUrl).host;
 
+function resolveStaticListByHeadLocator(input: {
+  readonly repository: string;
+  readonly hostHint: string | undefined;
+  readonly envRepository: string | undefined;
+  readonly envHost: string | undefined;
+}): GitHubRepositoryLocator | null | undefined {
+  const envRepository = input.envRepository?.trim();
+  const defaultHost = (input.hostHint ?? input.envHost ?? "github.com").toLowerCase();
+  if (envRepository) {
+    const envLocator = parseGitHubRepositorySelector(envRepository, defaultHost);
+    if (envLocator !== null)
+      return parseGitHubRepositorySelector(input.repository, envLocator.host);
+  }
+  const explicit = parseGitHubRepositorySelector(input.repository, "");
+  if (explicit !== null && explicit.host !== "") return explicit;
+  if (input.hostHint !== undefined) {
+    const staticHost = resolveStaticGitHubHostHint(input.hostHint);
+    if (staticHost !== null) return parseGitHubRepositorySelector(input.repository, staticHost);
+  }
+  return undefined;
+}
+
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
@@ -743,11 +766,25 @@ export const make = Effect.gen(function* () {
     readonly repository?: string | undefined;
     readonly allowReserve: boolean;
   }) {
-    const base = yield* resolveRepository(input);
-    const locator =
+    const staticLocator =
       input.repository === undefined
-        ? base
-        : parseGitHubRepositorySelector(input.repository, base.host);
+        ? undefined
+        : resolveStaticListByHeadLocator({
+            repository: input.repository,
+            hostHint: input.host ?? contextHost(input.context),
+            envRepository: environment.GH_REPO,
+            envHost: environment.GH_HOST,
+          });
+    const locator =
+      staticLocator !== undefined
+        ? staticLocator
+        : yield* resolveRepository(input).pipe(
+            Effect.map((base) =>
+              input.repository === undefined
+                ? base
+                : parseGitHubRepositorySelector(input.repository, base.host),
+            ),
+          );
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
     const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
     const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());

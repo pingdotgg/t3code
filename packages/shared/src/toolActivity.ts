@@ -1,4 +1,8 @@
-import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+  ToolLifecycleItemType,
+} from "@t3tools/contracts";
 
 // The single-command summary written by backgroundWorkNotification, including optional exit code.
 export function commandNotificationLabel(
@@ -31,6 +35,26 @@ function asTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "create":
+      return "create";
+    case "modify":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "move":
+      return change.operation;
+  }
 }
 
 export function claudeSkillInvocation(

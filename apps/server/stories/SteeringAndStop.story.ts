@@ -214,6 +214,22 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("promotes a queued skill once while leaving earlier messages queued", () => {
+    const thread = Thread.ref("promote-skill");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "later")),
+      Story.when(Thread.queue(thread, "$review changes")),
+      Story.runs(thread, ["running", "queued", "queued"]),
+      Story.when(Thread.promoteQueued(thread, 1)),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "$review changes" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "later"),
+      Story.runs(thread, ["completed", "running", "cancelled"]),
+    );
+  });
+
   it.effect(
     "moves a promoted message that needs its own turn to the front instead of steering",
     () => {
@@ -628,6 +644,44 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.when(Thread.send(target, "/help", agent)),
       Story.when(Thread.send(target, "unknown sender", agent)),
       Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
+    );
+  });
+
+  it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
+    const target = Thread.ref("queued-turn-fairness");
+    const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+    const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });
+    return story(
+      Story.runningTurn(target, "first"),
+      Story.when(
+        Thread.queue(target, "next task", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("lead"),
+          explicitQueue: true,
+        }),
+      ),
+      Story.when(Thread.send(target, "lead fix", from("lead"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.send(target, "worker ping", from("worker"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued"]),
+
+      Story.advance("5 minutes"),
+      Story.when(Thread.send(target, "late ping", from("worker"))),
+      Story.when(
+        Thread.steer(target, "explicit steer", { ...from("worker"), deliveryIntent: "steer" }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued", "queued"]),
+
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /next task/),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /late ping/),
     );
   });
 

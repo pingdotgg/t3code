@@ -28,7 +28,9 @@ export const BOT_ROUTER_INBOX_KIND_LABELS: Readonly<Record<BotRouterInboxItemKin
     watchdog_confirmation: msg`Needs confirmation`,
     lane_attention: msg`Supervision`,
     mention: msg`Mention`,
-    delivery_attention: msg`Delivery`,
+    delivery_attention: msg({
+      context: "bot inbox label for a pending delivery confirmation or blocker",
+    })`Delivery check`,
     issue_create_confirm: msg`Create issue`,
     triage_proposal: msg({
       context: "bot inbox label for a newly triaged issue proposal",
@@ -386,8 +388,7 @@ export function resolveBotPendingDecisionCount(
 /** `ONES #2048001 · <title>` for a triage item, `ONES #42 · <title>` for a delivery item. */
 export function formatBotInboxSubject(item: BotRouterInboxItem): string {
   const tracker = item.triage?.tracker ?? item.delivery?.provider ?? null;
-  const label =
-    tracker === "meituan" ? "ONES" : tracker === "github" ? "GitHub" : (tracker ?? null);
+  const label = tracker === null ? null : formatIssueTrackerLabel(tracker);
   if (item.triage !== undefined) {
     return `${label ?? ""} ${item.triage.displayKey} · ${item.targetTitle}`.trim();
   }
@@ -395,6 +396,215 @@ export function formatBotInboxSubject(item: BotRouterInboxItem): string {
     return `${label ?? ""} #${item.delivery.issueId} · ${item.targetTitle}`.trim();
   }
   return item.targetTitle;
+}
+
+/** Product label for every supported issue tracker, shared by web and mobile cards. */
+export function formatIssueTrackerLabel(tracker: string): string {
+  if (tracker === "meituan") return "ONES";
+  if (tracker === "github") return "GitHub";
+  if (tracker === "gitlab") return "GitLab";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- tracker product name
+  if (tracker === "linear") return "Linear";
+  return tracker;
+}
+
+function formatWatchdogFaultKind(
+  kind: NonNullable<BotRouterInboxItem["watchdog"]>["faultKind"],
+  resolve: M,
+): string | null {
+  switch (kind) {
+    case "restart_orphan":
+      return resolve(msg`the interrupted task could not be resumed automatically`);
+    case "silent_stall":
+      return resolve(msg`the task stopped making progress`);
+    case "queue_stuck":
+      return resolve(msg`the task stayed queued without starting`);
+    case "zombie_subagent":
+      return resolve(msg`a background subagent stopped reporting back`);
+    case "bot_self_unhealthy":
+      return resolve(msg`the Bot could not recover itself`);
+    case "repeated_failure":
+      return resolve(msg`the same failure repeated`);
+    default:
+      return null;
+  }
+}
+
+/** Localized delivery/summary copy shared by web and mobile cards. */
+export function formatBotInboxSummary(item: BotRouterInboxItem, resolve: M = mSource): string {
+  switch (item.kind) {
+    case "delivery_attention": {
+      const delivery = item.delivery;
+      if (delivery !== undefined) {
+        const issueId = delivery.issueId;
+        const merged = delivery.mergedPullRequests;
+        const required = delivery.requiredPullRequests;
+        const changed = delivery.changedServices;
+        const error = delivery.errorDetail?.trim();
+        const hasError = error !== undefined && error.length > 0;
+        switch (delivery.reason) {
+          case "needs_confirmation":
+            if (delivery.provider === "meituan" && changed === 0) {
+              return resolve(
+                msg`Confirm PR-only delivery for #${{ issueId }} (${{ merged }}/${{ required }} PRs merged, no MCM services).`,
+              );
+            }
+            if (delivery.provider === "meituan") {
+              return resolve(
+                msg`Confirm delivery scope for #${{ issueId }}: ${plural(
+                  { prCount: required },
+                  {
+                    one: part`${{ prCount: required }} PR`,
+                    other: part`${{ prCount: required }} PRs`,
+                  },
+                )} and ${plural(
+                  { serviceCount: changed },
+                  {
+                    one: part`${{ serviceCount: changed }} changed service`,
+                    other: part`${{ serviceCount: changed }} changed services`,
+                  },
+                )}.`,
+              );
+            }
+            return resolve(
+              msg`Confirm delivery scope for #${{ issueId }}: ${plural(
+                { count: required },
+                {
+                  one: part`${{ count: required }} PR`,
+                  other: part`${{ count: required }} PRs`,
+                },
+              )}.`,
+            );
+          case "awaiting_plan":
+            if (delivery.activeMcmThreadId !== undefined) {
+              return resolve(
+                msg`An MCM plan session is running for #${{ issueId }}; open the session or skip release to finish.`,
+              );
+            }
+            return resolve(
+              msg`All required PRs for #${{ issueId }} are merged; create an MCM plan for ${plural(
+                { count: changed },
+                {
+                  one: part`${{ count: changed }} service`,
+                  other: part`${{ count: changed }} services`,
+                },
+              )} or skip release to finish.`,
+            );
+          case "missing_completion_state":
+            return resolve(
+              msg`All delivery steps for #${{ issueId }} are complete, but the ONES completion state is missing. Choose a completed state to finish.`,
+            );
+          case "sync_error":
+            return hasError
+              ? resolve(msg`Delivery sync failed for #${{ issueId }}: ${{ error }}`)
+              : resolve(msg`Delivery sync failed for #${{ issueId }}.`);
+          case "delivery_exception":
+            return hasError
+              ? resolve(msg`Delivery exception on #${{ issueId }}: ${{ error }}`)
+              : resolve(msg`Delivery sync reported an exception for #${{ issueId }}.`);
+        }
+      }
+      return item.summary.trim() || item.detail?.trim() || "";
+    }
+    case "approval": {
+      const approval = item.approval;
+      const reason = approval?.reason?.trim() ?? "";
+      if (reason.length > 0) {
+        const appName = approval?.appName?.trim();
+        if (appName !== undefined && appName.length > 0) {
+          return resolve(msg`${{ appName }}: ${{ reason }}`);
+        }
+        return reason;
+      }
+      switch (approval?.requestKind) {
+        case "command":
+          return resolve(msg`Requests approval to run a command.`);
+        case "file-read":
+        case "file-change":
+          return resolve(msg`Requests approval to access or modify files.`);
+        default:
+          return resolve(msg`Waiting for your approval to continue.`);
+      }
+    }
+    case "user_input": {
+      const question = item.userInput?.questions[0]?.question?.trim();
+      return question !== undefined && question.length > 0
+        ? question
+        : resolve(msg`Waiting for your answer to continue.`);
+    }
+    case "triage_proposal": {
+      const problemSummary = item.triage?.problemSummary?.trim();
+      if (problemSummary !== undefined && problemSummary.length > 0) return problemSummary;
+      const key = item.triage?.displayKey ?? item.targetTitle;
+      return resolve(msg`New issue ${{ key }} is ready for triage.`);
+    }
+    case "issue_create_confirm": {
+      const issueCreate = item.issueCreate;
+      if (issueCreate !== undefined) {
+        const tracker = formatIssueTrackerLabel(issueCreate.tracker);
+        const scope = issueCreate.scope?.trim();
+        if (scope !== undefined && scope.length > 0) {
+          return resolve(
+            msg`Confirm creating ${{ tracker }} issue in ${{ scope }}: ${{ title: issueCreate.title }}`,
+          );
+        }
+        return resolve(msg`Confirm creating ${{ tracker }} issue: ${{ title: issueCreate.title }}`);
+      }
+      return item.summary.trim() || item.detail?.trim() || "";
+    }
+    case "watchdog_circuit_open": {
+      const watchdog = item.watchdog;
+      if (watchdog?.recoveryCount !== undefined && watchdog.maxRecoveryAttempts !== undefined) {
+        const faultReason = formatWatchdogFaultKind(watchdog.faultKind, resolve);
+        const detail = item.detail?.trim();
+        const reason = faultReason ?? (detail !== undefined && detail.length > 0 ? detail : null);
+        if (reason !== null) {
+          return resolve(
+            msg`Auto-retry paused after ${{ attempts: watchdog.recoveryCount }}/${{ max: watchdog.maxRecoveryAttempts }} failed recovery attempts: ${{ reason }}.`,
+          );
+        }
+        return resolve(
+          msg`Auto-retry paused after ${{ attempts: watchdog.recoveryCount }}/${{ max: watchdog.maxRecoveryAttempts }} failed recovery attempts.`,
+        );
+      }
+      return resolve(msg`Auto-retry paused after repeated failures. Review and resume when ready.`);
+    }
+    case "watchdog_confirmation": {
+      if (item.watchdog?.tier2Stagnant === true) {
+        return resolve(msg`Inspection detected stalled progress. Confirm to resume.`);
+      }
+      const withheldReason = item.watchdog?.withheldReason?.trim();
+      if (withheldReason !== undefined && withheldReason.length > 0) {
+        return resolve(msg`Automatic resume was withheld: ${{ reason: withheldReason }}`);
+      }
+      return resolve(msg`Automatic recovery requires your confirmation before resuming.`);
+    }
+    case "lane_attention":
+    case "milestone_ready":
+    case "mention":
+      return item.summary.trim() || item.detail?.trim() || "";
+  }
+}
+
+/** `repo #118` for one delivery PR URL, falling back to `#118` or the raw input. */
+export function formatDeliveryPullRequestShortRef(url: string): string {
+  try {
+    const path = new URL(url).pathname.split("/").filter(Boolean);
+    const marker = path.findIndex(
+      (part) => part === "pull" || part === "pulls" || part === "pr" || part === "merge_requests",
+    );
+    if (marker > 0 && path[marker + 1] !== undefined) {
+      // GitLab puts a `-` segment before `merge_requests`; the repository is before it.
+      const previous = path[marker - 1];
+      const repository = previous === "-" ? path[marker - 2] : previous;
+      if (repository !== undefined) return `${repository} #${path[marker + 1]}`;
+    }
+    const last = path[path.length - 1];
+    if (last !== undefined && /^\d+$/u.test(last)) return `#${last}`;
+    return new URL(url).pathname;
+  } catch {
+    return url;
+  }
 }
 
 /** Newest settled decision first, one receipt per item, capped so a long session stays bounded. */

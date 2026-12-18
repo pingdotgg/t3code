@@ -1155,7 +1155,10 @@ const make = Effect.gen(function* () {
           targetThreadId: null,
           targetTitle: triage.title,
           laneThreadId: null,
-          summary: `${triage.displayKey} · ${triage.title}`,
+          summary:
+            triage.problemSummary.trim() !== ""
+              ? triage.problemSummary
+              : `${triage.displayKey} · ${triage.title}`,
           detail: null,
           requestId: null,
           createdAt: proposal.createdAt,

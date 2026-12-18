@@ -34,6 +34,19 @@ export function buildHomeProjectScopes(
   return HomeProjectScopes.buildHomeProjectScopes(input, resolve);
 }
 
+export function shouldBatchThreadUpdates(
+  scopes: ReadonlyArray<HomeProjectScopes.HomeProjectScope>,
+) {
+  const environments = new Set<EnvironmentId>();
+  for (const scope of scopes) {
+    for (const project of scope.projectRefs) {
+      environments.add(project.environmentId);
+      if (environments.size > 2) return true;
+    }
+  }
+  return false;
+}
+
 export function resolveHomeProjectFilterSelection(
   scopes: ReadonlyArray<HomeProjectScopes.HomeProjectScope>,
   projects: ReadonlyArray<EnvironmentProject>,

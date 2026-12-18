@@ -115,6 +115,9 @@ export function RequirementDeliveryPanel({
     !releaseSkipped &&
     delivery.evidence.anomaly === null &&
     canManageMeituanRelease(delivery.issue.provider, summary);
+  const mergedPullRequests = delivery.scope.requiredPullRequests.filter((url) =>
+    delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+  ).length;
   const run = async (action: string, input: WorkItemCommandInput) => {
     setBusyAction(action);
     await mutate({ environmentId, input });
@@ -150,8 +153,26 @@ export function RequirementDeliveryPanel({
     }
     setBusyAction(null);
   };
+  const handleConfirmScope = async () => {
+    if (!canRefresh || busyAction !== null || item.archived) return;
+    setBusyAction("confirm_scope");
+    const result = await mutate({
+      environmentId,
+      input: {
+        type: "confirm_scope",
+        commandId: CommandId.make(randomUUID()),
+        id: item.id,
+        expectedVersion: item.version,
+        scopeRevision: delivery.scope.revision,
+      },
+    });
+    if (result._tag === "Success" && enabled) {
+      await refresh({ environmentId, input: { id: item.id } });
+    }
+    setBusyAction(null);
+  };
   const handleCompletionState = async () => {
-    if (busyAction !== null || !completionState) return;
+    if (busyAction !== null || !completionState || item.archived) return;
     setBusyAction("completion_state");
     const result = await mutate({
       environmentId,
@@ -216,7 +237,7 @@ export function RequirementDeliveryPanel({
           {t(delivery.evidence.anomaly)}
         </p>
       ) : null}
-      {enabled && delivery.evidence.anomaly && effectiveTransitions.length > 0 ? (
+      {enabled && !item.archived && delivery.evidence.anomaly && effectiveTransitions.length > 0 ? (
         <div className="space-y-2">
           <IssueSelect
             label={t("Reopen issue")}
@@ -227,7 +248,7 @@ export function RequirementDeliveryPanel({
           <Button
             size="sm"
             variant="outline"
-            disabled={!canRefresh || busyAction !== null || !reopenState}
+            disabled={!canRefresh || busyAction !== null || !reopenState || item.archived}
             onClick={async () => {
               setBusyAction("reopen_delivery");
               const result = await mutate({
@@ -336,6 +357,15 @@ export function RequirementDeliveryPanel({
       {delivery.issue.provider === "meituan" ? (
         <div className="space-y-2 border-t border-border/60 pt-4">
           <h3 className="text-xs font-medium">{t("MCM releases")}</h3>
+          {delivery.scope.changedServices.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                delivery.scope.confirmedRevision === delivery.scope.revision
+                  ? "No MCM changed services required (PR-only delivery)."
+                  : "No MCM changed services (PR-only delivery). After confirmation, merging all required pull requests will complete this delivery without an MCM plan.",
+              )}
+            </p>
+          ) : null}
           {delivery.scope.changedServices.map((service) => (
             <div
               key={`${service.appkey}/${service.target}/${service.revision}`}
@@ -409,27 +439,42 @@ export function RequirementDeliveryPanel({
           ) : null}
         </div>
       ) : null}
-      {delivery.scope.confirmedRevision !== delivery.scope.revision &&
+      {!item.archived &&
+      delivery.scope.confirmedRevision !== delivery.scope.revision &&
       delivery.scope.requiredPullRequests.length > 0 ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canRefresh || busyAction !== null}
-          onClick={() =>
-            void run("confirm_scope", {
-              type: "confirm_scope",
-              commandId: CommandId.make(randomUUID()),
-              id: item.id,
-              expectedVersion: item.version,
-              scopeRevision: delivery.scope.revision,
-            })
-          }
-        >
-          {busyAction === "confirm_scope" ? <Spinner size="xs" /> : null}
-          {t("Confirm delivery scope")}
-        </Button>
+        <div className="space-y-2 border-t border-border/60 pt-4">
+          <p className="text-xs text-muted-foreground">
+            {t("Required pull requests: {merged}/{total} merged", {
+              merged: mergedPullRequests,
+              total: delivery.scope.requiredPullRequests.length,
+            })}
+          </p>
+          {delivery.issue.provider === "meituan" ? (
+            <p className="text-xs text-muted-foreground">
+              {delivery.scope.changedServices.length === 0
+                ? t("No MCM changed services (PR-only delivery).")
+                : delivery.scope.changedServices.length === 1
+                  ? t("{count} changed service", { count: delivery.scope.changedServices.length })
+                  : t("{count} changed services", {
+                      count: delivery.scope.changedServices.length,
+                    })}
+            </p>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canRefresh || busyAction !== null || item.archived}
+            onClick={() => void handleConfirmScope()}
+          >
+            {busyAction === "confirm_scope" ? <Spinner size="xs" /> : null}
+            {t("Confirm delivery scope")}
+          </Button>
+        </div>
       ) : null}
-      {enabled && delivery.issue.provider === "meituan" && effectiveTransitions.length > 0 ? (
+      {enabled &&
+      !item.archived &&
+      delivery.issue.provider === "meituan" &&
+      effectiveTransitions.length > 0 ? (
         <details
           key={needsCompletionState ? "completion-required" : "completion-optional"}
           open={needsCompletionState || undefined}
@@ -450,7 +495,7 @@ export function RequirementDeliveryPanel({
             />
             <Button
               size="xs"
-              disabled={!canRefresh || busyAction !== null || !completionState}
+              disabled={!canRefresh || busyAction !== null || !completionState || item.archived}
               onClick={() => void handleCompletionState()}
             >
               {busyAction === "completion_state" ? <Spinner size="xs" /> : null}

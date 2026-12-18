@@ -1323,6 +1323,11 @@ function makeDeliveryItem(input?: {
   readonly activeExecutionThreadId?: ThreadId;
   readonly syncError?: string | null;
   readonly releaseSkippedRevision?: number;
+  readonly prOnly?: boolean;
+  readonly confirmedRevision?: number | null;
+  readonly prMerged?: boolean;
+  readonly archived?: boolean;
+  readonly anomaly?: string | null;
 }): WorkItem {
   const execution = input?.activeExecutionThreadId
     ? {
@@ -1360,7 +1365,7 @@ function makeDeliveryItem(input?: {
     version: 1,
     status: "in_progress",
     priority: "P2",
-    archived: false,
+    archived: input?.archived ?? false,
     sources: [],
     executions: execution === null ? [] : [execution],
     submission: null,
@@ -1376,15 +1381,22 @@ function makeDeliveryItem(input?: {
       },
       scope: {
         revision: 1,
-        confirmedRevision: 1,
+        confirmedRevision: input?.confirmedRevision === undefined ? 1 : input.confirmedRevision,
         requiredPullRequests: ["https://github.com/acme/app/pull/1"],
-        changedServices: [{ appkey: "com.sankuai.app", target: "prod", revision: "v1" }],
+        changedServices: input?.prOnly
+          ? []
+          : [{ appkey: "com.sankuai.app", target: "prod", revision: "v1" }],
       },
       evidence: {
-        pullRequests: [{ url: "https://github.com/acme/app/pull/1", merged: true }],
+        pullRequests: [
+          {
+            url: "https://github.com/acme/app/pull/1",
+            merged: input?.prMerged ?? true,
+          },
+        ],
         releases: [],
         planIds: [],
-        anomaly: null,
+        anomaly: input?.anomaly ?? null,
       },
       ...(input?.releaseSkippedRevision === undefined
         ? {}
@@ -1397,14 +1409,17 @@ function makeDeliveryItem(input?: {
 function deliverySummary(input?: {
   readonly activeMcmThreadId?: ThreadId;
   readonly releaseSkipped?: boolean;
+  readonly prOnly?: boolean;
+  readonly progress?: DeliverySummary["progress"];
+  readonly mergedPullRequests?: number;
 }): DeliverySummary {
   return {
     revision: 1,
-    progress: "awaiting_plan",
-    mergedPullRequests: 1,
+    progress: input?.progress ?? "awaiting_plan",
+    mergedPullRequests: input?.mergedPullRequests ?? 1,
     requiredPullRequests: 1,
     releasedServices: 0,
-    changedServices: 1,
+    changedServices: input?.prOnly ? 0 : 1,
     synced: false,
     error: null,
     ...(input?.activeMcmThreadId === undefined
@@ -1556,4 +1571,67 @@ it("auto-opens the completion state from fallback transitions and refreshes afte
     input: { id: DELIVERY_ITEM_ID },
   });
   expect(calls).toEqual(["mutate", "refresh"]);
+});
+
+it("explains PR-only delivery and confirms scope with an immediate refresh", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({ prOnly: true, confirmedRevision: null, prMerged: false }),
+    deliverySummary({ prOnly: true, progress: "needs_confirmation", mergedPullRequests: 0 }),
+  );
+  await using screen = await render(fixture.panel);
+
+  expect(screen.container.textContent).toContain(
+    "No MCM changed services (PR-only delivery). After confirmation, merging all required pull requests will complete this delivery without an MCM plan.",
+  );
+  expect(screen.container.textContent).toContain("Required pull requests: 0/1 merged");
+  expect(screen.container.textContent).toContain("No MCM changed services (PR-only delivery).");
+  await userEvent.click(screen.getByRole("button", { name: "Confirm delivery scope" }));
+  await vi.waitFor(() => expect(mocks.refreshCommand).toHaveBeenCalledTimes(1));
+  expect(mocks.command).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: expect.objectContaining({
+      type: "confirm_scope",
+      id: DELIVERY_ITEM_ID,
+      expectedVersion: 1,
+      scopeRevision: 1,
+    }),
+  });
+  expect(mocks.refreshCommand).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: { id: DELIVERY_ITEM_ID },
+  });
+});
+
+it("hides delivery actions for an archived requirement", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({
+      archived: true,
+      prOnly: true,
+      confirmedRevision: null,
+      prMerged: false,
+      anomaly: "The external issue was reopened.",
+      syncError: "Choose the completed state for this ONES workflow.",
+    }),
+    deliverySummary({ prOnly: true, progress: "needs_confirmation", mergedPullRequests: 0 }),
+    { transitions: [{ value: "done_a", label: "Done A", category: "DONE" }] },
+  );
+  await using screen = await render(fixture.panel);
+
+  expect(screen.getByRole("button", { name: "Confirm delivery scope" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Confirm reopen" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Save" }).query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("Required pull requests: 0/1 merged");
+});
+
+it("marks a confirmed PR-only Meituan delivery as having no MCM services", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({ prOnly: true, confirmedRevision: 1 }),
+    deliverySummary({ prOnly: true, progress: "delivery_complete" }),
+  );
+  await using screen = await render(fixture.panel);
+
+  expect(screen.container.textContent).toContain(
+    "No MCM changed services required (PR-only delivery).",
+  );
+  expect(screen.getByRole("button", { name: "Confirm delivery scope" }).query()).toBeNull();
 });

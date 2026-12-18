@@ -14135,6 +14135,13 @@ describe("BotWatchdogService supervision lanes", () => {
         const escalations = yield* Ref.get(escalationsRef);
         assert.equal(escalations.length, 1);
         assert.equal(escalations[0]?.kind, "watchdog_circuit_open");
+        const watchdogPayload = escalations[0]?.watchdog;
+        assert.isDefined(watchdogPayload);
+        assert.equal(watchdogPayload?.faultKind, "repeated_failure");
+        assert.equal(watchdogPayload?.recoveryCount, 0);
+        assert.equal(watchdogPayload?.maxRecoveryAttempts, 3);
+        assert.isString(watchdogPayload?.fingerprint);
+        assert.equal(watchdogPayload?.fingerprint, escalations[0]?.detail);
         const snapshot = yield* watchdog.getSnapshot();
         const lane = snapshot.targets.find((target) => target.threadId === laneThreadId);
         assert.equal(lane?.circuitState, "open");
@@ -15147,6 +15154,174 @@ describe("Bot delivery blockers and zero-form Todos", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "exposes bounded delivery previews, exact service release matches, and anomaly-first errors",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-delivery-fields-",
+        });
+        const botThreadId = ThreadId.make("bot:delivery-fields");
+        const projectId = ProjectId.make("project:app");
+        const targetThreadId = ThreadId.make("thread:delivery-fields");
+        const shells = [
+          makeThreadShell({
+            id: botThreadId,
+            projectId,
+            title: "Router",
+            worktreePath: `${baseDir}/scratch/bot`,
+            activeRunId: RunId.make("run:bot"),
+          }),
+          makeThreadShell({
+            id: targetThreadId,
+            projectId,
+            title: "Ship",
+            status: "running",
+            activeRunId: RunId.make("run:target"),
+          }),
+        ];
+        const settings: ServerSettingsType = {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+          meituanIntegrationEnabled: true,
+          meituanRequirementsEnabled: true,
+        };
+        const prs = Array.from(
+          { length: 8 },
+          (_, index) => `https://github.com/acme/app/pull/${index + 1}`,
+        );
+        const services = Array.from({ length: 8 }, (_, index) => ({
+          appkey: `acme.app${index}`,
+          target: index === 0 ? "prod" : "staging",
+          revision: `rev-${index}`,
+        }));
+        const base = makeDeliveryWorkItem({
+          id: "delivery-fields-1",
+          threadId: targetThreadId,
+          provider: "meituan",
+        });
+        const anomalyItem: WorkItem = {
+          ...base,
+          delivery: {
+            ...base.delivery!,
+            syncError: "Sync error loses to anomaly",
+            scope: {
+              revision: 1,
+              confirmedRevision: null,
+              requiredPullRequests: prs,
+              changedServices: services,
+            },
+            evidence: {
+              pullRequests: prs.map((url, index) => ({ url, merged: index === 0 })),
+              releases: [
+                {
+                  planId: "plan-1",
+                  appkey: "acme.app0",
+                  target: "prod",
+                  revision: "rev-0",
+                  completed: true,
+                },
+                {
+                  planId: "plan-1",
+                  appkey: "acme.app1",
+                  target: "prod",
+                  revision: "rev-1",
+                  completed: true,
+                },
+                {
+                  planId: "plan-1",
+                  appkey: "acme.app2",
+                  target: "staging",
+                  revision: "rev-2",
+                  completed: false,
+                },
+              ],
+              planIds: ["plan-1"],
+              anomaly: "Anomaly wins over sync error",
+            },
+          },
+        } as unknown as WorkItem;
+        const syncErrorBase = makeDeliveryWorkItem({
+          id: "delivery-fields-2",
+          threadId: targetThreadId,
+          provider: "meituan",
+        });
+        const syncErrorItem: WorkItem = {
+          ...syncErrorBase,
+          title: "Ship with sync error",
+          delivery: {
+            ...syncErrorBase.delivery!,
+            syncError: "Sync failed from provider",
+            scope: {
+              revision: 1,
+              confirmedRevision: null,
+              requiredPullRequests: [prs[0]!],
+              changedServices: [],
+            },
+            evidence: {
+              pullRequests: [{ url: prs[0]!, merged: false }],
+              releases: [],
+              planIds: [],
+              anomaly: null,
+            },
+          },
+        } as unknown as WorkItem;
+        const fixture = makeSupervisionLaneTestLayer({ baseDir, settings, shells });
+        const layer = fixture.layer.pipe(
+          Layer.provide(
+            Layer.mock(WorkItems.WorkItemService)({
+              listActiveFull: () => Effect.succeed([anomalyItem, syncErrorItem]),
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+          const overview = yield* lane.getRouterOverview();
+          const cards = overview.inboxItems.filter((item) => item.kind === "delivery_attention");
+          assert.equal(cards.length, 2);
+          const anomalyCard = cards.find(
+            (item) => item.delivery?.issueId === "123" && item.targetTitle === "Ship the app",
+          );
+          assert.equal(anomalyCard?.delivery?.reason, "delivery_exception");
+          assert.equal(anomalyCard?.delivery?.requiredPullRequests, 8);
+          assert.equal(anomalyCard?.delivery?.mergedPullRequests, 1);
+          assert.equal(anomalyCard?.delivery?.changedServices, 8);
+          assert.equal(anomalyCard?.delivery?.releasedServices, 1);
+          assert.equal(anomalyCard?.delivery?.pullRequests?.length, 6);
+          assert.deepEqual(anomalyCard?.delivery?.pullRequests?.[0], {
+            url: prs[0],
+            merged: true,
+          });
+          assert.equal(anomalyCard?.delivery?.pullRequests?.[1]?.merged, false);
+          assert.equal(anomalyCard?.delivery?.services?.length, 6);
+          assert.deepEqual(anomalyCard?.delivery?.services?.[0], {
+            appkey: "acme.app0",
+            target: "prod",
+            released: true,
+          });
+          assert.deepEqual(anomalyCard?.delivery?.services?.[1], {
+            appkey: "acme.app1",
+            target: "staging",
+            released: false,
+          });
+          assert.deepEqual(anomalyCard?.delivery?.services?.[2], {
+            appkey: "acme.app2",
+            target: "staging",
+            released: false,
+          });
+          assert.equal(anomalyCard?.delivery?.errorDetail, "Anomaly wins over sync error");
+
+          const syncErrorCard = cards.find((item) => item.targetTitle === "Ship with sync error");
+          assert.equal(syncErrorCard?.delivery?.reason, "sync_error");
+          assert.equal(syncErrorCard?.delivery?.errorDetail, "Sync failed from provider");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("creates, starts, archives, and unarchives a zero-form Todo through the Bot tool", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -15466,6 +15641,15 @@ describe("Bot delivery blockers and zero-form Todos", () => {
               ]),
           }),
         ),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () =>
+              Effect.succeedSome({
+                id: projectId,
+                title: "Release Project",
+              } as never),
+          }),
+        ),
       );
 
       yield* Effect.gen(function* () {
@@ -15477,6 +15661,7 @@ describe("Bot delivery blockers and zero-form Todos", () => {
         });
         assert.equal(card.kind, "issue_create_confirm");
         assert.isNull(card.targetThreadId);
+        assert.equal(card.issueCreate?.projectTitle, "Release Project");
         assert.equal(createCalls.length, 0);
 
         const results = yield* Effect.all(
@@ -15840,6 +16025,7 @@ describe("Bot delivery blockers and zero-form Todos", () => {
         const fixture = makeSupervisionLaneTestLayer({ baseDir, settings, shells });
         const layer = fixture.layer.pipe(
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- doubles the GitHub tracker to gate one issue creation during the interrupted-link race.
             Layer.mock(TrackerIssues.IssueService)({
               projectScope: () =>
                 Effect.succeed({
@@ -15859,6 +16045,7 @@ describe("Bot delivery blockers and zero-form Todos", () => {
             }),
           ),
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- pauses the work-item link mutation on a Deferred to exercise the race.
             Layer.mock(WorkItems.WorkItemService)({
               get: () => Effect.succeed(item),
               mutate: () =>

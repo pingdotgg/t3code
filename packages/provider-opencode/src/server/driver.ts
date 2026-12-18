@@ -63,7 +63,7 @@ import {
   type OpenCode2Model,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
+import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
   makeOpenCodeRuntimeProbe,
@@ -640,6 +640,10 @@ export const OpenCodeDriver: ProviderDriver<
       if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
       // Without a Console workspace the server reports nothing, but a local Go key still has usage.
       const legacy = yield* legacyUsageLimits;
+      if (limits?.credentialFingerprint && legacy.windows.length)
+        workspaceUsage.set(legacy, limits);
+      if (limits?.credentialFingerprint && legacy.needsUsageAccess)
+        return { ...legacy, credentialFingerprint: limits.credentialFingerprint };
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,

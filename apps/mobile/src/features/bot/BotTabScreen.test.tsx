@@ -769,6 +769,51 @@ it("shows the one-line queue banner with the first pending decision and opens th
   );
 });
 
+it("keeps a zero-service Meituan delivery decision in the one-line queue banner", () => {
+  mocks.overview = overviewWith([
+    {
+      id: "delivery:1",
+      kind: "delivery_attention",
+      targetThreadId: null,
+      targetTitle: "Ship the delivery",
+      laneThreadId: null,
+      summary: "",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      resolvedAt: null,
+      delivery: {
+        workItemId: WorkItemId.make("wi:delivery"),
+        projectId: ProjectId.make("proj:1"),
+        workItemVersion: 1,
+        scopeRevision: 1,
+        provider: "meituan",
+        issueId: "42",
+        issueUrl: "https://ones.example/issues/42",
+        repository: "acme/app",
+        reason: "needs_confirmation",
+        progress: "awaiting_merge",
+        requiredPullRequests: 1,
+        mergedPullRequests: 1,
+        changedServices: 0,
+        releasedServices: 0,
+        canConfirmScope: true,
+        canRefreshDelivery: true,
+        pullRequests: [{ url: "https://github.com/acme/app/pull/118", merged: true }],
+        services: [],
+      },
+    },
+  ]);
+  renderThreadScreen();
+
+  const banner = mocks.threadRoute?.botTab?.topBanner;
+  expect(banner).not.toBeNull();
+  const slot = renderSlot(banner);
+  expect(slot.host.textContent).toContain("1 needs your call");
+  expect(slot.host.textContent).toContain("Ship the delivery");
+  slot.dispose();
+});
+
 it("shows the unavailable state instead of spinning when the connection cannot start the Bot", () => {
   mocks.environments = [{ environmentId: "env", connectionState: "connected" }];
   mocks.serverConfigs.set("env", {
@@ -849,4 +894,4 @@ it("honors a deep-linked environmentId route param and reads that host's pending
 });
 
 // Keep fixture imports referenced for type checking.
-void [ProjectId, WorkItemId, Children];
+void Children;

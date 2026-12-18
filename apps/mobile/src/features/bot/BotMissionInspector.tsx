@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   buildBotMissionFleet,
+  contractLinePreview,
   countWatchdogAttention,
   filterNonBotProjects,
+  parseLaneContract,
   rankWatchdogTargets,
   watchdogTone,
   withBotTarget,
@@ -32,7 +34,8 @@ import {
 import { LegendList } from "@legendapp/list/react-native";
 import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { use, useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
@@ -102,14 +105,18 @@ function MissionTabButton(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
       className={cn(
-        "min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-3 py-2",
-        props.selected ? "bg-secondary" : "bg-transparent",
+        "min-h-9 flex-1 flex-row items-center justify-center gap-1.5 rounded-lg px-3 py-1.5",
+        props.selected
+          ? "border border-border/60 bg-card"
+          : "border border-transparent bg-transparent",
       )}
     >
       <Text
         className={cn(
           "shrink text-sm",
-          props.selected ? "font-t3-medium text-foreground" : "text-foreground-muted",
+          props.selected
+            ? "font-t3-semibold text-foreground"
+            : "font-t3-medium text-foreground-muted",
         )}
         numberOfLines={1}
       >
@@ -128,6 +135,29 @@ function MissionTabButton(props: {
         </Text>
       ) : null}
     </Pressable>
+  );
+}
+
+function FleetLaneGoal(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const laneQuery = useEnvironmentQuery(
+    serverEnvironment.botLaneRead({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId },
+    }),
+  );
+  const goal = contractLinePreview(parseLaneContract(laneQuery.data?.content ?? null).goal);
+  if (goal === null) return null;
+  return (
+    <View className="gap-0.5">
+      <Text className="text-2xs font-t3-medium text-foreground-muted">{gt`Supervision goal`}</Text>
+      <Text data-privacy="message" className="text-xs text-foreground">
+        {goal}
+      </Text>
+    </View>
   );
 }
 
@@ -263,15 +293,16 @@ function UpdateDigestGroup(props: {
 function QueueFooter(props: {
   readonly inbox: ReturnType<typeof useMobileBotInboxActions>;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly showUpdates: boolean;
 }) {
   const gt = useGT();
   const { inbox } = props;
   const updates = inbox.buckets.updates;
   const receipts = inbox.settledReceipts;
-  if (updates.length === 0 && receipts.length === 0) return null;
+  if ((!props.showUpdates || updates.length === 0) && receipts.length === 0) return null;
   return (
     <View className="gap-3 pt-3">
-      {updates.length > 0 ? (
+      {props.showUpdates && updates.length > 0 ? (
         <View className="gap-1">
           <View className="flex-row items-center justify-between gap-2 px-1">
             <Text className="text-xs font-t3-semibold text-foreground-muted">
@@ -321,6 +352,7 @@ export function BotMissionInspector(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const insets = useSafeAreaInsets();
   const closeInspectorSheet = use(InspectorSheetContext);
   const overviewQuery = useEnvironmentQuery(
     serverEnvironment.botRouterOverview({ environmentId: props.environmentId, input: {} }),
@@ -637,17 +669,21 @@ export function BotMissionInspector(props: {
         }
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 32 }}
         renderItem={({ item }) => (
-          <View className="pb-3">
-            <BotInboxCard
-              item={item}
-              inbox={inbox}
-              onOpenThread={openThread}
-              onOpenLedger={() => props.onTabChange("fleet")}
-            />
-          </View>
+          <BotInboxCard
+            item={item}
+            inbox={inbox}
+            onOpenThread={openThread}
+            onOpenLedger={() => props.onTabChange("fleet")}
+          />
         )}
         ListEmptyComponent={<QueueEmptyState botName={props.botName} settled={hasHistory} />}
-        ListFooterComponent={<QueueFooter inbox={inbox} onOpenThread={openThread} />}
+        ListFooterComponent={
+          <QueueFooter
+            inbox={inbox}
+            onOpenThread={openThread}
+            showUpdates={needsYou.length === 0}
+          />
+        }
       />
     </View>
   );
@@ -689,7 +725,7 @@ export function BotMissionInspector(props: {
                         className="text-2xs text-foreground-muted"
                         numberOfLines={1}
                       >
-                        {row.projectTitle}
+                        {row.projectIsScratch === true ? gt`No project` : row.projectTitle}
                       </Text>
                     ) : null}
                   </View>
@@ -731,43 +767,51 @@ export function BotMissionInspector(props: {
           })}
         </View>
       ) : null}
+    </View>
+  );
 
-      <View className="gap-2 rounded-2xl border border-border/70 bg-card p-3">
+  const todoDock = (
+    <View
+      className="gap-2 border-t border-border/60 bg-screen px-4 pt-3"
+      style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+    >
+      <View className="flex-row items-center justify-between gap-2">
         <Text className="text-xs font-t3-semibold text-foreground-muted">{gt`Todo`}</Text>
-        <View className="flex-row items-center gap-2">
-          <AppTextInput
-            accessibilityLabel={gt`New todo`}
-            value={todoTitle}
-            onChangeText={setTodoTitle}
-            editable={
-              workItemsSupported && canCreateWorkItem && todoProjectId !== null && !todoBusy
-            }
-            placeholder={
-              todoProjectId === null ? gt`Add a project to create a todo` : gt`Add a todo…`
-            }
-            returnKeyType="done"
-            onSubmitEditing={() => void createTodo()}
-            className="min-h-11 min-w-0 flex-1 rounded-full border border-input-border bg-input px-3.5 py-2 text-sm text-foreground"
-          />
-          <Button
-            label={gt`Add`}
-            size="inline"
-            tone="secondary"
-            loading={todoBusy}
-            disabled={
-              !workItemsSupported ||
-              todoTitle.trim() === "" ||
-              todoProjectId === null ||
-              !canCreateWorkItem ||
-              todoBusy
-            }
-            onPress={() => void createTodo()}
-          />
-        </View>
-        {fleet.todos.length === 0 ? (
-          <Text className="text-xs text-foreground-muted">{gt`No open todos.`}</Text>
-        ) : (
-          fleet.todos.map((item) => {
+        <Text className="text-2xs text-foreground-muted tabular-nums">{fleet.todos.length}</Text>
+      </View>
+      <View className="flex-row items-center gap-2">
+        <AppTextInput
+          accessibilityLabel={gt`New todo`}
+          value={todoTitle}
+          onChangeText={setTodoTitle}
+          editable={workItemsSupported && canCreateWorkItem && todoProjectId !== null && !todoBusy}
+          placeholder={
+            todoProjectId === null ? gt`Add a project to create a todo` : gt`Add a todo…`
+          }
+          returnKeyType="done"
+          onSubmitEditing={() => void createTodo()}
+          className="min-h-11 min-w-0 flex-1 rounded-full border border-input-border bg-input px-3.5 py-2 text-sm text-foreground"
+        />
+        <Button
+          label={gt`Add`}
+          size="inline"
+          tone="secondary"
+          loading={todoBusy}
+          disabled={
+            !workItemsSupported ||
+            todoTitle.trim() === "" ||
+            todoProjectId === null ||
+            !canCreateWorkItem ||
+            todoBusy
+          }
+          onPress={() => void createTodo()}
+        />
+      </View>
+      {fleet.todos.length === 0 ? (
+        <Text className="text-xs text-foreground-muted">{gt`No open todos.`}</Text>
+      ) : (
+        <ScrollView className="max-h-36" nestedScrollEnabled>
+          {fleet.todos.map((item) => {
             const projectTitle = projectTitleFor(item.projectId);
             return (
               <View
@@ -806,14 +850,14 @@ export function BotMissionInspector(props: {
                 ) : null}
               </View>
             );
-          })
-        )}
-      </View>
+          })}
+        </ScrollView>
+      )}
     </View>
   );
 
   const probeStrip = probeOpen ? (
-    <View className="mx-4 mt-2 gap-1.5 rounded-2xl border border-border/70 bg-card p-3">
+    <View className="mx-4 mt-2 gap-2 rounded-2xl border border-border/70 bg-card p-3">
       <View className="flex-row items-center gap-2">
         <View
           className={cn(
@@ -848,7 +892,7 @@ export function BotMissionInspector(props: {
       ) : (
         <Text className="text-xs text-foreground-muted">{gt`No self-check reported yet.`}</Text>
       )}
-      <View className="flex-row items-center gap-2 pt-1">
+      <View className="flex-row items-center gap-2">
         <Button
           label={gt`Refresh`}
           size="inline"
@@ -890,251 +934,257 @@ export function BotMissionInspector(props: {
         </Pressable>
       </View>
       {probeStrip}
-      <LegendList
-        renderScrollComponent={NativeScrollView}
-        data={fleet.activeRows}
-        extraData={{ selectedFleetRowId, rowBusyKey, canAct, canUpdateSettings }}
-        keyExtractor={(row) => String(row.threadId)}
-        estimatedItemSize={96}
-        className="flex-1"
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing || (watchdogQuery.isPending && watchdogData != null)}
-            onRefresh={refreshAll}
-          />
-        }
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 32 }}
-        ListEmptyComponent={
-          <View className="items-center gap-1 px-4 py-8">
-            <Text className="text-sm font-t3-medium text-foreground">{gt`No active threads`}</Text>
-            <Text className="text-center text-xs text-foreground-muted">
-              {gt`Threads ${{ name: props.botName }} supervises appear here.`}
-            </Text>
-          </View>
-        }
-        ListFooterComponent={fleetFooter}
-        renderItem={({ item: row }) => {
-          const expanded = selectedFleetRowId === row.threadId;
-          const diagnosisLabel =
-            row.faultSummary !== null || row.circuitOpen ? gt`Diagnosis` : gt`Supervision`;
-          const firstPr = row.pullRequests[0];
-          const prLabel =
-            row.pullRequests.length > 0 && firstPr !== undefined
-              ? gt`${plural(
-                  { count: row.pullRequests.length },
-                  {
-                    one: part`PR #${{ number: firstPr.number }}`,
-                    other: part`${{ count: row.pullRequests.length }} PRs`,
-                  },
-                )}`
-              : null;
-          const delivery = row.delivery;
-          const deliveryProvider = delivery?.issue?.provider;
-          const deliveryTracker =
-            deliveryProvider === "meituan"
-              ? gt`ONES`
-              : deliveryProvider === "github"
-                ? gt`GitHub`
-                : null;
-          const deliveryLabel =
-            delivery !== null
-              ? delivery.issue !== undefined && deliveryTracker !== null
-                ? `${deliveryTracker} #${delivery.issue.id}`
-                : delivery.title
-              : null;
-          return (
-            <View className="border-b border-border/60 py-2.5">
-              <View className="flex-row items-center gap-2">
-                <View
-                  className={cn("size-2 shrink-0 rounded-full", FLEET_STATUS_DOT[row.status])}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={row.title}
-                  onPress={() => openThread(row.threadId)}
-                  className="min-h-11 min-w-0 flex-1 justify-center active:opacity-70"
-                >
-                  <Text
-                    data-privacy="title"
-                    className="text-sm font-t3-medium text-foreground"
-                    numberOfLines={1}
-                  >
-                    {row.title}
-                  </Text>
-                </Pressable>
-                {row.canExpand ? (
-                  <Button
-                    label={expanded ? gt`Hide` : diagnosisLabel}
-                    size="inline"
-                    tone="text"
-                    accessibilityLabel={
-                      expanded ? gt`Hide ${{ label: diagnosisLabel }}` : diagnosisLabel
-                    }
-                    onPress={() => setSelectedFleetRowId(expanded ? null : row.threadId)}
-                  />
-                ) : null}
-              </View>
-              <View className="flex-row flex-wrap items-center gap-1.5 pl-4 pt-0.5">
-                {row.projectTitle !== null ? (
-                  <Text
-                    data-privacy="project"
-                    className="rounded-full bg-secondary px-2 py-0.5 text-2xs text-foreground-muted"
-                    numberOfLines={1}
-                  >
-                    {row.projectTitle}
-                  </Text>
-                ) : null}
-                {prLabel !== null ? (
-                  <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
-                    {prLabel}
-                  </Text>
-                ) : null}
-                {deliveryLabel !== null ? (
-                  <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
-                    {deliveryLabel}
-                  </Text>
-                ) : null}
-                {row.circuitOpen ? (
-                  <Text className="rounded-full bg-danger/20 px-2 py-0.5 text-2xs font-t3-medium text-danger-foreground">
-                    {gt`Auto-retry paused`}
-                  </Text>
-                ) : null}
-                {row.muted ? (
-                  <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
-                    {gt`Muted`}
-                  </Text>
-                ) : null}
-                {row.lane !== null && hasBotSupervisionLaneError(row.lane) ? (
-                  <Text className="rounded-full bg-warning/20 px-2 py-0.5 text-2xs font-t3-medium text-warning-foreground">
-                    {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
-                  </Text>
-                ) : null}
-              </View>
-              {expanded ? (
-                <View className="ml-4 mt-2 gap-2 rounded-xl bg-subtle p-3">
-                  {row.faultSummary !== null ? (
-                    <View className="gap-0.5">
-                      <Text className="text-2xs font-t3-medium text-foreground-muted">
-                        {gt`Fault diagnosis`}
-                      </Text>
-                      <Text className="text-xs text-foreground">{row.faultSummary}</Text>
-                    </View>
-                  ) : row.lastEventSummary !== null ? (
-                    <View className="gap-0.5">
-                      <Text className="text-2xs font-t3-medium text-foreground-muted">
-                        {gt`Latest supervision note`}
-                      </Text>
-                      <Text className="text-xs text-foreground">{row.lastEventSummary}</Text>
-                    </View>
-                  ) : row.muted ? (
-                    <Text className="text-xs text-foreground-muted">
-                      {gt`Auto-retry is muted for this thread.`}
-                    </Text>
-                  ) : (
-                    <Text className="text-xs text-foreground-muted">
-                      {gt`No supervision events yet.`}
-                    </Text>
-                  )}
-                  <View className="flex-row flex-wrap items-center gap-2">
-                    {row.circuitOpen ? (
-                      <>
-                        <Button
-                          label={gt`Resume & retry`}
-                          size="inline"
-                          tone="primary"
-                          loading={rowBusyKey === `${row.threadId}:reset_circuit`}
-                          disabled={rowBusyKey !== null || !canAct}
-                          onPress={() =>
-                            void runFleetWatchdogAction(
-                              row.threadId,
-                              "reset_circuit",
-                              `${row.threadId}:reset_circuit`,
-                            )
-                          }
-                        />
-                        {row.muted ? (
-                          <Button
-                            label={gt`Unmute`}
-                            size="inline"
-                            tone="secondary"
-                            loading={rowBusyKey === `${row.threadId}:unmute`}
-                            disabled={rowBusyKey !== null || !canAct}
-                            onPress={() =>
-                              void runFleetWatchdogAction(
-                                row.threadId,
-                                "unmute",
-                                `${row.threadId}:unmute`,
-                              )
-                            }
-                          />
-                        ) : (
-                          <Button
-                            label={gt`Mute 1h`}
-                            size="inline"
-                            tone="secondary"
-                            loading={rowBusyKey === `${row.threadId}:mute`}
-                            disabled={rowBusyKey !== null || !canAct}
-                            onPress={() =>
-                              void runFleetWatchdogAction(
-                                row.threadId,
-                                "mute",
-                                `${row.threadId}:mute`,
-                              )
-                            }
-                          />
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <Button
-                          label={gt`Pause supervision`}
-                          size="inline"
-                          tone="secondary"
-                          loading={rowBusyKey === `${row.threadId}:pause`}
-                          disabled={rowBusyKey !== null || !canUpdateSettings}
-                          onPress={() =>
-                            void updateSupervision(row.threadId, "pause", `${row.threadId}:pause`)
-                          }
-                        />
-                        {row.muted ? (
-                          <Button
-                            label={gt`Unmute`}
-                            size="inline"
-                            tone="secondary"
-                            loading={rowBusyKey === `${row.threadId}:unmute`}
-                            disabled={rowBusyKey !== null || !canAct}
-                            onPress={() =>
-                              void runFleetWatchdogAction(
-                                row.threadId,
-                                "unmute",
-                                `${row.threadId}:unmute`,
-                              )
-                            }
-                          />
-                        ) : null}
-                        <Button
-                          label={gt`Open thread`}
-                          size="inline"
-                          tone="text"
-                          onPress={() => openThread(row.threadId)}
-                        />
-                      </>
-                    )}
-                  </View>
-                </View>
-              ) : null}
+      <View className="flex-1 overflow-hidden">
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          data={fleet.activeRows}
+          extraData={{ selectedFleetRowId, rowBusyKey, canAct, canUpdateSettings }}
+          keyExtractor={(row) => String(row.threadId)}
+          estimatedItemSize={96}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing || (watchdogQuery.isPending && watchdogData != null)}
+              onRefresh={refreshAll}
+            />
+          }
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 }}
+          ListEmptyComponent={
+            <View className="items-center gap-1 px-4 py-8">
+              <Text className="text-sm font-t3-medium text-foreground">{gt`No active threads`}</Text>
+              <Text className="text-center text-xs text-foreground-muted">
+                {gt`Threads ${{ name: props.botName }} supervises appear here.`}
+              </Text>
             </View>
-          );
-        }}
-      />
+          }
+          ListFooterComponent={fleetFooter}
+          renderItem={({ item: row }) => {
+            const expanded = selectedFleetRowId === row.threadId;
+            const diagnosisLabel =
+              row.faultSummary !== null || row.circuitOpen ? gt`Diagnosis` : gt`Supervision`;
+            const firstPr = row.pullRequests[0];
+            const prLabel =
+              row.pullRequests.length > 0 && firstPr !== undefined
+                ? gt`${plural(
+                    { count: row.pullRequests.length },
+                    {
+                      one: part`PR #${{ number: firstPr.number }}`,
+                      other: part`${{ count: row.pullRequests.length }} PRs`,
+                    },
+                  )}`
+                : null;
+            const delivery = row.delivery;
+            const deliveryProvider = delivery?.issue?.provider;
+            const deliveryTracker =
+              deliveryProvider === "meituan"
+                ? gt`ONES`
+                : deliveryProvider === "github"
+                  ? gt`GitHub`
+                  : null;
+            const deliveryLabel =
+              delivery !== null
+                ? delivery.issue !== undefined && deliveryTracker !== null
+                  ? `${deliveryTracker} #${delivery.issue.id}`
+                  : delivery.title
+                : null;
+            return (
+              <View className="border-b border-border/60 py-2.5">
+                <View className="flex-row items-center gap-2">
+                  <View
+                    className={cn("size-2 shrink-0 rounded-full", FLEET_STATUS_DOT[row.status])}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={row.title}
+                    onPress={() => openThread(row.threadId)}
+                    className="min-h-11 min-w-0 flex-1 justify-center active:opacity-70"
+                  >
+                    <Text
+                      data-privacy="title"
+                      className="text-sm font-t3-medium text-foreground"
+                      numberOfLines={1}
+                    >
+                      {row.title}
+                    </Text>
+                  </Pressable>
+                  {row.canExpand ? (
+                    <Button
+                      label={expanded ? gt`Hide` : diagnosisLabel}
+                      size="inline"
+                      tone="text"
+                      accessibilityLabel={
+                        expanded ? gt`Hide ${{ label: diagnosisLabel }}` : diagnosisLabel
+                      }
+                      onPress={() => setSelectedFleetRowId(expanded ? null : row.threadId)}
+                    />
+                  ) : null}
+                </View>
+                <View className="flex-row flex-wrap items-center gap-1.5 pl-4 pt-0.5">
+                  {row.projectTitle !== null ? (
+                    <Text
+                      data-privacy="project"
+                      className="rounded-full bg-secondary px-2 py-0.5 text-2xs text-foreground-muted"
+                      numberOfLines={1}
+                    >
+                      {row.projectIsScratch === true ? gt`No project` : row.projectTitle}
+                    </Text>
+                  ) : null}
+                  {prLabel !== null ? (
+                    <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
+                      {prLabel}
+                    </Text>
+                  ) : null}
+                  {deliveryLabel !== null ? (
+                    <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
+                      {deliveryLabel}
+                    </Text>
+                  ) : null}
+                  {row.circuitOpen ? (
+                    <Text className="rounded-full bg-danger/20 px-2 py-0.5 text-2xs font-t3-medium text-danger-foreground">
+                      {gt`Auto-retry paused`}
+                    </Text>
+                  ) : null}
+                  {row.muted ? (
+                    <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
+                      {gt`Muted`}
+                    </Text>
+                  ) : null}
+                  {row.lane !== null && hasBotSupervisionLaneError(row.lane) ? (
+                    <Text className="rounded-full bg-warning/20 px-2 py-0.5 text-2xs font-t3-medium text-warning-foreground">
+                      {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+                    </Text>
+                  ) : null}
+                </View>
+                {expanded ? (
+                  <View className="ml-4 mt-2 gap-2 rounded-xl bg-subtle p-3">
+                    {row.faultSummary !== null ? (
+                      <View className="gap-0.5">
+                        <Text className="text-2xs font-t3-medium text-foreground-muted">
+                          {gt`Fault diagnosis`}
+                        </Text>
+                        <Text className="text-xs text-foreground">{row.faultSummary}</Text>
+                      </View>
+                    ) : row.lastEventSummary !== null ? (
+                      <View className="gap-0.5">
+                        <Text className="text-2xs font-t3-medium text-foreground-muted">
+                          {gt`Latest supervision note`}
+                        </Text>
+                        <Text className="text-xs text-foreground">{row.lastEventSummary}</Text>
+                      </View>
+                    ) : row.muted ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`Auto-retry is muted for this thread.`}
+                      </Text>
+                    ) : (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`No supervision events yet.`}
+                      </Text>
+                    )}
+                    {row.laneExists ? (
+                      <FleetLaneGoal environmentId={props.environmentId} threadId={row.threadId} />
+                    ) : null}
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      {row.circuitOpen ? (
+                        <>
+                          <Button
+                            label={gt`Resume & retry`}
+                            size="inline"
+                            tone="primary"
+                            loading={rowBusyKey === `${row.threadId}:reset_circuit`}
+                            disabled={rowBusyKey !== null || !canAct}
+                            onPress={() =>
+                              void runFleetWatchdogAction(
+                                row.threadId,
+                                "reset_circuit",
+                                `${row.threadId}:reset_circuit`,
+                              )
+                            }
+                          />
+                          {row.muted ? (
+                            <Button
+                              label={gt`Unmute`}
+                              size="inline"
+                              tone="secondary"
+                              loading={rowBusyKey === `${row.threadId}:unmute`}
+                              disabled={rowBusyKey !== null || !canAct}
+                              onPress={() =>
+                                void runFleetWatchdogAction(
+                                  row.threadId,
+                                  "unmute",
+                                  `${row.threadId}:unmute`,
+                                )
+                              }
+                            />
+                          ) : (
+                            <Button
+                              label={gt`Mute 1h`}
+                              size="inline"
+                              tone="secondary"
+                              loading={rowBusyKey === `${row.threadId}:mute`}
+                              disabled={rowBusyKey !== null || !canAct}
+                              onPress={() =>
+                                void runFleetWatchdogAction(
+                                  row.threadId,
+                                  "mute",
+                                  `${row.threadId}:mute`,
+                                )
+                              }
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            label={gt`Pause supervision`}
+                            size="inline"
+                            tone="secondary"
+                            loading={rowBusyKey === `${row.threadId}:pause`}
+                            disabled={rowBusyKey !== null || !canUpdateSettings}
+                            onPress={() =>
+                              void updateSupervision(row.threadId, "pause", `${row.threadId}:pause`)
+                            }
+                          />
+                          {row.muted ? (
+                            <Button
+                              label={gt`Unmute`}
+                              size="inline"
+                              tone="secondary"
+                              loading={rowBusyKey === `${row.threadId}:unmute`}
+                              disabled={rowBusyKey !== null || !canAct}
+                              onPress={() =>
+                                void runFleetWatchdogAction(
+                                  row.threadId,
+                                  "unmute",
+                                  `${row.threadId}:unmute`,
+                                )
+                              }
+                            />
+                          ) : null}
+                          <Button
+                            label={gt`Open thread`}
+                            size="inline"
+                            tone="text"
+                            onPress={() => openThread(row.threadId)}
+                          />
+                        </>
+                      )}
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            );
+          }}
+        />
+      </View>
+      {todoDock}
     </View>
   );
 
   const body = (
     <View className="flex-1 bg-screen">
-      <View className="flex-row gap-1 px-4 py-2">
+      <View className="mx-4 my-2 flex-row items-center gap-1 rounded-xl border border-border/60 bg-subtle p-1">
         <MissionTabButton
           label={gt`Needs your call`}
           count={needsYou.length}

@@ -10,6 +10,7 @@ import {
   buildHomeProjectScopes,
   homeProjectSearchScope,
   resolveHomeProjectFilterSelection,
+  shouldBatchThreadUpdates,
 } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListItems } from "../threads/threadList";
@@ -58,6 +59,7 @@ describe("home project scopes", () => {
       makeProject({ environmentId: local, id: sharedId, title: "Alpha" }),
       makeProject({ environmentId: remote, id: ProjectId.make("beta"), title: "Beta" }),
       makeProject({ environmentId: remote, id: sharedId, title: "Unselected" }),
+      makeProject({ environmentId: EnvironmentId.make("other"), id: sharedId, title: "Other" }),
       makeProject({
         environmentId: local,
         id: ProjectId.make("archived"),
@@ -92,6 +94,8 @@ describe("home project scopes", () => {
       options,
     );
     expect(selected.map((scope) => scope.title)).toEqual(["Alpha", "Beta"]);
+    expect(shouldBatchThreadUpdates(allScopes)).toBe(true);
+    expect(shouldBatchThreadUpdates(selected)).toBe(false);
     const projectRefs = selected.flatMap((scope) => scope.projectRefs);
     expect(homeProjectSearchScope(projectRefs)).toEqual({
       projectIdsByEnvironment: { [local]: [sharedId], [remote]: ["beta"] },

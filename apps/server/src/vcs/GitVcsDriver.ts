@@ -657,6 +657,7 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+const SPARSE_SKIPPED_ENTRIES_MAX_BYTES = 16 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_STATUS_MAX_OUTPUT_BYTES = 256 * 1024;
@@ -1438,8 +1439,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return oid;
   });
 
-  // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-  // either flag rewrites the index, so a matching stat spares the scan that looks for them.
+  // Index files known to hold no assume-unchanged or skip-worktree entry, keyed by stat (and, for
+  // sparse checkouts, the sparse rules stat and matching config). Committed only after the probe's
+  // end-of-read consistency checks pass so a raced read cannot poison the cache.
   const unflaggedIndexes = new Map<string, string>();
 
   const readCheckpointConfig = (cwd: string, operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION) =>
@@ -1480,14 +1482,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     unflaggedIndexes.set(key, stamp);
   };
 
+  const configStampPart = (value: string | null | undefined) =>
+    value === undefined ? "" : value === null ? "\x01" : `=${value}`;
+
   const inspectCheckoutFlags = Effect.fn("GitVcsDriver.inspectCheckoutFlags")(function* (
     cwd: string,
     indexPath: string,
-    indexFingerprint: string,
+    cacheStamp: string | null,
     sparse: boolean,
     operation: string,
   ) {
-    if (unflaggedIndexes.get(indexPath) === indexFingerprint) return false;
+    if (cacheStamp !== null && unflaggedIndexes.get(indexPath) === cacheStamp) return false;
     let flagged = false;
     let skippedBytes = 0;
     let recordStart = true;
@@ -1528,7 +1533,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           if (collect) {
             const piece = chunk.subarray(start, end === -1 ? undefined : end);
             record.push(Buffer.from(piece));
-            if ((skippedBytes += piece.length) > FLAGGED_INDEX_ENTRIES_MAX_BYTES) {
+            if ((skippedBytes += piece.length) > SPARSE_SKIPPED_ENTRIES_MAX_BYTES) {
               flagged = true;
               break;
             }
@@ -1560,12 +1565,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         args: ["-c", "core.fsmonitor=false", "sparse-checkout", "check-rules", "-z"],
         stdin,
         env: { GIT_OPTIONAL_LOCKS: "0" },
-        maxOutputBytes: Buffer.byteLength(stdin),
-        outputMode: "error",
+        maxOutputBytes: 4_096,
+        outputMode: "truncate",
       });
-      return selected.stdout.length !== 0 || selected.stderr !== "";
+      if (
+        selected.stdout.length !== 0 ||
+        selected.stdoutTruncated ||
+        selected.stderr !== "" ||
+        selected.stderrTruncated
+      ) {
+        return true;
+      }
     }
-    if (!sparse) rememberUnflaggedIndex(indexPath, indexFingerprint);
     return false;
   });
 
@@ -1601,6 +1612,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     if (!canProbeCheckoutStatus(config, capturing)) return null;
     const sparseValue = value("core.sparsecheckout");
     const sparse = sparseValue !== undefined && CheckpointCaptureIndex.gitBool(sparseValue);
+    const sparseConeValue = value("core.sparsecheckoutcone");
+    const ignoreCaseValue = value("core.ignorecase");
     const readRules = sparse
       ? checkpointIndexes.statIndexFingerprint(
           path.join(path.dirname(indexPath), "info", "sparse-checkout"),
@@ -1611,6 +1624,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       { concurrency: 2 },
     );
     if (start === null || (sparse && rules === null)) return null;
+    const unflaggedCacheStamp = !sparse
+      ? start.fingerprint
+      : rules === null
+        ? null
+        : `${start.fingerprint}\0${rules.fingerprint}\0${configStampPart(sparseConeValue)}\0${configStampPart(ignoreCaseValue)}`;
     const statusIndex = verifyFileStats
       ? yield* captureIndexes.prepareStatusIndex(indexPath, cwd, start.timestamp, {
           ignoreFileMode: ignoresFileMode(config),
@@ -1653,7 +1671,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           maxOutputBytes: CHECKPOINT_STATUS_MAX_OUTPUT_BYTES,
           outputMode: "truncate",
         }),
-        inspectCheckoutFlags(cwd, indexPath, start.fingerprint, sparse, operation),
+        inspectCheckoutFlags(cwd, indexPath, unflaggedCacheStamp, sparse, operation),
       ],
       { concurrency: 2 },
     );
@@ -1685,6 +1703,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
     }
     if (end === null || end.fingerprint !== start.fingerprint) return null;
+    if (unflaggedCacheStamp !== null) rememberUnflaggedIndex(indexPath, unflaggedCacheStamp);
     return { paths, ...start };
   });
 

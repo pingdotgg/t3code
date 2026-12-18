@@ -3,6 +3,7 @@ import {
   ThreadWorkspaceRevision,
   WorkspaceCheckoutError,
   WorkspaceRevisionId,
+  type WorkspaceCheckoutIdentity,
   type WorkspaceCheckoutInput,
   type WorkspaceCheckoutResult,
 } from "@t3tools/contracts";
@@ -104,10 +105,22 @@ const make = Effect.gen(function* () {
               project && Option.isSome(project)
                 ? (thread.projectWorkspaceRoot ?? project.value.workspaceRoot)
                 : null;
+            const inspected = new Map<string, WorkspaceCheckoutIdentity>();
+            const inspectOnce = Effect.fnUntraced(function* (cwd: string) {
+              const key = path.resolve(cwd);
+              const cached = inspected.get(key);
+              if (cached) return cached;
+              const identity = yield* resolver.inspect(cwd);
+              inspected.set(key, identity);
+              return identity;
+            });
             const previous =
-              resource?.identity ?? (yield* resolver.inspect(thread.worktreePath ?? projectRoot!));
-            if (resource) yield* resolver.verify(resource.identity);
-            const checkout = yield* resolver.inspect(input.cwd);
+              resource?.identity ?? (yield* inspectOnce(thread.worktreePath ?? projectRoot!));
+            if (resource) {
+              yield* resolver.verify(resource.identity);
+              inspected.set(path.resolve(resource.identity.checkoutRoot), resource.identity);
+            }
+            const checkout = yield* inspectOnce(input.cwd);
             if (
               checkout.commonDir !== previous.commonDir ||
               !sameDirectoryIdentity(
@@ -129,7 +142,7 @@ const make = Effect.gen(function* () {
             let worktreePath: string | null = checkout.checkoutRoot;
 
             if (!workspace) {
-              const source = yield* resolver.inspect(projectRoot!);
+              const source = yield* inspectOnce(projectRoot!);
               worktreePath =
                 checkout.checkoutRoot === source.checkoutRoot ? null : checkout.checkoutRoot;
               const latest = yield* readCurrent(worktreePath !== current.thread.worktreePath);
@@ -207,7 +220,7 @@ const make = Effect.gen(function* () {
                 ? branch
                 : yield* git.resolveBranchName(primaryResource.checkoutRoot, "HEAD");
               const source = changesPrimary
-                ? yield* resolver.inspect(primaryBinding.sourcePathAtBind)
+                ? yield* inspectOnce(primaryBinding.sourcePathAtBind)
                 : null;
               const revision = ThreadWorkspaceRevision.make({
                 ...workspace,

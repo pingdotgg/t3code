@@ -77,13 +77,14 @@ const fixture = Effect.gen(function* () {
     ]);
     repositories.push((yield* resolver.inspect(cwd)).checkoutRoot);
   }
-  return { path, run, resolver, temp, frontend: repositories[0]!, backend: repositories[1]! };
+  return { fs, path, run, resolver, temp, frontend: repositories[0]!, backend: repositories[1]! };
 });
 
 const harness = Effect.fn("WorkspaceCheckout.test.harness")(function* (
   thread: OrchestrationV2AppThread,
   projectRoot: string,
 ) {
+  const baseResolver = yield* WorkspaceRepositoryResolver.WorkspaceRepositoryResolver;
   const projection = yield* Ref.make(
     emptyProjection({
       type: "thread.created",
@@ -95,6 +96,8 @@ const harness = Effect.fn("WorkspaceCheckout.test.harness")(function* (
   );
   const detached = yield* Ref.make<Array<ProviderSessionId>>([]);
   const refreshed = yield* Ref.make<Array<string>>([]);
+  const inspected = yield* Ref.make<Array<string>>([]);
+  const verified = yield* Ref.make<Array<string>>([]);
   const project: Project = {
     id: thread.projectId,
     title: "Checkout fixture",
@@ -106,6 +109,20 @@ const harness = Effect.fn("WorkspaceCheckout.test.harness")(function* (
     deletedAt: null,
   };
   const dependencies = Layer.mergeAll(
+    Layer.succeed(
+      WorkspaceRepositoryResolver.WorkspaceRepositoryResolver,
+      WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
+        ...baseResolver,
+        inspect: (cwd) =>
+          Ref.update(inspected, (paths) => [...paths, cwd]).pipe(
+            Effect.andThen(baseResolver.inspect(cwd)),
+          ),
+        verify: (identity) =>
+          Ref.update(verified, (roots) => [...roots, identity.checkoutRoot]).pipe(
+            Effect.andThen(baseResolver.verify(identity)),
+          ),
+      }),
+    ),
     Layer.mock(ProjectService.ProjectService)({
       getById: () => Effect.succeedSome(project),
     }),
@@ -166,6 +183,8 @@ const harness = Effect.fn("WorkspaceCheckout.test.harness")(function* (
     projection,
     detached,
     refreshed,
+    inspected,
+    verified,
     layer: WorkspaceCheckout.layer.pipe(Layer.provide(dependencies)),
   };
 });
@@ -174,9 +193,9 @@ it.live(
   "synchronizes a branch and follows worktrees in either direction for ordinary threads",
   () =>
     Effect.gen(function* () {
-      const { frontend, temp, path, run } = yield* fixture;
+      const { fs, frontend, temp, path, run } = yield* fixture;
       const thread = workspaceThreadFixture();
-      const { projection, refreshed, layer } = yield* harness(thread, frontend);
+      const { projection, refreshed, inspected, layer } = yield* harness(thread, frontend);
       yield* Effect.gen(function* () {
         const checkout = yield* WorkspaceCheckout.WorkspaceCheckout;
         const target = {
@@ -189,6 +208,7 @@ it.live(
           branch: "feature/local",
           worktreePath: null,
         });
+        assert.deepEqual(yield* Ref.get(inspected), [frontend, path.join(frontend, "src")]);
         assert.equal((yield* Ref.get(projection)).thread.branch, "feature/local");
         const worktree = path.join(temp, "task");
         yield* run(frontend, ["worktree", "add", "-b", "feature/task", worktree]);
@@ -204,9 +224,16 @@ it.live(
         assert.equal((yield* Ref.get(projection)).thread.branch, "feature/local");
         assert.lengthOf(yield* Ref.get(refreshed), 3);
         yield* run(frontend, ["switch", "-c", "feature/no-refresh"]);
+        yield* Ref.set(inspected, []);
         yield* checkout.bind({ ...target, cwd: frontend }, { refreshLocalStatus: false });
+        assert.deepEqual(yield* Ref.get(inspected), [frontend]);
         assert.equal((yield* Ref.get(projection)).thread.branch, "feature/no-refresh");
         assert.lengthOf(yield* Ref.get(refreshed), 3);
+        const symlink = path.join(temp, "frontend-link");
+        yield* fs.symlink(frontend, symlink);
+        yield* Ref.set(inspected, []);
+        yield* checkout.bind({ ...target, cwd: symlink }, { refreshLocalStatus: false });
+        assert.deepEqual(yield* Ref.get(inspected), [frontend, symlink]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
@@ -231,7 +258,7 @@ it.live(
         bindings: resolved.bindings.map((binding) => ({ ...binding, launchBranch: "main" })),
       });
       const thread = { ...workspaceThreadFixture(workspace), branch: "main" };
-      const { projection, detached, layer } = yield* harness(thread, frontend);
+      const { projection, detached, inspected, verified, layer } = yield* harness(thread, frontend);
       const sessionId = ProviderSessionId.make("session");
       yield* Ref.update(projection, (current) => ({
         ...current,
@@ -306,6 +333,8 @@ it.live(
           if (index === 0) {
             const primary = revision.resources[0]!;
             yield* run(primary.checkoutRoot, ["switch", "-c", "feature/renamed"]);
+            yield* Ref.set(inspected, []);
+            yield* Ref.set(verified, []);
             yield* checkout.bind({
               threadId: thread.id,
               cwd: primary.checkoutRoot,
@@ -313,6 +342,8 @@ it.live(
               expectedWorkspaceRevisionId: revision.id,
               expectedWorktreePath: after.worktreePath,
             });
+            assert.deepEqual(yield* Ref.get(verified), [primary.checkoutRoot]);
+            assert.isEmpty(yield* Ref.get(inspected));
             assert.equal((yield* Ref.get(projection)).thread.branch, "feature/renamed");
             assert.deepEqual((yield* Ref.get(projection)).thread.workspace, revision);
           }

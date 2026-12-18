@@ -471,6 +471,8 @@ export interface BotMissionFleetRow {
   readonly title: string;
   readonly projectId: ProjectId;
   readonly projectTitle: string | null;
+  /** True when the project is the shared scratch container; surfaces localize its title. */
+  readonly projectIsScratch?: boolean;
   readonly branch: string | null;
   readonly status: BotMissionFleetRowStatus;
   readonly lane: BotSupervisionLaneSummary | null;
@@ -491,6 +493,7 @@ export interface BotMissionFleetModel {
   readonly pausedRows: ReadonlyArray<
     Pick<EnvironmentThreadShell, "id" | "title" | "projectId"> & {
       readonly projectTitle: string | null;
+      readonly projectIsScratch?: boolean;
     }
   >;
   readonly unlinkedDeliveries: ReadonlyArray<WorkItemSummary>;
@@ -601,7 +604,9 @@ export function buildBotMissionFleet(input: {
     | "botWatchedThreadIds"
   >;
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
+  readonly projects: readonly (Pick<EnvironmentProject, "environmentId" | "id" | "title"> & {
+    readonly isScratch?: boolean;
+  })[];
   readonly lanes: readonly BotSupervisionLaneSummary[];
   readonly watchdogTargets: readonly BotWatchdogTargetSnapshot[];
   readonly workItems: readonly (WorkItemSummary & {
@@ -613,8 +618,11 @@ export function buildBotMissionFleet(input: {
     input;
 
   const projectTitleById = new Map<ProjectId, string>();
+  const scratchProjectIds = new Set<ProjectId>();
   for (const project of projects) {
-    if (project.environmentId === environmentId) projectTitleById.set(project.id, project.title);
+    if (project.environmentId !== environmentId) continue;
+    projectTitleById.set(project.id, project.title);
+    if (project.isScratch === true) scratchProjectIds.add(project.id);
   }
 
   const laneByTargetId = new Map<ThreadId, BotSupervisionLaneSummary>();
@@ -652,6 +660,7 @@ export function buildBotMissionFleet(input: {
     if (thread.environmentId !== environmentId) continue;
     if (!isBotSupervisionEligible(thread, settings)) continue;
     const projectTitle = projectTitleById.get(thread.projectId) ?? null;
+    const projectIsScratch = scratchProjectIds.has(thread.projectId);
     if (isThreadSupervisedByBot(thread.id, settings)) {
       const lane = laneByTargetId.get(thread.id) ?? null;
       const watchdog = watchdogByThreadId.get(thread.id) ?? null;
@@ -678,6 +687,7 @@ export function buildBotMissionFleet(input: {
           title: thread.title,
           projectId: thread.projectId,
           projectTitle,
+          projectIsScratch,
           branch: thread.branch,
           status: resolveFleetRowStatus({ thread, lane, watchdog, circuitOpen, muted }),
           lane,
@@ -703,7 +713,13 @@ export function buildBotMissionFleet(input: {
     if (settings.botExcludedThreadIds.includes(thread.id)) {
       pausedEntries.push({
         updatedAt: thread.updatedAt,
-        row: { id: thread.id, title: thread.title, projectId: thread.projectId, projectTitle },
+        row: {
+          id: thread.id,
+          title: thread.title,
+          projectId: thread.projectId,
+          projectTitle,
+          projectIsScratch,
+        },
       });
     }
   }

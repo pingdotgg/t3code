@@ -376,15 +376,34 @@ describe("stepSteadyShells", () => {
     );
     expect(shown(state, A)).toBe(freshA);
 
+    state = stepSteadyShells(
+      state,
+      [shell(A, freshA, "live", 1), shell(B, replayedB, "synchronizing", 1)],
+      120,
+      offScreen,
+    );
+    expect(shown(state, B)).toBe(replayedB);
+    state = stepSteadyShells(
+      state,
+      [shell(A, freshA, "live", 1), shell(B, freshB, "synchronizing", 1)],
+      150,
+      offScreen,
+    );
+    expect(shown(state, B)).toBe(replayedB);
+
     // Back on screen: A's live changes show at once, and B's replay waits until it is live.
     state = stepSteadyShells(
       state,
-      [shell(A, laterA, "live", 1), shell(B, replayedB, "synchronizing")],
+      [shell(A, laterA, "live", 1), shell(B, freshB, "synchronizing", 1)],
       200,
     );
     expect(shown(state, A)).toBe(laterA);
-    expect(shown(state, B)).toBe(oldB);
-    state = stepSteadyShells(state, [shell(A, laterA, "live", 1), shell(B, freshB, "live")], 300);
+    expect(shown(state, B)).toBe(replayedB);
+    state = stepSteadyShells(
+      state,
+      [shell(A, laterA, "live", 1), shell(B, freshB, "live", 1)],
+      300,
+    );
     expect(shown(state, B)).toBe(freshB);
   });
 

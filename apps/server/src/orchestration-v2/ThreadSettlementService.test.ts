@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -470,7 +471,10 @@ const makeRealSettlementEnv = Effect.fn("makeRealSettlementEnv")(function* (opti
 }) {
   const activation = yield* Deferred.make<void>();
   const snapshotReads = yield* Queue.unbounded<number>();
-  const candidateReads = yield* Queue.unbounded<ThreadId | undefined>();
+  const candidateReads = yield* Queue.unbounded<{
+    readonly threadId: ThreadId | undefined;
+    readonly options: { readonly delegatedOnly?: boolean } | undefined;
+  }>();
   const dispatchedAutoSettles: Array<ThreadId> = [];
   const settings: Partial<ServerSettingsValue> = {
     sidebarAutoSettleOnMerge: false,
@@ -489,10 +493,14 @@ const makeRealSettlementEnv = Effect.fn("makeRealSettlementEnv")(function* (opti
       runEffectWorker: false,
       wrapProjectionStore: (store) => ({
         ...store,
-        getSettlementCandidates: (tid) =>
+        getSettlementCandidates: (tid, readOptions) =>
           store
-            .getSettlementCandidates(tid)
-            .pipe(Effect.tap(() => Queue.offer(candidateReads, tid))),
+            .getSettlementCandidates(tid, readOptions)
+            .pipe(
+              Effect.tap(() =>
+                Queue.offer(candidateReads, { threadId: tid, options: readOptions }),
+              ),
+            ),
         getShellSnapshot: (readOptions) =>
           store
             .getShellSnapshot(readOptions)
@@ -1159,4 +1167,143 @@ it.effect(
         }).pipe(Effect.provide(layerTest));
       }),
     ),
+);
+
+it.effect("passes delegatedOnly on full sweeps only when automatic settlement is disabled", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const nowIso = "2026-08-28T12:00:00.000Z";
+      const nowUtc = DateTime.makeUnsafe(nowIso);
+      yield* TestClock.setTime(Date.parse(nowIso));
+      const {
+        layer: layerTest,
+        activation,
+        candidateReads,
+        dispatchedAutoSettles,
+      } = yield* makeRealSettlementEnv({
+        name: "settlement-delegated-only",
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const projectId = ProjectId.make("project-1");
+        const normalId = ThreadId.make("delegated-only-normal");
+        const delegatedId = ThreadId.make("delegated-only-remote");
+        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+        const makeThread = (
+          id: ThreadId,
+          delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"],
+        ): OrchestrationV2AppThread => ({
+          id,
+          projectId,
+          title: id,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: nowUtc,
+          updatedAt: nowUtc,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+          ...(delegatedFrom !== undefined ? { delegatedFrom } : {}),
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              type: "thread.created",
+              id: EventId.make(`created:${normalId}`),
+              threadId: normalId,
+              occurredAt: nowUtc,
+              payload: makeThread(normalId),
+            },
+            {
+              type: "thread.created",
+              id: EventId.make(`created:${delegatedId}`),
+              threadId: delegatedId,
+              occurredAt: nowUtc,
+              payload: makeThread(delegatedId, {
+                environmentId: EnvironmentId.make("env:remote"),
+                threadId: ThreadId.make("thread:remote"),
+                title: "Remote task",
+              }),
+            },
+          ],
+        });
+
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+
+        assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+          threadId: undefined,
+          options: { delegatedOnly: true },
+        });
+        yield* service.drain;
+        assert.deepStrictEqual(dispatchedAutoSettles, [delegatedId]);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(delegatedId)).thread.settledOverride,
+          "settled",
+        );
+        assert.isNull((yield* orchestrator.getThreadProjection(normalId)).thread.settledOverride);
+        // Settling delegatedId emits thread.settled, which triggers one follow-up full sweep.
+        assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+          threadId: undefined,
+          options: { delegatedOnly: true },
+        });
+        yield* service.drain;
+
+        const runId = RunId.make("run:delegated-only-normal");
+        yield* eventSink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make(`updated:${runId}`),
+              threadId: normalId,
+              occurredAt: nowUtc,
+              payload: {
+                id: runId,
+                threadId: normalId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`message:${runId}`),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: nowUtc,
+                startedAt: nowUtc,
+                completedAt: nowUtc,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+          threadId: normalId,
+          options: undefined,
+        });
+        yield* service.drain;
+
+        yield* settingsService.updateSettings({ sidebarAutoSettleAfterDays: 7 });
+        assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+          threadId: undefined,
+          options: undefined,
+        });
+        yield* service.drain;
+      }).pipe(Effect.provide(layerTest));
+    }),
+  ),
 );

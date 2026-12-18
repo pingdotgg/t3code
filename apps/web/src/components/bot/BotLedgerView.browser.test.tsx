@@ -391,6 +391,7 @@ function deliveryItem(input: {
   readonly progress: "awaiting_plan" | "awaiting_merge";
   readonly activeMcmThreadId?: ThreadId;
   readonly status?: string;
+  readonly changedServices?: number;
 }) {
   const now = "2099-01-01T00:00:00.000Z";
   return {
@@ -419,7 +420,7 @@ function deliveryItem(input: {
       mergedPullRequests: 1,
       requiredPullRequests: 1,
       releasedServices: 0,
-      changedServices: 1,
+      changedServices: input.changedServices ?? 1,
       synced: false,
       error: null,
       ...(input.activeMcmThreadId === undefined
@@ -546,4 +547,26 @@ it("omits MCM release actions on GitHub delivery rows", async () => {
   expect(page.getByRole("button", { name: "Create MCM" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "Open MCM session" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "Skip release & finish" }).query()).toBeNull();
+});
+
+it("shows PR-only (no MCM) instead of a service count for zero-service Meituan deliveries", async () => {
+  resetLedgerState([
+    deliveryItem({
+      id: "wi-ones-pr-only",
+      provider: "meituan",
+      progress: "awaiting_merge",
+      changedServices: 0,
+    }),
+  ]);
+  queryState.meituanEnabled = true;
+  queryState.permissions = {
+    canCreate: true,
+    canRefreshDelivery: true,
+    canCreateMcm: true,
+    canSkipRelease: true,
+  };
+  await using _screen = await renderLedger({});
+
+  await expect.element(page.getByText("PR-only (no MCM)")).toBeVisible();
+  expect(page.getByText("Services 0/0").query()).toBeNull();
 });

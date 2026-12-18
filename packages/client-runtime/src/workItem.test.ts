@@ -19,6 +19,7 @@ import {
   deliveryStages,
   requirementGroup,
   mergeRequirementEntries,
+  pullRequestLabel,
   trackerCreateTargetKey,
   trackerCreateTargetLabel,
   trackerCreateTargets,
@@ -69,6 +70,31 @@ it("keeps testing unverified after merge and only completes after a successful p
     "complete",
   ]);
   expect(requirementGroup("done", meituanDone)).toBe("done");
+});
+
+it("skips release for a confirmed PR-only Meituan delivery", () => {
+  const summary = {
+    revision: 1,
+    progress: "awaiting_merge" as const,
+    mergedPullRequests: 0,
+    requiredPullRequests: 1,
+    releasedServices: 0,
+    changedServices: 0,
+    synced: false,
+    error: null,
+  };
+  expect(deliveryStages("meituan", summary).map((stage) => stage.state)).toEqual([
+    "active",
+    "unknown",
+    "active",
+    "skipped",
+    "pending",
+  ]);
+  expect(
+    deliveryStages("meituan", { ...summary, progress: "needs_confirmation" }).find(
+      (stage) => stage.key === "release",
+    )?.state,
+  ).toBe("pending");
 });
 
 it("skips the release stage when release was skipped and gates ONES release actions", () => {
@@ -395,6 +421,20 @@ it("gives distinct keys and disambiguated labels to same-team Linear create targ
   expect(
     targets.map((target) => trackerCreateTargetLabel(target, targets, sameTitleProjects)),
   ).toEqual(["Linear · ENG (App · /work/acme/app)", "Linear · ENG (App · /work/globex/app)"]);
+});
+
+it("formats GitHub, GitLab, and Meituan pull request URLs as short repository references", () => {
+  expect(pullRequestLabel("https://github.com/acme/app/pull/1")).toBe("app #1");
+  expect(pullRequestLabel("https://github.com/acme/app/pulls/2")).toBe("app #2");
+  expect(pullRequestLabel("https://gitlab.example.com/group/repo/-/merge_requests/42")).toBe(
+    "repo #42",
+  );
+  expect(
+    pullRequestLabel("https://dev.sankuai.com/code/repo-detail/sa/beidou-bigdata/pr/118"),
+  ).toBe("beidou-bigdata #118");
+  expect(
+    pullRequestLabel("https://dev.sankuai.com/code/repo-detail/sa/beidou-bigdata/pr/118/overview"),
+  ).toBe("beidou-bigdata #118");
 });
 
 it("computes Meituan default development end date in Asia/Shanghai and skips weekends", () => {

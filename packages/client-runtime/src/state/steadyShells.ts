@@ -363,7 +363,7 @@ export function stepSteadyShells(
       next = show(input, { mode, caughtUp, unconfirmed, rowActions }, view);
       // Held rows show with the next update, such as the one after a resume.
       waitingRows ||= mode === "waiting" && next.held !== null;
-    } else if (!signals.onScreen && complete) {
+    } else if (!signals.onScreen && (input.status !== "synchronizing" || newSnapshot)) {
       mode = isReady ? "following" : "waiting";
       next = show(input, { mode, caughtUp, unconfirmed, rowActions });
     } else {

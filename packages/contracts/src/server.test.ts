@@ -1025,6 +1025,12 @@ describe("Bot router delivery and issue-create contracts", () => {
         releasedServices: 0,
         canConfirmScope: true,
         canRefreshDelivery: false,
+        pullRequests: [
+          { url: "https://github.com/acme/app/pull/18", merged: true },
+          { url: "https://github.com/acme/app/pull/19", merged: false },
+        ],
+        services: [{ appkey: "com.sankuai.example", target: "prod", released: false }],
+        errorDetail: "sync timeout",
       },
     });
     expect(decodeBotRouterInboxItem(encodeBotRouterInboxItem(blocker))).toEqual(blocker);
@@ -1040,9 +1046,36 @@ describe("Bot router delivery and issue-create contracts", () => {
       requestId: null,
       createdAt,
       resolvedAt: null,
-      issueCreate: { projectId: "project", tracker: "github", title: "Create a bug" },
+      issueCreate: {
+        projectId: "project",
+        projectTitle: "Example App",
+        tracker: "github",
+        title: "Create a bug",
+      },
     });
     expect(decodeBotRouterInboxItem(encodeBotRouterInboxItem(proposal))).toEqual(proposal);
+
+    const watchdogItem = decodeBotRouterInboxItem({
+      id: "bot-router-inbox:2",
+      kind: "watchdog_confirmation",
+      targetThreadId: "thread-1",
+      targetTitle: "Ship it",
+      laneThreadId: null,
+      summary: "Automatic resume withheld",
+      detail: "restart_orphan:abc",
+      requestId: null,
+      createdAt,
+      resolvedAt: null,
+      watchdog: {
+        faultKind: "restart_orphan",
+        recoveryCount: 2,
+        maxRecoveryAttempts: 3,
+        tier2Stagnant: false,
+        withheldReason: "high-risk boundary",
+        fingerprint: "restart_orphan:abc",
+      },
+    });
+    expect(decodeBotRouterInboxItem(encodeBotRouterInboxItem(watchdogItem))).toEqual(watchdogItem);
   });
 
   it("keeps a failed confirm result decodable", () => {

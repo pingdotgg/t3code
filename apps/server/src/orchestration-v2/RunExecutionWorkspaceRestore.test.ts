@@ -52,6 +52,7 @@ import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryRe
 import { withCheckpointRestoreReservation } from "../workspace/workspaceLease.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -145,6 +146,7 @@ const makeRunExecutionLayer = (options: {
         layerCheckpoints,
         layerIngestor,
         layerMcpContext,
+        DelegateLaunches.layer.pipe(Layer.provide(layerPlatform)),
         ThreadViewers.layer,
       ),
     ),

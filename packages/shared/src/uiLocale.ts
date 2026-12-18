@@ -1072,6 +1072,13 @@ const zhCN: Readonly<Record<string, string>> = {
   "Necessary pull requests": "必要 PR",
   "No pull requests linked yet.": "暂无关联 PR",
   "MCM releases": "MCM 发布",
+  "No MCM changed services (PR-only delivery). After confirmation, merging all required pull requests will complete this delivery without an MCM plan.":
+    "无 MCM 变更服务（仅 PR 交付）。确认后，全部必需 PR 合并将直接推进需求完结，无需创建 MCM 发布单。",
+  "No MCM changed services required (PR-only delivery).": "无 MCM 变更服务（仅 PR 交付）。",
+  "No MCM changed services (PR-only delivery).": "无 MCM 变更服务（仅 PR 交付）。",
+  "Required pull requests: {merged}/{total} merged": "必要 PR：已合并 {merged}/{total}",
+  "{count} changed service": "{count} 个变更服务",
+  "{count} changed services": "{count} 个变更服务",
   Released: "已发布",
   "Linked conversations": "执行会话",
   "Refresh delivery": "刷新交付进度",

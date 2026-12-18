@@ -1133,12 +1133,31 @@ export const BotRouterInboxDeliveryPayload = Schema.Struct({
   canCreateMcm: Schema.optional(Schema.Boolean),
   canSkipRelease: Schema.optional(Schema.Boolean),
   activeMcmThreadId: Schema.optional(ThreadId),
+  pullRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        url: TrimmedNonEmptyString,
+        merged: Schema.Boolean,
+      }),
+    ),
+  ),
+  services: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        appkey: TrimmedNonEmptyString,
+        target: TrimmedNonEmptyString,
+        released: Schema.Boolean,
+      }),
+    ),
+  ),
+  errorDetail: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type BotRouterInboxDeliveryPayload = typeof BotRouterInboxDeliveryPayload.Type;
 
 /** A proposed external issue the user has not yet confirmed creating. */
 export const BotRouterInboxIssueCreatePayload = Schema.Struct({
   projectId: ProjectId,
+  projectTitle: Schema.optional(TrimmedNonEmptyString),
   tracker: IssueTrackerKind,
   scope: Schema.optional(TrimmedNonEmptyString),
   host: Schema.optional(TrimmedNonEmptyString),
@@ -1242,6 +1261,16 @@ export const BotRouterInboxUserInputPayload = Schema.Struct({
 });
 export type BotRouterInboxUserInputPayload = typeof BotRouterInboxUserInputPayload.Type;
 
+export const BotRouterInboxWatchdogPayload = Schema.Struct({
+  faultKind: Schema.optional(Schema.NullOr(BotWatchdogFaultKind)),
+  recoveryCount: Schema.optional(NonNegativeInt),
+  maxRecoveryAttempts: Schema.optional(NonNegativeInt),
+  tier2Stagnant: Schema.optional(Schema.Boolean),
+  withheldReason: Schema.optional(Schema.NullOr(Schema.String)),
+  fingerprint: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type BotRouterInboxWatchdogPayload = typeof BotRouterInboxWatchdogPayload.Type;
+
 export const BotRouterInboxItem = Schema.Struct({
   id: Schema.String,
   kind: BotRouterInboxItemKind,
@@ -1260,6 +1289,7 @@ export const BotRouterInboxItem = Schema.Struct({
   delivery: Schema.optional(BotRouterInboxDeliveryPayload),
   issueCreate: Schema.optional(BotRouterInboxIssueCreatePayload),
   triage: Schema.optional(BotRouterInboxTriagePayload),
+  watchdog: Schema.optional(BotRouterInboxWatchdogPayload),
 });
 export type BotRouterInboxItem = typeof BotRouterInboxItem.Type;
 

@@ -71,6 +71,7 @@ interface SetupOptions {
   readonly detail?: Partial<RequirementIssueDetail>;
   readonly delivery?: Partial<WorkItemDelivery>;
   readonly item?: Partial<Pick<WorkItem, "status" | "acceptedAt" | "version">>;
+  readonly sourcePullRequestLinks?: boolean;
   readonly readMcm?: (input: {
     readonly planId: string;
     readonly services: DeliveryScope["changedServices"];
@@ -156,6 +157,7 @@ function setup(
   };
   let closed = 0;
   let reads = 0;
+  let threadShellReads = 0;
   const readTransitions: boolean[] = [];
   const issueReadCalls: Array<{
     readonly includeTransitions: boolean;
@@ -237,31 +239,39 @@ function setup(
         issueLayer,
         Layer.mock(Threads.ThreadManagementService)({
           getThreadShell: () =>
-            Effect.succeed({
-              ...liveThreadShell(sourceId),
-              settledOverride: threadSettled ? ("settled" as const) : null,
-              pullRequests: prs.map((url, index) => {
-                const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-                return {
-                  host: parsed?.host ?? "github.com",
-                  repository: parsed?.repository ?? "acme/app",
-                  number: parsed?.number ?? index + 1,
-                  url: options.linkUrl ? options.linkUrl(url, index) : url,
-                  source: "agent" as const,
-                  linkedAt: item.createdAt,
-                  stack: null,
-                  snapshot: {
-                    state:
-                      index < (currentMergedCount ?? 0) ? ("merged" as const) : ("open" as const),
-                    title: "Feature",
-                    headBranch: "feature",
-                    baseBranch: "main",
-                    isDraft: false,
-                    updatedAt: null,
-                    syncedAt: item.updatedAt,
-                  },
-                };
-              }),
+            Effect.sync(() => {
+              threadShellReads += 1;
+              return {
+                ...liveThreadShell(sourceId),
+                settledOverride: threadSettled ? ("settled" as const) : null,
+                pullRequests:
+                  options.sourcePullRequestLinks === false
+                    ? []
+                    : prs.map((url, index) => {
+                        const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+                        return {
+                          host: parsed?.host ?? "github.com",
+                          repository: parsed?.repository ?? "acme/app",
+                          number: parsed?.number ?? index + 1,
+                          url: options.linkUrl ? options.linkUrl(url, index) : url,
+                          source: "agent" as const,
+                          linkedAt: item.createdAt,
+                          stack: null,
+                          snapshot: {
+                            state:
+                              index < (currentMergedCount ?? 0)
+                                ? ("merged" as const)
+                                : ("open" as const),
+                            title: "Feature",
+                            headBranch: "feature",
+                            baseBranch: "main",
+                            isDraft: false,
+                            updatedAt: null,
+                            syncedAt: item.updatedAt,
+                          },
+                        };
+                      }),
+              };
             }),
         }),
         Layer.mock(Mcm.McmReleaseService)({
@@ -339,6 +349,7 @@ function setup(
     closed: () => closed,
     mutates: () => mutateCalls,
     reads: () => reads,
+    threadShellReads: () => threadShellReads,
     readTransitions: () => readTransitions,
     issueReadCalls: () => issueReadCalls,
     mcmReads: () => mcmReads,
@@ -2147,6 +2158,256 @@ it.effect.each(["unauthenticated", "forbidden", "command-failed"] as const)(
         expect(isWorkItemError(manual.failure)).toBe(true);
         expect(manual.failure.code).toBe("execution");
       }
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "refreshes unconfirmed PR evidence on manual refresh without reading the issue or MCM",
+  () => {
+    const prs = ["https://github.com/acme/app/pull/1", "https://github.com/acme/app/pull/2"];
+    const test = setup("github", 2, false, "meituanIntegrationEnabled", {
+      prs,
+      delivery: {
+        scope: {
+          revision: 1,
+          confirmedRevision: null,
+          requiredPullRequests: prs,
+          changedServices: [],
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      const refreshed = yield* sync.refresh(test.item().id);
+      expect(refreshed.item.delivery?.evidence.pullRequests).toEqual(
+        prs.map((url) => ({ url, merged: true })),
+      );
+      expect(refreshed.item.delivery?.scope.confirmedRevision).toBeNull();
+      expect(test.reads()).toBe(0);
+      expect(test.closed()).toBe(0);
+      expect(test.mcmReads()).toBe(0);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("clears a stale syncError when an unconfirmed delivery refresh succeeds", () => {
+  const prs = ["https://github.com/acme/app/pull/1"];
+  const test = setup("github", 1, false, "meituanIntegrationEnabled", {
+    prs,
+    delivery: {
+      syncError: "Could not synchronize delivery: transient network failure",
+      scope: {
+        revision: 1,
+        confirmedRevision: null,
+        requiredPullRequests: prs,
+        changedServices: [],
+      },
+      evidence: {
+        pullRequests: prs.map((url) => ({ url, merged: true })),
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    const refreshed = yield* sync.refresh(test.item().id);
+    expect(refreshed.item.delivery?.syncError).toBeNull();
+    expect(refreshed.item.delivery?.scope.confirmedRevision).toBeNull();
+    expect(test.reads()).toBe(0);
+    expect(test.closed()).toBe(0);
+    expect(test.mcmReads()).toBe(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "refreshes unconfirmed PR evidence in the background only from local snapshots and cache",
+  () => {
+    const prs = [meituanPrUrl(22), meituanPrUrl(23)];
+    const test = setup("meituan", 1, false, "meituanIntegrationEnabled", {
+      prs,
+      settled: true,
+      delivery: {
+        scope: {
+          revision: 1,
+          confirmedRevision: null,
+          requiredPullRequests: prs,
+          changedServices: [],
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const key = MeituanExternalStatusCache.meituanPrCacheKey({
+        host: "git.sankuai.com",
+        repository: "sa/web",
+        number: 23,
+      });
+      yield* sql`
+        INSERT INTO meituan_external_status_cache (
+          kind, canonical_key, state, is_terminal, payload_json, fetched_at, last_accessed_at
+        ) VALUES ('pr', ${key}, 'merged', 1, '{}', 0, 0)
+      `;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      yield* sync.drain();
+      expect(test.item().delivery?.evidence.pullRequests).toEqual(
+        prs.map((url) => ({ url, merged: true })),
+      );
+      expect(test.item().delivery?.scope.confirmedRevision).toBeNull();
+      expect(test.reads()).toBe(0);
+      expect(test.closed()).toBe(0);
+      expect(test.mcmReads()).toBe(0);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("completes a confirmed PR-only ONES delivery once every PR merges", () => {
+  const prs = [meituanPrUrl(22), meituanPrUrl(23)];
+  const test = setup("meituan", 0, false, "meituanIntegrationEnabled", {
+    prs,
+    planIds: [],
+    delivery: {
+      scope: {
+        revision: 1,
+        confirmedRevision: 1,
+        requiredPullRequests: prs,
+        changedServices: [],
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* TestClock.adjust("0 seconds");
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.item().delivery?.evidence.pullRequests).toEqual(
+      prs.map((url) => ({ url, merged: false })),
+    );
+    expect(test.closed()).toBe(0);
+    expect(test.item().status).not.toBe("done");
+
+    // The awaiting_merge steady poll must keep watching a PR-only Meituan delivery.
+    test.setMergedCount(2);
+    yield* TestClock.adjust("1 minute");
+    expect(test.item().delivery?.evidence.pullRequests).toEqual(
+      prs.map((url) => ({ url, merged: true })),
+    );
+    expect(test.closed()).toBe(1);
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+    expect(test.item().status).toBe("done");
+    expect(test.mcmReads()).toBe(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("keeps stored merged evidence when a background drain has no local PR evidence", () => {
+  const prs = ["https://github.com/acme/app/pull/1"];
+  const test = setup("github", 0, false, "meituanIntegrationEnabled", {
+    prs,
+    sourcePullRequestLinks: false,
+    delivery: {
+      scope: {
+        revision: 1,
+        confirmedRevision: null,
+        requiredPullRequests: prs,
+        changedServices: [],
+      },
+      evidence: {
+        pullRequests: [{ url: prs[0]!, merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    const initialVersion = test.item().version;
+    yield* sync.drain();
+    yield* sync.drain();
+    expect(test.item().delivery?.evidence.pullRequests).toEqual([{ url: prs[0], merged: true }]);
+    expect(test.item().version).toBe(initialVersion);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("keeps stored merged evidence when a manual refresh PR provider fails", () => {
+  const prs = ["https://github.com/acme/app/pull/1"];
+  const test = setup("github", 0, false, "meituanIntegrationEnabled", {
+    prs,
+    summary: () => Effect.fail(new Error("PR provider unavailable") as never),
+    delivery: {
+      scope: {
+        revision: 1,
+        confirmedRevision: null,
+        requiredPullRequests: prs,
+        changedServices: [],
+      },
+      evidence: {
+        pullRequests: [{ url: prs[0]!, merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    const initialVersion = test.item().version;
+    const refreshed = yield* sync.refresh(test.item().id);
+    expect(refreshed.item.delivery?.evidence.pullRequests).toEqual([{ url: prs[0], merged: true }]);
+    expect(refreshed.item.version).toBe(initialVersion);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "throttles unconfirmed delivery background polling to 5 minutes and wakes on local PR changes",
+  () => {
+    const prs = ["https://github.com/acme/app/pull/1", "https://github.com/acme/app/pull/2"];
+    const test = setup("github", 0, false, "meituanIntegrationEnabled", {
+      prs,
+      delivery: {
+        scope: {
+          revision: 1,
+          confirmedRevision: null,
+          requiredPullRequests: prs,
+          changedServices: [],
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      yield* insertWorkItem(item);
+      yield* sync.drain();
+      expect(test.item().delivery?.evidence.pullRequests).toEqual(
+        prs.map((url) => ({ url, merged: false })),
+      );
+
+      const baselineShellReads = test.threadShellReads();
+      test.onGet((id) => Queue.offer(gets, id));
+      for (let minute = 1; minute <= 3; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+        expect(test.threadShellReads()).toBe(baselineShellReads + minute);
+      }
+
+      test.setMergedCount(2);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+      expect(test.item().delivery?.evidence.pullRequests).toEqual(
+        prs.map((url) => ({ url, merged: true })),
+      );
+      expect(test.item().delivery?.scope.confirmedRevision).toBeNull();
+      expect(test.reads()).toBe(0);
+      expect(test.mcmReads()).toBe(0);
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );

@@ -803,27 +803,98 @@ const make = Effect.gen(function* () {
       projectRows.flatMap((entry) => (entry.deletedAt === null ? projectRawSources(entry) : [])),
       resolveCanonical,
     );
-    const history = yield* sql<{
-      thread_id: string;
-      payload_json: string;
-    }>`SELECT s.thread_id, s.payload_json FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id WHERE t.deleted_at IS NULL`.pipe(
-      NodeSqliteClient.readOnly,
+    const historyRows = yield* sql<{
+      readonly thread_id: string;
+      readonly checkout_path: string | null;
+      readonly invalid: number;
+    }>`
+      SELECT DISTINCT
+        s.thread_id,
+        CASE
+          WHEN json_valid(s.payload_json) IS NOT 1 THEN NULL
+          WHEN json_type(s.payload_json) IS NOT 'object' THEN NULL
+          WHEN json_type(s.payload_json, '$.workspace') = 'object' THEN
+            CASE
+              WHEN json_type(s.payload_json, '$.workspace.resources') IS NOT 'array' THEN NULL
+              WHEN r.type IS NOT 'object' THEN NULL
+              WHEN json_type(r.value, '$.checkoutRoot') IS NOT 'text' THEN NULL
+              ELSE NULLIF(json_extract(r.value, '$.checkoutRoot'), '')
+            END
+          WHEN json_type(s.payload_json, '$.workspace') IS NULL THEN
+            CASE
+              WHEN json_type(s.payload_json, '$.cwd') IS NOT 'text' THEN NULL
+              ELSE NULLIF(json_extract(s.payload_json, '$.cwd'), '')
+            END
+          ELSE NULL
+        END AS checkout_path,
+        CASE
+          WHEN json_valid(s.payload_json) IS NOT 1 THEN 1
+          WHEN json_type(s.payload_json) IS NOT 'object' THEN 1
+          WHEN json_type(s.payload_json, '$.workspace') IS NOT NULL
+            AND json_type(s.payload_json, '$.workspace') IS NOT 'object' THEN 1
+          WHEN json_type(s.payload_json, '$.workspace') = 'object'
+            AND json_type(s.payload_json, '$.workspace.resources') IS NOT 'array' THEN 1
+          WHEN json_type(s.payload_json, '$.workspace') = 'object'
+            AND json_array_length(s.payload_json, '$.workspace.resources') = 0 THEN 1
+          WHEN r.type IS NOT NULL AND r.type IS NOT 'object' THEN 1
+          WHEN r.type = 'object'
+            AND (
+              json_type(r.value, '$.checkoutRoot') IS NOT 'text'
+              OR trim(json_extract(r.value, '$.checkoutRoot')) = ''
+            ) THEN 1
+          WHEN json_type(s.payload_json, '$.workspace') IS NULL
+            AND json_type(s.payload_json, '$.cwd') IS NOT NULL
+            AND json_type(s.payload_json, '$.cwd') IS NOT 'text' THEN 1
+          ELSE 0
+        END AS invalid
+      FROM orchestration_v2_projection_checkpoint_scopes s
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+      LEFT JOIN json_each(
+        CASE
+          WHEN json_valid(s.payload_json) IS NOT 1 THEN '[]'
+          WHEN json_type(s.payload_json) IS NOT 'object' THEN '[]'
+          WHEN json_type(s.payload_json, '$.workspace') IS NOT 'object' THEN '[]'
+          WHEN json_type(s.payload_json, '$.workspace.resources') IS NOT 'array' THEN '[]'
+          ELSE json_extract(s.payload_json, '$.workspace.resources')
+        END
+      ) r
+      WHERE t.deleted_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    if (historyRows.some((row) => row.invalid !== 0)) {
+      return yield* new ManagedWorktreeError({
+        detail: "Invalid checkpoint scope payload.",
+      });
+    }
+    const uniquePaths = [
+      ...new Set(
+        historyRows
+          .map((row) => row.checkout_path)
+          .filter(
+            (checkoutPath): checkoutPath is string =>
+              checkoutPath !== null && checkoutPath.length > 0,
+          ),
+      ),
+    ];
+    const canonicalPaths = yield* Effect.forEach(uniquePaths, resolveCanonical, {
+      concurrency: 16,
+    });
+    const canonicalByRawPath = new Map(
+      uniquePaths.map((rawPath, index) => [rawPath, canonicalPaths[index]!] as const),
     );
-    const historyPaths = Schema.fromJsonString(
-      Schema.Struct({
-        cwd: Schema.optional(Schema.String),
-        workspace: Schema.optional(ThreadWorkspaceRevision),
-      }),
-    );
-    const scopes = yield* Effect.forEach(history, (row) =>
-      Effect.gen(function* () {
-        const scope = yield* Schema.decodeEffect(historyPaths)(row.payload_json);
-        const paths =
-          scope.workspace?.resources.map((resource) => resource.checkoutRoot) ??
-          (scope.cwd ? [scope.cwd] : []);
-        return { threadId: row.thread_id, paths: yield* Effect.forEach(paths, resolveCanonical) };
-      }),
-    );
+    const scopePathsByThread = new Map<string, Set<string>>();
+    for (const row of historyRows) {
+      if (row.checkout_path === null || row.checkout_path.length === 0) continue;
+      let paths = scopePathsByThread.get(row.thread_id);
+      if (paths === undefined) {
+        paths = new Set();
+        scopePathsByThread.set(row.thread_id, paths);
+      }
+      paths.add(canonicalByRawPath.get(row.checkout_path)!);
+    }
+    const scopes = Array.from(scopePathsByThread, ([threadId, paths]) => ({
+      threadId,
+      paths: [...paths],
+    }));
     const threads = options?.threads ?? (yield* readThreads());
     const existsCache = new Map<string, boolean>();
     const existsCached = (targetPath: string) =>

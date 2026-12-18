@@ -430,12 +430,32 @@ export function useMobileBotInboxActions({
         scopeRevision: item.delivery.scopeRevision,
       },
     });
-    end(item.id);
     if (result._tag === "Success") {
+      if (canRefreshDelivery) {
+        const refreshResult = await refreshDelivery({
+          environmentId,
+          input: { id: item.delivery.workItemId },
+        });
+        end(item.id);
+        onRefresh();
+        if (refreshResult._tag !== "Success") {
+          if (!isAtomCommandInterrupted(refreshResult)) {
+            fail(
+              gt`Delivery scope confirmed, but refreshing delivery status failed.`,
+              squashAtomCommandFailure(refreshResult),
+            );
+          }
+          return;
+        }
+        recordReceipt(item, "confirm_scope");
+        return;
+      }
+      end(item.id);
       recordReceipt(item, "confirm_scope");
       onRefresh();
       return;
     }
+    end(item.id);
     if (!isAtomCommandInterrupted(result))
       fail(gt`Could not confirm the delivery scope`, squashAtomCommandFailure(result));
   };

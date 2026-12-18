@@ -1,5 +1,6 @@
 import type { RunId, ScreenReaderAnnouncements } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { workEntryFileAction } from "@t3tools/client-runtime/work-log/presentation";
 import type { UiTranslator } from "@t3tools/shared/uiLocale";
 import { searchToolLabelParts } from "@t3tools/shared/toolActivity";
 
@@ -67,7 +68,8 @@ function appLabelledSearch(work: WorkLogEntry): boolean {
 
 // On screen these labels are a path or a query beside an icon.
 function withVerb(work: WorkLogEntry, label: string, t: UiTranslator) {
-  if (work.itemType === "file_change") return t("Editing {label}", { label });
+  if (work.itemType === "file_change" && !workEntryFileAction(work))
+    return t("Editing {label}", { label });
   if (work.itemType !== "file_search" && work.itemType !== "web_search") return label;
   if (appLabelledSearch(work)) return label;
   // Labels that did not come from the search parts are provider text, which stays English.

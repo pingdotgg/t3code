@@ -1023,12 +1023,14 @@ describe("buildBotMissionFleet", () => {
         title: "Paused new",
         projectId: projectB.id,
         projectTitle: "Project Two",
+        projectIsScratch: false,
       },
       {
         id: pausedOldId,
         title: "Paused old",
         projectId: projectB.id,
         projectTitle: "Project Two",
+        projectIsScratch: false,
       },
     ]);
     expect(model.unlinkedDeliveries.map((item) => item.id)).toEqual([
@@ -1042,6 +1044,48 @@ describe("buildBotMissionFleet", () => {
       attention: 2,
       danger: 1,
       muted: 1,
+    });
+  });
+
+  it("marks rows in the shared scratch project so surfaces localize its title", () => {
+    const scratchId = ProjectId.make("proj:scratch");
+    const activeId = ThreadId.make("thread:scratch-active");
+    const pausedId = ThreadId.make("thread:scratch-paused");
+    const model = buildBotMissionFleet({
+      environmentId: ENV,
+      settings: settings({
+        botEnabled: true,
+        botGlobalSupervision: false,
+        botWatchedThreadIds: [activeId, pausedId],
+        botExcludedThreadIds: [pausedId],
+      }),
+      threads: [
+        threadShell("thread:scratch-active", { id: activeId, projectId: scratchId }),
+        threadShell("thread:scratch-paused", { id: pausedId, projectId: scratchId }),
+      ],
+      projects: [
+        {
+          environmentId: ENV,
+          id: scratchId,
+          title: "No project",
+          isScratch: true,
+        },
+      ],
+      lanes: [],
+      watchdogTargets: [],
+      workItems: [],
+      nowMs: NOW_MS,
+    });
+
+    expect(model.activeRows[0]).toMatchObject({
+      threadId: activeId,
+      projectTitle: "No project",
+      projectIsScratch: true,
+    });
+    expect(model.pausedRows[0]).toMatchObject({
+      id: pausedId,
+      projectTitle: "No project",
+      projectIsScratch: true,
     });
   });
 

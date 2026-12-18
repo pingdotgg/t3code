@@ -176,16 +176,22 @@ export function gitHubApiHostForRemote(remoteUrl: string): string | null {
   return definition.recognizeRemote(remote) === null ? null : host;
 }
 
-function apiHostForHint(host: string, remotes: ReadonlyArray<{ readonly url: string }>): string {
+export function resolveStaticGitHubHostHint(host: string): string | null {
   const normalized = host.toLowerCase();
-  if (GITHUB_DOT_COM_SSH_ALIAS.test(normalized)) {
-    const matching = remotes.filter(
-      (remote) => normalizeGitRemoteUrl(remote.url).split("/")[0] === normalized,
-    );
-    // A hint carries no transport; an HTTPS remote or missing evidence must not select
-    // the github.com endpoint and credentials for a dotted host.
-    if (matching.length === 0 || matching.some((remote) => !isSshRemoteUrl(remote.url)))
-      return normalized;
-  }
+  if (GITHUB_DOT_COM_SSH_ALIAS.test(normalized)) return null;
+  return apiHostForSshAlias(normalized) ?? normalized;
+}
+
+function apiHostForHint(host: string, remotes: ReadonlyArray<{ readonly url: string }>): string {
+  const staticHost = resolveStaticGitHubHostHint(host);
+  if (staticHost !== null) return staticHost;
+  const normalized = host.toLowerCase();
+  const matching = remotes.filter(
+    (remote) => normalizeGitRemoteUrl(remote.url).split("/")[0] === normalized,
+  );
+  // A hint carries no transport; an HTTPS remote or missing evidence must not select
+  // the github.com endpoint and credentials for a dotted host.
+  if (matching.length === 0 || matching.some((remote) => !isSshRemoteUrl(remote.url)))
+    return normalized;
   return apiHostForSshAlias(normalized) ?? normalized;
 }
