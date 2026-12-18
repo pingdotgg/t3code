@@ -56,7 +56,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as RemoteDelegateLaunches from "../persistence/RemoteDelegateLaunches.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
-import { nothingSent } from "./PeerMcpClient.ts";
+import { didNotRun } from "./PeerMcpClient.ts";
 import { remoteQuestionNotice } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -455,7 +455,7 @@ const make = Effect.gen(function* () {
       const launched = yield* launchThere(scope, pending).pipe(
         // Refused, or never sent, so nothing was launched. Anything else may have reached it.
         Effect.tapError((error) =>
-          error.code === "orchestration_error" && !nothingSent(error)
+          error.code === "orchestration_error" && !didNotRun(error)
             ? Effect.void
             : forgetLaunch(pending),
         ),
@@ -496,10 +496,14 @@ const make = Effect.gen(function* () {
       pending.launch,
     );
 
-  /** Records the task of a launch there and follows it. */
+  /**
+   * Records the task of a launch there and follows it. A `recovered` one may outlive its parent
+   * run, as a restart cancels running runs, so it is recorded on that run and wakes the parent.
+   */
   const recordTask = Effect.fn("RemoteDelegation.recordTask")(function* (
     pending: PendingLaunch,
     launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+    recovered = false,
   ) {
     const link = yield* links.get(pending.environmentId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -529,7 +533,8 @@ const make = Effect.gen(function* () {
         driver: ProviderDriverKind.make("remote"),
         modelSelection: launched.modelSelection,
         remoteChild,
-        completionWake: pending.completionWake,
+        completionWake: recovered ? "always" : pending.completionWake,
+        ...(recovered ? { recovered } : {}),
       })
       .pipe(
         // The cause goes to the log; the caller learns only that recording failed.
@@ -547,13 +552,14 @@ const make = Effect.gen(function* () {
             }),
         ),
         // Nothing here follows a thread the task was never recorded for, so stop it there.
+        // Until that stop lands the launch is kept, so the next start tries again.
         Effect.tapError(() =>
           stopThere(followScope(parent, remoteChild), remoteChild, "stop").pipe(
+            Effect.andThen(forgetLaunch(pending)),
             Effect.ignoreCause({ log: true }),
           ),
         ),
         Effect.tap(() => forgetLaunch(pending)),
-        Effect.tapError(() => forgetLaunch(pending)),
       );
     const taskEvent = recorded.storedEvents.find(
       (stored) => stored.event.type === "subagent.updated",
@@ -580,14 +586,41 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Sends again a launch whose task a restart kept from being recorded, as the parent's agent
-   * would have, then records and follows it. The other side replays the launch under its key.
+   * A launch kept from before a restart that may still be sent again: one sent over a link that
+   * was since replaced or removed is dropped, as the same key would launch a second thread there.
    */
-  const recoverLaunch = Effect.fn("RemoteDelegation.recoverLaunch")(
+  const sameLink = (pending: PendingLaunch) =>
+    linkGeneration(pending.environmentId).pipe(
+      Effect.map((linkedAt) => linkedAt !== undefined && linkedAt === pending.linkedAt),
+    );
+
+  const resumableLaunch = Effect.fn("RemoteDelegation.resumableLaunch")(
     function* (row: RemoteDelegateLaunches.RemoteDelegateLaunchRow) {
       const pending = yield* decodePendingLaunch(row.payloadJson).pipe(
         Effect.tapError(() => pendingLaunches.remove(row.commandId)),
       );
+      if (yield* sameLink(pending)) return pending;
+      yield* Effect.logWarning("remote-delegation.launch-unresolved", {
+        parentThreadId: pending.parentThreadId,
+        environmentId: pending.environmentId,
+        reason: "The link it was sent over was replaced or removed.",
+      });
+      yield* pendingLaunches.remove(pending.commandId);
+      return undefined;
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("remote-delegation.pending-launch-unreadable", { cause }).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
+
+  /**
+   * Sends again a launch whose task a restart kept from being recorded, as the parent's agent
+   * would have, then records and follows it. The other side replays the launch under its key.
+   */
+  const recoverLaunch = Effect.fn("RemoteDelegation.recoverLaunch")(
+    function* (pending: PendingLaunch) {
       const scope: ThreadScope = {
         environmentId: hereId,
         requestNamespace: pending.requestNamespace,
@@ -600,34 +633,23 @@ const make = Effect.gen(function* () {
         capabilities: new Set(["orchestration"]),
         issuedAt: 0,
       };
-      // Under another link the same key would launch a second thread there, not replay this one.
-      const sameLink = linkGeneration(pending.environmentId).pipe(
-        Effect.flatMap((linkedAt) =>
-          linkedAt !== undefined && linkedAt === pending.linkedAt
-            ? Effect.void
-            : Effect.logWarning("remote-delegation.launch-unresolved", {
-                parentThreadId: pending.parentThreadId,
-                environmentId: pending.environmentId,
-                reason: "The link it was sent over was replaced or removed.",
-              }).pipe(
-                Effect.andThen(
-                  new OrchestratorMcpFailure({
-                    code: "capability_denied",
-                    message: "The link this launch was sent over was replaced.",
-                  }),
-                ),
-              ),
+      // Checked again before each try: a link replaced meanwhile ends it.
+      const launched = yield* sameLink(pending).pipe(
+        Effect.flatMap((same) =>
+          same
+            ? launchThere(scope, pending)
+            : new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "The link this launch was sent over was replaced.",
+              }),
         ),
-      );
-      const launched = yield* sameLink.pipe(
-        Effect.andThen(launchThere(scope, pending)),
         Effect.retry({
           schedule: followRetry,
           while: (error) => error.code === "orchestration_error",
         }),
         Effect.tapError(() => forgetLaunch(pending)),
       );
-      yield* recordTask(pending, launched);
+      yield* recordTask(pending, launched, true);
     },
     Effect.ignoreCause({ log: true }),
   );
@@ -1382,65 +1404,75 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  const start: RemoteDelegation["Service"]["start"] = () =>
-    forkParked(
-      Effect.gen(function* () {
-        // A finished task's follower has ended, so a Stop here that owes its
-        // thread there a stop starts it again. Started before the scan below;
-        // a Stop that slips between the two stays owed for the next start.
-        yield* Stream.runForEach(threads.streamDomainEvents, (event) =>
-          event.type === "subagent.updated" && event.payload.remoteChild?.stoppedThere === false
-            ? followOne(event.threadId, event.payload.id).pipe(Effect.forkIn(followers))
-            : Effect.void,
-        ).pipe(
-          Effect.ignoreCause({ log: true }),
-          Effect.forkIn(followers, { startImmediately: true }),
-        );
-        yield* pendingLaunches.list.pipe(
-          Effect.flatMap((rows) =>
-            Effect.forEach(rows, (row) => recoverLaunch(row).pipe(Effect.forkIn(followers)), {
-              discard: true,
-            }),
+  const start: RemoteDelegation["Service"]["start"] = Effect.fn("RemoteDelegation.start")(
+    function* () {
+      // Decided before anything is sent, so a launch that may not be sent again never is.
+      const resumable = yield* pendingLaunches.list.pipe(
+        Effect.flatMap((rows) => Effect.forEach(rows, resumableLaunch)),
+        Effect.map((launches) => launches.filter((launch) => launch !== undefined)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("remote-delegation.pending-launches-unreadable", { cause }).pipe(
+            Effect.as([]),
           ),
-          Effect.ignoreCause({ log: true }),
-        );
-        const open = yield* projections.getOpenRemoteDelegatedTasks;
-        yield* Effect.forEach(
-          Map.groupBy(open, (task) => task.parentThreadId),
-          Effect.fn("RemoteDelegation.recoverParent")(function* ([parentThreadId, tasks]) {
-            // An answer while this server was down must also withdraw the queued wake.
-            const { runs } = yield* threads
-              .getThreadRecords(parentThreadId, ["runs"], {
-                runStatuses: ["queued"],
-              })
-              .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-            const prefix = "message:remote-question:";
-            const queued = new Map<string, Set<RuntimeRequestId>>();
-            for (const { userMessageId } of runs) {
-              if (!userMessageId?.startsWith(prefix)) continue;
-              const separator = userMessageId.indexOf(":", prefix.length);
-              if (separator < 0) continue;
-              const key = userMessageId.slice(prefix.length, separator);
-              const id = userMessageId.slice(separator + 1);
-              if (!id.trim()) continue;
-              const ids = queued.get(key) ?? new Set<RuntimeRequestId>();
-              ids.add(RuntimeRequestId.make(id));
-              queued.set(key, ids);
-            }
-            yield* Effect.forEach(
-              tasks,
-              ({ taskId }) =>
-                followOne(parentThreadId, taskId, queued.get(encodeURIComponent(taskId))),
-              { concurrency: "unbounded", discard: true },
-            );
-          }),
-          {
-            concurrency: "unbounded",
-            discard: true,
-          },
-        );
-      }).pipe(Effect.ignoreCause({ log: true })),
-    );
+        ),
+      );
+      yield* forkParked(
+        Effect.gen(function* () {
+          // A finished task's follower has ended, so a Stop here that owes its
+          // thread there a stop starts it again. Started before the scan below;
+          // a Stop that slips between the two stays owed for the next start.
+          yield* Stream.runForEach(threads.streamDomainEvents, (event) =>
+            event.type === "subagent.updated" && event.payload.remoteChild?.stoppedThere === false
+              ? followOne(event.threadId, event.payload.id).pipe(Effect.forkIn(followers))
+              : Effect.void,
+          ).pipe(
+            Effect.ignoreCause({ log: true }),
+            Effect.forkIn(followers, { startImmediately: true }),
+          );
+          yield* Effect.forEach(
+            resumable,
+            (pending) => recoverLaunch(pending).pipe(Effect.forkIn(followers)),
+            { discard: true },
+          );
+          const open = yield* projections.getOpenRemoteDelegatedTasks;
+          yield* Effect.forEach(
+            Map.groupBy(open, (task) => task.parentThreadId),
+            Effect.fn("RemoteDelegation.recoverParent")(function* ([parentThreadId, tasks]) {
+              // An answer while this server was down must also withdraw the queued wake.
+              const { runs } = yield* threads
+                .getThreadRecords(parentThreadId, ["runs"], {
+                  runStatuses: ["queued"],
+                })
+                .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+              const prefix = "message:remote-question:";
+              const queued = new Map<string, Set<RuntimeRequestId>>();
+              for (const { userMessageId } of runs) {
+                if (!userMessageId?.startsWith(prefix)) continue;
+                const separator = userMessageId.indexOf(":", prefix.length);
+                if (separator < 0) continue;
+                const key = userMessageId.slice(prefix.length, separator);
+                const id = userMessageId.slice(separator + 1);
+                if (!id.trim()) continue;
+                const ids = queued.get(key) ?? new Set<RuntimeRequestId>();
+                ids.add(RuntimeRequestId.make(id));
+                queued.set(key, ids);
+              }
+              yield* Effect.forEach(
+                tasks,
+                ({ taskId }) =>
+                  followOne(parentThreadId, taskId, queued.get(encodeURIComponent(taskId))),
+                { concurrency: "unbounded", discard: true },
+              );
+            }),
+            {
+              concurrency: "unbounded",
+              discard: true,
+            },
+          );
+        }).pipe(Effect.ignoreCause({ log: true })),
+      );
+    },
+  );
 
   return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
 });

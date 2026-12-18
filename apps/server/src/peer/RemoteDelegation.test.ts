@@ -64,6 +64,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderRuntimeRecovery from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -157,6 +159,8 @@ interface BoxThread {
   readonly queuedStarted: Deferred.Deferred<void>;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
+  /** The box refuses launches, creating no thread, as a failed worktree setup there does. */
+  readonly refuseLaunch: Ref.Ref<boolean>;
   /** Once set, the box's thread calls go to this real orchestration. */
   readonly real: Ref.Ref<ThreadManagement.ThreadManagementService["Service"] | null>;
 }
@@ -197,6 +201,7 @@ const makeBoxThread = Effect.gen(function* () {
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
     queuedStarted: yield* Deferred.make<void>(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
+    refuseLaunch: yield* Ref.make(false),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
   } satisfies BoxThread;
 });
@@ -691,7 +696,20 @@ const boxToolkitLayer = (thread: BoxThread) => {
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
         launch: (input) =>
-          Ref.get(thread.runless).pipe(
+          Ref.get(thread.refuseLaunch).pipe(
+            Effect.flatMap((refused) =>
+              refused
+                ? Effect.fail(
+                    new ThreadLaunch.ThreadLaunchError({
+                      operation: "provision-worktree",
+                      commandId: input.commandId,
+                      projectId: input.projectId,
+                      cause: new Error("Could not read the project's current branch."),
+                    }),
+                  )
+                : Effect.void,
+            ),
+            Effect.andThen(Ref.get(thread.runless)),
             Effect.flatMap((runless) =>
               Ref.set(thread.launched, input.threadId!).pipe(
                 Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
@@ -959,6 +977,12 @@ const makeLaptop = (
       threads: Context.get(here, ThreadManagement.ThreadManagementService),
       projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
       sink: Context.get(here, EventSink.EventSinkV2),
+      /** What a real start does before activation: runs a crash left running are cancelled. */
+      recoverRuntime: ProviderRuntimeRecovery.make.pipe(
+        Effect.flatMap((recovery) => recovery.reconcile("startup")),
+        Effect.provide(here),
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      ),
       call: (name: string, args: Record<string, unknown>, scope = parentScope) =>
         server
           .callTool({ name, arguments: args })
@@ -2659,8 +2683,11 @@ it.live("a task the box accepted is followed after the laptop restarts before re
       expect(launched).not.toBeNull();
       yield* Ref.set(thread.afterLaunch, Effect.void);
 
-      // The laptop restarts with no retry from its agent.
+      // The laptop restarts with no retry from its agent, cancelling the parent's run as it starts.
       const after = yield* makeLaptop(database, offers, linking);
+      yield* after.recoverRuntime;
+      const { runs } = yield* after.threads.getThreadRecords(parentThreadId, ["runs"]);
+      expect(runs.find((run) => run.id === parentRunId)?.status).toBe("cancelled");
       yield* after.remote.start();
       const recorded = yield* after.orchestrator
         .streamStoredEventsFrom({
@@ -2756,19 +2783,57 @@ it.live("a launch whose link was replaced before a restart is not sent again", (
       );
       const launched = yield* Ref.get(thread.launched);
       expect(launched).not.toBeNull();
-      const relaunched = yield* Deferred.make<void>();
-      yield* Ref.set(
-        thread.afterLaunch,
-        Deferred.succeed(relaunched, undefined).pipe(Effect.asVoid),
-      );
+      yield* Ref.set(thread.afterLaunch, Effect.void);
 
       const after = yield* makeLaptop(database, offers, linking);
       yield* after.remote.start();
-      // Under the new session the same key would launch a second thread there.
-      expect(yield* Deferred.await(relaunched).pipe(Effect.timeoutOption("2 seconds"))).toEqual(
-        Option.none(),
-      );
+      // Under the new session the same key would launch a second thread there, so start
+      // drops the launch before sending anything.
+      const sql = Context.get(linking, SqlClient.SqlClient);
+      expect(yield* sql`SELECT command_id FROM remote_delegate_launches`).toEqual([]);
       expect(yield* Ref.get(thread.launched)).toBe(launched);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("a launch the box refused is not sent again after the laptop restarts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      // The box answers that the launch failed and no thread was created.
+      yield* Ref.set(thread.refuseLaunch, true);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          const result = yield* before.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: {
+              environmentId: box.environmentId,
+              providerInstanceId: instanceId,
+              model: "gpt-5.4",
+            },
+            mode: "async",
+            clientRequestId: "suite-on-box",
+          });
+          expect(result.isError).toBe(true);
+        }),
+      );
+      const sql = Context.get(linking, SqlClient.SqlClient);
+      expect(yield* sql`SELECT command_id FROM remote_delegate_launches`).toEqual([]);
+
+      // The box can launch again and the laptop restarts: the refused task stays refused.
+      yield* Ref.set(thread.refuseLaunch, false);
+      const after = yield* makeLaptop(database, offers, linking);
+      yield* after.remote.start();
+      expect(yield* Ref.get(thread.launched)).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

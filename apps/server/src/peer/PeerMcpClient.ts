@@ -80,14 +80,14 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
-/** Failures sent before the tool request left, so the call cannot have run there. */
-const sentNothing = new WeakSet<OrchestratorMcpFailure>();
-const nothingSentFailure = (failure: OrchestratorMcpFailure) => {
-  sentNothing.add(failure);
+/** Failures that settle the call: it never left, or the peer answered that it failed. */
+const notRun = new WeakSet<OrchestratorMcpFailure>();
+const notRunFailure = (failure: OrchestratorMcpFailure) => {
+  notRun.add(failure);
   return failure;
 };
-/** Whether `failure` is one the transport knows the call never reached the peer with. */
-export const nothingSent = (failure: OrchestratorMcpFailure) => sentNothing.has(failure);
+/** Whether `failure` is known to have run nothing there, unlike a reply lost on the way back. */
+export const didNotRun = (failure: OrchestratorMcpFailure) => notRun.has(failure);
 
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
@@ -97,14 +97,14 @@ export const nothingSent = (failure: OrchestratorMcpFailure) => sentNothing.has(
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
-    nothingSentFailure(
+    notRunFailure(
       new OrchestratorMcpFailure({
         code: "orchestration_error",
         message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
       }),
     ),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: nothingSentFailure(
+  sessionNotStarted: notRunFailure(
     new OrchestratorMcpFailure({
       code: "orchestration_error",
       message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
@@ -121,7 +121,7 @@ export const transportFailure = {
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     });
-    return toolRequestSent ? failure : nothingSentFailure(failure);
+    return toolRequestSent ? failure : notRunFailure(failure);
   },
 };
 
@@ -152,7 +152,7 @@ const fromLinkError = (error: PeerLinkError) =>
       });
 
 /** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
-const linkedEnvironmentsOffThere = nothingSentFailure(
+const linkedEnvironmentsOffThere = notRunFailure(
   new OrchestratorMcpFailure({
     code: "orchestration_error",
     message:
@@ -235,7 +235,7 @@ const make = Effect.gen(function* () {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
-        return yield* nothingSentFailure(
+        return yield* notRunFailure(
           new OrchestratorMcpFailure({
             code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
             message:
@@ -374,15 +374,17 @@ const make = Effect.gen(function* () {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
         return Result.fail(
-          refused._tag === "Some"
-            ? new OrchestratorMcpFailure({
-                code: refused.value.code,
-                message: refused.value.message,
-              })
-            : new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: text || "The linked environment refused the call.",
-              }),
+          notRunFailure(
+            refused._tag === "Some"
+              ? new OrchestratorMcpFailure({
+                  code: refused.value.code,
+                  message: refused.value.message,
+                })
+              : new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: text || "The linked environment refused the call.",
+                }),
+          ),
         );
       }
       const success = Schema.fromJsonString(input.success);

@@ -4248,6 +4248,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
+    /**
+     * A launch sent before a restart, recorded after it: its parent run may have ended since,
+     * as a restart cancels running runs, so it is recorded on that run all the same.
+     */
+    recovered: Schema.optional(Schema.Boolean),
   }),
   /** The queued run there of a pending remote task started: the task runs. */
   Schema.Struct({

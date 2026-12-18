@@ -11938,7 +11938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentRun === undefined ||
       (followsUp
         ? parentRun.id !== followUpOwnerRun(parentProjection.runs)?.id
-        : !isActiveRun(parentRun)) ||
+        : !isActiveRun(parentRun) && command.recovered !== true) ||
       parentRun.rootNodeId === null
     ) {
       return yield* new OrchestratorDispatchError({
