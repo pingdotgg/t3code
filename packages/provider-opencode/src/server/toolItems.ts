@@ -8,6 +8,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
   SEND_TO_USER_TOOL_NAME,
+  SPEAK_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
   type ToolOutputImage,
 } from "@t3tools/shared/toolOutput";
@@ -181,6 +182,14 @@ export function openCodeCodeModeSentMessages(
   mcpServerName: string,
 ): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
   return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, SEND_TO_USER_TOOL_NAME);
+}
+
+/** Nested `speak_to_user` calls, so each one still shows its line as a spoken row. */
+export function openCodeCodeModeSpokenMessages(
+  completedMetadata: unknown,
+  mcpServerName: string,
+): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
+  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, SPEAK_TO_USER_TOOL_NAME);
 }
 
 const MAX_JSON_STRING_UNWRAP_DEPTH = 4;

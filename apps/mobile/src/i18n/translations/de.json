@@ -15145,7 +15145,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " erlaubte Person"], "other": [["count"], " erlaubte Personen"] }
+      {
+        "one": [["count"], " erlaubte Person"],
+        "other": [["count"], " erlaubte Personen"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Ereignis per Webhook empfangen",
@@ -15185,5 +15188,55 @@
   "c75072179cc91384": ["Gespiegelt nach ", ["identifier"]],
   "8257d584347b0e28": "Spiegeln in Linear fehlgeschlagen",
   "e72ec8d2f83c42ef": "Projekte werden geladen …",
-  "59ef708803b96dda": "Pipeline wählen"
+  "59ef708803b96dda": "Pipeline wählen",
+  "02e4d73e7835d2a1": "Sprachmeldungen erlaubt",
+  "4e140fa96c902798": "Sprachmeldungen in diesem Chat aus",
+  "79c76abeed1d8415": "Wartet…",
+  "e28e89af443a9896": ["Gesprochen auf ", ["device"]],
+  "3c5aaa3bed593e41": "Nicht gesprochen",
+  "b16d92729ae8f775": "Sprachmeldungen",
+  "d02b7a846fcf843b": "Sprachmeldungen von Agenten auf diesem Gerät abspielen",
+  "d2fab71abc33a305": "Sprachmeldungen ausschalten",
+  "03885126447a7174": "Sprachmeldungen einschalten",
+  "2f5746b886ebb347": "Soll der Agent in diesem Chat laut mit dir sprechen?",
+  "0215c586c453ee8e": "Er spricht kurze Sätze auf dem Gerät, das du zuletzt benutzt hast, und zeigt sie immer auch als Text. Im Chat-Menü kannst du das wieder ausschalten.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprachmeldung gesprochen"],
+        "other": [["count"], " Sprachmeldungen gesprochen"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Sprachmeldung zu sprechen"],
+        "other": ["Versucht, ", ["count"], " Sprachmeldungen zu sprechen"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Sprachanfrage ohne Antwort geschlossen",
+  "7e8d6b35f4e28fac": "Diese Sprachanfrage wurde bereits beantwortet.",
+  "1172bab994ef188b": "Diese Sprachanfrage existiert nicht mehr.",
+  "ddef7ead5e0ffb85": "Die Antwort konnte nicht gespeichert werden. Versuche es erneut.",
+  "2368638ff2814002": "Nicht gesprochen: Sprachmeldungen sind in diesem Chat aus",
+  "43d5893c3d5a00ac": "Nicht gesprochen: keine Antwort auf die Sprachanfrage",
+  "92d0cd0dc8ea02ea": "Nicht gesprochen: In diesem Thread hört niemand zu",
+  "77b5814995d8e5ac": "Nicht gesprochen: In letzter Zeit war kein Gerät aktiv",
+  "3f1323f4558b3311": ["Nicht gesprochen: ", ["device"], " ist nicht mehr verbunden"],
+  "3d89e06d5fa0865c": ["Nicht gesprochen: ", ["device"], " hat nicht geantwortet"],
+  "29e39a887fd99957": ["Nicht gesprochen: ", ["device"], " ist im Hintergrund"],
+  "6711d39d811e8323": ["Nicht gesprochen: Sprachmeldungen sind auf ", ["device"], " aus"],
+  "9ad454548e01a190": [
+    "Nicht gesprochen: ",
+    ["device"],
+    " blockiert Audio, bis du mit der Seite interagierst"
+  ],
+  "dfbb83681f23e0da": ["Nicht gesprochen: ", ["device"], " konnte das Audio nicht abspielen"],
+  "3c4c1cc52031f91f": "Nur wer auf diesem Rechner Agenten ausführen kann, kann sie beantworten."
 }

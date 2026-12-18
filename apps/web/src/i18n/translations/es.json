@@ -24557,7 +24557,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " persona permitida"], "other": [["count"], " personas permitidas"] }
+      {
+        "one": [["count"], " persona permitida"],
+        "other": [["count"], " personas permitidas"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Evento recibido por webhook",
@@ -24689,5 +24692,60 @@
   "df8a1f86c43a54a2": "Falta el pipeline",
   "2fbaf386b1d597c8": "No se encontraron proyectos de Linear.",
   "86eed957246f2147": "Reflejar hilos vinculados",
-  "3b2d876ab0bc8151": "Un hilo que vincules a una incidencia de este equipo también aparece como sesión en Linear."
+  "3b2d876ab0bc8151": "Un hilo que vincules a una incidencia de este equipo también aparece como sesión en Linear.",
+  "02e4d73e7835d2a1": "Actualizaciones de voz permitidas",
+  "4e140fa96c902798": "Actualizaciones de voz desactivadas en este chat",
+  "79c76abeed1d8415": "Esperando…",
+  "e28e89af443a9896": ["Reproducido en ", ["device"]],
+  "3c5aaa3bed593e41": "No reproducido",
+  "b16d92729ae8f775": "Actualizaciones de voz",
+  "6a9680efb98fd345": "Desactivar las actualizaciones de voz en este chat",
+  "0e12dd03ea5d112a": "Activar las actualizaciones de voz en este chat",
+  "2f5746b886ebb347": "¿Permitir que el agente te hable en voz alta en este chat?",
+  "97666b425c38c7a0": "Dice frases cortas en el último dispositivo que usaste y siempre las muestra también como texto. Puedes volver a desactivarlo desde la paleta de comandos.",
+  "d02b7a846fcf843b": "Reproducir las actualizaciones de voz de los agentes en este dispositivo",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reprodujo ", ["count"], " actualización de voz"],
+        "other": ["Reprodujo ", ["count"], " actualizaciones de voz"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó reproducir ", ["count"], " actualización de voz"],
+        "other": ["Intentó reproducir ", ["count"], " actualizaciones de voz"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Solicitud de voz cerrada sin respuesta",
+  "7e8d6b35f4e28fac": "Ya se respondió a esta solicitud de voz.",
+  "1172bab994ef188b": "Esta solicitud de voz ya no existe.",
+  "ddef7ead5e0ffb85": "No se pudo guardar la respuesta. Vuelve a intentarlo.",
+  "2368638ff2814002": "No reproducido: las actualizaciones de voz están desactivadas en este chat",
+  "43d5893c3d5a00ac": "No reproducido: no hubo respuesta a la solicitud de voz",
+  "92d0cd0dc8ea02ea": "No reproducido: nadie está escuchando en este hilo",
+  "77b5814995d8e5ac": "No reproducido: ningún dispositivo estuvo activo recientemente",
+  "3f1323f4558b3311": ["No reproducido: ", ["device"], " ya no está conectado"],
+  "3d89e06d5fa0865c": ["No reproducido: ", ["device"], " no respondió"],
+  "29e39a887fd99957": ["No reproducido: ", ["device"], " está en segundo plano"],
+  "6711d39d811e8323": [
+    "No reproducido: las actualizaciones de voz están desactivadas en ",
+    ["device"]
+  ],
+  "9ad454548e01a190": [
+    "No reproducido: ",
+    ["device"],
+    " bloqueó el audio hasta que interactúes con la página"
+  ],
+  "dfbb83681f23e0da": ["No reproducido: ", ["device"], " no pudo reproducir el audio"],
+  "ab82fb09718126e5": "Las actualizaciones de voz están activadas. Haz clic para desactivarlas.",
+  "3c4c1cc52031f91f": "Solo quien pueda ejecutar agentes en esta máquina puede responderla.",
+  "23774e172638f742": "Cuando un agente dice una frase corta en voz alta, se reproduce aquí si este es el último dispositivo que usaste. Usa tu voz de lectura en voz alta, o la voz del sistema si la lectura en voz alta está desactivada."
 }

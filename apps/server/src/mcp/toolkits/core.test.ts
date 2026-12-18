@@ -63,6 +63,7 @@ import * as AttachmentHandlers from "./attachment/handlers.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as VoiceUpdates from "../../voiceUpdates/VoiceUpdates.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -336,6 +337,7 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
       McpHttpServer.layerMessageToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(Layer.mock(VoiceUpdates.VoiceUpdates)({})),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
       ),
     ),

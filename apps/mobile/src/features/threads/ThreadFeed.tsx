@@ -56,6 +56,8 @@ import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { SpokenMessageRow } from "./SpokenMessageRow";
+import { VoiceConsentCard } from "./VoiceConsentCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -292,6 +294,7 @@ import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isSecretRequestActivityGroup,
+  isVoiceConsentActivityGroup,
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
@@ -2349,6 +2352,10 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "sent-message" && entry.spoken) {
+    return <SpokenMessageRow text={entry.text} spoken={entry.spoken} iconColor={iconSubtleColor} />;
+  }
+
   if (entry.type === "sent-message") {
     return (
       <View className="mb-1 px-1">
@@ -2453,6 +2460,16 @@ function renderFeedEntry(
   if (entry.type === "activity-group" && isFeedbackRequestActivityGroup(entry)) {
     return (
       <FeedbackRequestCard
+        environmentId={props.environmentId}
+        projectedItem={entry.activities[0]!.projectedItem}
+        iconColor={iconSubtleColor}
+      />
+    );
+  }
+
+  if (entry.type === "activity-group" && isVoiceConsentActivityGroup(entry)) {
+    return (
+      <VoiceConsentCard
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}

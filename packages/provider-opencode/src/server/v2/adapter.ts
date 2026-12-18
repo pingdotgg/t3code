@@ -81,6 +81,7 @@ import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
+  SPEAK_TO_USER_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -112,6 +113,7 @@ import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts"
 import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
+  openCodeCodeModeSpokenMessages,
   openCodeCommandFailed,
   openCodeToolTurnItem,
   stripOpenCodeReturnedSentMessage,
@@ -1728,6 +1730,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
           input: { title: page.title, height: page.height },
           output: { htmlRender: page },
+        });
+      }
+      for (const { index, input } of openCodeCodeModeSpokenMessages(
+        result?.metadata,
+        mcpServerName,
+      )) {
+        const spokenId = `${nativeId}:${SPEAK_TO_USER_TOOL_NAME}:${index}`;
+        if (turn.takenPages.has(spokenId)) continue;
+        turn.takenPages.add(spokenId);
+        recoveredItems.push({
+          index,
+          id: spokenId,
+          toolName: `t3-code.${SPEAK_TO_USER_TOOL_NAME}`,
+          input,
+          output:
+            (yield* mcpSessions.takeToolResult(mcpOwnerThreadId, SPEAK_TO_USER_TOOL_NAME, input)) ??
+            {},
         });
       }
       recoveredItems.sort((left, right) => left.index - right.index);

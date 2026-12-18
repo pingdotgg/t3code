@@ -24566,7 +24566,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " pessoa permitida"], "other": [["count"], " pessoas permitidas"] }
+      {
+        "one": [["count"], " pessoa permitida"],
+        "other": [["count"], " pessoas permitidas"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Evento recebido via webhook",
@@ -24698,5 +24701,57 @@
   "df8a1f86c43a54a2": "Pipeline ausente",
   "2fbaf386b1d597c8": "Nenhum projeto do Linear encontrado.",
   "86eed957246f2147": "Espelhar conversas vinculadas",
-  "3b2d876ab0bc8151": "Uma thread que você vincular a uma issue desta equipe também aparece como sessão no Linear."
+  "3b2d876ab0bc8151": "Uma thread que você vincular a uma issue desta equipe também aparece como sessão no Linear.",
+  "02e4d73e7835d2a1": "Avisos de voz permitidos",
+  "4e140fa96c902798": "Avisos de voz desativados neste chat",
+  "79c76abeed1d8415": "Aguardando…",
+  "e28e89af443a9896": ["Reproduzido em ", ["device"]],
+  "3c5aaa3bed593e41": "Não reproduzido",
+  "b16d92729ae8f775": "Avisos de voz",
+  "6a9680efb98fd345": "Desativar avisos de voz neste chat",
+  "0e12dd03ea5d112a": "Ativar avisos de voz neste chat",
+  "2f5746b886ebb347": "Deixar o agente falar com você em voz alta neste chat?",
+  "97666b425c38c7a0": "Ele fala frases curtas no último dispositivo que você usou e sempre as mostra também como texto. Você pode desativar isso de novo pela paleta de comandos.",
+  "d02b7a846fcf843b": "Reproduzir avisos de voz dos agentes neste dispositivo",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reproduziu ", ["count"], " aviso de voz"],
+        "other": ["Reproduziu ", ["count"], " avisos de voz"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou reproduzir ", ["count"], " aviso de voz"],
+        "other": ["Tentou reproduzir ", ["count"], " avisos de voz"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Solicitação de voz fechada sem resposta",
+  "7e8d6b35f4e28fac": "Esta solicitação de voz já foi respondida.",
+  "1172bab994ef188b": "Esta solicitação de voz não existe mais.",
+  "ddef7ead5e0ffb85": "Não foi possível salvar a resposta. Tente novamente.",
+  "2368638ff2814002": "Não reproduzido: os avisos de voz estão desativados neste chat",
+  "43d5893c3d5a00ac": "Não reproduzido: sem resposta à solicitação de voz",
+  "92d0cd0dc8ea02ea": "Não reproduzido: ninguém está ouvindo nesta thread",
+  "77b5814995d8e5ac": "Não reproduzido: nenhum dispositivo esteve ativo recentemente",
+  "3f1323f4558b3311": ["Não reproduzido: ", ["device"], " não está mais conectado"],
+  "3d89e06d5fa0865c": ["Não reproduzido: ", ["device"], " não respondeu"],
+  "29e39a887fd99957": ["Não reproduzido: ", ["device"], " está em segundo plano"],
+  "6711d39d811e8323": ["Não reproduzido: os avisos de voz estão desativados em ", ["device"]],
+  "9ad454548e01a190": [
+    "Não reproduzido: ",
+    ["device"],
+    " bloqueou o áudio até você interagir com a página"
+  ],
+  "dfbb83681f23e0da": ["Não reproduzido: ", ["device"], " não conseguiu reproduzir o áudio"],
+  "ab82fb09718126e5": "Os avisos de voz estão ativados. Clique para desativá-los.",
+  "3c4c1cc52031f91f": "Somente quem pode executar agentes nesta máquina pode respondê-la.",
+  "23774e172638f742": "Quando um agente diz uma frase curta em voz alta, ela é reproduzida aqui se este for o último dispositivo que você usou. É usada a sua voz de leitura em voz alta, ou a voz do sistema quando a leitura em voz alta está desativada."
 }

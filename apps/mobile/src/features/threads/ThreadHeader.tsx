@@ -21,6 +21,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
+  useCanSetVoiceThreadState,
+  useSetVoiceThreadState,
+  useVoiceThreadState,
+} from "../../state/voiceUpdates";
+import {
   readEnvironmentScope,
   useEnvironmentScope,
   useEnvironmentScopeDenied,
@@ -168,6 +173,19 @@ export function ThreadHeader(props: {
             })),
           },
     );
+  }
+  const voiceState = useVoiceThreadState(environmentId, props.thread?.id ?? null);
+  const canSetVoice = useCanSetVoiceThreadState(environmentId);
+  const setVoiceState = useSetVoiceThreadState();
+  const voiceThread = props.thread;
+  if (voiceThread && voiceState !== null && canSetVoice) {
+    const on = voiceState === "on";
+    titleMenu.push({
+      id: "voice-updates",
+      title: on ? gt`Turn voice updates off` : gt`Turn voice updates on`,
+      icon: on ? "speaker.slash" : "speaker.wave.2",
+      onPress: () => void setVoiceState(environmentId, voiceThread.id, on ? "off" : "on"),
+    });
   }
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;

@@ -15162,7 +15162,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " personne autorisée"], "other": [["count"], " personnes autorisées"] }
+      {
+        "one": [["count"], " personne autorisée"],
+        "other": [["count"], " personnes autorisées"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Événement reçu via webhook",
@@ -15202,5 +15205,55 @@
   "c75072179cc91384": ["Reflété dans ", ["identifier"]],
   "8257d584347b0e28": "Impossible de refléter dans Linear",
   "e72ec8d2f83c42ef": "Chargement des projets…",
-  "59ef708803b96dda": "Choisir un pipeline"
+  "59ef708803b96dda": "Choisir un pipeline",
+  "02e4d73e7835d2a1": "Annonces vocales autorisées",
+  "4e140fa96c902798": "Annonces vocales désactivées dans cette discussion",
+  "79c76abeed1d8415": "En attente…",
+  "e28e89af443a9896": ["Prononcé sur ", ["device"]],
+  "3c5aaa3bed593e41": "Non prononcé",
+  "b16d92729ae8f775": "Annonces vocales",
+  "d02b7a846fcf843b": "Lire les annonces vocales des agents sur cet appareil",
+  "d2fab71abc33a305": "Désactiver les annonces vocales",
+  "03885126447a7174": "Activer les annonces vocales",
+  "2f5746b886ebb347": "Laisser l’agent vous parler à voix haute dans cette discussion ?",
+  "0215c586c453ee8e": "Il prononce de courtes phrases sur le dernier appareil que vous avez utilisé et les affiche toujours aussi sous forme de texte. Vous pouvez les désactiver depuis le menu de la discussion.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " annonce vocale prononcée"],
+        "other": [["count"], " annonces vocales prononcées"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de prononcer ", ["count"], " annonce vocale"],
+        "other": ["Tentative de prononcer ", ["count"], " annonces vocales"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Demande vocale fermée sans réponse",
+  "7e8d6b35f4e28fac": "Cette demande vocale a déjà reçu une réponse.",
+  "1172bab994ef188b": "Cette demande vocale n’existe plus.",
+  "ddef7ead5e0ffb85": "Impossible d’enregistrer la réponse. Réessayez.",
+  "2368638ff2814002": "Non prononcé : les annonces vocales sont désactivées dans cette discussion",
+  "43d5893c3d5a00ac": "Non prononcé : aucune réponse à la demande vocale",
+  "92d0cd0dc8ea02ea": "Non prononcé : personne n’écoute dans ce fil",
+  "77b5814995d8e5ac": "Non prononcé : aucun appareil n’a été actif récemment",
+  "3f1323f4558b3311": ["Non prononcé : ", ["device"], " n’est plus connecté"],
+  "3d89e06d5fa0865c": ["Non prononcé : ", ["device"], " n’a pas répondu"],
+  "29e39a887fd99957": ["Non prononcé : ", ["device"], " est en arrière-plan"],
+  "6711d39d811e8323": ["Non prononcé : les annonces vocales sont désactivées sur ", ["device"]],
+  "9ad454548e01a190": [
+    "Non prononcé : ",
+    ["device"],
+    " a bloqué l’audio jusqu’à ce que vous interagissiez avec la page"
+  ],
+  "dfbb83681f23e0da": ["Non prononcé : ", ["device"], " n’a pas pu lire l’audio"],
+  "3c4c1cc52031f91f": "Seule une personne autorisée à exécuter des agents sur cette machine peut y répondre."
 }
