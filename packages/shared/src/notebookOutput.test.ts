@@ -4,9 +4,18 @@ import { notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
+  ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
+  ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
+  ["FAIL\rPAS\u001b[1b", "PASS"],
+  ["=\u001b[79b\r\u001b[2C\u001b[KPASS", "==PASS"],
+  ["ABCDE\r\u001b[X\u001b[C\u001b[b", "  CDE"],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
+  ["a\tBAD\u001b[ZOK!", "a       OK!"],
+  ["task: ready\r\u001b[6C\u001b[2@✓ ", "task: ✓ ready"],
+  ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
 ])(

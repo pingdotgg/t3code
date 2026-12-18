@@ -16,6 +16,7 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
 
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
 const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
+const textReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -26,8 +27,11 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
         const getPage = document.getPage.bind(document);
         document.getPage = async (number) => {
           const page = await getPage(number);
+          // pdf.js returns the same page object on every call, so wrap it once.
+          if (Object.hasOwn(page, "getTextContent")) return page;
           const getTextContent = page.getTextContent.bind(page);
           page.getTextContent = async (params) => {
+            textReads.count++;
             if (number === findGate.page) await findGate.opened;
             return getTextContent(params);
           };
@@ -79,6 +83,7 @@ function testPdf(
 }
 
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
+  textReads.count = 0;
   const url = URL.createObjectURL(testPdf());
   try {
     const container = document.createElement("div");
@@ -108,10 +113,13 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
         Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
       ).toEqual(["Quarter", "ly outlook"]),
     );
+    await vi.waitFor(() => expect(textReads.count).toBe(2));
 
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    // Refining the query reuses each page's text from the first search.
+    expect(textReads.count).toBe(2);
     const rotated = await vi.waitFor(() => {
       const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
         (node) => node.textContent === "Budget and risks",
@@ -139,10 +147,43 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     await userEvent.keyboard("{Escape}");
     await expect.element(find).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
     await expect.element(screen.getByRole("region", { name: "Planning PDF" })).toHaveFocus();
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();
     await expect.element(find).toHaveValue("");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("uses Shift+Enter to go backward through matching PDF pages", async () => {
+  const pdf = testPdf(
+    [1, 2, 3].map((page) => ({
+      box: "0 0 612 792",
+      rotate: 0,
+      text: `BT /F1 24 Tf 30 700 Td (Budget page ${page}) Tj ET`,
+    })),
+  );
+  const url = URL.createObjectURL(pdf);
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Budget PDF" />, { container });
+    await expect.element(screen.getByText("1 / 3 pages"), { timeout: 10_000 }).toBeVisible();
+    (screen.getByRole("region", { name: "Budget PDF" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const find = screen.getByRole("searchbox", { name: "Find in PDF" });
+    await find.fill("budget");
+    const status = screen.getByRole("status");
+    await expect.element(status).toHaveTextContent("1/3");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect.element(status).toHaveTextContent("3/3");
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("1/3");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("2/3");
   } finally {
     URL.revokeObjectURL(url);
   }

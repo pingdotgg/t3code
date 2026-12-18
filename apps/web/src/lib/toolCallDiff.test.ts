@@ -68,6 +68,7 @@ describe("toolCallDiff", () => {
         if (rendered?.kind !== "files") throw new Error("Expected a file diff");
         expect(resolveFileDiffPath(rendered.files[0]!)).toBe("file with spaces.ts");
         const file = rendered.files[0]!;
+        expect(file.type).toBe(operation === "add" ? "new" : "deleted");
         const lines = content.split("\n").length;
         expect(file.additionLines).toHaveLength(operation === "add" ? lines : 0);
         expect(file.deletionLines).toHaveLength(operation === "delete" ? lines : 0);
