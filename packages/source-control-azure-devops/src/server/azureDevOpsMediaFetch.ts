@@ -76,15 +76,18 @@ export const make = Effect.gen(function* () {
         "--only-show-errors",
       ],
     });
-    // az has already written the file; bound the bytes loaded into the response.
+    // This limits how much we read into memory, not what az writes to disk.
     const size = Number((yield* fileSystem.stat(file)).size);
     if (size > MEDIA_MAX_BYTES) return null;
     const bytes = yield* fileSystem.readFile(file);
-    // `az` keeps no response headers, so the server types the bytes by the attachment's name.
+    // Response copies the bytes itself. Only copy here if the buffer is shared.
+    const body =
+      bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : bytes.slice();
     return HttpClientResponse.fromWeb(
       HttpClientRequest.get(request.url),
-      // `Response` takes only views over an `ArrayBuffer`; the file system may hand back a shared one.
-      new Response(bytes.slice(), {
+      new Response(body, {
         status: 200,
         headers: { "content-length": String(bytes.length) },
       }),
