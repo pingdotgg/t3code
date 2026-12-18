@@ -5,6 +5,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -56,9 +57,9 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { makeEnvironmentThreadState } from "./environmentThreads.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
-  makeEnvironmentThreadState,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
 } from "./threads.ts";
@@ -2362,14 +2363,20 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION });
       yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
-      yield* Queue.offer(harness.inputs, new Error("stream failed"));
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
 
       const state = yield* awaitThreadState(harness.observed, (value) =>
         Option.isSome(value.error),
       );
 
       expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
-      expect(Option.getOrThrow(state.error)).toBe("stream failed");
+      expect(Option.getOrThrow(state.error).detail).toBe("stream failed");
       expect(yield* Ref.get(harness.retryCount)).toBe(0);
 
       yield* harness.replaceSession;
@@ -2411,7 +2418,9 @@ describe("EnvironmentThreads", () => {
           Option.isSome(value.error),
         );
         expect(failed.status).toBe("empty");
-        expect(Option.getOrThrow(failed.error)).toBe("Could not synchronize the thread.");
+        const syncError = Option.getOrThrow(failed.error);
+        expect(syncError.detail).toBeUndefined();
+        expect(syncError.message).toBe("Could not synchronize the thread.");
 
         yield* TestClock.adjust("60 seconds");
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);

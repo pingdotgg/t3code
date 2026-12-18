@@ -249,6 +249,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* The voice level's bars grow in once when its capsule appears. */
+  --animate-voice-level-in: voice-level-in 240ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -382,6 +384,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes check-draw {
     from {
       stroke-dashoffset: 12;
+    }
+  }
+  @keyframes voice-level-in {
+    from {
+      opacity: 0;
+      scale: 1 0.2;
     }
   }
   @keyframes status-ping {
@@ -674,39 +682,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
-}
-
-@keyframes minimap-wave {
-  to {
-    transform: translateY(-96px);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-system-audio]:not(:hover, :focus-within) [data-minimap-strip] {
-    scale: var(--beat) 1;
-    transition: scale 60ms ease-out;
-  }
-
-  /* Without an audio stream, a single striped layer follows playback state. */
-  :root:is([data-music-playing], [data-audible], :has(audio:playing:not(:muted, :buffering)))
-    [data-persistent-gutter="true"]:not(:hover, :focus-within)
-    button:not([data-system-audio])
-    > .minimap-wave[data-in-view] {
-    mask-image: linear-gradient(black 2px, transparent 2px);
-    &::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 -96px;
-      background:
-        radial-gradient(ellipse 6px 14px at left 16px, currentColor 95%, transparent),
-        radial-gradient(ellipse 12px 20px at left 48px, currentColor 95%, transparent),
-        radial-gradient(ellipse 4px 10px at left 80px, currentColor 95%, transparent);
-      background-size: 100% 96px;
-      color: color-mix(in oklab, var(--muted-foreground) 25%, transparent);
-      animation: minimap-wave 2.4s steps(12) infinite;
-    }
-  }
 }
 
 @keyframes live-activity-focus {
@@ -2043,6 +2018,12 @@ code {
 }
 
 .drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] .drag-region {
   -webkit-app-region: initial;
 }
 
