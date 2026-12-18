@@ -162,10 +162,17 @@ export const CommitDialog = CommitDialogDef.make({
               })
             : null,
           PlainButton(h, {
-            props: { disabled: !props.canOpenFiles },
-            onPress: CommitDialogMessage.PressedFile({ path: file.path }),
+            props: { disabled: !model.editingFiles && !props.canOpenFiles },
+            onPress: model.editingFiles
+              ? CommitDialogMessage.ToggledFile({ path: file.path })
+              : CommitDialogMessage.PressedFile({ path: file.path }),
           })
-            .attr("aria-label", m(msg`Open ${{ path: file.path }} in editor`))
+            .attr(
+              "aria-label",
+              model.editingFiles
+                ? m(msg`Include ${{ path: file.path }}`)
+                : m(msg`Open ${{ path: file.path }} in editor`),
+            )
             .attr(
               "aria-description",
               isExcluded
