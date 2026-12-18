@@ -274,6 +274,23 @@ describe("scoped settings writes", () => {
       ).toEqual({ saved: [laptop.label], failed: unsupported });
     });
 
+    it("does not tell the user to update an environment newer than this app", async () => {
+      // A newer server drops a key retired after this client shipped.
+      const newerServer = {
+        ...server,
+        serverConfig: {
+          ...server.serverConfig!,
+          environment: { serverVersion: "999.0.0" },
+        },
+      };
+      const result = await outcome(
+        planScopedSettingsPatch(all, [laptop, newerServer], { reviewGuidesEnabled: true }),
+        upgradedLaptop({ reviewGuidesEnabled: true }),
+      );
+      expect(result.failed).toHaveLength(1);
+      expect(result.failed[0]!.message).not.toContain("Update T3 Code on it");
+    });
+
     it("accepts a write that matches what the environment already had", async () => {
       expect(
         await outcome(
@@ -528,6 +545,53 @@ describe("scoped settings writes", () => {
         ["sourceControlWritingStyle"],
         "followChangeRequestTemplates",
       ),
+    ).toEqual([{ environmentId: server.environmentId, projectId }]);
+  });
+
+  it("resets the writing mode of a project and keeps its pull request templates choice", () => {
+    const writingOverride = (mode: "custom" | "repo_conventions") =>
+      environment("Server", {
+        settings: {
+          projectSettingsOverrides: {
+            [projectId]: {
+              sourceControlWritingStyle: {
+                mode,
+                customInstructions: mode === "custom" ? "Keep it short." : "",
+                followChangeRequestTemplates: false,
+              },
+            },
+          },
+        },
+      });
+    const writingRow = ["mode", "customInstructions"];
+
+    expect(
+      planScopedSettingsClear(
+        checkout,
+        [laptop, writingOverride("custom")],
+        ["sourceControlWritingStyle"],
+        writingRow,
+      ).serverWrites[0]?.patch,
+    ).toEqual({
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            mode: "repo_conventions",
+            customInstructions: "",
+            followChangeRequestTemplates: false,
+          },
+        },
+      },
+    });
+    expect(
+      listProjectOverrides(
+        [writingOverride("repo_conventions")],
+        ["sourceControlWritingStyle"],
+        writingRow,
+      ),
+    ).toEqual([]);
+    expect(
+      listProjectOverrides([writingOverride("custom")], ["sourceControlWritingStyle"], writingRow),
     ).toEqual([{ environmentId: server.environmentId, projectId }]);
   });
 

@@ -61,6 +61,7 @@ export function useReviewFilePatches({
   }
   const queries = enabled
     ? reviewFileQueries({
+        files,
         environmentId,
         cwd,
         source,
@@ -93,7 +94,6 @@ export function useReviewFilePatches({
       ? retainedPatches.patches
       : livePatches;
   const retry = useStableCallback((path: string) => {
-    const files = sortedReviewFiles(source);
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
     if (query) registry.refresh(query);
   });
@@ -118,12 +118,13 @@ export function useReviewFilePatches({
       return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
     });
   // The first unsettled file already requested means a batch is in flight; wait for it.
-  const loadNextFiles = () => {
+  const loadNextFiles = useStableCallback(() => {
     if (queries.some(({ index }) => index === settledFileCount)) return;
     requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
-  };
-  const requestFile = (path: string) =>
+  });
+  const requestFile = useStableCallback((path: string) => {
     requestFiles([files.findIndex((file) => file.path === path)]);
+  });
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);
@@ -186,6 +187,7 @@ export function useReviewFilePatches({
 }
 
 function reviewFileQueries({
+  files,
   environmentId,
   cwd,
   source,
@@ -195,6 +197,7 @@ function reviewFileQueries({
   scope,
   requested,
 }: {
+  files: ReturnType<typeof sortedReviewFiles>;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -204,7 +207,6 @@ function reviewFileQueries({
   scope: string;
   requested: { scope: string; paths: string[] };
 }) {
-  const files = sortedReviewFiles(source);
   const paths = new Set([
     ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
     ...(requested.scope === scope ? requested.paths : []),
