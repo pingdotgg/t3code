@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
   });
 
   const revoke = (binding: ThreadBinding) => {
-    binding.stdio.closeWhere(() => true);
+    binding.stdio.revoke();
     return Deferred.succeed(binding.revoked, undefined);
   };
 

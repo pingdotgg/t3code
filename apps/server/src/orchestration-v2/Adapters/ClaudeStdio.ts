@@ -366,10 +366,10 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
       const server = { name, transport, fromClaude };
-      if (age >= (catalog ? catalogTtl(catalog) : refreshMs) || (yield* fs.exists(stale))) {
-        // A session can lose access even before its delayed discovery starts.
-        const revoked = yield* Deferred.make<void>();
-        routes.discoveries.set(server, revoked);
+      const refresh =
+        age >= (catalog ? catalogTtl(catalog) : refreshMs) || (yield* fs.exists(stale));
+      const revoked = refresh ? routes.registerDiscovery(server) : undefined;
+      if (revoked) {
         owned.add(server);
         learn.push(
           Effect.suspend(() => {
@@ -380,6 +380,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
             return Effect.gen(function* () {
               // Another session may have learned this command while we waited for Claude to start.
               if ((yield* readCatalog)?.time !== saved?.time) return;
+              if (!routes.discoveries.has(server)) return;
               const catalog = yield* Effect.tryPromise({
                 try: (signal) => discoverStdio(connect, offer, root, signal),
                 catch: () => "discovery" as const,

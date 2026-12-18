@@ -680,7 +680,16 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     const revoked = yield* openHeldStream(handler);
+    const stdio = yield* gateway.stdio(threadA, "credential-a");
+    assert.isDefined(stdio);
     yield* gateway.revokeCredential("credential-a");
+    assert.isUndefined(
+      stdio.registerDiscovery({
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        fromClaude: false,
+      }),
+    );
     assert.isTrue((yield* Effect.promise(() => revoked.reader.read())).done);
     assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 404);
 

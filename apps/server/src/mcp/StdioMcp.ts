@@ -217,7 +217,22 @@ export interface StdioServer {
 
 export class StdioRoutes extends Map<string, StdioRoute> {
   readonly discoveries = new Map<StdioServer, Deferred.Deferred<void>>();
+  #revoked = false;
   offer?: Message;
+
+  registerDiscovery(server: StdioServer) {
+    // Preparation may still be reading a catalog when the binding is revoked.
+    if (this.#revoked) return;
+    const revoked = Deferred.makeUnsafe<void>();
+    this.discoveries.set(server, revoked);
+    return revoked;
+  }
+
+  revoke() {
+    this.#revoked = true;
+    this.closeWhere(() => true);
+  }
+
   closeWhere(drop: (server: StdioServer) => boolean) {
     for (const [server, revoked] of this.discoveries) {
       if (!drop(server)) continue;
