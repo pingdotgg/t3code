@@ -450,6 +450,70 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
+it("keeps a long answer visible when a delegated task wakes the run after it", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number, text: string) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+      text,
+    });
+  const work = (id: string, second: number, ordinal: number) =>
+    inRun("wake", { ...command(at(second)), ...base(id, at(second), ordinal) });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      {
+        ...base("child-review", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      reply(
+        "summary",
+        "run-1",
+        3,
+        3,
+        "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+      ),
+      inRun("wake", {
+        ...base("review-done", at(10), 4),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      }),
+      work("check-size", 11, 5),
+      work("read-logs", 12, 6),
+      reply("status", "wake", 13, 7, "The review approved the PR. Checking the test logs now."),
+    ].map((item, index) => projected(item, index)),
+  );
+  const ids = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: at(10),
+      completedAt: at(13),
+    },
+    new Set(),
+  ).map((entry) => entry.id);
+  expect(ids.some((id) => id.includes("summary"))).toBe(true);
+  expect(ids.some((id) => id.includes("status"))).toBe(true);
+  expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
