@@ -83,7 +83,7 @@ export function loadThreadRoute(path: string, load: () => Promise<void>): Promis
     if (target) {
       preparedChats.get(target)?.();
       if (!target.isConnected) return commit();
-      if (current.dataset.threadSlot) dismissChatOverlays(current.dataset.threadSlot);
+      if (current.dataset.threadSlot) dismissChatOverlays(current.dataset.threadSlot, current);
       current.inert = true;
       current.ariaHidden = "true";
       target.inert = false;
