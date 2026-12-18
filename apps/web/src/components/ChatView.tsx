@@ -867,6 +867,16 @@ export default function ChatView(props: ChatViewProps) {
     return inserted;
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
+  // Alt sends what was just cited; Ctrl stays with the composer's own steer/queue handling.
+  const sendAssistantTextStable = useStableCallback(
+    (citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => {
+      if (!(composerRef.current?.citeAssistantText(citation, sourceAnchor) ?? false)) {
+        return false;
+      }
+      composerRef.current?.send();
+      return true;
+    },
+  );
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -3463,6 +3473,11 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation, citation.comment)),
   );
+  const sendInSideChatStable = useStableCallback((citation: AssistantCitation) => {
+    const text = formatAssistantCitationForComposer(citation, citation.comment).trim();
+    void sideChat.open({ text, attachments: [], titleSeed: text.slice(0, 60) });
+    return true;
+  });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -4237,8 +4252,12 @@ export default function ChatView(props: ChatViewProps) {
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
                   getShortcutContext={getShortcutContextStable}
+                  onSendAssistantText={sendAssistantTextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
-                    ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                    ? {
+                        onAskAssistantTextInSideChat: askInSideChatStable,
+                        onSendAssistantTextInSideChat: sendInSideChatStable,
+                      }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
