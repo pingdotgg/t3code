@@ -29,7 +29,8 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { useDeviceState } from "../../state/device";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { registerChatOverlay, useChatOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay } from "./threadOverlayRetention";
+import { useChatOverlay } from "./useChatOverlay";
 
 /**
  * Open state for overlays the chat view hosts. It lives in atoms rather than
