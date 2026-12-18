@@ -73,6 +73,7 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "limLow",
   "limUpp",
   "lim",
+  "sPre",
   "sSub",
   "sSubSup",
   "sSup",
@@ -578,13 +579,16 @@ function formatOfficeMathScript(node: XmlNode) {
   const showSub = sub && hasVisibleText(sub);
   const showSup = sup && hasVisibleText(sup);
   if (!showSub && !showSup) return;
-  const prime = showSup && isPrimeScript(sup);
+  const leading = node.name === "sPre";
+  const prime = !leading && showSup && isPrimeScript(sup);
   if (prime && !showSub) return;
   node.mathExpression = true;
-  node.children = groupOfficeMathOperand(base);
+  // An empty base before the scripts marks them as belonging to the following operand.
+  node.children = leading ? ["{}"] : groupOfficeMathOperand(base);
   if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
+  if (leading) node.children.push(" ", ...groupOfficeMathOperand(base));
 }
 
 const EMPTY_MATHML_CELL = "[empty]";
@@ -1512,7 +1516,7 @@ function xml(
         else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "eqArr") formatOfficeMathEquationArray(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
-        else if (["sSup", "sSub", "sSubSup", "limLow", "limUpp"].includes(node.name))
+        else if (["sSup", "sSub", "sSubSup", "sPre", "limLow", "limUpp"].includes(node.name))
           formatOfficeMathScript(node);
         else if (
           node.name === "type" ||
