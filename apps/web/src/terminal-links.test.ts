@@ -782,6 +782,34 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],
+    ["        ", "/tmp/my app/internal/store.go:7", ""],
+    ["\t", "C:/Program Files/Go/src/runtime/panic.go:770", " +0x132"],
+  ])("opens the Go stack frame %j%s%s at its line", (prefix, frame, suffix) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`, "/tmp/my app/cmd/server");
+    expect(links.map(({ text, start, end }) => ({ text, start, end }))).toEqual([
+      { text: frame, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+  });
+
+  it.each([["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]]])(
+    "keeps the paths inside the Go frame candidate %j as fallbacks",
+    (line, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => (link.inner ?? []).map((path) => path.text)),
+      ).toEqual([inner]);
+    },
+  );
+
+  it("keeps a quoted path whole on an indented line that ends like a Go frame", () => {
+    expect(
+      extractTerminalLinks('    /usr/bin/code -g "/tmp/my app/a.go" /tmp/b.go:7', "/repo").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/usr/bin/code", "/tmp/my app/a.go", "/tmp/b.go:7"]);
+  });
+
+  it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
     "main.c:1:25",
