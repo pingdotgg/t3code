@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  LayoutDashboardIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -38,6 +44,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -255,6 +262,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleDeskClick = () => {
+    closeMobileSidebar();
+    // Opens in the right panel of the thread on screen; a page without one returns to the
+    // last thread first, whose view consumes the request.
+    useRightPanelStore.getState().requestDesk();
+    void navigateToMainApp();
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -308,6 +322,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handlePullRequestsClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<LayoutDashboardIcon />}
+            label={gt`Desk`}
+            onClick={handleDeskClick}
+          />
           {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}

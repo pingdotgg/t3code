@@ -22607,5 +22607,8 @@
   ],
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
-  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。"
+  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
+  "dc59e852e4460ff3": "The desk is only available from a thread.",
+  "53e877b0527d6e88": "Desk",
+  "34882dc246ad9988": "Board, updates, daily and machine for the attention desk."
 }

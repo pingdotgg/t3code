@@ -33,10 +33,18 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "desk",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
+
+export const DESK_VIEWS = ["board", "updates", "daily", "machine"] as const;
+export type DeskView = (typeof DESK_VIEWS)[number];
+export const DESK_BOARD_COLUMNS = ["all", "telegram", "l3", "slack", "github", "watching"] as const;
+export type DeskBoardColumn = (typeof DESK_BOARD_COLUMNS)[number];
+export const DESK_UPDATES_PEOPLE = ["all", "shreyas", "vlad", "evan", "iker"] as const;
+export type DeskUpdatesPerson = (typeof DESK_UPDATES_PEOPLE)[number];
 
 export type FileTabMode = "preview" | "kept";
 
@@ -93,6 +101,17 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  /**
+   * The attention desk; `view` is the page it was left on, like a pull request's detail tab.
+   * `boardColumn` and `updatesPerson` narrow those pages to one column.
+   */
+  | {
+      id: "desk";
+      kind: "desk";
+      view?: DeskView;
+      boardColumn?: DeskBoardColumn;
+      updatesPerson?: DeskUpdatesPerson;
+    }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -186,6 +205,22 @@ interface RightPanelStoreState {
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
+  /**
+   * The sidebar's Desk entry can be pressed before a thread is on screen (the home page is
+   * starting a draft). The next thread view consumes the request and opens the desk there.
+   */
+  pendingDeskOpen: boolean;
+  requestDesk: () => void;
+  consumeDeskRequest: (ref: ScopedThreadRef) => void;
+  /** Opens the desk tab on `ref`; `carry` sets its page and column, otherwise it keeps its own. */
+  openDesk: (
+    ref: ScopedThreadRef,
+    carry?: { view?: DeskView; boardColumn?: DeskBoardColumn; updatesPerson?: DeskUpdatesPerson },
+  ) => void;
+  setDeskState: (
+    ref: ScopedThreadRef,
+    patch: { view?: DeskView; boardColumn?: DeskBoardColumn; updatesPerson?: DeskUpdatesPerson },
+  ) => void;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
@@ -359,6 +394,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
+    case "desk":
+      return { id: "desk", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -1031,6 +1068,49 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set({ pendingMaximizeThreadKey: null });
         return true;
       },
+      pendingDeskOpen: false,
+      requestDesk: () => set({ pendingDeskOpen: true }),
+      consumeDeskRequest: (ref) => {
+        if (!get().pendingDeskOpen) return;
+        set({ pendingDeskOpen: false });
+        get().openDesk(ref);
+      },
+      openDesk: (ref, carry) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const opened = upsertSurface(current, { id: "desk", kind: "desk" });
+            if (carry === undefined) return opened;
+            return {
+              ...opened,
+              surfaces: opened.surfaces.map((surface) =>
+                surface.kind === "desk" ? { ...surface, ...carry } : surface,
+              ),
+            };
+          }),
+        ),
+      setDeskState: (ref, patch) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.kind === "desk",
+          );
+          if (existing?.kind !== "desk") return state;
+          const view = patch.view ?? existing.view ?? "board";
+          const boardColumn = patch.boardColumn ?? existing.boardColumn ?? "all";
+          const updatesPerson = patch.updatesPerson ?? existing.updatesPerson ?? "all";
+          if (
+            (existing.view ?? "board") === view &&
+            (existing.boardColumn ?? "all") === boardColumn &&
+            (existing.updatesPerson ?? "all") === updatesPerson
+          )
+            return state;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.kind === "desk" ? { ...surface, view, boardColumn, updatesPerson } : surface,
+            ),
+          }));
+        }),
       threadPanelVisibilityByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},

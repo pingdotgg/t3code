@@ -53,6 +53,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  LayoutDashboardIcon,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -183,6 +184,8 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where the desk is not offered (e.g. non-thread pages). */
+  onAddDesk?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -225,6 +228,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
+  desk: msg("The desk is only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
@@ -252,6 +256,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
+  desk: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
@@ -377,6 +382,8 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where the desk is not offered. */
+  onAddDesk?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -456,6 +463,19 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesk
+      ? [
+          {
+            label: msg("Desk"),
+            description: msg("Board, updates, daily and machine for the attention desk."),
+            icon: LayoutDashboardIcon,
+            shortcut: "K",
+            available: true,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.desk),
+            onClick: props.onAddDesk,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -683,6 +703,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "desk":
+      return resolve(msg("Desk"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -785,6 +807,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "desk":
+      return <LayoutDashboardIcon className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1420,6 +1444,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesk
+      ? [
+          {
+            label: msg("Desk"),
+            description: msg("Board, updates, daily and machine for the attention desk."),
+            icon: LayoutDashboardIcon,
+            shortcut: "K",
+            available: true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.desk),
+            onClick: props.onAddDesk,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {

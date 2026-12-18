@@ -22049,5 +22049,8 @@
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
-  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。"
+  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "dc59e852e4460ff3": "The desk is only available from a thread.",
+  "53e877b0527d6e88": "Desk",
+  "34882dc246ad9988": "Board, updates, daily and machine for the attention desk."
 }

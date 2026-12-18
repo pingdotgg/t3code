@@ -2547,6 +2547,13 @@ export default function ChatView(props: ChatViewProps) {
       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
     }
   }, [canMaximizeRightPanel, routeThreadRef]);
+  const pendingDeskOpen = useRightPanelStore((state) => state.pendingDeskOpen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes the sidebar's pending desk request from the right panel store once a thread with a panel is on screen
+  useEffect(() => {
+    if (!pendingDeskOpen || embedded || backgroundThread || !activeThreadRef) return;
+    if (activeProject === null) return;
+    useRightPanelStore.getState().consumeDeskRequest(activeThreadRef);
+  }, [activeProject, activeThreadRef, backgroundThread, embedded, pendingDeskOpen]);
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
@@ -2917,6 +2924,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addDeskSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -4867,6 +4875,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          onAddDesk={addDeskSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

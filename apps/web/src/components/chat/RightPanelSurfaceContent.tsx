@@ -43,6 +43,9 @@ const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
 const DiffPanel = lazy(() => import("../DiffPanel"));
+const DeskPanel = lazy(() =>
+  import("../desk/DeskPanel").then((module) => ({ default: module.DeskPanel })),
+);
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
@@ -265,6 +268,17 @@ export function RightPanelSurfaceContent(props: {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "desk":
+      return (
+        <Suspense fallback={null}>
+          <DeskPanel
+            threadRef={threadRef}
+            view={surface.view ?? "board"}
+            boardColumn={surface.boardColumn ?? "all"}
+            updatesPerson={surface.updatesPerson ?? "all"}
+          />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
