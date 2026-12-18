@@ -942,7 +942,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
   const errorAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
+    // ThreadSyncError is also an Effect. Atom.make would run it instead of returning it.
+    Atom.readable((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-error:${key}`),
     ),
