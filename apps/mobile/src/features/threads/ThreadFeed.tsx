@@ -2459,6 +2459,18 @@ function renderFeedEntry(
             skills={props.skills}
           />
         </MarkdownImageAvailableWidthContext>
+        {entry.text.trim().length > 0 ? (
+          <View className="mt-1 flex-row items-center gap-1">
+            <CopyTextButton
+              accessibilityLabel={m(msg("Copy message"))}
+              text={entry.text}
+              onBeforeCopy={props.onCancelPendingWorkRowCopy}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
+          </View>
+        ) : null}
       </View>
     );
   }
