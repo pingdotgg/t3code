@@ -473,15 +473,19 @@ function deriveSidebarReorderKeys(input: {
     input.threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
   );
   const activeStoredKeys = new Set<string>();
-  for (const thread of input.threads) {
-    if (thread.activeOrderKey != null) activeStoredKeys.add(threadShellKey(thread));
-  }
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
     input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
     input.visibleThreads,
   )) {
-    activeKeysById.set(threadShellKey(thread), key);
+    const threadKey = threadShellKey(thread);
+    activeKeysById.set(threadKey, key);
+    if (
+      thread.activeOrderKey === key &&
+      (!input.workingShelfEnabled || thread.activeOrderAt != null)
+    ) {
+      activeStoredKeys.add(threadKey);
+    }
   }
   const reorderableKeys = new Set<string>();
   for (const key of input.draggableThreadKeys) {
