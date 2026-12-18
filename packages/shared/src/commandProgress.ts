@@ -28,7 +28,6 @@ export interface RememberedProgress {
   /** Finished pytest progress lines already counted, so each counts once. */
   readonly pytestCounted?: ReadonlySet<string>;
   readonly pytestFailed?: number;
-  readonly pytestPercent?: number;
 }
 
 /** One parse result plus what the next parse needs. */
@@ -356,10 +355,11 @@ function escapeTemplateText(text: string): string {
 export function compileCommandProgressHint(
   hint: OrchestrationV2CommandProgressHint,
 ): CompiledCommandProgressHint | { readonly error: string } {
-  if (hint.template.length > MAX_HINT_TEMPLATE_CHARS) {
+  const template = hint.template.trim();
+  if (template.length > MAX_HINT_TEMPLATE_CHARS) {
     return { error: `progressHint.template is over ${MAX_HINT_TEMPLATE_CHARS} characters.` };
   }
-  const parts = hint.template.split(/(\{done\}|\{total\})/u);
+  const parts = template.split(/(\{done\}|\{total\})/u);
   const done = parts.filter((part) => part === "{done}").length;
   const total = parts.filter((part) => part === "{total}").length;
   if (done !== 1 || total > 1) {
@@ -370,6 +370,16 @@ export function compileCommandProgressHint(
   }
   if (total === 0 && hint.total === undefined) {
     return { error: "progressHint needs `total` when its template has no `{total}`." };
+  }
+  // Two numbers with nothing between them leave every split point open, which backtracks.
+  const isPlaceholder = (part: string) => part === "{done}" || part === "{total}";
+  const first = parts.findIndex(isPlaceholder);
+  const second = parts.findIndex((part, index) => index > first && isPlaceholder(part));
+  if (second !== -1 && !/[^\s\d.,]/u.test(parts.slice(first + 1, second).join(""))) {
+    return {
+      error:
+        "progressHint.template needs text between `{done}` and `{total}`, e.g. `{done}/{total}`.",
+    };
   }
   const number = hint.unit === "bytes" ? HINT_BYTES : HINT_NUMBER;
   const source = parts
@@ -426,8 +436,6 @@ function remember(
   // Evicting an old line keeps its failures in the total; only the newest lines are seen again.
   let pytestCounted = new Set(previous.pytestCounted);
   let pytestFailed = previous.pytestFailed ?? 0;
-  // A new pytest session (a `collected` line, or a percent lower than the last) starts its count.
-  let pytestPercent = previous.pytestPercent;
   for (const raw of lines) {
     const line = raw.trim();
     const step = BUILDKIT_STEP.exec(line);
@@ -437,18 +445,9 @@ function remember(
     if (PYTEST_COLLECTED.test(line)) {
       pytestCounted = new Set();
       pytestFailed = 0;
-      pytestPercent = undefined;
       continue;
     }
-    const percent = PYTEST_PERCENT.exec(line);
-    if (!percent) continue;
-    const value = Number(percent[1]);
-    if (pytestPercent !== undefined && value < pytestPercent) {
-      pytestCounted = new Set();
-      pytestFailed = 0;
-    }
-    pytestPercent = value;
-    if (pytestCounted.has(line)) continue;
+    if (!PYTEST_PERCENT.test(line) || pytestCounted.has(line)) continue;
     const failed = pytestLineFailures(line);
     if (failed > 0) {
       pytestCounted.add(line);
@@ -464,7 +463,6 @@ function remember(
     ...(ffmpegSeconds === undefined ? {} : { ffmpegSeconds }),
     ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
     ...(pytestCounted.size > 0 ? { pytestCounted: bounded(pytestCounted), pytestFailed } : {}),
-    ...(pytestPercent === undefined ? {} : { pytestPercent }),
   };
 }
 
@@ -488,12 +486,8 @@ function genericMatch(
     /[[(](\d+)\s*\/\s*(\d+)[\])]/u.exec(line) ??
     /\b(\d+)\s*\/\s*(\d+)\b(?![\d/.:-])/u.exec(line) ??
     /\b(\d+) of (\d+)\b/u.exec(line);
-  if (pair) {
-    const current = Number(pair[1]);
-    const total = Number(pair[2]);
-    const progress = counter(current, total, { unit: "items" });
-    return progress ? { key: `count:${total}`, value: current, progress } : undefined;
-  }
+  const count = pair ? counter(Number(pair[1]), Number(pair[2]), { unit: "items" }) : undefined;
+  if (pair && count) return { key: `count:${pair[2]}`, value: Number(pair[1]), progress: count };
   const percent = /(?<![\d.])(\d{1,3}(?:\.\d+)?)\s?%/u.exec(line);
   if (!percent) return undefined;
   const value = Number(percent[1]);
@@ -539,13 +533,14 @@ export function parseCommandProgress(
       latest = { ...reading, id: recognizer.id };
     }
   }
-  if (latest) {
+  const generic = lastLine === undefined ? undefined : genericMatch(lastLine);
+  // A count on the last line is newer than any recognizer reading above it.
+  if (latest && (generic === undefined || latest.at === lines.length - 1)) {
     return {
       progress: compact({ ...latest.progress, lastLine, recognizer: latest.id }),
       remembered,
     };
   }
-  const generic = lastLine === undefined ? undefined : genericMatch(lastLine);
   if (generic) {
     const prior = previous?.candidate;
     const confirmed = prior?.key === generic.key && prior.value <= generic.value;

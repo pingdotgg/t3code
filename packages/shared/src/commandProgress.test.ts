@@ -164,6 +164,15 @@ describe("parseCommandProgress", () => {
       { current: 7, total: 12, phase: "RUN pnpm install", recognizer: "docker" },
     ],
     [
+      "pytest failures as earlier lines leave view",
+      "collected 300 items\n\ntests/test_a.py::test_1 FAILED   [  1%]",
+      Array.from(
+        { length: 45 },
+        (_, index) => `tests/test_a.py::test_${index + 2} PASSED   [ ${index + 2}%]`,
+      ).join("\n"),
+      { counts: { failed: 1 }, recognizer: "pytest" },
+    ],
+    [
       "ffmpeg duration",
       "  Duration: 00:41:10.00, start: 0.000000, bitrate: 8123 kb/s",
       "frame=1 fps=240 time=00:20:35.00 bitrate=1159.4kbits/s speed=10x",
@@ -183,6 +192,21 @@ describe("parseCommandProgress", () => {
       "tests/test_b.py .                                                    [100%]",
     ].join("\n");
     expect(parseCommandProgress(tail).progress?.counts).toBeUndefined();
+  });
+
+  it("lets a count on the last line replace an earlier tool's summary", () => {
+    const summary = "      Tests  40 passed (40)\n";
+    const first = parseCommandProgress(`${summary}[1/10] upload`);
+    expect(first.progress?.recognizer).toBeUndefined();
+    const second = parseCommandProgress(`${summary}[1/10] upload\n[2/10] upload`, first);
+    expect(second.progress).toMatchObject({ current: 2, total: 10, recognizer: "generic" });
+  });
+
+  it("reads a percent beside a slash pair that is not a count", () => {
+    const first = parseCommandProgress("build 2024/12 45%");
+    expect(parseCommandProgress("build 2024/12 46%", first).progress).toMatchObject({
+      fraction: 0.46,
+    });
   });
 
   it("shows a generic count as a bar only after a second frame confirms it", () => {
@@ -249,10 +273,19 @@ describe("compileCommandProgressHint", () => {
     ["{done}/{total}/{total}", undefined, "`{total}` at most once"],
     [`${"x".repeat(200)}{done}`, 10, "over 200 characters"],
     ["processed {done}", undefined, "needs `total`"],
+    ["{done}{total} items", undefined, "text between"],
   ])("rejects %s", (template, total, error) => {
     expect(
       compileCommandProgressHint({ template, ...(total === undefined ? {} : { total }) }),
     ).toMatchObject({ error: expect.stringContaining(error) });
+  });
+
+  it("ignores spaces around a template", () => {
+    const hint = compileCommandProgressHint({ template: " processed {done} ", total: 1900 });
+    if ("error" in hint) throw new Error(hint.error);
+    expect(
+      parseCommandProgress("processed 380", undefined, undefined, hint).progress,
+    ).toMatchObject({ current: 380, total: 1900, recognizer: "hint" });
   });
 
   // Templates exist so an agent can't hand the server's event loop a backtracking regex.
