@@ -48,6 +48,7 @@ import {
   type FloatingBotSurface,
 } from "../floatingBotStore";
 import { updateClientSettings } from "../hooks/useSettings";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { observeResize } from "../lib/observeResize";
@@ -1075,16 +1076,18 @@ function FloatingBotThread({
 
   return (
     <div data-side-chat-pane={threadRef.threadId} className="flex min-h-0 flex-1 flex-col">
-      <BackgroundThreadContext value>
-        <ComposerHandleContext value={null}>
-          <ChatViewComponent
-            environmentId={threadRef.environmentId}
-            threadId={threadRef.threadId}
-            routeKind="server"
-            embedded={panel}
-          />
-        </ComposerHandleContext>
-      </BackgroundThreadContext>
+      <SideThreadPanelContext value={false}>
+        <BackgroundThreadContext value>
+          <ComposerHandleContext value={null}>
+            <ChatViewComponent
+              environmentId={threadRef.environmentId}
+              threadId={threadRef.threadId}
+              routeKind="server"
+              embedded={panel}
+            />
+          </ComposerHandleContext>
+        </BackgroundThreadContext>
+      </SideThreadPanelContext>
     </div>
   );
 }

@@ -25,6 +25,7 @@ import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
 import { openFloatingBot } from "../floatingBotStore";
 import { updateClientSettings } from "../hooks/useSettings";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
@@ -372,16 +373,18 @@ function BotPaneThread({
       className="flex min-h-0 flex-1 flex-col"
       ref={focusComposerOnMount}
     >
-      <BackgroundThreadContext value>
-        <ComposerHandleContext value={null}>
-          <ChatView
-            environmentId={threadRef.environmentId}
-            threadId={threadRef.threadId}
-            routeKind="server"
-            embedded={panel}
-          />
-        </ComposerHandleContext>
-      </BackgroundThreadContext>
+      <SideThreadPanelContext value={false}>
+        <BackgroundThreadContext value>
+          <ComposerHandleContext value={null}>
+            <ChatView
+              environmentId={threadRef.environmentId}
+              threadId={threadRef.threadId}
+              routeKind="server"
+              embedded={panel}
+            />
+          </ComposerHandleContext>
+        </BackgroundThreadContext>
+      </SideThreadPanelContext>
     </div>
   );
 }
