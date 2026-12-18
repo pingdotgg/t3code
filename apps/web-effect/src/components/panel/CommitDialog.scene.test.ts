@@ -59,6 +59,26 @@ it.effect("screen readers hear the selected files' counts as additions and delet
   }),
 );
 
+it.effect("in Edit mode, pressing a file's name toggles it, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommitDialog, {
+      ...props,
+      canOpenFiles: false,
+      files: [{ path: "src/index.ts", insertions: 3, deletions: 1 }],
+    });
+    s.shared(I18n, { locale: "en" })
+      .click(HtmlLocator.role("button", { name: "Edit" }))
+      .click(HtmlLocator.role("button", { name: "Include src/index.ts" }))
+      .expect(Locator.text("Excluded"))
+      .toExist()
+      .expect(HtmlLocator.role("checkbox", { name: "Include src/index.ts" }))
+      .toHaveAttribute("aria-checked", "false")
+      .click(HtmlLocator.role("button", { name: "Include src/index.ts" }))
+      .expect(Locator.text("Excluded"))
+      .toBeAbsent();
+  }),
+);
+
 const status = (refName: string, filesOmitted: boolean) => ({
   isRepo: true,
   hasPrimaryRemote: true,

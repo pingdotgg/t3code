@@ -8,7 +8,11 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
-import { draftToUpsert, newTaskDraft } from "./components/settings/DataScheduledTasks.ts";
+import {
+  draftToUpsert,
+  newTaskDraft,
+  type TaskDraft,
+} from "./components/settings/DataScheduledTasks.ts";
 import {
   adoptSnoozeRows,
   EMPTY_SNOOZE_ROWS,
@@ -157,6 +161,30 @@ it("scheduled tasks: renaming a webhook task leaves its stored dedupe settings a
   });
   const cleared = schedule({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" });
   assert.deepStrictEqual(cleared?.type === "webhook" ? cleared.dedupe : undefined, {});
+});
+
+it("scheduled tasks: after another client changes the schedule type, a webhook save sends its filters and dedupe whole, as apps/web", () => {
+  const draft: TaskDraft = {
+    ...newTaskDraft(project),
+    title: "Triage",
+    prompt: "Look at new issues",
+    scheduleMode: "webhook",
+    savedScheduleType: "webhook",
+  };
+  const schedule = (live: "webhook" | "interval" | undefined, opened = draft) => {
+    const result = draftToUpsert(opened, false, undefined, false, false, live);
+    return "input" in result ? result.input.schedule : null;
+  };
+  // Still the webhook the form opened on: the server keeps what was left untouched.
+  const kept = schedule("webhook");
+  assert.isFalse("dedupe" in (kept ?? {}) || "filters" in (kept ?? {}));
+  // Now an interval elsewhere: nothing stored is the form's, so the blanks are sent too.
+  const changed = schedule("interval");
+  assert.deepStrictEqual(changed?.type === "webhook" ? changed.dedupe : undefined, {});
+  assert.deepStrictEqual(changed?.type === "webhook" ? changed.filters : undefined, []);
+  // Switched to a webhook in this form over a stored interval, the same.
+  const switched = schedule("interval", { ...draft, savedScheduleType: "interval" });
+  assert.deepStrictEqual(switched?.type === "webhook" ? switched.filters : undefined, []);
 });
 
 it.effect(

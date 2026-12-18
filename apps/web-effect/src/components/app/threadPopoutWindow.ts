@@ -10,11 +10,15 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
+import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
+import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
+import { APP_NAME } from "../../lib/appName.ts";
 
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
@@ -34,9 +38,11 @@ const ThreadPopoutRoot = Html.component({
   init: () => null,
   update: ($, { event }) => $.emit(event),
   // The window's name in the OS is the thread's title.
-  head: ({ props }) => [Head.title(props.view.fallbackThread?.title ?? "")],
+  head: ({ props }) => [
+    Head.title(props.broadcasting ? APP_NAME : (props.view.fallbackThread?.title ?? "")),
+  ],
   view: (h) => {
-    const { view, primary, locale } = h.props;
+    const { view, primary, locale, broadcasting } = h.props;
     const props = { ...view, onScreen: true };
     const onEmit = (event: ThreadViewEvents) =>
       ThreadPopoutRootMessage.EmittedFromThread({ event });
@@ -49,6 +55,8 @@ const ThreadPopoutRoot = Html.component({
             .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
             .children(
               primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
+              isElectron && QuitHoldOverlay(h, {}),
+              broadcasting && h.div.attr("hidden", "").onMount(MaskBroadcastText({})),
             ),
         ),
     });

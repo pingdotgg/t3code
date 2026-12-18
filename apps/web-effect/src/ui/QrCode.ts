@@ -57,6 +57,8 @@ export const QrCode = <M>(
 ) =>
   h.img
     .attr("data-slot", "qr-code")
+    // Broadcast mode hides it: a pairing QR code works for whoever scans it off a stream.
+    .attr("data-broadcast-private", "")
     .attr("alt", options.title)
     .attr("width", String(options.size ?? 128))
     .attr("height", String(options.size ?? 128))

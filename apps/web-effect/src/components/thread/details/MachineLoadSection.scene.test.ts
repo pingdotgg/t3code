@@ -100,3 +100,20 @@ it.effect("stops sampling the machine while the tab is hidden", () =>
     assert.include(s.subscriptions, key);
   }),
 );
+
+it("disk waits get their own Disk I/O row instead of tinting CPU, as apps/web", () => {
+  const rows = machineLoadRows(messagesFor("en"), sample, {
+    memory: "none",
+    cpu: "none",
+    io: "severe",
+    disk: "none",
+    diskFreeBytes: null,
+    heaviestAgents: [],
+  });
+  assert.isNull(rows.find((row) => row.key === "cpu")?.tone);
+  const io = rows.find((row) => row.key === "io");
+  assert.strictEqual(io?.label, "Disk I/O");
+  assert.strictEqual(io?.tone, "error");
+  assert.strictEqual(io?.value, "High wait time");
+  assert.deepStrictEqual(io?.tooltip, ["Some tasks are waiting for disk reads or writes."]);
+});

@@ -83,12 +83,11 @@ import {
   showsProjectMachine,
 } from "../../lib/projectGroups.ts";
 import { type EnvironmentEntry, environmentDisplayLabel } from "../../services/Environments.ts";
+import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
 import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
-
-// The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
-const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
+import { APP_NAME } from "../../lib/appName.ts";
 
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
 /**
@@ -1041,6 +1040,8 @@ export function AppView(
             }),
             pageOf(h, model, page),
           ),
+        model.broadcastMode &&
+          h.div.key("broadcast-mode").attr("hidden", "").onMount(MaskBroadcastText({})),
         // The pop-outs' own windows: each lives as long as its element.
         ...model.threadPopouts.map((item) =>
           h.div
@@ -1051,6 +1052,7 @@ export function AppView(
                 view: popoutViewPropsOf(item.thread),
                 primary: item.thread.environmentId === primaryId,
                 locale: model.locale,
+                broadcasting: model.broadcastMode,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
             ),
         ),

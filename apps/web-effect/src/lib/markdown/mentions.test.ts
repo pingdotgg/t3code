@@ -61,3 +61,21 @@ it("a skill of the thread's provider draws as a chip, even bold; unknown names s
   assert.strictEqual(mentionsInMarkdown("**$review**", catalog)?.skills[0]?.label, "Review");
   assert.strictEqual(mentionsInMarkdown("model:codex/unknown and $deploy", catalog), undefined);
 });
+
+it("after a reload, a skill named in the last folder scan still chips, with no file to open", () => {
+  // A provider that lists skills per folder has none until this folder's scan answers.
+  const unscanned = {
+    providers: [{ ...config.providers[0]!, skills: [] }],
+  } as unknown as ServerConfig;
+  const retained = [
+    { instanceId: codex, checkedAt: "2026-12-17T10:00:00.000Z", skills: [{ name: "deploy" }] },
+  ] as Parameters<typeof markdownMentionsOf>[3];
+  assert.isUndefined(mentionsInMarkdown("$deploy", markdownMentionsOf(unscanned, codex, "/repo")));
+  const kept = mentionsInMarkdown(
+    "$deploy",
+    markdownMentionsOf(unscanned, codex, "/repo", retained),
+  );
+  assert.deepStrictEqual(kept?.skills, [
+    { name: "deploy", label: "deploy", description: null, path: "" },
+  ]);
+});

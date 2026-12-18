@@ -67,6 +67,8 @@ export interface AppSettings {
   readonly labsAccepted: boolean;
   /** Labs thread pop-out windows, on in a desktop app, where the windows can open. */
   readonly threadPopoutsEnabled: boolean;
+  /** Labs Broadcast mode: on until the settings load, so nothing shows before they say. */
+  readonly broadcastMode: boolean;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -78,6 +80,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   folderSidebar: false,
   labsAccepted: false,
   threadPopoutsEnabled: false,
+  broadcastMode: true,
 };
 
 const settingsCache = new WeakMap<ClientSettings, AppSettings>();
@@ -100,6 +103,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     folderSidebar: settings.boringSidebarEnabled,
     labsAccepted: settings.labsWarningAccepted,
     threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
+    broadcastMode: settings.broadcastMode,
   };
   settingsCache.set(settings, value);
   return value;

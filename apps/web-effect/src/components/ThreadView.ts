@@ -202,7 +202,7 @@ import {
   popoutCitationLocations,
   threadPath,
 } from "../lib/markdown/citations.ts";
-import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
+import { MarkdownMentionScope } from "../lib/markdown/mentionScope.ts";
 import { MarkdownHostPaths, MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
 import { PreviewMedia } from "../lib/wordsMarkdown.ts";
 import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
@@ -4667,10 +4667,15 @@ const ThreadViewBase = Html.component({
                   .class("relative flex min-h-0 flex-1 flex-col")
                   .on(
                     "paste",
-                    ({ text }) =>
-                      meta?.providerSubagent == null && text.length > 0 && pasteGoesToComposer()
-                        ? ThreadViewMessage.PastedOutsideComposer({ text })
-                        : undefined,
+                    ({ text, files }) =>
+                      meta?.providerSubagent != null || !pasteGoesToComposer()
+                        ? undefined
+                        : text.length > 0
+                          ? ThreadViewMessage.PastedOutsideComposer({ text })
+                          : // A pasted screenshot or file has no field to land in either.
+                            files.length > 0
+                            ? ThreadViewMessage.DroppedFiles({ files: [...files] })
+                            : undefined,
                     { preventDefault: true },
                   )
                   .children(
@@ -4768,17 +4773,19 @@ const ThreadViewBase = Html.component({
                                     key: "timeline-workspace",
                                     props: { revision: snapshot.meta.workspaceRevision },
                                     view: () =>
-                                      MarkdownMentionCatalog(h, {
+                                      MarkdownMentionScope(h, {
                                         key: "markdown-mentions",
                                         props: {
-                                          mentions: markdownMentionsOf(
-                                            Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                          environmentId: h.props.environmentId,
+                                          provider:
                                             detail?.provider ?? h.props.fallbackThread?.provider,
-                                            workspaceCwd,
-                                          ),
+                                          cwd: workspaceCwd,
+                                          ...(h.props.onScreen === false
+                                            ? { onScreen: false }
+                                            : {}),
                                         },
-                                        view: () =>
-                                          ThreadTimeline(h, {
+                                        slots: {
+                                          content: ThreadTimeline(h, {
                                             props: {
                                               ...(hidden ? { onScreen: false } : {}),
                                               rows: withDispatchStartingRow(
@@ -4888,6 +4895,7 @@ const ThreadViewBase = Html.component({
                                             slots: { footer, status: syncStatus },
                                             onEmit: onTimelineEvent,
                                           }),
+                                        },
                                       }),
                                   }),
                             !hasRows && footer,

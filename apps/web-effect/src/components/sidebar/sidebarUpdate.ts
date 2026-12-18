@@ -204,11 +204,12 @@ export class RestoreDrafts extends Command.Service<RestoreDrafts>()("sidebar/Res
       return ({ drafts }) =>
         Effect.gen(function* () {
           const rows: Array<UnsentDraft> = [];
-          let refused = 0;
-          for (const { row, draft, session } of drafts) {
+          const refused: Array<DiscardedDraft> = [];
+          for (const discarded of drafts) {
+            const { row, draft, session } = discarded;
             const current = Option.getOrNull(yield* composer.loadDraft(row.key));
             if (current !== null && hasContent(current)) {
-              refused++;
+              refused.push(discarded);
               continue;
             }
             if (draft !== null) yield* composer.saveDraft(row.key, draft);
@@ -1091,34 +1092,40 @@ export const discardDraft = (key: string) =>
   });
 
 /** apps/web groups discards like thread actions: a live "Discarded" notice grows by one. */
-export const discardedDraft = (discarded: DiscardedDraft) =>
-  SidebarDef.update(($) => {
-    const current = $.model.undo;
-    const merged = current?.action === "Discarded";
-    const drafts = [...(merged ? (current.drafts ?? []) : []), discarded];
-    return $.evolve({
-      undo: {
-        token: (current?.token ?? 0) + 1,
-        action: "Discarded",
-        claimsShortcut: true,
-        count: drafts.length,
-        entries: [],
-        drafts,
-      },
-    });
-  });
+const discardedUndo = (current: SidebarModel["undo"], discarded: ReadonlyArray<DiscardedDraft>) => {
+  const drafts = [...(current?.action === "Discarded" ? (current.drafts ?? []) : []), ...discarded];
+  return {
+    token: (current?.token ?? 0) + 1,
+    action: "Discarded" as const,
+    claimsShortcut: true,
+    count: drafts.length,
+    entries: [],
+    drafts,
+  };
+};
 
-export const restoredDrafts = (rows: ReadonlyArray<UnsentDraft>, refused: number) =>
+export const discardedDraft = (discarded: DiscardedDraft) =>
+  SidebarDef.update(($) => $.evolve({ undo: discardedUndo($.model.undo, [discarded]) }));
+
+export const restoredDrafts = (
+  rows: ReadonlyArray<UnsentDraft>,
+  refused: ReadonlyArray<DiscardedDraft>,
+) =>
   SidebarDef.update(($) => {
-    const restored = $.evolve({
-      drafts: (drafts) => [
-        ...rows,
-        ...drafts.filter((draft) => !rows.some((row) => row.key === draft.key)),
-      ],
-    });
-    if (refused === 0) return restored;
+    const drafts = (drafts: ReadonlyArray<UnsentDraft>) => [
+      ...rows,
+      ...drafts.filter((draft) => !rows.some((row) => row.key === draft.key)),
+    ];
+    if (refused.length === 0) return $.evolve({ drafts });
     const m = messagesFor($.reads.i18n.locale);
-    return restored.send(
+    // A refused draft keeps its backup, so Undo can still restore it once the new content is
+    // cleared, unless another action took over the notice meanwhile.
+    const current = $.model.undo;
+    const kept =
+      current === null || current.action === "Discarded"
+        ? $.evolve({ drafts, undo: discardedUndo(current, refused) })
+        : $.evolve({ drafts });
+    return kept.send(
       Toast.Owner,
       Toast.add({
         id: "sidebar:restore-draft",

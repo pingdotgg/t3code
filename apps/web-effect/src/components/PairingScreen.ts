@@ -193,7 +193,8 @@ export const PairingScreen = Html.component({
                 .attr("autocapitalize", "none")
                 .attr("autocorrect", "off")
                 .attr("spellcheck", "false")
-                .attr("placeholder", m(msg("Paste a one-time token or pairing secret"))),
+                .attr("placeholder", m(msg("Paste a one-time token or pairing secret")))
+                .attr("data-broadcast-field", ""),
             ),
             model.error !== null ? Alert(h, { variant: "error" }).children(m(model.error)) : null,
             h.div.class("flex flex-wrap gap-2").children(

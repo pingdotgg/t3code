@@ -228,7 +228,7 @@ it.live("Escape closes the command palette and refocuses the composer, as apps/w
   }).pipe(Effect.provide(twoMachines)),
 );
 
-it.live("Escape in a submenu closes the command palette, not just the submenu, as apps/web", () =>
+it.live("Escape in a submenu steps back to the root list, then closes, as apps/web", () =>
   Effect.gen(function* () {
     yield* mountApp(newThread);
     yield* step(async () => {
@@ -241,13 +241,16 @@ it.live("Escape in a submenu closes the command palette, not just the submenu, a
       await expect.element(page.getByRole("option", { name: "Build box" }), SETUP).toBeVisible();
       await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+      await expect.element(page.getByRole("option", { name: "Build box" })).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
       await expect.element(palette()).not.toBeInTheDocument();
       expect(focusIsIn(composer())).toBe(true);
     });
   }).pipe(Effect.provide(twoMachines)),
 );
 
-it.live("Escape after pressing a pin in a submenu closes the command palette, as apps/web", () =>
+it.live("Escape after pressing a pin in a submenu steps back to the root list, as apps/web", () =>
   Effect.gen(function* () {
     yield* mountApp(newThread);
     yield* step(async () => {
@@ -261,8 +264,10 @@ it.live("Escape after pressing a pin in a submenu closes the command palette, as
       await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
       await expect.element(palette(), SETUP).toBeVisible();
       await userEvent.keyboard("{Escape}");
-      await expect.element(palette()).not.toBeInTheDocument();
-      expect(focusIsIn(composer())).toBe(true);
+      await expect
+        .element(page.getByRole("button", { name: "Unpin Build box" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
     });
   }).pipe(Effect.provide(twoMachines)),
 );

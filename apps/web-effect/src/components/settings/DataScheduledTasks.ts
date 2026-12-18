@@ -1,4 +1,5 @@
 import {
+  cannotInheritWebhookSettings,
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
   parseMaxDeliveryAge,
@@ -80,6 +81,10 @@ export const TaskDraft = Schema.Struct({
   enabled: Schema.Boolean,
   projectId: Schema.NullOr(ProjectId),
   scheduleMode: ScheduleMode,
+  /** The schedule type the form opened on; a new task has none. */
+  savedScheduleType: Schema.optional(
+    Schema.Literals(["interval", "fixed_time", "once", "webhook"]),
+  ),
   intervalMinutes: Schema.String,
   timeOfDay: Schema.String,
   weekdays: Schema.Array(Schema.Number),
@@ -206,6 +211,7 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     enabled: task.enabled,
     projectId: task.projectId,
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
+    savedScheduleType: schedule.type,
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
@@ -305,6 +311,7 @@ function scheduleProblems(draft: TaskDraft, resolve: M): ReadonlyArray<DraftProb
 function scheduleFromDraft(
   draft: TaskDraft,
   filters: ReadonlyArray<ScheduledTaskWebhookFilter>,
+  sendWebhookSettings: boolean,
 ): ScheduledTaskUpsertSchedule {
   switch (draft.scheduleMode) {
     case "once": {
@@ -335,7 +342,7 @@ function scheduleFromDraft(
           : null,
         maxDeliveryAgeMinutes: parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) ?? null,
         // Untouched dedupe settings are left out; the server keeps the stored ones.
-        ...(webhookDedupeDraftChanged(draft)
+        ...(sendWebhookSettings || webhookDedupeDraftChanged(draft)
           ? {
               dedupe: {
                 ...(replayKey ? { replayKey } : {}),
@@ -345,7 +352,9 @@ function scheduleFromDraft(
             }
           : {}),
         // Only edited filters are sent; the server keeps the stored ones otherwise.
-        ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters) ? { filters } : {}),
+        ...(sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
+          ? { filters }
+          : {}),
       };
     }
     case "fixed": {
@@ -372,6 +381,8 @@ export function draftToUpsert(
   gateScripts = false,
   /** Only where the task's environment takes thread modes, as apps/web sends it. */
   threadModes = false,
+  /** The saved task's schedule type now, which another client may have changed. */
+  liveScheduleType?: ScheduledTask["schedule"]["type"],
 ):
   | { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> }
   | { readonly problems: ReadonlyArray<DraftProblem> } {
@@ -418,7 +429,11 @@ export function draftToUpsert(
       resolve(msg("Enter the path of the checkout to run in.")),
     );
   }
-  const schedule = scheduleFromDraft(draft, "error" in parsed ? [] : parsed.filters);
+  const schedule = scheduleFromDraft(
+    draft,
+    "error" in parsed ? [] : parsed.filters,
+    cannotInheritWebhookSettings(draft.savedScheduleType, liveScheduleType),
+  );
   const modelSelection: ModelSelection = {
     instanceId: draft.modelInstanceId,
     model: draft.model.trim(),

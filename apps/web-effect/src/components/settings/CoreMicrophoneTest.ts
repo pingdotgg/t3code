@@ -113,6 +113,7 @@ const RecordMicrophone = Mount.makeStream(
         const stopRecorder = Effect.sync(() => recorder.state !== "inactive" && recorder.stop());
         const startedAt = performance.now();
         const chunks: Blob[] = [];
+        let disconnected = false;
         // The MediaRecorder bridge: its DOM events become capture events.
         recorder.addEventListener("dataavailable", ({ data }) => {
           if (data.size) chunks.push(data);
@@ -120,6 +121,8 @@ const RecordMicrophone = Mount.makeStream(
         recorder.addEventListener("stop", () => {
           stream.getTracks().forEach((track) => track.stop());
           const blob = new Blob(chunks, { type: recorder.mimeType });
+          // A disconnect already said why nothing was recorded.
+          if (!blob.size && disconnected) return;
           emit(
             blob.size
               ? {
@@ -138,6 +141,7 @@ const RecordMicrophone = Mount.makeStream(
           track.addEventListener(
             "ended",
             () => {
+              disconnected = true;
               emit({ _tag: "Failed", message: msg("The microphone disconnected.") });
               if (recorder.state !== "inactive") recorder.stop();
             },

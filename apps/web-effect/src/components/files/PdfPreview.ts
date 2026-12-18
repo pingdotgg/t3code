@@ -79,7 +79,7 @@ export const PdfPreviewMessage = UiSchema.TaggedEnum({
   PressedFitWidth: {},
   PressedFindShortcut: {},
   ChangedQuery: { value: Schema.String },
-  PressedNextMatch: {},
+  PressedNextMatch: { backward: Schema.Boolean },
   PressedCloseFind: {},
   StartedSearch: {},
   FoundMatches: { query: Schema.String, matches: Schema.Array(Schema.Number) },
@@ -213,10 +213,10 @@ export const PdfPreview = Html.component({
           ),
     ChangedQuery: ($, { value }) =>
       $.evolve({ query: value, matches: [], match: 0, findError: null }),
-    PressedNextMatch: ($) => {
+    PressedNextMatch: ($, { backward }) => {
       const { matches } = $.model;
       if (matches.length === 0) return $;
-      const next = ($.model.match + 1) % matches.length;
+      const next = ($.model.match + (backward ? -1 : 1) + matches.length) % matches.length;
       return $.evolve({
         match: next,
         jump: { seq: ($.model.jump?.seq ?? 0) + 1, page: matches[next] ?? 0 },
@@ -338,7 +338,7 @@ export const PdfPreview = Html.component({
                       press.composing
                         ? undefined
                         : press.key === "Enter"
-                          ? PdfPreviewMessage.PressedNextMatch()
+                          ? PdfPreviewMessage.PressedNextMatch({ backward: press.shift })
                           : findKey(press),
                     { preventDefault: true },
                   ),
@@ -358,7 +358,7 @@ export const PdfPreview = Html.component({
                         variant: "ghost",
                         size: "icon-xs",
                         disabled: model.matches.length === 0,
-                        onPress: PdfPreviewMessage.PressedNextMatch(),
+                        onPress: PdfPreviewMessage.PressedNextMatch({ backward: false }),
                       })
                         .attr("aria-label", m(msg("Next matching page")))
                         .children(LucideIcon(h, ChevronDown))

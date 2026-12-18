@@ -1,24 +1,19 @@
-import { Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
 import { ArrowLeft, ArrowRight } from "lucide";
 
-import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { LucideIcon } from "../../ui/index.ts";
 import { applyTrafficLightInset, windowChrome } from "./desktopShell.ts";
+import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 
 const HistoryDirection = Schema.Literals(["back", "forward"]);
 type HistoryDirection = typeof HistoryDirection.Type;
-
-const QuitHint = Schema.Literals(["hold", "double-click"]);
-type QuitHint = typeof QuitHint.Type;
 
 const Bounds = Schema.Struct({
   left: Schema.Number,
@@ -38,7 +33,6 @@ const SwipeIndicator = Schema.Struct({
 type SwipeIndicator = typeof SwipeIndicator.Type;
 
 const Message = UiSchema.TaggedEnum({
-  ChangedQuitHint: { hint: Schema.NullOr(QuitHint) },
   ChangedSwipe: { swipe: SwipeIndicator },
   HidSwipe: {},
   Swiped: { direction: HistoryDirection },
@@ -48,43 +42,6 @@ type Message = typeof Message.Type;
 export const DesktopWindowChromeEvents = UiSchema.TaggedEnum({
   RequestedHistory: { direction: HistoryDirection },
 });
-
-const HOLD_HINT_LINGER_MS = 1200;
-
-/** apps/web's QuitHoldOverlay: the hint while ⌘Q is held, so a stray press doesn't quit. */
-const quitHints = Stream.unwrap(
-  Effect.map(DesktopShell.DesktopShell, (shell) =>
-    Stream.suspend(() => {
-      let pressed: QuitHint = "hold";
-      return shell.quitShortcutHints.pipe(
-        Stream.switchMap((hint) => {
-          if (hint.state === "down") {
-            pressed = hint.mode;
-            return Stream.make(hint.mode);
-          }
-          return pressed === "double-click"
-            ? Stream.make(null)
-            : Stream.fromEffect(Effect.as(Effect.sleep(HOLD_HINT_LINGER_MS), null));
-        }),
-        Stream.map((hint) => Message.ChangedQuitHint({ hint })),
-      );
-    }),
-  ),
-);
-
-/**
- * Dialogs and menus here sit in the browser's top layer, which paints over any z-index, so the
- * quit hint joins it as it appears, above whatever popup was already open (apps/web's z-[150]).
- */
-const RaiseToTopLayer = Mount.make("RaiseToTopLayer", { args: {} }, (node: HTMLElement) =>
-  Effect.sync(() => {
-    if ("showPopover" in node) {
-      node.popover = "manual";
-      node.showPopover();
-    }
-    return Component.noop;
-  }),
-);
 
 const SWIPE_TRIGGER_DISTANCE = 120;
 // Movement needed before the gesture picks an axis; first events are often diagonal.
@@ -306,16 +263,13 @@ export const DesktopWindowChrome = Html.component({
   name: "DesktopWindowChrome",
   props: Schema.Struct({}),
   model: Schema.Struct({
-    quitHint: Schema.NullOr(QuitHint),
     swipe: Schema.NullOr(SwipeIndicator),
   }),
   message: Message,
   events: DesktopWindowChromeEvents,
-  reads: { i18n: I18n },
 }).make({
-  init: ($) => $.set({ quitHint: null, swipe: null }),
+  init: ($) => $.set({ swipe: null }),
   update: {
-    ChangedQuitHint: ($, { hint }) => $.evolve({ quitHint: hint }),
     ChangedSwipe: ($, { swipe }) => $.evolve({ swipe }),
     HidSwipe: ($) =>
       $.evolve({ swipe: (swipe) => (swipe === null ? null : { ...swipe, tracking: false }) }),
@@ -326,36 +280,13 @@ export const DesktopWindowChrome = Html.component({
     return [
       Subscription.make("window-chrome", windowChrome),
       Subscription.make("fullscreen-inset", fullscreenInset),
-      Subscription.make("quit-hint", quitHints),
       mac && Subscription.make("history-swipe", swipes),
     ];
   },
-  view: (h, model) => {
-    const m = messagesFor(h.reads.i18n.locale);
-    const shortcut = isMacPlatform(navigator.platform) ? "⌘Q" : "Ctrl+Q";
-    return h.div.class("contents").children(
-      model.quitHint !== null &&
-        h.div
-          .attr("role", "status")
-          // Resets the popover's own box (margin, border, background, centred inset).
-          .class(
-            "pointer-events-none fixed inset-x-0 top-[22%] bottom-auto z-[150] m-0 flex h-fit w-auto justify-center overflow-visible border-0 bg-transparent p-0",
-          )
-          .onMount(RaiseToTopLayer({}))
-          .children(
-            h.div
-              .class(
-                "rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl",
-              )
-              .children(
-                model.quitHint === "hold"
-                  ? m(msg`Hold ${{ shortcut }} or press twice to quit`)
-                  : m(msg`Press ${{ shortcut }} again to quit`),
-              ),
-          ),
-      model.swipe !== null && swipeIndicator(h, model.swipe),
-    );
-  },
+  view: (h, model) =>
+    h.div
+      .class("contents")
+      .children(QuitHoldOverlay(h, {}), model.swipe !== null && swipeIndicator(h, model.swipe)),
 });
 
 // A circle pinned to the edge of the main content that peeks in up to half its width.

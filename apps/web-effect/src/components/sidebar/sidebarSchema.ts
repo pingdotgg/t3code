@@ -645,7 +645,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** The draft is cleared and kept for undo. */
   DiscardedDraft: { discarded: DiscardedDraft },
   /** Undo put these drafts back; the others had new content. */
-  RestoredDrafts: { rows: Schema.Array(UnsentDraft), refused: Schema.Number },
+  /** `refused` drafts were written to since their discard, so Undo keeps offering them. */
+  RestoredDrafts: { rows: Schema.Array(UnsentDraft), refused: Schema.Array(DiscardedDraft) },
   PressedOpenDraft: { key: Schema.String },
   /** A row's issue badge, or its badge for a stack or several pull requests: the linked items. */
   PressedLinkedItemsBadge: { thread: ScopedThreadRef },

@@ -923,7 +923,7 @@ export const ImageLightboxRelay = Html.component({
                         h.div.class("absolute end-0 top-0 z-20").children(
                           Button(h, {
                             size: "icon",
-                            variant: "media-close",
+                            variant: "media-action",
                             element: dialog.initialFocus(dialog.close(h.button)),
                           })
                             .attr("aria-label", closeLabel)
@@ -951,8 +951,8 @@ export const ImageLightboxRelay = Html.component({
                             ),
                           model.attachable &&
                             Button(h, {
-                              size: "icon-micro",
-                              variant: "overlay",
+                              size: "icon",
+                              variant: "media-action",
                               onPress: Msg.PressedAddToChat(),
                               // apps/web keeps it focusable, so its tooltip still shows.
                               disabled: !attachEnabled(
@@ -963,17 +963,12 @@ export const ImageLightboxRelay = Html.component({
                             })
                               .attr("aria-label", attachLabel)
                               .attr("title", attachLabel)
-                              .children(
-                                LucideIcon(h, MessageSquarePlus, { size: 12 }).attr(
-                                  "class",
-                                  "size-3",
-                                ),
-                              ),
+                              .children(LucideIcon(h, MessageSquarePlus, { size: 16 })),
                           item?.edit !== undefined &&
                             !video &&
                             Button(h, {
                               size: "icon",
-                              variant: "media-close",
+                              variant: "media-action",
                               disabled: failed,
                               onPress: Msg.PressedDrawOnImage(),
                             })
@@ -984,7 +979,7 @@ export const ImageLightboxRelay = Html.component({
                           drawing === null &&
                             Button(h, {
                               size: "icon",
-                              variant: "media-close",
+                              variant: "media-action",
                               element: dialog.initialFocus(dialog.close(h.button)),
                             })
                               .attr("aria-label", closeLabel)

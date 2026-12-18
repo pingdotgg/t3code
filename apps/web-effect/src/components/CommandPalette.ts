@@ -3922,12 +3922,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                             return model.query.length === 0 && !press.shift
                               ? CommandPaletteMessage.PressedEnd()
                               : undefined;
-                          // apps/web: Escape steps back from file and content search only; from
-                          // a submenu it closes the palette, which Backspace on an empty query backs out of.
                           case "Escape":
-                            return searchMode || model.inputMode === "workspace-folder"
-                              ? CommandPaletteMessage.PressedBack()
-                              : undefined;
+                            return inSubview ? CommandPaletteMessage.PressedBack() : undefined;
                           case "Backspace":
                             return model.query.length === 0
                               ? CommandPaletteMessage.PressedBackspaceOnEmpty()
@@ -4063,7 +4059,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       searchMode ? m(msg("Open file")) : enterLabel,
                     ),
                     inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
-                    searchMode
+                    inSubview
                       ? FooterHint(h, ["Esc"], m(msg("Back")))
                       : FooterHint(h, ["Esc"], m(msg("Close"))),
                   ),

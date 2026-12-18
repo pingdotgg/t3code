@@ -104,7 +104,7 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
-import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
+import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -1270,17 +1270,15 @@ const SideChatPaneBase = Html.component({
                   // A side chat starts from its parent's context; apps/web shows no empty-state copy.
                   rows.length > 0 &&
                     // apps/web's side chat is a ChatView: its messages chip its provider's skills.
-                    MarkdownMentionCatalog(h, {
+                    MarkdownMentionScope(h, {
                       key: "markdown-mentions",
                       props: {
-                        mentions: markdownMentionsOf(
-                          Option.getOrNull(AsyncResult.value(h.queries.config)),
-                          snapshot.detail.provider,
-                          snapshot.meta.worktreePath ?? props.cwd,
-                        ),
+                        environmentId: props.environmentId,
+                        provider: snapshot.detail.provider,
+                        cwd: snapshot.meta.worktreePath ?? props.cwd,
                       },
-                      view: () =>
-                        ThreadTimeline(h, {
+                      slots: {
+                        content: ThreadTimeline(h, {
                           props: {
                             rows,
                             threadId: props.threadId,
@@ -1340,6 +1338,7 @@ const SideChatPaneBase = Html.component({
                             }
                           },
                         }),
+                      },
                     }),
                   snapshot.meta.queued.length > 0 &&
                     QueuedMessages(h, m, {

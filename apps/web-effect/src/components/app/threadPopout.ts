@@ -15,6 +15,8 @@ export const ThreadPopoutArgs = Schema.Struct({
   /** The thread is on the primary environment, whose services App already holds. */
   primary: Schema.Boolean,
   locale: Schema.String,
+  /** Labs Broadcast mode, which masks this window too. */
+  broadcasting: Schema.Boolean,
 });
 export type ThreadPopoutArgs = typeof ThreadPopoutArgs.Type;
 

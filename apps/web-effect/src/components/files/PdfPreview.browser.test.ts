@@ -12,14 +12,15 @@ import * as Toast from "../../ui/Toast.ts";
 import { PdfPreview } from "./PdfPreview.ts";
 
 /** Page 1's title is drawn in two runs with a font change, so pdf.js splits it into two spans. */
-function testPdf() {
-  const pages = [
-    {
-      box: "0 0 612 140",
-      text: "BT /F1 24 Tf 30 70 Td (Quarter) Tj /F2 24 Tf (ly outlook) Tj ET",
-    },
-    { box: "0 0 612 792", text: "BT /F1 24 Tf 30 700 Td (ISTANBUL office) Tj ET" },
-  ];
+const PLANNING_PAGES = [
+  {
+    box: "0 0 612 140",
+    text: "BT /F1 24 Tf 30 70 Td (Quarter) Tj /F2 24 Tf (ly outlook) Tj ET",
+  },
+  { box: "0 0 612 792", text: "BT /F1 24 Tf 30 700 Td (ISTANBUL office) Tj ET" },
+];
+
+function testPdf(pages: ReadonlyArray<{ box: string; text: string }> = PLANNING_PAGES) {
   const fonts = 3 + pages.length * 2;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -72,10 +73,10 @@ const Host = Html.component({
     }),
 });
 
-it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
+const mountPdf = (pdf: Blob) =>
   Effect.gen(function* () {
     const url = yield* Effect.acquireRelease(
-      Effect.sync(() => URL.createObjectURL(testPdf())),
+      Effect.sync(() => URL.createObjectURL(pdf)),
       (url) => Effect.sync(() => URL.revokeObjectURL(url)),
     );
     const container = yield* Effect.acquireRelease(
@@ -83,6 +84,12 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
       (container) => Effect.sync(() => container.remove()),
     );
     yield* Layer.build(BrowserHost.mount(Host, { url }, container));
+    return container;
+  });
+
+it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mountPdf(testPdf());
     const text = () => container.textContent ?? "";
     yield* Effect.promise(() =>
       expectElement.poll(text, { timeout: 20_000 }).toContain("1 / 2 pages"),
@@ -138,5 +145,39 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
       expectElement.poll(() => region?.querySelectorAll(".pdf-find-match").length).toBe(0),
     );
     expect(document.activeElement).toBe(region);
+  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live("Shift+Enter goes back through matching pages, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mountPdf(
+      testPdf(
+        [1, 2, 3].map((page) => ({
+          box: "0 0 612 792",
+          text: `BT /F1 24 Tf 30 700 Td (Budget page ${page}) Tj ET`,
+        })),
+      ),
+    );
+    const text = () => container.textContent ?? "";
+    yield* Effect.promise(() =>
+      expectElement.poll(text, { timeout: 20_000 }).toContain("1 / 3 pages"),
+    );
+    container.querySelector<HTMLElement>('[role="region"]')?.focus();
+    yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.querySelector('[role="searchbox"]') === document.activeElement)
+        .toBe(true),
+    );
+    yield* Effect.promise(() => userEvent.keyboard("budget"));
+    const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
+    yield* Effect.promise(() => expectElement.poll(status, { timeout: 20_000 }).toBe("1/3"));
+    yield* Effect.promise(() => userEvent.keyboard("{Shift>}{Enter}{/Shift}"));
+    yield* Effect.promise(() => expectElement.poll(status).toBe("3/3"));
+    yield* Effect.promise(() => expectElement.poll(text).toContain("3 / 3 pages"));
+    yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
+    yield* Effect.promise(() => expectElement.poll(status).toBe("1/3"));
+    yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
+    yield* Effect.promise(() => expectElement.poll(status).toBe("2/3"));
   }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );

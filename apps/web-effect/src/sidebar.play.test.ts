@@ -222,7 +222,7 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
 
     // A submenu replaces the list; Backspace on its empty query goes back to the root, as apps/web
-    // (where Escape closes the palette: pickerEscape.browser.test.ts).
+    // (as Escape does: pickerEscape.browser.test.ts).
     yield* play.press("k", mod);
     yield* play.type(search, ">appearance");
     yield* play.click(option("Change appearance"));
