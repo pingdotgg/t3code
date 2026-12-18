@@ -5,6 +5,7 @@ import { msg, T, useMessages } from "gt-react";
 import { PlusIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -164,14 +165,25 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     if (!content) {
       return;
     }
-    const selectedItem = Array.from(
-      content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
-    ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
-    if (!selectedItem) {
-      setSelectedIndicatorTop(null);
-      return;
-    }
-    setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
+    const measure = () => {
+      const selectedItem = Array.from(
+        content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
+      ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
+      // The docked picker is mounted while its popup is hidden, where every offset reads 0.
+      setSelectedIndicatorTop(
+        selectedItem && selectedItem.offsetHeight > 0
+          ? selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10
+          : null,
+      );
+    };
+    measure();
+    let laidOut = content.offsetHeight > 0;
+    // No prop says when a hidden popup is shown: it gets its layout a commit after it opens.
+    return observeResize(content, () => {
+      const wasLaidOut = laidOut;
+      laidOut = content.offsetHeight > 0;
+      if (laidOut !== wasLaidOut) measure();
+    });
   }, [
     // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
     props.instanceEntries,

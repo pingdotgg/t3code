@@ -349,6 +349,8 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
 }
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
+  /** A docked picker is mounted while closed, so its work outside the popup follows this. */
+  open: boolean;
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
@@ -394,8 +396,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
-  useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker to global keydown handlers while it is open
+  useLayoutEffect(() => {
+    if (props.open) return registerModelPickerContent(view.document);
+  }, [props.open, view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
@@ -441,58 +445,72 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
-        );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
+  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const initialInstanceId = (): ProviderInstanceId | "favorites" => {
+    if (
+      props.lockedProvider !== null ||
+      activeInstanceHasSelectableUnavailableModel ||
+      activeInstanceNeedsSetup
+    ) {
+      return props.activeInstanceId;
+    }
+    const hasPickableFavorite = favorites.some((favorite) => {
+      const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
+      return (
+        entry !== undefined &&
+        (modelOptionsByInstance.get(favorite.provider) ?? []).some(
+          (option) =>
+            option.slug === favorite.model &&
+            shouldIncludeModelPickerOption({
+              entry,
+              option,
+              activeInstanceId: props.activeInstanceId,
+              activeModel: activeModelSlug,
+            }),
+        )
+      );
+    });
+    return hasPickableFavorite ? "favorites" : props.activeInstanceId;
+  };
+  const initialExpandedLegacyInstances = () =>
+    new Set<ProviderInstanceId>(
+      activeModel?.isLegacy &&
+        !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
+        ? [props.activeInstanceId]
+        : [],
+    );
+  // The thread's backend opens expanded, so its models show without a click.
+  const initialExpandedSubProviderKeys = () =>
+    new Set<string>(
+      activeModel?.subProvider
+        ? [modelPickerSubProviderSectionKey(props.activeInstanceId, activeModel.subProvider)]
+        : [],
+    );
+  const [selectedInstanceId, setSelectedInstanceId] = useState(initialInstanceId);
+  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
+    initialExpandedLegacyInstances,
   );
+  const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(
+    initialExpandedSubProviderKeys,
+  );
+  const [wasOpen, setWasOpen] = useState(props.open);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    // A docked picker is mounted before it opens, and the thread's model can change in between.
+    if (props.open) {
+      setSearchQuery("");
+      setSelectedInstanceId(initialInstanceId());
+      setExpandedLegacyInstances(initialExpandedLegacyInstances());
+      setExpandedSubProviderKeys(initialExpandedSubProviderKeys());
+    }
+  }
+  // The render that opens the picker still holds the tab from before the reset above.
+  const refreshInstanceId = props.open && !wasOpen ? initialInstanceId() : selectedInstanceId;
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
-    gitCwd: props.workspaceCwd ?? null,
-    instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
+    gitCwd: props.open ? (props.workspaceCwd ?? null) : null,
+    instanceId: refreshInstanceId === "favorites" ? undefined : refreshInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
-  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
-    () =>
-      new Set<ProviderInstanceId>(
-        activeModel?.isLegacy &&
-          !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
-          ? [props.activeInstanceId]
-          : [],
-      ),
-  );
-  // The thread's backend opens expanded, so its models show without a click.
-  const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(
-    () =>
-      new Set<string>(
-        activeModel?.subProvider
-          ? [modelPickerSubProviderSectionKey(props.activeInstanceId, activeModel.subProvider)]
-          : [],
-      ),
-  );
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
@@ -973,7 +991,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
-      <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
+      {props.open ? <WindowKeyDownListener onKeyDown={onWindowKeyDown} /> : null}
       <div
         ref={pickerContentRef}
         className={cn(

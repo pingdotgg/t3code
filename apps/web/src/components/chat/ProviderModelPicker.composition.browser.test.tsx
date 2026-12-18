@@ -8,8 +8,11 @@ import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -59,6 +62,118 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
     </>
   );
 }
+
+const secondInstanceId = ProviderInstanceId.make("claude");
+
+function providerSnapshot(id: ProviderInstanceId, driver: string) {
+  return {
+    instanceId: id,
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+function DockedPicker() {
+  const [model, setModel] = useState("original");
+  const [secondProvider, setSecondProvider] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setSecondProvider(true)}>
+        Enable second provider
+      </button>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model={model}
+        lockedProvider={null}
+        instanceEntries={deriveProviderInstanceEntries([
+          ...(secondProvider ? [providerSnapshot(secondInstanceId, "claudeAgent")] : []),
+          providerSnapshot(instanceId, "codex"),
+        ])}
+        modelOptionsByInstance={
+          new Map([
+            [
+              instanceId,
+              [
+                { slug: "original", name: "Original model" },
+                { slug: "target", name: "Target model" },
+              ],
+            ],
+            [secondInstanceId, [{ slug: "other", name: "Other model" }]],
+          ])
+        }
+        triggerAriaLabel="Choose model"
+        effortColumn={<div>Effort</div>}
+        onInstanceModelChange={(_, selected) => setModel(selected)}
+      />
+    </>
+  );
+}
+
+it("mounts a docked picker's next open while closed, in its opening state", async () => {
+  await using screen = await render(<DockedPicker />);
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  const search = page.getByPlaceholder("Search models...");
+  const highlighted = () => document.querySelector("[data-highlighted]")?.textContent ?? null;
+  expect(document.querySelector("[data-model-picker-content]")).toBeNull();
+
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.poll(highlighted).toContain("Original model");
+  expect(document.body.style.overflow).toBe("hidden");
+  expect(isModelPickerOpen()).toBe(true);
+  await search.fill("Target");
+  await expect.poll(highlighted).toContain("Target model");
+  await userEvent.keyboard("{Escape}");
+
+  await expect.element(search).not.toBeVisible();
+  await expect.element(search).toHaveValue("");
+  expect(document.body.style.overflow).toBe("");
+  expect(isModelPickerOpen()).toBe(false);
+
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
+  await expect.poll(highlighted).toContain("Original model");
+  expect(isModelPickerOpen()).toBe(true);
+});
+
+it("places the provider marker on reopen after the providers changed while closed", async () => {
+  await using screen = await render(<DockedPicker />);
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  const search = page.getByPlaceholder("Search models...");
+  const markerOffsetFromSelected = () => {
+    const marker = document.querySelector<HTMLElement>("[data-model-picker-selected-indicator]");
+    const selected = document.querySelector<HTMLElement>(
+      `[data-model-picker-provider="${instanceId}"]`,
+    );
+    if (!marker || !selected) return null;
+    const markerRect = marker.getBoundingClientRect();
+    const selectedRect = selected.getBoundingClientRect();
+    return Math.round(
+      markerRect.top + markerRect.height / 2 - (selectedRect.top + selectedRect.height / 2),
+    );
+  };
+
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.poll(markerOffsetFromSelected).toBe(0);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeVisible();
+
+  await screen.getByRole("button", { name: "Enable second provider" }).click();
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.poll(markerOffsetFromSelected).toBe(0);
+});
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);

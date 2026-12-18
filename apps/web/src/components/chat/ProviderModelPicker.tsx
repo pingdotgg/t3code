@@ -14,12 +14,14 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
@@ -39,11 +41,9 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-/** Holds the page still behind the open picker; its lifetime is the popup element's. */
-function lockBackgroundScroll(popup: HTMLElement | null) {
-  if (!popup) return;
-  const ownerDocument = popup.ownerDocument;
-  const ownerWindow = ownerDocument.defaultView ?? window;
+/** Holds the page still behind the picker while it is open. */
+function lockBackgroundScroll(ownerWindow: Window) {
+  const ownerDocument = ownerWindow.document;
   const { documentElement, body } = ownerDocument;
   const previousDocumentOverscrollBehavior = documentElement.style.overscrollBehavior;
   const previousBodyOverflow = body.style.overflow;
@@ -168,6 +168,18 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const view = useOwnerWindow();
+  // Mounting the docked picker is most of the wait when it opens. After its first open the popup
+  // stays mounted, and each finished close replaces its contents with a hidden new copy, so the
+  // next open shows a picker in its opening state without mounting one.
+  const [hasOpened, setHasOpened] = useState(false);
+  if (docked && isMenuOpen && !hasOpened) setHasOpened(true);
+  const keepMounted = docked && hasOpened;
+  const [completedCloses, setCompletedCloses] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the owning document still while the picker is open; a kept-mounted popup outlives its opens, so the popup element's lifetime no longer says when
+  useLayoutEffect(() => {
+    if (isMenuOpen) return lockBackgroundScroll(view);
+  }, [isMenuOpen, view]);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -318,6 +330,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      open={isMenuOpen}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -377,6 +390,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
+        if (!open && keepMounted) setCompletedCloses((count) => count + 1);
         const target = takeOpenTarget(triggerRef.current);
         if (open && docked && target) openTarget(target);
       }}
@@ -486,14 +500,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       <PopoverPopup
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         aria-label={gt`Choose model`}
-        ref={(popup) => {
-          popupRef.current = popup;
-          const unlock = lockBackgroundScroll(popup);
-          return () => {
-            popupRef.current = null;
-            unlock?.();
-          };
-        }}
+        ref={popupRef}
+        keepMounted={keepMounted}
         initialFocus={isCoarsePointer ? popupRef : searchInputRef}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
@@ -505,8 +513,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         padding="none"
         touchBackdrop
       >
+        {/* The shared popup registers itself only when closing unmounts it. */}
+        {keepMounted && isMenuOpen ? <OpenPopupRegistration /> : null}
         {props.effortColumn ? (
-          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+          // Only a docked popup stays mounted, so only its contents are replaced.
+          <DockedPickerContext key={completedCloses} value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) flex-col">
               {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}
