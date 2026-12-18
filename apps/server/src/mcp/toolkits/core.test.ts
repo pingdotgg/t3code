@@ -501,6 +501,57 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
   );
 });
 
+it.effect("allows an agent to pop out only its own child", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const otherThreadId = ThreadId.make("mcp-core-child");
+    for (const target of [undefined, threadId, otherThreadId, ThreadId.make("unrelated")]) {
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: { action: "pop_out", ...(target === undefined ? {} : { threadId: target }) },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      if (target === otherThreadId) expect(result.isError).not.toBe(true);
+      else
+        expect(declaredFailure(result)).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining("cannot pop itself out"),
+        });
+    }
+    expect(dispatched).toMatchObject([{ type: "thread.detach", threadId: otherThreadId }]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: () => ({
+          getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+          getProjectThreadRecords: ({ threadId: id }) => {
+            const shell = McpToolAccessTestkit.liveThreadShell(id);
+            return Effect.succeed(
+              McpToolAccessTestkit.idleThreadProjection({
+                ...shell,
+                lineage: {
+                  ...shell.lineage,
+                  parentThreadId: id === ThreadId.make("mcp-core-child") ? threadId : null,
+                },
+              }),
+            );
+          },
+          dispatch: (command) => {
+            dispatched.push(command);
+            return Effect.succeed({ sequence: 1 } as never);
+          },
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
