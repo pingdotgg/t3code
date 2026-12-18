@@ -184,7 +184,7 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       const streamResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
+            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
             {
               headers: { cookie },
             },
@@ -209,8 +209,22 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
         assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
       }
       assert.deepStrictEqual(seenStreamOptions, [
-        { compactTurnItems: false, dedupeBodies: false, compactIds: false },
-        { compactTurnItems: true, dedupeBodies: true, compactIds: true },
+        {
+          compactTurnItems: false,
+          dedupeBodies: false,
+          compactIds: false,
+          textDeltas: false,
+          compactItemBodies: false,
+          pruneOffWindowMessages: false,
+        },
+        {
+          compactTurnItems: true,
+          dedupeBodies: true,
+          compactIds: true,
+          textDeltas: true,
+          compactItemBodies: true,
+          pruneOffWindowMessages: true,
+        },
       ]);
 
       const defaultHistoryResponse = yield* Effect.promise(() =>
@@ -230,7 +244,7 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       const historyResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1&compactIds=1`,
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1&compactIds=1&compactItemBodies=1`,
             { headers: { cookie } },
           ),
         ),
