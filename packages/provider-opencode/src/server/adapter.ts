@@ -51,7 +51,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1100,7 +1099,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: options.environment,
+          // An external server keeps the environment it was started with.
+          environment: {
+            ...options.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+          },
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",

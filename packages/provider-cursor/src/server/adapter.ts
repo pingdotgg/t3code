@@ -1065,6 +1065,7 @@ const addCursorTurnUsage = (
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
+  readonly environmentKey: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -2857,6 +2858,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly reportLaunch?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
+          const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
+            openInput.runtimePolicy,
+          );
+          const runtimeEnvironment = ProviderAdapter.runtimePolicyEnvironment(
+            openInput.runtimePolicy,
+          );
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
           const storeCwd =
             openInput.storeCwd ??
@@ -2870,6 +2877,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
+            existing.environmentKey === environmentKey &&
             existing.session.isAlive?.() !== false
           ) {
             return existing;
@@ -2906,6 +2914,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               operation: openInput.operation,
               ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
               storeCwd,
+              ...(Object.keys(runtimeEnvironment).length === 0
+                ? {}
+                : { environment: runtimeEnvironment }),
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
@@ -2919,6 +2930,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const next = {
             nativeThreadId: sdkSession.agentId,
             storeCwd,
+            environmentKey,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);

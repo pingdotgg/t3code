@@ -169,6 +169,16 @@ describe("Antigravity process environment", () => {
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
   });
 
+  it("preserves workspace GH_TOKEN through the isolated child environment", () => {
+    const spawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      baseEnv: { PATH: "/usr/bin", GH_TOKEN: "ghp_agy_work" },
+    });
+    expect(spawn.env?.GH_TOKEN).toBe("ghp_agy_work");
+  });
+
   it("isolates TEMP and TMP to the profile directory on Windows", () => {
     const windowsProfile: AntigravityProfile = {
       platform: "win32",

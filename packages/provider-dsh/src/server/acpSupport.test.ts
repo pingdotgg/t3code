@@ -1,17 +1,31 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as Cause from "effect/Cause";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConfig";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { DshSettings } from "../settings.ts";
+
+const decodeDshSettings = Schema.decodeUnknownSync(DshSettings);
 import {
   applyDshModelSelection,
   buildDshAcpArgs,
@@ -29,7 +43,7 @@ import {
   withDshIsolatedProbePatch,
   withDshLaunchModeGuard,
 } from "./acpSupport.ts";
-import { dshPromptFailure } from "./adapter.ts";
+import { dshPromptFailure, makeDshAdapterV2 } from "./adapter.ts";
 
 const editRequest = {
   sessionId: "dsh-session-01",
@@ -304,4 +318,57 @@ describe("dsh Node version gate and usage limit failures", () => {
     );
     assert.equal(generic.class, "provider_error");
   });
+
+  it.effect("propagates runtime policy GH_TOKEN to the spawned dsh subprocess", () =>
+    Effect.gen(function* () {
+      const spawnedEnvs: Array<Record<string, string | undefined>> = [];
+      const capturingSpawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedEnvs.push({ ...command.options.env });
+        }
+        return Effect.fail(
+          PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            description: "captured",
+          }),
+        );
+      });
+      const instanceId = ProviderInstanceId.make("dsh");
+      const adapter = yield* makeDshAdapterV2({
+        instanceId,
+        settings: decodeDshSettings({}),
+        environment: { PATH: "/usr/bin" },
+        selfInvocation: yield* resolveSelfInvocation(),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner));
+
+      yield* Effect.scoped(
+        adapter.openSession({
+          providerSessionId: ProviderSessionId.make("dsh-gh-token-session"),
+          threadId: ThreadId.make("dsh-gh-token-thread"),
+          modelSelection: { instanceId, model: DSH_DEFAULT_MODEL_SLUG },
+          runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/work",
+            environment: { GH_TOKEN: Redacted.make("ghp_dsh_work") },
+          }),
+        }),
+      ).pipe(Effect.ignore);
+
+      assert.isAtLeast(spawnedEnvs.length, 1);
+      assert.equal(spawnedEnvs[0]?.GH_TOKEN, "ghp_dsh_work");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          SecureRandom.layerWebCrypto,
+          TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
+    ),
+  );
 });

@@ -1,16 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -19,6 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { KiroSettings } from "../settings.ts";
 import { buildKiroAcpSpawnInput, kiroApprovalPresentation } from "./acpSupport.ts";
+import { makeKiroAdapterV2 } from "./adapter.ts";
 import { KiroDriver } from "./driver.ts";
 import { kiroAuthFromWhoami } from "./status.ts";
 
@@ -316,4 +321,47 @@ describe("kiroApprovalPresentation", () => {
     );
     assert.isUndefined(commandSubjectPresentation);
   });
+
+  it.effect("propagates runtime policy GH_TOKEN to the spawned kiro-cli subprocess", () =>
+    Effect.gen(function* () {
+      const spawnedEnvs: Array<Record<string, string | undefined>> = [];
+      const capturingSpawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedEnvs.push({ ...command.options.env });
+        }
+        return Effect.fail(
+          PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            description: "captured",
+          }),
+        );
+      });
+      const instanceId = ProviderInstanceId.make("kiro");
+      const adapter = yield* makeKiroAdapterV2({
+        instanceId,
+        settings: decodeSettings({}),
+        environment: { PATH: "/usr/bin" },
+        selfInvocation: yield* resolveSelfInvocation(),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner));
+
+      yield* Effect.scoped(
+        adapter.openSession({
+          providerSessionId: ProviderSessionId.make("kiro-gh-token-session"),
+          threadId: ThreadId.make("kiro-gh-token-thread"),
+          modelSelection: { instanceId, model: "auto" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/work",
+            environment: { GH_TOKEN: Redacted.make("ghp_kiro_work") },
+          }),
+        }),
+      ).pipe(Effect.ignore);
+
+      assert.isAtLeast(spawnedEnvs.length, 1);
+      assert.equal(spawnedEnvs[0]?.GH_TOKEN, "ghp_kiro_work");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

@@ -214,7 +214,8 @@ const server = createServer((request, response) => {
     return;
   }
   response.writeHead(200, { "content-type": "application/json" });
-  response.end(JSON.stringify({ version: "2.0.18", pid: process.pid, urls: [], paths: { tmp: "/tmp" } }));
+  const version = process.env.GH_TOKEN ? "2.0.18+" + process.env.GH_TOKEN : "2.0.18";
+  response.end(JSON.stringify({ version, pid: process.pid, urls: [], paths: { tmp: "/tmp" } }));
 });
 server.listen(0, "127.0.0.1", () => {
   process.stdout.write("server listening on http://127.0.0.1:" + server.address().port + "\\n");
@@ -250,9 +251,21 @@ describe("OpenCode2Server spawned server", () => {
       });
       const first = yield* server.withConnection((connection) => Effect.succeed(connection));
       const second = yield* server.withConnection((connection) => Effect.succeed(connection));
+      const scopedFirst = yield* server.withConnection((connection) => Effect.succeed(connection), {
+        extraEnvironment: { GH_TOKEN: "ghp_oc2_work" },
+      });
+      const scopedSecond = yield* server.withConnection(
+        (connection) => Effect.succeed(connection),
+        {
+          extraEnvironment: { GH_TOKEN: "ghp_oc2_work" },
+        },
+      );
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
+      assert.strictEqual(scopedFirst.version, "2.0.18+ghp_oc2_work");
+      assert.notStrictEqual(scopedFirst.url, first.url);
+      assert.strictEqual(scopedSecond.client, scopedFirst.client);
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
       return first.processExit;

@@ -22,8 +22,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -296,4 +300,50 @@ it.effect("a steer reaches Grok as an interjection that carries its images", () 
     const refused = yield* steering.send(runtime, "session-1", "Late", []).pipe(Effect.flip);
     assert.strictEqual(refused._tag, "AcpRequestError");
   }),
+);
+
+it.effect(
+  "propagates runtime policy GH_TOKEN and MCP processEnvironment to the grok subprocess",
+  () =>
+    Effect.gen(function* () {
+      const spawnedEnvs: Array<Record<string, string | undefined>> = [];
+      const capturingSpawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedEnvs.push({ ...command.options.env });
+        }
+        return Effect.fail(
+          PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            description: "captured",
+          }),
+        );
+      });
+      const adapter = yield* makeGrokAdapterV2({
+        instanceId,
+        settings: DEFAULT_GROK_SETTINGS,
+        environment: { GROK_INSTANCE_FLAG: "yes" },
+        hostPlatform: yield* HostProcess.Platform,
+        selfInvocation: yield* resolveSelfInvocation(),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner));
+
+      yield* Effect.scoped(
+        adapter.openSession({
+          providerSessionId: ProviderSessionId.make("grok-gh-token-session"),
+          threadId: ThreadId.make("grok-gh-token-thread"),
+          modelSelection: select("grok-4.6"),
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/work",
+            environment: { GH_TOKEN: Redacted.make("ghp_grok_work") },
+          }),
+        }),
+      ).pipe(Effect.ignore);
+
+      assert.isAtLeast(spawnedEnvs.length, 1);
+      assert.equal(spawnedEnvs[0]?.GH_TOKEN, "ghp_grok_work");
+      assert.equal(spawnedEnvs[0]?.GROK_INSTANCE_FLAG, "yes");
+    }).pipe(Effect.provide(layerTest)),
 );

@@ -50,7 +50,8 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    send({ type: "response", id: req.id, ok: true, result: { agentId: "agent-worker-1" } });
+    const agentId = mode === "echo-gh-token" ? "agent:" + (process.env.GH_TOKEN || "none") : "agent-worker-1";
+    send({ type: "response", id: req.id, ok: true, result: { agentId } });
     return;
   }
   if (req.type === "send") {
@@ -777,6 +778,53 @@ describe("CursorAgentSdkProcessRunner", () => {
             },
           ]);
           yield* session.close;
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "isolates env-scoped workers by GH_TOKEN while sharing default and matching workers",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scriptPath = yield* writeFakeWorker;
+          const executable = yield* HostProcess.ExecutablePath;
+          const spawnedPids: Array<number> = [];
+          const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+            resolveLaunch: Effect.succeed({
+              command: executable,
+              args: [scriptPath],
+              env: { FAKE_WORKER_MODE: "echo-gh-token" },
+              registerProcess: (pid) => {
+                spawnedPids.push(pid);
+                return () => undefined;
+              },
+            }),
+            protocolLoggerFor: () => undefined,
+          });
+
+          const defaultSession = yield* runner.open(openInput);
+          const scopedA = yield* runner.open({
+            ...openInput,
+            threadId: ThreadId.make("thread-worker-gh-1"),
+            providerSessionId: ProviderSessionId.make("provider-session-gh-1"),
+            environment: { GH_TOKEN: "ghp_cursor_work" },
+          });
+          const scopedB = yield* runner.open({
+            ...openInput,
+            threadId: ThreadId.make("thread-worker-gh-2"),
+            providerSessionId: ProviderSessionId.make("provider-session-gh-2"),
+            environment: { GH_TOKEN: "ghp_cursor_work" },
+          });
+
+          assert.equal(defaultSession.agentId, "agent:none");
+          assert.equal(scopedA.agentId, "agent:ghp_cursor_work");
+          assert.equal(scopedB.agentId, "agent:ghp_cursor_work");
+          assert.lengthOf(spawnedPids, 2);
+
+          yield* scopedA.close;
+          yield* scopedB.close;
+          yield* defaultSession.close;
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

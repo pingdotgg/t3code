@@ -1,3 +1,4 @@
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 // One OpenCode 2 process serves all directories; share it across instance threads.
 import type { OpenCodeClient } from "@opencode/client/effect";
@@ -8,6 +9,8 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
 
@@ -30,6 +33,7 @@ export class OpenCode2Server extends Context.Service<
   {
     readonly withConnection: <A, E, R>(
       use: (connection: OpenCode2Connection) => Effect.Effect<A, E, R>,
+      options?: { readonly extraEnvironment?: Readonly<Record<string, string>> },
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
     /** Drops a configured server's verified connection, so the next use reads its version again. */
     readonly forget: Effect.Effect<void>;
@@ -169,22 +173,73 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
-  const owner = yield* OpenCodeServerOwner.make({
-    binaryPath: input.binaryPath,
-    directory: input.directory,
-    environment: serverEnvironment(input.environment, password),
-    verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
+  const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+  const serverScope = yield* Effect.scope;
+  const makeOwnedEntry = Effect.fn("OpenCode2Server.makeOwnedEntry")(function* (
+    environment: NodeJS.ProcessEnv,
+  ) {
+    let entryLatest: OpenCode2Connection | undefined;
+    const entryOwner = yield* OpenCodeServerOwner.make({
+      binaryPath: input.binaryPath,
+      directory: input.directory,
+      environment: serverEnvironment(environment, password),
+      verify: (url) =>
+        connectTo(url, password, false).pipe(
+          Effect.tap((connection) =>
+            Effect.sync(() => {
+              entryLatest = connection;
+            }),
+          ),
+          Effect.flatMap(remember),
+        ),
+    }).pipe(
+      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+      Effect.provideService(Scope.Scope, serverScope),
+    );
+    return {
+      owner: entryOwner,
+      getLatest: () => entryLatest,
+    };
   });
+  const defaultEntry = yield* makeOwnedEntry(input.environment);
+  const ownersByEnvKey = new Map<string, typeof defaultEntry>();
+  const ownersLock = yield* Semaphore.make(1);
+  const resolveEntry = (extraEnvironment?: Readonly<Record<string, string>>) => {
+    const entries = Object.entries(extraEnvironment ?? {});
+    if (entries.length === 0) return Effect.succeed(defaultEntry);
+    const envKey = ProviderAdapter.runtimePolicyEnvironmentKey({
+      environment: Object.fromEntries(entries.map(([name, value]) => [name, Redacted.make(value)])),
+    });
+    return ownersLock.withPermits(1)(
+      Effect.suspend(() => {
+        const existing = ownersByEnvKey.get(envKey);
+        if (existing !== undefined) return Effect.succeed(existing);
+        return makeOwnedEntry({ ...input.environment, ...extraEnvironment }).pipe(
+          Effect.tap((entry) =>
+            Effect.sync(() => {
+              ownersByEnvKey.set(envKey, entry);
+            }),
+          ),
+        );
+      }),
+    );
+  };
   return OpenCode2Server.of({
-    withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
-      return owner.withServer((server) =>
-        latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
-          : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
-      );
+    withConnection: Effect.fn("OpenCode2Server.withConnection")(function* (use, options) {
+      const entry = yield* resolveEntry(options?.extraEnvironment);
+      return yield* entry.owner.withServer((server) => {
+        const verifiedConnection = entry.getLatest();
+        return verifiedConnection?.url === server.url
+          ? use({ ...verifiedConnection, processExit: server.exitCode.pipe(Effect.asVoid) })
+          : Effect.die(new Error("OpenCode 2 server was lent before verification."));
+      });
     }),
     forget: Effect.void,
-    closeIdle: owner.closeIdle,
+    closeIdle: Effect.forEach(
+      [defaultEntry, ...ownersByEnvKey.values()],
+      (entry) => entry.owner.closeIdle,
+      { concurrency: "unbounded", discard: true },
+    ),
     connections,
   });
 });
