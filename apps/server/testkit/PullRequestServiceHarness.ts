@@ -206,7 +206,7 @@ export function makePullRequestServiceHarness(
                     input.onProjectRead?.();
                     input.onListShells?.();
                   }).pipe(Effect.andThen(projects.listShells(options))),
-                getShell: (projectId, workspaceRoot) =>
+                getShell: (projectId, workspaceRoot, repositoryLookup) =>
                   Effect.sync(() => {
                     input.onProjectRead?.();
                   }).pipe(
@@ -214,7 +214,7 @@ export function makePullRequestServiceHarness(
                       input.checkoutProject?.id === projectId &&
                         input.checkoutProject.workspaceRoot === workspaceRoot
                         ? Effect.succeedSome(input.checkoutProject)
-                        : projects.getShell(projectId, workspaceRoot),
+                        : projects.getShell(projectId, workspaceRoot, repositoryLookup),
                     ),
                   ),
               }),
