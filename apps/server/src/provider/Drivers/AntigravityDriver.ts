@@ -35,7 +35,6 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -44,7 +43,6 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
@@ -59,7 +57,6 @@ import {
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
-  antigravityThinkingConfig,
   isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -375,31 +372,6 @@ function refreshFailureDetail(cause: unknown) {
     : REFRESH_FAILED;
 }
 
-const hasReasoningSelectDefault = (model: ServerProvider["models"][number]): boolean =>
-  model.capabilities?.optionDescriptors?.some(
-    (descriptor) =>
-      descriptor.type === "select" &&
-      descriptor.role === "reasoning" &&
-      descriptor.currentValue !== undefined,
-  ) === true;
-
-const hasReasoningSelectWithoutDefault = (model: ServerProvider["models"][number]): boolean =>
-  model.capabilities?.optionDescriptors?.some(
-    (descriptor) =>
-      descriptor.type === "select" &&
-      descriptor.role === "reasoning" &&
-      descriptor.currentValue === undefined,
-  ) === true;
-
-const currentModelOptionValue = (
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-): string | undefined => {
-  const model = configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
-  );
-  return model?.type === "select" && model.currentValue.trim() ? model.currentValue : undefined;
-};
-
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
@@ -501,45 +473,12 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const matchingCachedStatus =
+    const rememberedMetadata =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? cachedStatus
+        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
         : undefined;
-    const rememberedMetadata = matchingCachedStatus
-      ? { version: matchingCachedStatus.version, slashCommands: matchingCachedStatus.slashCommands }
-      : undefined;
-    const cachedModels = matchingCachedStatus?.models ?? [];
-    const knownCatalogModels = new Set<string>(cachedModels.map((model) => model.slug));
-    const modelsWithReasoningDefault = new Set<string>(
-      cachedModels.filter(hasReasoningSelectDefault).map((model) => model.slug),
-    );
-    const modelsMissingReasoningDefault = new Set<string>(
-      cachedModels.filter(hasReasoningSelectWithoutDefault).map((model) => model.slug),
-    );
-    const attemptedCatalogModels = new Set<string>();
-    const backgroundCatalogRefresh = yield* FiberHandle.make();
-    const forgetCatalog = Effect.sync(() => {
-      knownCatalogModels.clear();
-      modelsWithReasoningDefault.clear();
-      modelsMissingReasoningDefault.clear();
-      attemptedCatalogModels.clear();
-    });
-    // Not for paths the background probe itself runs: clearing the handle interrupts its own fiber.
-    const clearCatalogKnowledge = FiberHandle.clear(backgroundCatalogRefresh).pipe(
-      Effect.andThen(forgetCatalog),
-    );
-    const recordProbedThinkingConfig = (
-      configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-    ) => {
-      const currentModel = currentModelOptionValue(configOptions);
-      const thinking = antigravityThinkingConfig(configOptions);
-      if (currentModel !== undefined && thinking?.currentValue !== undefined) {
-        modelsWithReasoningDefault.add(currentModel);
-        modelsMissingReasoningDefault.delete(currentModel);
-      }
-    };
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -873,7 +812,7 @@ export const AntigravityDriver: ProviderDriver<
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? forgetCatalog.pipe(Effect.andThen(provider.onAuthRequired))
+                ? provider.onAuthRequired
                 : Effect.void,
             ),
           ),
@@ -1010,7 +949,6 @@ export const AntigravityDriver: ProviderDriver<
         "getEvents" | "drainEvents" | "setModel"
       >,
     ) {
-      recordProbedThinkingConfig(started.sessionSetupResult.configOptions);
       yield* provider.onSessionStarted(started);
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
@@ -1018,8 +956,7 @@ export const AntigravityDriver: ProviderDriver<
           return Deferred.succeed(event.acknowledge, undefined).pipe(Effect.asVoid);
         }
         if (event._tag === "ConfigOptionsUpdated") {
-          recordProbedThinkingConfig(event.configOptions);
-          return provider.onConfigOptionsUpdated(event.configOptions, { fromCatalogProbe: true });
+          return provider.onConfigOptionsUpdated(event.configOptions, { reportsDefaults: true });
         }
         return event._tag === "AvailableCommandsUpdated"
           ? provider.onAvailableCommands(event.availableCommands)
@@ -1038,14 +975,6 @@ export const AntigravityDriver: ProviderDriver<
         yield* runtime.setModel(current).pipe(Effect.ignore);
       }
       yield* runtime.drainEvents;
-      const snapshot = yield* provider.snapshot.getSnapshot;
-      for (const model of snapshot.models) {
-        knownCatalogModels.add(model.slug);
-        modelsMissingReasoningDefault.delete(model.slug);
-        if (hasReasoningSelectDefault(model)) {
-          modelsWithReasoningDefault.add(model.slug);
-        }
-      }
     }, Effect.scoped);
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
@@ -1053,13 +982,10 @@ export const AntigravityDriver: ProviderDriver<
       makeRuntime: makeDisposableRuntime,
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
-        clearCatalogKnowledge.pipe(
-          Effect.andThen(Effect.suspend(() => provider.onSignedIn)),
+        Effect.suspend(() => provider.onSignedIn).pipe(
           Effect.andThen(publishCatalog(started, runtime)),
         ),
-      onSignedOut: clearCatalogKnowledge.pipe(
-        Effect.andThen(Effect.suspend(() => provider.onSignedOut)),
-      ),
+      onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
@@ -1272,99 +1198,6 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
-    const runCatalogRefresh = Effect.fn("AntigravityDriver.runCatalogRefresh")(
-      function* () {
-        const processScope = yield* Scope.make();
-        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
-        yield* authFlow
-          .withProcess(
-            Scope.close(processScope, Exit.void),
-            Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime({});
-              const started = yield* runtime.start();
-              yield* publishCatalog(started, runtime);
-            }),
-          )
-          .pipe(Effect.provideService(Scope.Scope, processScope));
-      },
-      Effect.scoped,
-      Effect.timeoutOrElse({
-        duration: "90 seconds",
-        orElse: () =>
-          Effect.fail(
-            new ProviderDriverError({
-              driver: DRIVER,
-              instanceId,
-              detail: "Antigravity model refresh timed out. Try again or check Google sign-in.",
-            }),
-          ),
-      }),
-    );
-
-    // Live sessions omit `currentValue` so thread overrides cannot overwrite catalog defaults.
-    // Probe once in the background when a session reveals a new or default-less model.
-    const scheduleCatalogRefreshFor = Effect.fn("AntigravityDriver.scheduleCatalogRefreshFor")(
-      function* (slugs: ReadonlyArray<string>) {
-        const unattempted = slugs.filter((slug) => !attemptedCatalogModels.has(slug));
-        if (unattempted.length === 0) return;
-        for (const slug of unattempted) {
-          attemptedCatalogModels.add(slug);
-        }
-        yield* FiberHandle.run(
-          backgroundCatalogRefresh,
-          runCatalogRefresh().pipe(Effect.ignore({ log: true })),
-          {
-            onlyIfMissing: true,
-            startImmediately: false,
-          },
-        );
-      },
-    );
-
-    const scheduleMissingSessionDefaults = Effect.fn(
-      "AntigravityDriver.scheduleMissingSessionDefaults",
-    )(function* (
-      configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-      authoritativeCurrent: boolean,
-    ) {
-      if (authoritativeCurrent) {
-        recordProbedThinkingConfig(configOptions);
-      }
-      const currentModel = currentModelOptionValue(configOptions);
-      const thinking = antigravityThinkingConfig(configOptions);
-      const listedSlugs = antigravityModelOptions(configOptions ?? []).map(
-        (option) => option.value,
-      );
-      const missingSlugs = listedSlugs.filter(
-        (slug) =>
-          modelsMissingReasoningDefault.has(slug) ||
-          (slug === currentModel &&
-            thinking !== undefined &&
-            !modelsWithReasoningDefault.has(slug)) ||
-          (knownCatalogModels.size > 0 && !knownCatalogModels.has(slug)) ||
-          (knownCatalogModels.size === 0 &&
-            thinking !== undefined &&
-            !modelsWithReasoningDefault.has(slug)),
-      );
-      yield* scheduleCatalogRefreshFor(missingSlugs);
-    });
-
-    const scheduleMissingModelDefault = Effect.fn("AntigravityDriver.scheduleMissingModelDefault")(
-      function* (
-        configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-      ) {
-        const currentModel = currentModelOptionValue(configOptions);
-        const thinking = antigravityThinkingConfig(configOptions);
-        if (
-          currentModel !== undefined &&
-          thinking !== undefined &&
-          !modelsWithReasoningDefault.has(currentModel)
-        ) {
-          yield* scheduleCatalogRefreshFor([currentModel]);
-        }
-      },
-    );
-
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER,
@@ -1401,25 +1234,17 @@ export const AntigravityDriver: ProviderDriver<
           onSessionStarted: (started, cwd, session) =>
             provider
               .onSessionStarted(started, cwd, session)
-              .pipe(
-                Effect.andThen(authFlow.onSignedInElsewhere),
-                Effect.andThen(
-                  scheduleMissingSessionDefaults(
-                    started.sessionSetupResult.configOptions,
-                    session?.resumed !== true,
-                  ),
-                ),
-              ),
+              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
-              return provider
-                .onConfigOptionsUpdated(event.configOptions)
-                .pipe(Effect.andThen(scheduleMissingModelDefault(event.configOptions)));
+              return provider.onConfigOptionsUpdated(event.configOptions);
             }
             return event._tag === "AvailableCommandsUpdated"
               ? provider.onAvailableCommands(event.availableCommands, cwd)
               : Effect.void;
           },
+          onModelDefaults: (configOptions) =>
+            provider.onConfigOptionsUpdated(configOptions, { reportsDefaults: true }),
           continuationRequests,
           nativeLogging: (threadId) =>
             makeNativeLogger({
@@ -1450,12 +1275,34 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
-        yield* FiberHandle.clear(backgroundCatalogRefresh);
-        yield* runCatalogRefresh();
+        const processScope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+        yield* authFlow
+          .withProcess(
+            Scope.close(processScope, Exit.void),
+            Effect.gen(function* () {
+              const runtime = yield* makeDisposableRuntime({});
+              const started = yield* runtime.start();
+              yield* publishCatalog(started, runtime);
+            }),
+          )
+          .pipe(Effect.provideService(Scope.Scope, processScope));
       },
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: "90 seconds",
+        orElse: () =>
+          Effect.fail(
+            new ProviderDriverError({
+              driver: DRIVER,
+              instanceId,
+              detail: "Antigravity model refresh timed out. Try again or check Google sign-in.",
+            }),
+          ),
+      }),
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)
-          ? forgetCatalog.pipe(Effect.andThen(provider.onAuthRequired))
+          ? provider.onAuthRequired
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh

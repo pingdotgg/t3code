@@ -146,8 +146,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
-    /** Pre-seed the persisted provider status cache before creating the driver. */
-    readonly cachedProvider?: ServerProvider;
   } = {},
 ) {
   const { usageStdout } = options;
@@ -333,15 +331,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         id_token_email: "person@example.com",
       }),
     );
-  }
-  if (options.cachedProvider !== undefined) {
-    yield* writeProviderStatusCache({
-      filePath: yield* resolveProviderStatusCachePath({
-        cacheDir: config.providerStatusCacheDir,
-        instanceId,
-      }),
-      provider: { ...options.cachedProvider, instanceId },
-    });
   }
   const instance = yield* AntigravityDriver.create({
     instanceId,
@@ -1475,7 +1464,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "probes default thinking levels once in the background when a live session sees a new model",
+    "learns a model's default thinking level from a fresh session without a thread override",
     () =>
       Effect.gen(function* () {
         const levelOf = (snapshot: ServerProvider, slug: string) => {
@@ -1487,42 +1476,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           return option?.type === "select" ? option.currentValue : undefined;
         };
 
-        // Build a cached snapshot that predates `gemini-test-high`.
-        const staleCachedProvider = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const seed = yield* makeHarness({
-              environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
-            });
-            yield* seed.refresh();
-            const full = yield* seed.instance.snapshot.getSnapshot;
-            yield* seed.assertClosed;
-            return {
-              ...full,
-              models: full.models.filter((model) => model.slug !== "gemini-test-high"),
-            };
-          }),
-        );
-
         const assertClosed = yield* Effect.scoped(
           Effect.gen(function* () {
             const h = yield* makeHarness({
               environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
-              cachedProvider: staleCachedProvider,
             });
-            const catalogReady = yield* Stream.toPull(
-              h.instance.snapshot.streamChanges.pipe(
-                Stream.filter((snapshot) => levelOf(snapshot, "gemini-test-high") === "medium"),
-              ),
-            );
-
             const openOn = Effect.fn("openAntigravitySession")(function* (
               suffix: string,
               options?: ReadonlyArray<{ readonly id: string; readonly value: string }>,
             ) {
               const workspace = yield* h.fs.makeTempDirectoryScoped({
-                prefix: `t3-ag-new-model-${suffix}-`,
+                prefix: `t3-ag-default-level-${suffix}-`,
               });
-              const threadId = ThreadId.make(`thread-antigravity-new-model-${suffix}`);
+              const threadId = ThreadId.make(`thread-antigravity-default-level-${suffix}`);
               const modelSelection = {
                 instanceId: h.instance.instanceId,
                 model: "gemini-test-high",
@@ -1536,7 +1502,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               const session = yield* h.instance.orchestrationAdapter.openSession({
                 threadId,
                 providerSessionId: ProviderSessionId.make(
-                  `provider-session-antigravity-new-model-${suffix}`,
+                  `provider-session-antigravity-default-level-${suffix}`,
                 ),
                 modelSelection,
                 runtimePolicy,
@@ -1545,23 +1511,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             }, Effect.scoped);
 
             yield* openOn("first");
-            const current = yield* h.instance.snapshot.getSnapshot;
-            const snapshot =
-              levelOf(current, "gemini-test-high") === "medium"
-                ? current
-                : (yield* catalogReady)[0];
-            if (!snapshot) {
-              return yield* Effect.die("Expected Antigravity catalog refresh snapshot.");
-            }
+            const snapshot = yield* h.instance.snapshot.getSnapshot;
             expect(levelOf(snapshot, "gemini-test-low")).toBe("high");
             expect(levelOf(snapshot, "gemini-test-high")).toBe("medium");
 
-            // A later live session with a custom level must not re-probe or overwrite the default.
+            // A thread's own level is not the model's default.
             yield* openOn("second", [{ id: "thought_level", value: "low" }]);
             expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-high")).toBe(
               "medium",
             );
-            expect(h.launches.filter((launch) => launch.agent)).toHaveLength(3);
+            // No hidden catalog session: one agent launch per opened session.
+            expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
             return h.assertClosed;
           }),
         );
