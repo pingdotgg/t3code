@@ -1,6 +1,7 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   ProjectId,
@@ -457,6 +458,31 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
       );
   }),
 );
+
+it("shows follow-ups queued to one linked-environment thread in that thread's one row (#58724)", () => {
+  const task = (id: string, status: "completed" | "running" | "pending", from: number) => ({
+    ...remoteTask,
+    id: NodeId.make(id),
+    status,
+    startedAt: at(from),
+    completedAt: status === "completed" ? at(from + 60) : null,
+    updatedAt: at(from),
+  });
+  const relations = deriveThreadRelations(
+    Projection.projection("thread-1", {
+      subagents: [
+        task("node-delegate", "completed", 0),
+        task("node-follow-up-1", "running", 100),
+        task("node-follow-up-2", "pending", 200),
+      ],
+    }),
+  );
+  assert.deepStrictEqual(
+    relations.lineage.map((row) => [row.group, row.status]),
+    [["active", "running"]],
+  );
+  assert.strictEqual(relations.runningCount, 1);
+});
 
 it.effect(
   "reads the Changes totals again when the agent may have changed the workspace, as apps/web",

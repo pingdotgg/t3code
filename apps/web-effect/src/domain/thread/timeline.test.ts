@@ -1609,3 +1609,37 @@ it("names the model a pending handoff leaves, and none while a /clear fresh run 
   };
   assert.isNull(projectThreadSnapshot(fresh).meta.pendingHandoffSource);
 });
+
+it("counts follow-ups queued to one linked-environment thread as one subagent (#58724)", () => {
+  const remoteChild = { environmentId: "linked", threadId: "remote-thread", label: "Linked" };
+  const subagent = (ordinal: number, id: string, status: "running" | "pending", remote: boolean) =>
+    item(ordinal, {
+      id,
+      type: "subagent",
+      subagentId: `node-${id}`,
+      driver: "codex",
+      providerInstanceId: "codex",
+      origin: "app_owned",
+      title: id,
+      prompt: id,
+      result: null,
+      childThreadId: null,
+      status,
+      providerTurnId: "turn-1",
+      ...(remote ? { remoteChild } : {}),
+    });
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Review it"),
+      subagent(1, "local", "running", false),
+      subagent(2, "follow-up-1", "running", true),
+      subagent(3, "follow-up-2", "pending", true),
+    ],
+  }).rows;
+  const thinking = rows.at(-1);
+  assert.strictEqual(thinking?._tag === "Thinking" ? thinking.waitingOn : undefined, 2);
+  const working = rows.find((row) => row._tag === "Working");
+  assert.strictEqual(working?._tag === "Working" ? working.agents : undefined, 2);
+});

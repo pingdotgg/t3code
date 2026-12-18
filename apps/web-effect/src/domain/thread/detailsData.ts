@@ -14,6 +14,7 @@ import {
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadChangedRepositories } from "@t3tools/client-runtime/state/thread-repositories";
+import { isPreferredRemoteSubagent } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
@@ -388,19 +389,21 @@ export function deriveThreadRelations(
     };
   });
   const remote = remoteLineage(projection, remoteShells);
-  const reopened = remote.filter((row) => row.reopened).length;
   const runningCount =
     projection.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.remoteChild === undefined &&
+        agent.status === "running",
     ).length +
     lineage.filter((row) => row.group === "active" && row.status === "running").length +
-    reopened;
+    remote.filter((row) => row.group === "active" && row.status === "running").length;
   return {
     projectId: projection.thread.projectId,
     current,
     others,
     // apps/web: each group lists its remote tasks after its own children.
-    lineage: [...lineage, ...remote.map((row) => row.lineage)],
+    lineage: [...lineage, ...remote],
     runningCount,
     issues: projection.thread.issues ?? [],
     linkedElsewhere: pullRequestKeysLinkedElsewhere(projection.thread, shells),
@@ -449,10 +452,26 @@ function remoteLineage(
   const reopened = reopenedRemoteTasks(projection, remoteShells);
   const childOf = (child: { readonly environmentId: string; readonly threadId: string }) =>
     remoteShells.get(child.environmentId)?.threads.find((thread) => thread.id === child.threadId);
-  return projection.subagents.flatMap((task) => {
+  // Each follow-up sent to a linked thread is its own task; the thread gets one row, like local ones.
+  const byChild = new Map<string, OrchestrationV2Subagent>();
+  for (const task of projection.subagents) {
     const child = task.remoteChild;
+    if (child === undefined) continue;
+    // A reopened task runs again; its recorded times belong to the earlier run.
+    const candidate = reopened.has(task.id)
+      ? { ...task, status: "running" as const, startedAt: null }
+      : task;
+    const key = `${child.environmentId}:${child.threadId}`;
+    const current = byChild.get(key);
+    if (current === undefined || isPreferredRemoteSubagent(candidate, current)) {
+      byChild.set(key, candidate);
+    }
+  }
+  return [...byChild.values()].flatMap((chosen) => {
+    const child = chosen.remoteChild;
     if (child === undefined) return [];
-    const again = reopened.has(task.id);
+    const again = reopened.has(chosen.id);
+    const task = projection.subagents.find((entry) => entry.id === chosen.id) ?? chosen;
     const runtime = projectedSubagentsToRuntime([task])[0];
     const timing = runtime === undefined ? null : timingOf(runtime);
     const status = again ? "running" : task.status;
@@ -478,7 +497,7 @@ function remoteLineage(
             : timing,
       remote: { environmentId: child.environmentId, label: child.label },
     };
-    return [{ lineage, reopened: again }];
+    return [lineage];
   });
 }
 
