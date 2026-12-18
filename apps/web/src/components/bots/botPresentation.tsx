@@ -178,6 +178,13 @@ export function parseBotDrawerSection(value: unknown): BotDrawerSection | null {
   return BOT_DRAWER_SECTIONS.has(value) ? (value as BotDrawerSection) : null;
 }
 
+/** The conversation a bot hub opens on: `new` is the new-conversation composer, else a thread id. */
+export type BotHubChat = string;
+
+export function parseBotHubChat(value: unknown): BotHubChat | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
 export function useActiveBotRoute() {
   return useMatches({
     select: (matches) => {

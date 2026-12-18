@@ -93,6 +93,7 @@ import {
   BotAvatar,
   buildBotRouteParams,
   type BotDrawerSection,
+  type BotHubChat,
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
@@ -130,12 +131,15 @@ export function BotHubPage({
   drawerSection,
   embedded = false,
   onDrawerSectionChange,
+  chat,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly drawerSection: BotDrawerSection | null;
   readonly embedded?: boolean;
   readonly onDrawerSectionChange?: (next: BotDrawerSection | null) => void;
+  /** Which conversation to show: a thread, or the new-conversation composer. */
+  readonly chat?: BotHubChat | undefined;
 }) {
   const gt = useGT();
   const pane = useContext(WorkspacePaneContext);
@@ -206,9 +210,10 @@ export function BotHubPage({
 
   return (
     <BotHubBody
-      key={`${environmentId}:${bot.id}`}
+      key={`${environmentId}:${bot.id}:${chat ?? ""}`}
       environmentId={environmentId}
       bot={bot}
+      chat={chat}
       drawerSection={drawerSection}
       onDrawerSectionChange={onDrawerSectionChange}
     />
@@ -220,11 +225,13 @@ function BotHubBody({
   bot,
   drawerSection,
   onDrawerSectionChange,
+  chat,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly drawerSection: BotDrawerSection | null;
   readonly onDrawerSectionChange?: ((next: BotDrawerSection | null) => void) | undefined;
+  readonly chat?: BotHubChat | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -257,7 +264,13 @@ function BotHubBody({
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
     { readonly mode: "new" } | { readonly mode: "thread"; readonly threadId: ThreadId } | null
-  >(null);
+  >(() =>
+    chat === undefined
+      ? null
+      : chat === "new"
+        ? { mode: "new" }
+        : { mode: "thread", threadId: ThreadId.make(chat) },
+  );
 
   const setDrawerSection = (next: BotDrawerSection | null) => {
     if (onDrawerSectionChange) {

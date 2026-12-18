@@ -24,6 +24,11 @@ import { ComposerPrimaryActions } from "../chat/ComposerPrimaryActions";
 import { ComposerSpeechControls, ComposerSpeechNotice } from "../chat/ComposerSpeechButton";
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
 import { BotWelcome } from "./BotWelcome";
+import {
+  botComposerDraftKey,
+  readBotComposerDraft,
+  useBotComposerDrafts,
+} from "./botComposerDrafts";
 import type { BotSpriteState } from "./botPresentation";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 
@@ -66,19 +71,20 @@ export function BotComposer({
     reportFailure: false,
   });
 
-  const [value, setValue] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const value = useBotComposerDrafts(
+    (state) => state.byBot[botComposerDraftKey(environmentId, bot.id)] ?? "",
+  );
+  const setStoredDraft = useBotComposerDrafts((state) => state.setDraft);
+  const [cursor, setCursor] = useState(() => value.length);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const valueRef = useRef("");
-  const cursorRef = useRef(0);
+  const cursorRef = useRef(value.length);
 
   const disabled = !canOperate || !bot.enabled;
 
   const updateDraft = (nextText: string, nextCursor: number) => {
-    valueRef.current = nextText;
     cursorRef.current = nextCursor;
-    setValue(nextText);
+    setStoredDraft(environmentId, bot.id, nextText);
     setCursor(nextCursor);
   };
 
@@ -91,7 +97,7 @@ export function BotComposer({
     label: bot.name,
     presented: true,
     readDraft: () => ({
-      text: valueRef.current,
+      text: readBotComposerDraft(environmentId, bot.id),
       selection: editorRef.current?.readSelectionRange() ?? {
         start: cursorRef.current,
         end: cursorRef.current,
@@ -122,7 +128,7 @@ export function BotComposer({
       : null;
 
   const submit = async () => {
-    const trimmed = valueRef.current.trim();
+    const trimmed = readBotComposerDraft(environmentId, bot.id).trim();
     if (trimmed === "" || sending || disabled) return;
     setFailure(null);
     setSending(true);
@@ -163,7 +169,7 @@ export function BotComposer({
       isDraftThread: false,
       isRunning: false,
       sendShortcut,
-      prompt: valueRef.current,
+      prompt: readBotComposerDraft(environmentId, bot.id),
     });
     if (intent === null) return false;
     event.preventDefault();

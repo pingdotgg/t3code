@@ -55,6 +55,8 @@ export type PaneTarget =
       readonly environmentId: EnvironmentId;
       readonly botId: BotId;
       readonly tab?: BotDrawerSection;
+      /** The conversation to open on (`new` or a thread id); not part of the pane's identity. */
+      readonly chat?: string;
     }
   | { readonly kind: "bot-hub"; readonly scope: "trusphere"; readonly botId: BotId }
   | { readonly kind: "bot-computer"; readonly botId: BotId }
@@ -132,7 +134,10 @@ export function paneTargetToHref(target: PaneTarget): string {
     case "bot-hub":
       if (target.scope === "local") {
         const base = `/bots/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.botId)}`;
-        return target.tab ? `${base}?tab=${encodeURIComponent(target.tab)}` : base;
+        return appendSearchParams(base, {
+          ...(target.tab ? { tab: target.tab } : {}),
+          ...(target.chat ? { chat: target.chat } : {}),
+        });
       }
       return `/bots/trusphere/${encodeURIComponent(target.botId)}`;
     case "bot-computer":
@@ -271,12 +276,14 @@ export function hrefToPaneTarget(
     segments[1] !== "trusphere"
   ) {
     const tab = parseBotDrawerTab(params.get("tab"));
+    const chat = params.get("chat");
     return {
       kind: "bot-hub",
       scope: "local",
       environmentId: EnvironmentId.make(safeDecode(segments[1]!)),
       botId: BotId.make(safeDecode(segments[2]!)),
       ...(tab !== null ? { tab } : {}),
+      ...(chat ? { chat } : {}),
     };
   }
 
