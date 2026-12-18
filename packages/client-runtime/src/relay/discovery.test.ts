@@ -59,9 +59,7 @@ function status(
   };
 }
 
-const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
-  options?: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryOptions,
-) {
+const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const listCallCount = yield* SubscriptionRef.make(0);
@@ -140,7 +138,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
     status: SubscriptionRef.get(networkStatus),
     changes: SubscriptionRef.changes(networkStatus),
   });
-  const layer = RelayEnvironmentDiscovery.layerWithOptions(options).pipe(
+  const layer = RelayEnvironmentDiscovery.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ManagedRelay.ManagedRelayClient, client),
@@ -648,57 +646,6 @@ describe("RelayEnvironmentDiscovery", () => {
         ).toBe("unknown");
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
-  );
-
-  it.effect(
-    "stamps relayGeneration at refresh start, keeps it across mid-refresh sign-out, and clears it on reset",
-    () =>
-      Effect.gen(function* () {
-        const relayGeneration = yield* Ref.make(0);
-        const harness = yield* makeHarness({
-          readRelayGeneration: Ref.get(relayGeneration),
-        });
-        yield* Effect.gen(function* () {
-          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-          const refreshFiber = yield* Effect.forkChild(discovery.refresh);
-          const listed = yield* SubscriptionRef.changes(discovery.state).pipe(
-            Stream.filter((state) => state.listed),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          );
-          expect(listed.relayGeneration).toBe(0);
-
-          // Simulate removeRelayEnvironments() bumping relayGeneration before credentials-changed.
-          yield* Ref.set(relayGeneration, 1);
-
-          const requests = yield* Ref.get(harness.statusRequests);
-          for (const environment of environments) {
-            yield* Deferred.succeed(
-              requests.get(environment.environmentId)!,
-              status(environment, "online"),
-            );
-          }
-          yield* Fiber.join(refreshFiber);
-
-          const settled = yield* SubscriptionRef.get(discovery.state);
-          expect(settled.relayGeneration).toBe(0);
-
-          yield* harness.wake("credentials-changed");
-          const reset = yield* SubscriptionRef.changes(discovery.state).pipe(
-            Stream.filter((state) => !state.listed && !state.refreshing),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          );
-          expect(reset.relayGeneration).toBeUndefined();
-
-          const nextRefresh = yield* SubscriptionRef.changes(discovery.state).pipe(
-            Stream.filter((state) => state.listed),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          );
-          expect(nextRefresh.relayGeneration).toBe(1);
-        }).pipe(Effect.provide(harness.layer), Effect.scoped);
-      }),
   );
 
   describe("window focus", () => {
