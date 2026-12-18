@@ -115,6 +115,17 @@ async function applyClientTracingConfig(): Promise<void> {
           exportIntervalMs,
           subscribe: (update) =>
             appAtomRegistry.subscribe(browserTraceUploadAtom, update, { immediate: true }),
+          subscribePageHidden: (update) => {
+            const hide = () => update(true);
+            const show = () => update(false);
+            window.addEventListener("pagehide", hide);
+            window.addEventListener("pageshow", show);
+            return () => {
+              window.removeEventListener("pagehide", hide);
+              window.removeEventListener("pageshow", show);
+            };
+          },
+          storage: window.sessionStorage,
           resource: CLIENT_TRACING_RESOURCE,
         }),
       ),

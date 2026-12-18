@@ -15,9 +15,10 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -40,6 +41,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -51,9 +53,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
+import { alert, promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -104,9 +107,8 @@ function Chip(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         height: 32,
         justifyContent: "center",
@@ -115,8 +117,8 @@ function Chip(props: {
         borderWidth: 1,
       }}
       style={{
-        background: props.selected ? `${theme.primary}1a` : theme.inputBackground,
-        borderColor: props.selected ? theme.primary : theme.border,
+        background: props.selected ? theme.primary : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.groupedCard,
         cornerRadius: 16,
         opacity: props.disabled ? 0.5 : 1,
       }}
@@ -124,7 +126,7 @@ function Chip(props: {
       <Text
         fontSize={14}
         fontWeight="medium"
-        color={props.selected ? theme.foreground : theme.secondary}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -133,6 +135,7 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 function SecretRequestCard(props: {
@@ -174,14 +177,22 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) => config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
@@ -189,6 +200,7 @@ function PendingSecretRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
+  const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
 
@@ -255,7 +267,7 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} />
+      <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -328,11 +340,19 @@ function PendingSecretRequest(props: {
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
           <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
-          <Text fontSize={12} color={theme.muted} layout={{ flex: 1 }}>
-            {privacyNote}
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+            {privacyLabel}
           </Text>
+          <MenuOverlay
+            items={[]}
+            onSelect={() => {}}
+            accessibilityTitle={privacyLabel}
+            onPress={() => alert(item.label, privacyNote)}
+          />
         </View>
         <Button
           label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}

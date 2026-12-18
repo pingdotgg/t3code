@@ -4,11 +4,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
+  IssueTrackerKind,
+  type ThreadIssueLink,
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,9 +27,13 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
+import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -81,6 +89,7 @@ const thread = (
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
+    readonly issues?: ReadonlyArray<ThreadIssueLink>;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
@@ -102,6 +111,7 @@ const thread = (
     worktreePath: null,
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
+    ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
     ...(overrides.departed === true
@@ -186,16 +196,20 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      for (const match of ['"needle"', null]) {
+      for (const [match, cjkMatch] of [
+        ['"needle"', null],
+        [null, '"部署"'],
+        [null, null],
+      ] as const) {
         for (const beforeRowid of [undefined, 500]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
           );
-          if (match !== null) {
+          if (match !== null || cjkMatch !== null) {
             assert.lengthOf(
               plan.filter((row) =>
                 row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
@@ -215,6 +229,54 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           );
         }
       }
+    }),
+  );
+
+  it.effect("reads only the scoped projects' threads through the project index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 
@@ -478,6 +540,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const labeled = ThreadId.make("thread:heron-label");
       const addressOnly = ThreadId.make("thread:heron-address");
       const mention = ThreadId.make("thread:heron-mention");
+      const escaped = ThreadId.make("thread:heron-escaped");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -492,6 +555,44 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             String.raw`Fix [\_\_init\_\_.py](pkg/__init__.py), [\_café\_.py](pkg/_caf%C3%A9_.py), [\~\~draft\~\~.md](./notes/~~draft~~.md), [&#91;TODO&#93;.md](notes/%5BTODO%5D.md), and [\&#91;lit\&#93;.md](./notes/%26%2391;lit%26%2393;.md)`,
           ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "heron-citations",
+            "assistant",
+            String.raw`Updated [posts.\$postId.tsx](<src/routes/posts.$postId.tsx#L12>) and [\[\[...slug\]\].tsx](<src/pages/[[...slug]].tsx#L1>)`,
+          ),
+          message(
+            escaped,
+            "heron-controls",
+            "user",
+            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](t3-thread://v1/t2)`,
+          ),
+          message(
+            escaped,
+            "heron-badge",
+            "user",
+            String.raw`Open [![\_badge\_](https://img.example/badge-artwork.png)](https://docs.example/releases) now`,
+          ),
+          message(
+            escaped,
+            "heron-code",
+            "user",
+            "Open [\\_caption\\_ `[sample](literalneedle)` now](https://example.test/outerneedle).",
+          ),
+          message(
+            escaped,
+            "heron-code-cr",
+            "user",
+            "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
+          ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
+          ),
+          message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
         ],
         projections.apply,
         { discard: true },
@@ -516,6 +617,45 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         );
       }
       assert.deepEqual((yield* search.search({ query: "[lit" })).matches, []);
+      for (const [query, expectedSnippetPart] of [
+        ["posts.$postId.tsx", "posts.$postId.tsx"],
+        ["[[...slug]].tsx", "[[...slug]].tsx"],
+        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["retention", "[fix](retention)"],
+        ["v1.2 #3", "v1.2 #3"],
+        ["_badge_", "Open _badge_ now"],
+        ["_caption_", "_caption_"],
+        ["literalneedle", "[sample](literalneedle)"],
+        ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
+      ] as const) {
+        const hits = (yield* search.search({ query })).matches;
+        assert.deepEqual(
+          hits.map((match) => match.threadId),
+          [escaped],
+          query,
+        );
+        assert.isTrue(
+          hits[0]!.snippet.includes(expectedSnippetPart),
+          `${query}: expected ${hits[0]!.snippet} to include ${expectedSnippetPart}`,
+        );
+      }
+      for (const hidden of [
+        "src/pages",
+        "src/routes",
+        "t3-thread",
+        "release.dev",
+        "badge-artwork",
+        "docs.example",
+        "outerneedle",
+        "firsthidden",
+        "secondhidden",
+        "bar_(baz)",
+        "double-hidden",
+      ]) {
+        assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
+      }
     }),
   );
 });
@@ -561,15 +701,51 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
-        // A two-character CJK word scans, and an accented word still finds its plain spelling.
+        // Beside a two-character CJK word, an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
+        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          [
+            thread(resume, project),
+            message(resume, "resume", "user", "Review resume 部署"),
+            thread(decomposed, project),
+            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
+          ],
           projections.apply,
           { discard: true },
         );
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
+        }
+        // The scan strips separate accents as the index does.
+        assert.include(yield* threadIds("resume 部署"), decomposed);
+        // Beside a CJK word, other words fold as the scan folds them, strokes included.
+        const strokes = ThreadId.make("thread:strokes");
+        yield* Effect.forEach(
+          [thread(strokes, project), message(strokes, "strokes", "user", "Łódź điện 部署")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["lodz 部署", "dien 部署"]) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
+        // A short word's plain letter still finds that letter written as an accented capital.
+        const capitals = ThreadId.make("thread:capitals");
+        yield* Effect.forEach(
+          [thread(capitals, project), message(capitals, "capitals", "user", "Review résumé ÇÀ")],
+          projections.apply,
+          { discard: true },
+        );
+        assert.include(yield* threadIds("résumé ça"), capitals);
+        // A short accented or stroke word finds its plain spelling and sibling accents.
+        const latin = ThreadId.make("thread:latin");
+        yield* Effect.forEach(
+          [thread(latin, project), message(latin, "latin", "user", "Kestrel lo nè")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["kestrel ło", "kestrel né"]) {
+          assert.include(yield* threadIds(query), latin, query);
         }
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
@@ -592,10 +768,24 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
-        // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        // Without the indexes (an SQLite build without those FTS5 options) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
+        yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });
@@ -659,6 +849,36 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           messageThreadIds: [],
         }),
         id("note"),
+      );
+      // A thread linked to the issue a query names comes before one that only mentions it.
+      yield* Effect.forEach(
+        [
+          thread(id("mentions-issue"), project, { title: "Kestrel 41 notes", settledAt: old }),
+          thread(id("linked-issue"), project, {
+            title: "Weekly notes",
+            settledAt: old,
+            issues: [
+              {
+                tracker: IssueTrackerKind.make("github"),
+                host: "github.com",
+                scope: "pingdotgg/t3code",
+                key: "41",
+                projectId: project,
+                url: "https://github.com/pingdotgg/t3code/issues/41",
+                source: "manual",
+                linkedAt: DateTime.formatIso(old),
+                displayKey: "#41",
+                title: "Crash on start",
+              },
+            ],
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }),
+        [id("linked-issue"), id("mentions-issue")],
       );
     }),
   );
@@ -811,6 +1031,63 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       );
     }),
   );
+
+  it.effect("finds a two-character CJK word in any message, however many newer ones hold it", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:cjk-index");
+      yield* createProject(project);
+      const zh = ThreadId.make("thread:cjk-zh");
+      const ko = ThreadId.make("thread:cjk-ko");
+      const crowd = ThreadId.make("thread:cjk-crowd");
+      yield* Effect.forEach(
+        [
+          thread(zh, project),
+          message(zh, "cjk-zh", "user", "把服务部署到生产环境 deploy pipeline"),
+          thread(ko, project),
+          message(ko, "cjk-ko", "user", "검색 기능을 빠르게 개선"),
+          thread(crowd, project),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // More newer messages holding only the pair than any limit on hits or scanned rows, in a
+      // thread search shows: the word beside the pair is checked before hits are cut off.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25000)
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, cjk_bigrams
+        )
+        SELECT 'cjk-crowd-' || i, ${crowd}, 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"部署"}', '部署'
+        FROM n
+      `;
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
+      assert.deepEqual(yield* threadIds("部署"), [crowd]);
+      assert.deepEqual(yield* threadIds("검색"), [ko]);
+      assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);
+      // Longer CJK words read the pair index too when a query also holds a two-character one.
+      assert.deepEqual(yield* threadIds("生产环境 服务"), [zh]);
+      assert.deepEqual(yield* threadIds("pipeline 검색"), []);
+
+      // The pair index follows a thread out of and back into search, and a rebuild refills it.
+      yield* projections.apply(thread(zh, project, { archivedAt: at(3) }));
+      assert.deepEqual(yield* threadIds("deploy 部署"), []);
+      yield* projections.apply(thread(zh, project));
+      assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);
+      yield* sql`
+        INSERT INTO orchestration_v2_message_cjk_search (orchestration_v2_message_cjk_search)
+        VALUES ('delete-all')
+      `;
+      assert.deepEqual(yield* threadIds("검색"), []);
+      yield* rebuildMessageSearch(sql);
+      assert.deepEqual(yield* threadIds("검색"), [ko]);
+    }),
+  );
 });
 
 it.effect("starts snippets a few words before the match so one line shows it", () =>
@@ -864,6 +1141,12 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       ThreadSearch.buildSearchSnippet("```py\nf(**kwargs)\n```\n\n**/a and **b**", 0),
       "py f(**kwargs) **/a and b",
     );
+    // An unpaired backtick is literal text; an unclosed fence opening a line still goes.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Press ` then ``` to open the console", 0),
+      "Press ` then ``` to open the console",
+    );
+    assert.equal(ThreadSearch.buildSearchSnippet("Run:\n   ```sh\nls -la", 0), "Run: sh ls -la");
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);
@@ -928,3 +1211,154 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "resolveSearchThreadInput picks worktree, project-root, or override skills and preserves explicit skills",
+  () =>
+    Effect.gen(function* () {
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project:search-skills");
+      const worktreeThreadId = ThreadId.make("thread:search-skills-worktree");
+      const rootThreadId = ThreadId.make("thread:search-skills-root");
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "machine-skill",
+              displayName: "Machine Skill",
+              path: "/skills/machine/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: `/work/${projectId}`,
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: `/work/${projectId}/.agents/skills/project-skill/SKILL.md`,
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const testLayer = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...base,
+            getProviders: Effect.succeed(providers),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-search-skills-" })));
+
+      yield* Effect.gen(function* () {
+        yield* createProject(projectId);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const makeThreadEvent = (id: ThreadId, worktreePath: string | null) => {
+          const base = thread(id, projectId);
+          if (base.type !== "thread.created") return base;
+          return {
+            ...base,
+            providerInstanceId: defaultProviderId,
+            payload: {
+              ...base.payload,
+              providerInstanceId: defaultProviderId,
+              modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+              worktreePath,
+            },
+          };
+        };
+        yield* projections.apply(makeThreadEvent(worktreeThreadId, "/workspace/worktree-a"));
+        yield* projections.apply(makeThreadEvent(rootThreadId, null));
+
+        const fromWorktree = yield* resolveSearchThreadInput({
+          threadId: worktreeThreadId,
+          query: "Worktree Skill",
+        });
+        assert.deepEqual(fromWorktree.skills, [
+          { name: "worktree-skill", displayName: "Worktree Skill" },
+        ]);
+
+        const fromProjectRoot = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Project Skill",
+        });
+        assert.deepEqual(fromProjectRoot.skills, [
+          { name: "project-skill", displayName: "Project Skill" },
+        ]);
+
+        const fromOverrideProvider = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          providerInstanceId: overrideProviderId,
+          query: "Codex Skill",
+        });
+        assert.deepEqual(fromOverrideProvider.skills, [
+          { name: "codex-skill", displayName: "Codex Skill" },
+        ]);
+
+        const explicit = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Legacy",
+          skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        });
+        assert.deepEqual(explicit.skills, [{ name: "legacy-skill", displayName: "Legacy Skill" }]);
+      }).pipe(Effect.provide(testLayer));
+    }).pipe(Effect.scoped),
+);
+
+it("keeps bracketed source text intact and still resolves a trailing inline link", () => {
+  const code = "const rows = [a[0], b[1]]; // [docs] [ref]";
+  assert.equal(plainSearchText(code), code);
+  assert.isNull(readableSearchText(code));
+  assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
+});
