@@ -41,7 +41,7 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useQueuedRunEdit } from "../../state/threadRun.ts";
+import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -76,9 +76,10 @@ export function useComposerLocalCommands(
   );
   // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.
   const editingQueuedMessage = useQueuedRunEdit(hasThread ? threadRef : null) !== null;
-  const pending = useAtomValue(
-    hasThread ? environmentThreadDetails.pendingRequestsAtom(threadRef) : NO_SHELL,
-  );
+  const pendingAtom = hasThread
+    ? environmentThreadDetails.pendingRequestsAtom(threadRef)
+    : NO_SHELL;
+  const pending = useAtomValue(pendingAtom);
   const handlesFork =
     !editingQueuedMessage && !pending?.approvals.length && !pending?.userInputs.length;
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
@@ -93,7 +94,9 @@ export function useComposerLocalCommands(
       forkTargetAtom,
       threadEnvironment.loadEarlierHistory,
     );
-    if (!navigation.isFocused()) return;
+    if (!navigation.isFocused() || !isCurrentQueuedRunEdit(threadRef, null)) return;
+    const current = appAtomRegistry.get(pendingAtom);
+    if (current?.approvals.length || current?.userInputs.length) return;
     if (!target) void showAlert(m(FORK_UNAVAILABLE), "");
     else if (consumeCommand()) await fork(target);
   };
