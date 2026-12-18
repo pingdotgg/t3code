@@ -59,6 +59,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly isScratch?: boolean;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -135,7 +136,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           ...service,
           scratchRoot: Effect.succeedNone,
           settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
+          isScratchProject: () => Effect.succeed(options.isScratch === true),
           folderForThread: () => Effect.succeedNone,
           namedProjectsRoot: "/projects",
         }),
@@ -863,6 +864,77 @@ it.live(
             assert(worktreePath !== null);
             const createdFolder = yield* taskFolders.find(worktreePath);
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "refuses worktree children and ignores sibling-thread repositories in Scratch (No project)",
+  () =>
+    withGitRepo("launch-scratch-sibling-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = path.join(tmp, "t3-home");
+        const scratchRoot = path.join(baseDir, "scratch");
+        const parentThreadFolder = path.join(scratchRoot, "2026-12-18-parent-thread");
+        yield* fs.makeDirectory(parentThreadFolder, { recursive: true });
+        for (let index = 1; index <= 9; index++) {
+          const siblingRepo = path.join(
+            scratchRoot,
+            `2026-12-09-old-thread-${index}`,
+            `repo${index}`,
+          );
+          yield* fs.makeDirectory(siblingRepo, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: siblingRepo, args });
+          }
+        }
+        const state: TaskFoldersTestState = {
+          workspaceRoot: scratchRoot,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          assert.isNull(yield* taskFolders.plan({ projectId, uncapped: true }));
+          const fixture = makeLaunchFixture({
+            workspaceRoot: scratchRoot,
+            isScratch: true,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const childExit = yield* Effect.exit(
+              launches.childWorktreeRepositories({
+                projectId,
+                parentWorktreePath: parentThreadFolder,
+              }),
+            );
+            assert.isTrue(Exit.isFailure(childExit), String(childExit));
+            assert.deepStrictEqual(
+              yield* launches.resolveClientWorkspaceStrategy({
+                projectId,
+                workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+              }),
+              { type: "root" },
+            );
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
       }),

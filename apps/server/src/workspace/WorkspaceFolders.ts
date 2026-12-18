@@ -27,7 +27,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { isScratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
@@ -506,6 +508,7 @@ export const sameProjectFolders = (
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
@@ -534,9 +537,19 @@ const make = Effect.gen(function* () {
     readonly workspaceRoot: string;
     readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
   }) =>
-    projectFolders(project).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    Option.match(serverConfig, {
+      onNone: () => Effect.succeed(false),
+      onSome: (config) =>
+        isScratchFolderRoot(project.workspaceRoot, config.baseDir, fileSystem, path),
+    }).pipe(
+      Effect.flatMap((isScratch) =>
+        isScratch
+          ? Effect.succeed(mergeProjectFolders([], project.trackedFolders))
+          : projectFolders(project).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+      ),
     );
 
   // `identity` is `root` in the checkout the thread's was made from: it names the same submodule
