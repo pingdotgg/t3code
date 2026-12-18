@@ -3332,6 +3332,7 @@ export const layerWsRpc = (
         [WS_METHODS.linearAgentListProjects]: (input) => linearAgent.listProjects(input),
         [WS_METHODS.linearAgentSaveProjectDefault]: (input) =>
           linearAgent.saveProjectDefault(input),
+        [WS_METHODS.linearAgentSaveWorkers]: (input) => linearAgent.saveWorkers(input),
         [WS_METHODS.linearAgentMirrorThread]: (input) => linearAttach.mirrorThread(input),
         [WS_METHODS.linearAgentStartTest]: (input) => linearAgent.startTest(input),
         [WS_METHODS.jiraAgentSubscribeStatus]: (_input) =>

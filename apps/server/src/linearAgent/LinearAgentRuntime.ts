@@ -17,6 +17,7 @@ import * as LinearAgentIngress from "./LinearAgentIngress.ts";
 import * as LinearAgentMirror from "./LinearAgentMirror.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import * as LinearAgentRemoteHost from "./LinearAgentRemoteHost.ts";
 import * as LinearAgentService from "./LinearAgentService.ts";
 import * as LinearAgentSessions from "./LinearAgentSessions.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
@@ -67,6 +68,7 @@ export const layer = Layer.effectDiscard(startReactors).pipe(
   Layer.provideMerge(LinearAgentAttach.layer),
   Layer.provideMerge(LinearAgentMirror.layer),
   Layer.provideMerge(LinearAgentIngress.layer.pipe(Layer.provideMerge(LinearAgentSessions.layer))),
+  Layer.provideMerge(LinearAgentRemoteHost.layer),
   Layer.provideMerge(LinearAgentHost.layer),
   Layer.provideMerge(LinearAgentOutbox.layer),
   Layer.provideMerge(LinearAgentOAuth.layer),

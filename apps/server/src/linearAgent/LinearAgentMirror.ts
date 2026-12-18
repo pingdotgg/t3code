@@ -27,6 +27,7 @@ import {
 } from "./activityMapping.ts";
 import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import * as LinearAgentRemoteHost from "./LinearAgentRemoteHost.ts";
 import * as LinearAgentSessions from "./LinearAgentSessions.ts";
 import { LinearAgentStore, type PendingElicitation, type SessionRow } from "./LinearAgentStore.ts";
 import {
@@ -38,6 +39,8 @@ import {
 
 /** Silence on an active run longer than this earns a "still working" note. */
 const STALE_AFTER_MS = 20 * 60_000;
+/** A machine that stays unreachable is mentioned in Linear no more often than this. */
+const OFFLINE_NOTE_EVERY_MS = 10 * 60_000;
 const SWEEP_EVERY = "30 seconds";
 const TICK_EVERY = "1 second";
 
@@ -76,9 +79,12 @@ const make = Effect.gen(function* () {
   const store = yield* LinearAgentStore;
   const outbox = yield* LinearAgentOutbox.LinearAgentOutbox;
   const host = yield* LinearAgentHost.LinearAgentHost;
+  const remote = yield* LinearAgentRemoteHost.LinearAgentRemoteHost;
   const sessions = yield* LinearAgentSessions.LinearAgentSessions;
   /** One subscription per active pipeline session, keyed by session id. */
   const runWatchers = yield* FiberMap.make<string>();
+  /** One relay subscription per active chat on another machine, keyed by session id. */
+  const remoteWatchers = yield* FiberMap.make<string>();
 
   /** Mirror keys of active sessions, loaded once per process; the store stays the authority. */
   const known = new Map<string, Set<string>>();
@@ -112,7 +118,27 @@ const make = Effect.gen(function* () {
       if (owners.size === 0) watched.delete(threadId);
     }
     yield* FiberMap.remove(runWatchers, sessionId);
+    yield* FiberMap.remove(remoteWatchers, sessionId);
   });
+
+  /** The session's own machine: a chat stays where it started. */
+  const hostFor = (session: SessionRow): LinearAgentRemoteHost.SessionHost =>
+    session.environmentId === null ? host : remote.forEnvironment(session.environmentId);
+
+  // The live events of a chat on another machine. Local ones come from the one shared stream.
+  const watchRemote = (session: SessionRow) =>
+    session.environmentId === null || session.threadId === null
+      ? Effect.void
+      : FiberMap.run(
+          remoteWatchers,
+          session.sessionId,
+          Stream.runForEach(remote.watch(session.environmentId, session.threadId), () =>
+            Effect.sync(() => {
+              dirtySessions.add(session.sessionId);
+            }),
+          ),
+          { onlyIfMissing: true },
+        ).pipe(Effect.asVoid);
 
   const watchRun = (sessionId: string, runId: string) =>
     FiberMap.run(
@@ -212,12 +238,28 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  const noteOffline = Effect.fn("LinearAgentMirror.noteOffline")(function* (
+    session: SessionRow,
+    message: string,
+  ) {
+    const bucket = Math.floor((yield* Clock.currentTimeMillis) / OFFLINE_NOTE_EVERY_MS);
+    yield* outbox.activity(session.sessionId, thought(message, true), `offline:${bucket}`);
+  });
+
   const mirrorChat = Effect.fn("LinearAgentMirror.mirrorChat")(function* (session: SessionRow) {
     if (session.threadId === null) return;
     const keys = yield* keysOf(session.sessionId);
-    const snapshot = yield* host.readThread(session.threadId, session.issueIdentifier, (run) =>
-      runNeedsItems(run, (key) => keys.has(key)),
-    );
+    const read = yield* hostFor(session)
+      .readThread(session.threadId, session.issueIdentifier, (run) =>
+        runNeedsItems(run, (key) => keys.has(key)),
+      )
+      .pipe(Effect.result);
+    if (read._tag === "Failure") {
+      // A machine that is down keeps its session; the next sweep reads again.
+      if (session.environmentId === null) return yield* read.failure;
+      return yield* noteOffline(session, read.failure.message);
+    }
+    const snapshot = read.success;
     if (snapshot === null) return;
     if (yield* endIfUnlinked(session, snapshot.issueLinked)) return;
     const mirror = computeThreadMirror(
@@ -403,7 +445,7 @@ const make = Effect.gen(function* () {
    */
   const syncOpenUrl = Effect.fn("LinearAgentMirror.syncOpenUrl")(function* (session: SessionRow) {
     if (session.threadId === null) return;
-    const url = yield* host.openUrl(session.threadId);
+    const url = yield* hostFor(session).openUrl(session.threadId);
     if (url === null) return;
     const keys = yield* keysOf(session.sessionId);
     // Numbered, so a URL that comes back after another one is sent again.
@@ -443,8 +485,16 @@ const make = Effect.gen(function* () {
           if (session.kind === "pipeline" && session.pipelineRunId !== null) {
             yield* watchRun(sessionId, session.pipelineRunId);
           }
+          yield* watchRemote(session);
           yield* syncOpenUrl(session);
           yield* session.kind === "pipeline" ? mirrorPipeline(session) : mirrorChat(session);
+          // Finished by this very pass: the relay subscription goes with the work.
+          if (session.environmentId !== null) {
+            const after = yield* store.getSession(sessionId);
+            if (after === null || (after.state !== "working" && after.state !== "awaiting-input")) {
+              yield* FiberMap.remove(remoteWatchers, sessionId);
+            }
+          }
         }),
       )
       .pipe(

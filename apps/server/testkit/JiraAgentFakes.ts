@@ -238,6 +238,7 @@ export const makeLayers = (state: FakeState) => {
 
   const host = Layer.succeed(JiraAgentHost.JiraAgentHost, {
     policyDenied: Effect.sync(() => state.denied),
+    resolveRuntimeMode: (input) => Effect.succeed(input.requested ?? "approval-required"),
     listPipelines: Effect.sync(() => state.pipelines),
     listProjects: Effect.sync(() => state.projects),
     boundProject: () => Effect.sync(() => state.bound),

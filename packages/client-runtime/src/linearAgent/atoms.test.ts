@@ -12,6 +12,7 @@ const link = (patch: Partial<LinearAgentSessionLink>): LinearAgentSessionLink =>
   kind: "thread",
   threadId: null,
   pipelineRunId: null,
+  environmentId: null,
   state: "working",
   updatedAt: "2026-01-01T00:00:00.000Z" as LinearAgentSessionLink["updatedAt"],
   ...patch,

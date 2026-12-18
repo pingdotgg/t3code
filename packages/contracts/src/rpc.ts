@@ -524,6 +524,7 @@ import {
   LinearAgentSaveAppInput,
   LinearAgentSaveProjectDefaultInput,
   LinearAgentSaveRouteInput,
+  LinearAgentSaveWorkersInput,
   LinearAgentSessionLink,
   LinearAgentSetEnabledInput,
   LinearAgentStartInstallInput,
@@ -814,6 +815,7 @@ export const WS_METHODS = {
   linearAgentMirrorThread: "linearAgent.mirrorThread",
   linearAgentListProjects: "linearAgent.listProjects",
   linearAgentSaveProjectDefault: "linearAgent.saveProjectDefault",
+  linearAgentSaveWorkers: "linearAgent.saveWorkers",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2810,6 +2812,12 @@ const WsLinearAgentSaveProjectDefaultRpc = Rpc.make(WS_METHODS.linearAgentSavePr
   error: LinearAgentRpcError,
 });
 
+const WsLinearAgentSaveWorkersRpc = Rpc.make(WS_METHODS.linearAgentSaveWorkers, {
+  payload: LinearAgentSaveWorkersInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
 const WsLinearAgentStartTestRpc = Rpc.make(WS_METHODS.linearAgentStartTest, {
   payload: LinearAgentStartTestInput,
   success: LinearAgentStatus,
@@ -3238,6 +3246,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinearAgentMirrorThreadRpc,
   WsLinearAgentListProjectsRpc,
   WsLinearAgentSaveProjectDefaultRpc,
+  WsLinearAgentSaveWorkersRpc,
   WsPipelinesSubscribeRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,

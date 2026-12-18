@@ -94,6 +94,7 @@ export function createLinearAgentEnvironmentAtoms<R, E>(
     mirrorThread: command("mirror-thread", WS_METHODS.linearAgentMirrorThread),
     listProjects: command("list-projects", WS_METHODS.linearAgentListProjects),
     saveProjectDefault: command("save-project-default", WS_METHODS.linearAgentSaveProjectDefault),
+    saveWorkers: command("save-workers", WS_METHODS.linearAgentSaveWorkers),
   };
 }
 
@@ -109,7 +110,8 @@ type LinearAgentCommandTag =
   | typeof WS_METHODS.linearAgentStartTest
   | typeof WS_METHODS.linearAgentMirrorThread
   | typeof WS_METHODS.linearAgentListProjects
-  | typeof WS_METHODS.linearAgentSaveProjectDefault;
+  | typeof WS_METHODS.linearAgentSaveProjectDefault
+  | typeof WS_METHODS.linearAgentSaveWorkers;
 
 export type LinearAgentEnvironmentAtoms = ReturnType<typeof createLinearAgentEnvironmentAtoms>;
 export type { LinearAgentStatus };

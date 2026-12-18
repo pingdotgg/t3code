@@ -109,6 +109,12 @@ export const transportFailure = {
     }),
 };
 
+/** Whether a failed call may still have run there: the request left and no usable reply came back. */
+export const outcomeUnknown = (failure: { readonly message: string }) =>
+  failure.message.includes(OUTCOME_UNKNOWN) ||
+  failure.message.includes("answered in an unexpected shape") ||
+  failure.message.includes("did not match this version");
+
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
 class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
   "PeerSessionNotStarted",

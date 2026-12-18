@@ -77,6 +77,7 @@ const seed = Effect.gen(function* () {
     kind: "thread",
     threadId: null,
     pipelineRunId: null,
+    environmentId: null,
     state: "working",
     origin: "mention",
     pending: [],

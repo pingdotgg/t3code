@@ -41,6 +41,8 @@ export interface SessionRow {
   readonly kind: "thread" | "pipeline";
   readonly threadId: string | null;
   readonly pipelineRunId: string | null;
+  /** The linked environment the chat runs on, fixed at launch; null is this machine. */
+  readonly environmentId: string | null;
   readonly state: LinearAgentSessionState;
   readonly origin: "mention" | "test" | "attached";
   readonly pending: ReadonlyArray<PendingElicitation>;
@@ -108,6 +110,7 @@ interface SessionSqlRow {
   readonly kind: string;
   readonly thread_id: string | null;
   readonly pipeline_run_id: string | null;
+  readonly environment_id: string | null;
   readonly state: string;
   readonly origin: string;
   readonly pending_elicitation_json: string | null;
@@ -127,6 +130,7 @@ const toSession = (row: SessionSqlRow): SessionRow => ({
   kind: row.kind === "pipeline" ? "pipeline" : "thread",
   threadId: row.thread_id,
   pipelineRunId: row.pipeline_run_id,
+  environmentId: row.environment_id,
   state: row.state as LinearAgentSessionState,
   origin: row.origin === "test" ? "test" : row.origin === "attached" ? "attached" : "mention",
   pending: parseJson<ReadonlyArray<PendingElicitation>>(row.pending_elicitation_json, []),
@@ -286,10 +290,15 @@ export class LinearAgentStore extends Context.Service<
       threadId: string,
       issueIdentifier: string,
     ) => Effect.Effect<SessionRow | null>;
-    /** The thread's chat sessions that have not ended: a new run reopens the finished ones. */
+    /**
+     * The chat sessions here on the thread that have not ended: a new run reopens the finished
+     * ones. A chat on another machine is not here, and never reopens.
+     */
     readonly listChatSessions: (threadId: string) => Effect.Effect<ReadonlyArray<SessionRow>>;
 
     readonly insertSession: (session: SessionRow) => Effect.Effect<boolean>;
+    /** Active chat and pipeline sessions per environment id; this machine is the null key. */
+    readonly activeSessionCounts: Effect.Effect<ReadonlyMap<string | null, number>>;
     readonly getSession: (sessionId: string) => Effect.Effect<SessionRow | null>;
     readonly findByThread: (threadId: string) => Effect.Effect<SessionRow | null>;
     readonly findByRun: (runId: string) => Effect.Effect<SessionRow | null>;
@@ -304,6 +313,7 @@ export class LinearAgentStore extends Context.Service<
         readonly state?: LinearAgentSessionState;
         readonly threadId?: string | null;
         readonly pipelineRunId?: string | null;
+        readonly environmentId?: string | null;
         readonly kind?: "thread" | "pipeline";
         readonly teamId?: string;
         readonly pending?: ReadonlyArray<PendingElicitation>;
@@ -624,7 +634,7 @@ const make = Effect.gen(function* () {
   )(function* (threadId) {
     const rows = yield* run(
       sql<SessionSqlRow>`SELECT * FROM linear_agent_sessions WHERE thread_id = ${threadId}
-        AND kind = 'thread' AND state != 'ended'`,
+        AND kind = 'thread' AND state != 'ended' AND environment_id IS NULL`,
     );
     return rows.map(toSession);
   });
@@ -634,10 +644,10 @@ const make = Effect.gen(function* () {
   )(function* (s) {
     const rows = yield* run(sql<{ readonly session_id: string }>`
       INSERT INTO linear_agent_sessions (session_id, organization_id, issue_id, issue_identifier,
-        issue_url, team_id, kind, thread_id, pipeline_run_id, state, origin, pending_elicitation_json,
-        pr_urls_json, last_activity_at, created_at, updated_at)
+        issue_url, team_id, kind, thread_id, pipeline_run_id, environment_id, state, origin,
+        pending_elicitation_json, pr_urls_json, last_activity_at, created_at, updated_at)
       VALUES (${s.sessionId}, ${s.organizationId}, ${s.issueId}, ${s.issueIdentifier}, ${s.issueUrl},
-        ${s.teamId}, ${s.kind}, ${s.threadId}, ${s.pipelineRunId}, ${s.state}, ${s.origin},
+        ${s.teamId}, ${s.kind}, ${s.threadId}, ${s.pipelineRunId}, ${s.environmentId}, ${s.state}, ${s.origin},
         ${s.pending.length === 0 ? null : stringify(s.pending)},
         ${stringify(s.prUrls)}, ${s.lastActivityAt}, ${s.createdAt}, ${s.updatedAt})
       ON CONFLICT(session_id) DO NOTHING
@@ -646,6 +656,12 @@ const make = Effect.gen(function* () {
     if (rows.length > 0) yield* notifySessionsChanged;
     return rows.length > 0;
   });
+  const activeSessionCounts: LinearAgentStore["Service"]["activeSessionCounts"] = run(
+    sql<{ readonly environment_id: string | null; readonly count: number }>`
+      SELECT environment_id, COUNT(*) AS count FROM linear_agent_sessions
+      WHERE state IN ('working', 'awaiting-input') GROUP BY environment_id
+    `,
+  ).pipe(Effect.map((rows) => new Map(rows.map((row) => [row.environment_id, row.count]))));
   const getSession: LinearAgentStore["Service"]["getSession"] = Effect.fn(
     "LinearAgentStore.getSession",
   )(function* (sessionId) {
@@ -699,7 +715,8 @@ const make = Effect.gen(function* () {
       patch.state !== undefined ||
       patch.kind !== undefined ||
       patch.threadId !== undefined ||
-      patch.pipelineRunId !== undefined;
+      patch.pipelineRunId !== undefined ||
+      patch.environmentId !== undefined;
     yield* run(sql`
       UPDATE linear_agent_sessions SET
         state = COALESCE(${patch.state ?? null}, state),
@@ -709,6 +726,8 @@ const make = Effect.gen(function* () {
           THEN ${patch.threadId ?? null} ELSE thread_id END,
         pipeline_run_id = CASE WHEN ${patch.pipelineRunId === undefined ? 0 : 1} = 1
           THEN ${patch.pipelineRunId ?? null} ELSE pipeline_run_id END,
+        environment_id = CASE WHEN ${patch.environmentId === undefined ? 0 : 1} = 1
+          THEN ${patch.environmentId ?? null} ELSE environment_id END,
         pending_elicitation_json = CASE WHEN ${patch.pending === undefined ? 0 : 1} = 1
           THEN ${patch.pending === undefined || patch.pending.length === 0 ? null : stringify(patch.pending)}
           ELSE pending_elicitation_json END,
@@ -980,6 +999,7 @@ const make = Effect.gen(function* () {
     findLiveByThreadIssue,
     listChatSessions,
     insertSession,
+    activeSessionCounts,
     getSession,
     findByThread,
     findByRun,

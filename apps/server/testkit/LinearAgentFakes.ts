@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as LinearAgentHost from "../src/linearAgent/LinearAgentHost.ts";
 import * as LinearAgentOAuth from "../src/linearAgent/LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "../src/linearAgent/LinearAgentOutbox.ts";
+import * as LinearAgentRemoteHost from "../src/linearAgent/LinearAgentRemoteHost.ts";
 import * as LinearAgentStore from "../src/linearAgent/LinearAgentStore.ts";
 import type { LinearWebhookPayload } from "../src/linearAgent/webhookEvent.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -85,6 +86,18 @@ export const activities = (state: FakeState) =>
     row.payload.kind === "activity" ? [{ sessionId: row.sessionId, ...row.payload }] : [],
   );
 
+/** No machine takes Linear work: every chat runs here, as before linked environments could. */
+const noRemoteMachines = Layer.succeed(LinearAgentRemoteHost.LinearAgentRemoteHost, {
+  candidates: Effect.succeed([]),
+  selected: Effect.succeed([]),
+  launchChat: () => Effect.die("No machine takes Linear work."),
+  forEnvironment: () => {
+    throw new Error("No machine takes Linear work.");
+  },
+  watch: () => Stream.empty,
+  label: () => Effect.succeed(null),
+});
+
 const unused = (name: string) => () => Effect.die(`${name} is not faked`);
 
 export const makeLayers = (state: FakeState) => {
@@ -156,6 +169,7 @@ export const makeLayers = (state: FakeState) => {
 
   const host = Layer.succeed(LinearAgentHost.LinearAgentHost, {
     policyDenied: Effect.sync(() => state.denied),
+    resolveRuntimeMode: (input) => Effect.succeed(input.requested ?? "approval-required"),
     listPipelines: Effect.sync(() => state.pipelines),
     listProjects: Effect.sync(() => state.projects),
     boundProject: () => Effect.sync(() => state.bound),
@@ -210,7 +224,7 @@ export const makeLayers = (state: FakeState) => {
 
   return {
     /** Everything the handler and the mirror need, over a fresh in-memory database. */
-    base: Layer.mergeAll(outbox, oauth, api, host).pipe(
+    base: Layer.mergeAll(outbox, oauth, api, host, noRemoteMachines).pipe(
       Layer.provideMerge(LinearAgentStore.layer),
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     ),

@@ -52,6 +52,7 @@ const base = {
   appEvents: ["Agent session events"],
   authorizationEvents: ["OAuth authorization events"],
   newAppUrl: "https://linear.app/settings/api/applications/new",
+  workerEnvironmentIds: [],
   test: {
     sessionId: null,
     webhookReceived: false,

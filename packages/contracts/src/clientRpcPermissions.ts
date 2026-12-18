@@ -119,6 +119,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.linearAgentMirrorThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.linearAgentListProjects]: AuthSettingsWriteScope,
   [WS_METHODS.linearAgentSaveProjectDefault]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentSaveWorkers]: AuthSettingsWriteScope,
   [WS_METHODS.pipelinesUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.pipelinesDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.pipelineRunsStart]: AuthOrchestrationOperateScope,
@@ -167,6 +168,7 @@ const ISSUE_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
   WS_METHODS.linearAgentSetEnabled,
   WS_METHODS.linearAgentSaveRoute,
   WS_METHODS.linearAgentSaveProjectDefault,
+  WS_METHODS.linearAgentSaveWorkers,
   WS_METHODS.linearAgentStartTest,
 ]);
 
