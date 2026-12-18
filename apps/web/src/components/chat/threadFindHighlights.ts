@@ -491,6 +491,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       selection.activeRowId === null
         ? null
         : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+    // Without a range, Find never marks the visual as revealed and scrolls back on every timeline update.
     if (!next && selection.activeRowId !== null) {
       const visual = container.querySelector(
         `[data-timeline-row-id="${CSS.escape(selection.activeRowId)}"] [data-thread-find-visual]`,
