@@ -284,13 +284,21 @@ describe("DocumentText", () => {
           "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
           "Ca²⁺ and H₂O, xn-1",
         ],
+        [
+          "word-unicode-minus",
+          // Word splits a raised −3 in two, prefixes East Asian fonts with a long run of controls, and
+          // can switch font or weight between the sign and the digit.
+          // With \uc0 nothing after \u8722 is fallback text, so a literal µ keeps the run unraised.
+          String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 10}{\super\uc0\u8722\f0 3}{, 10}{\sub\uc0\u8722\b 3}{, 5 \u8722\'2d 3\par}`,
+          "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 10⁻³, 10₋₃, 5 − 3",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
-        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v7.txt", "Area 106 m");
+        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -331,6 +339,65 @@ describe("DocumentText", () => {
       expect(yield* Effect.promise(() => extractDocumentText(truncatedPath, ".rtf"))).toContain(
         "[Extracted text truncated",
       );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "reads IPython JSON display values instead of the placeholder in cached notebook text",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const documents = yield* DocumentText.DocumentText;
+        const path = NodePath.join(config.attachmentsDir, "results.ipynb");
+        const plain = "<IPython.core.display.JSON object>";
+        const outputs = [
+          { "text/plain": plain, "application/json": { results: [1, 2] } },
+          { "text/plain": "Better summary", "application/json": { ignored: true } },
+          { "application/json": false },
+        ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+        NodeFS.writeFileSync(
+          path,
+          JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+        );
+        NodeFS.writeFileSync(path + "-v3.txt", plain);
+        expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+        const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
+        expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+        expect(extracted).not.toContain(plain);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps cursor-style codes out of saved notebook text and refreshes old extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "cursor-shape.ipynb");
+      // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
+      const cursorStyle = "\u001b[2 q";
+      const outputs = [
+        { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+        {
+          output_type: "error",
+          ename: "ValueError",
+          evalue: "bad value",
+          traceback: [cursorStyle + "Check input"],
+        },
+        { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
+      ];
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+      );
+      const previous = path + "-v4.txt";
+      const current = path + "-v5.txt";
+      NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
+      const expected =
+        "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
+      expect(yield* documents.ensure(path)).toBe(current);
+      expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(attachmentStoragePaths(path)).toContain(previous);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -471,6 +538,61 @@ describe("DocumentText", () => {
       expect(errorLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(errorLimited).not.toContain("After limit");
       expect(errorLimited).not.toContain("\u001b");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("preserves Office Math group characters and refreshes stale extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const group = (base: string, properties = "") =>
+        `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      // The shape Pandoc emits for an annotated overbrace.
+      const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
+      const cases = [
+        [annotated, "(overbrace(x+y))^sum"],
+        [group("a+b"), "underbrace(a+b)"],
+        [
+          group("A", '<eq:groupChrPr><eq:chr eq:val="→"/><eq:pos eq:val="top"/></eq:groupChrPr>'),
+          "above[→](A)",
+        ],
+        [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
+        [
+          "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
+          "y^2",
+        ],
+      ] as const;
+      for (const extension of [".docx", ".pptx"] as const) {
+        const word = extension === ".docx";
+        const para = word ? "w:p" : "a:p";
+        const body = cases
+          .map(([source]) => `<${para}><eq:oMath>${source}</eq:oMath></${para}>`)
+          .join("");
+        const path = NodePath.join(config.attachmentsDir, `groups${extension}`);
+        const { local, central, end } = buildZip(
+          word
+            ? {
+                "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>${body}</w:body></w:document>`,
+              }
+            : {
+                "ppt/presentation.xml":
+                  '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels":
+                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+                "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+              },
+        );
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const stale = path + (word ? "-v21.txt" : "-v19.txt");
+        NodeFS.writeFileSync(stale, "(x+y)^sum");
+        const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
+        expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
+        const current = path + (word ? "-v22.txt" : "-v20.txt");
+        expect(yield* documents.ensure(path)).toBe(current);
+        expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(stale);
+      }
     }).pipe(Effect.provide(layer)),
   );
 
@@ -696,14 +818,22 @@ describe("DocumentText", () => {
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
               '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
+              '<text:p>Energy is <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><draw:image xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Object 1" xlink:type="simple"/></draw:frame> here.</text:p>' +
+              '<text:p>Let <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="././Object 2/" xlink:type="simple"/></draw:frame> be real, <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame> too.</text:p>' +
+              '<text:p>Cost<text:note text:note-class="footnote"><text:note-citation>2</text:note-citation><text:note-body><text:p><draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame></text:p></text:note-body></text:note></text:p>' +
               "</office:text></office:body></office:document-content>",
+            // LibreOffice Writer saves each formula as MathML in its own object folder.
+            "Object 1/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m {c} ^ {2}</annotation></semantics></math>',
+            "Object 2/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow></semantics></math>',
           },
           expected: [
             "Fee $700[1: Includes freight.]",
             "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
-            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet x be real, x too.\nCost[2: x]",
           ],
-          absent: ["$500", "Reviewer note"],
+          absent: ["$500", "Reviewer note", "StarMath", "{c}"],
         },
         {
           ext: "ods",
@@ -865,6 +995,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
             NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
             NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
+            NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -872,6 +1003,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
             NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
+            NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
@@ -923,11 +1055,11 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v6.txt"
+              ? path + "-v7.txt"
               : item.ext === "docx"
-                ? path + "-v20.txt"
+                ? path + "-v22.txt"
                 : item.ext === "pptx"
-                  ? path + "-v19.txt"
+                  ? path + "-v20.txt"
                   : item.ext === "epub"
                     ? path + "-v13.txt"
                     : extractedTextPath(path);
@@ -980,6 +1112,44 @@ describe("DocumentText", () => {
       expect(extracted).toContain("Body text after figure.");
       expect(extracted).toContain("Item\tQ1");
       expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps numbers raised or lowered by a Word character style", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+      const run = (style: string, value: string, direct = "") =>
+        `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
+      const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+      // LibreOffice saves its Subscript and Superscript character styles to Word this way.
+      const { local, central, end } = buildZip({
+        "word/styles.xml":
+          `<w:styles ${w}>` +
+          '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          // A style without an ID cannot be referenced, so it raises nothing.
+          '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
+          "</w:styles>",
+        "word/document.xml":
+          `<w:document ${w}><w:body><w:p>` +
+          `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
+          // A direct value wins over the style, and is not raised twice.
+          `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
+          `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
+          // Letters and styles that do not raise stay as written.
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}</w:p>` +
+          // Runs in a text box sit inside the drawing run that holds the box.
+          '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
+          `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "</w:body></w:document>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123\nCO₂");
     }).pipe(Effect.provide(layer)),
   );
 

@@ -4715,7 +4715,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
-      pullRequests: [],
+      pullRequests:
+        command.reviewPullRequest === undefined
+          ? []
+          : [
+              {
+                ...command.reviewPullRequest,
+                source: "agent",
+                reviewTarget: true,
+                linkedAt: DateTime.formatIso(now),
+                snapshot: null,
+                stack: null,
+              },
+            ],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
       ...(command.linkOrigin === undefined || command.delegatedFrom === undefined
@@ -5605,18 +5617,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
+      const activeTurnBlocks =
+        command.type === "thread.runtime-mode.set"
+          ? "change the runtime mode"
+          : command.type === "thread.metadata.update" &&
+              command.expectedWorktreePath === undefined &&
+              command.continuation === undefined
+            ? "switch worktrees"
+            : undefined;
+      // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
-        command.type === "thread.metadata.update" &&
-        command.expectedWorktreePath === undefined &&
-        command.continuation === undefined &&
+        activeTurnBlocks !== undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
+          (run) =>
+            (run.status === "starting" || run.status === "running") &&
+            (command.type !== "thread.runtime-mode.set" ||
+              liveSessions.some(
+                (session) => session.providerInstanceId === run.providerInstanceId,
+              )),
         )
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -6158,6 +6182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       {
                         ...withPullRequestWatch(link, undefined),
                         source: "stack-dismissed" as const,
+                        reviewTarget: undefined,
                       },
                     ]
                   : [],
