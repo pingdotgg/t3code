@@ -19,6 +19,7 @@ import {
   renderBootServiceUnit,
 } from "./cloud/bootService.ts";
 import {
+  countExtents,
   databaseBackupBlocker,
   Launcher,
   main,
@@ -1959,6 +1960,10 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       assert.include(blocker ?? "", "metadata");
       assert.include(blocker ?? "", "512 MB needed, 256 MB free");
       assert.include(blocker ?? "", "The server was not stopped");
+      // A missing filefrag must leave the extent count unknown, not guess one per page.
+      assert.isUndefined(
+        yield* Effect.promise(() => countExtents(databasePath, path.join(root, "no-filefrag"))),
+      );
     }),
   );
 });

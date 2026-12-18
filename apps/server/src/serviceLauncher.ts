@@ -566,16 +566,18 @@ async function readBtrfsMetadataFreeBytes(directory: string): Promise<number | u
   return undefined;
 }
 
-async function countExtents(file: string): Promise<number> {
+/** Undefined when filefrag is missing or fails: a size-based guess would refuse updates that fit. */
+export async function countExtents(
+  file: string,
+  command = "filefrag",
+): Promise<number | undefined> {
   const output = await new Promise<string | undefined>((resolve) => {
-    NodeChildProcess.execFile("filefrag", [file], (error, stdout) =>
+    NodeChildProcess.execFile(command, [file], (error, stdout) =>
       resolve(error === null ? stdout : undefined),
     );
   });
   const found = output?.match(/: (\d+) extents? found\s*$/)?.[1];
-  if (found !== undefined) return Number(found);
-  // Without filefrag, assume SQLite's worst case of one extent per 4 KiB page.
-  return Math.ceil((await NodeFSP.stat(file)).size / 4096);
+  return found === undefined ? undefined : Number(found);
 }
 
 async function readCloneMetadataSpace(
@@ -589,7 +591,9 @@ async function readCloneMetadataSpace(
   for (const suffix of DB_FILE_SUFFIXES) {
     const file = `${resolved}${suffix}`;
     if (suffix !== "" && !(await pathExists(file))) continue;
-    extents += await countExtents(file);
+    const count = await countExtents(file);
+    if (count === undefined) return undefined;
+    extents += count;
   }
   return { free, needed: extents * REFLINK_METADATA_BYTES_PER_EXTENT };
 }
