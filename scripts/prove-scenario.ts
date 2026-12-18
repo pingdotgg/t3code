@@ -153,7 +153,7 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
   const cell = (side: string, result: SideResult, label: string) => {
     const capture = result.captures.find((path) => captureLabel(path) === label);
     if (capture === undefined) return "";
-    const destination = link(capture);
+    const destination = link(capture).replaceAll("<", "%3C").replaceAll(">", "%3E");
     const markdownUrl = /[()\s]/u.test(destination) ? `<${destination}>` : destination;
     return `![${side} ${short(result.sha)}: ${label}](${markdownUrl})`;
   };
