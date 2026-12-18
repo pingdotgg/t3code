@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -62,6 +63,25 @@ const layerTest = GitVcsDriver.layer.pipe(
   Layer.provideMerge(layerServerConfig),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+// Status relaxes its stat check only on a WSL drive mount, so these pin the platform and mounts.
+const layerMountInfoTest = (mountInfo: string) =>
+  GitVcsDriver.layer.pipe(
+    Layer.provideMerge(layerServerConfig),
+    Layer.provideMerge(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+          ...fileSystem,
+          readFileString: (path: string, encoding?: string) =>
+            path === "/proc/self/mountinfo"
+              ? Effect.succeed(mountInfo)
+              : fileSystem.readFileString(path, encoding),
+        })),
+      ),
+    ),
+    Layer.provideMerge(Layer.succeed(HostProcess.Platform, "linux")),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
 const makeNonRepositoryHandle = () =>
   ChildProcessSpawner.makeHandle({
@@ -532,6 +552,56 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
 );
+
+const wslMountInfo = (driveMountPoint: string) =>
+  [
+    "1 0 8:32 / / rw,relatime - ext4 /dev/sdc rw",
+    `2 1 0:52 / ${driveMountPoint} rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\;uid=1000`,
+  ].join("\n");
+
+// Fixed before the layer reads mounts; real so macOS's symlinked tmpdir still sits under it.
+const wslDriveDir = NodePath.join(
+  NodeFS.realpathSync(NodeOS.tmpdir()),
+  `git-vcs-driver-wsl-drive-${process.pid}`,
+);
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat checks", () => {
+  it.effect.each([
+    { checkout: "on a WSL drive mount", mountPoint: wslDriveDir },
+    { checkout: "in a WSL distro-local clone", mountPoint: "/mnt/c" },
+  ])("reports a same-size replacement that kept its mtime $checkout", ({ mountPoint }) =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(wslDriveDir, { recursive: true });
+      yield* Effect.addFinalizer(() =>
+        fs.remove(wslDriveDir, { recursive: true }).pipe(Effect.ignore),
+      );
+      const cwd = yield* fs.makeTempDirectoryScoped({ directory: wslDriveDir });
+      yield* initRepoWithCommit(cwd);
+      // The host's own Git config may already relax the stat check; pin Git's default.
+      yield* git(cwd, ["config", "core.checkStat", "default"]);
+      yield* git(cwd, ["config", "core.trustctime", "true"]);
+      yield* writeTextFile(cwd, "asset.txt", "original\n");
+      const assetPath = path.join(cwd, "asset.txt");
+      // An mtime older than the index keeps Git's racy-entry check from reading the file anyway.
+      NodeFS.utimesSync(assetPath, 1, 1);
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "asset"]);
+      NodeFS.writeFileSync(`${assetPath}.copy`, "modified\n");
+      NodeFS.utimesSync(`${assetPath}.copy`, 1, 1);
+      NodeFS.renameSync(`${assetPath}.copy`, assetPath);
+
+      const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+      assert.isTrue(status.hasWorkingTreeChanges);
+      assert.deepStrictEqual(status.workingTree.files, [
+        { path: "asset.txt", insertions: 1, deletions: 1 },
+      ]);
+    }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(mountPoint)))),
+  );
+});
 
 it.effect.each(["origin"] as const)(
   "recognizes %s as the primary remote after a driver mutation",

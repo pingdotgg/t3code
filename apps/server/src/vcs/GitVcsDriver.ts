@@ -123,6 +123,8 @@ export interface GitLocalStatusOptions {
   readonly includeBranchChanges?: boolean;
   /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
+  /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
+  readonly fullStatCheck?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
