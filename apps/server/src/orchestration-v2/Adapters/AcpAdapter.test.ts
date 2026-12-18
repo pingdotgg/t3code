@@ -2981,6 +2981,34 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a long replayed prompt whole when no chunk was cut", () =>
+    Effect.gen(function* () {
+      const prompt = `${"x".repeat(79_997)}END`;
+      const envelope = t3AcpPromptWithInstructions({
+        prompt,
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: false,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
+      });
+      const acp = yield* openAcpHarness();
+      yield* emit(
+        acp.controller(),
+        u.user(envelope.slice(0, 40_000), "u1"),
+        u.user(envelope.slice(40_000), "u1"),
+      );
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.deepEqual(
+        loaded.messages.map((m) => `${m.role}:${m.text}`),
+        [`user:${prompt}`],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("unwraps only T3's own envelope from a replayed prompt that quotes one", () =>
     Effect.gen(function* () {
       const pasted =

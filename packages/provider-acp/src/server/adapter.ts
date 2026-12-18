@@ -2708,7 +2708,7 @@ interface SnapshotMessageState {
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
-  /** Uncut user text, so the snapshot unwraps T3's envelope before the display cut drops its closing tag. */
+  /** Uncut text of user messages with a cut block, so the snapshot unwraps T3's envelope before the cut drops its closing tag. */
   readonly uncutUserText: Map<string, string>;
 }
 
@@ -2717,6 +2717,7 @@ const uncutText = (text: string) => text;
 function unwrapLoadedUserText(state: SnapshotMessageState, key: string, text: string): string {
   const uncut = state.uncutUserText.get(key);
   if (uncut === undefined) return stripT3PromptInstructions(text);
+  // Only reached when a block was cut, so the display limit applies to the unwrapped text.
   const unwrapped = stripT3PromptInstructions(uncut);
   return unwrapped === uncut ? text : acpBoundedContentText(unwrapped);
 }
@@ -7659,12 +7660,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const previous = current.messages.get(key);
               if (previous === undefined) current.order.push(key);
               if (uncutUserText !== undefined) {
-                current.uncutUserText.set(
-                  key,
-                  replace
-                    ? uncutUserText
-                    : `${current.uncutUserText.get(key) ?? ""}${uncutUserText}`,
-                );
+                const priorUncut = replace ? undefined : current.uncutUserText.get(key);
+                if (priorUncut !== undefined || uncutUserText !== text) {
+                  const prefix = replace ? "" : (priorUncut ?? previous?.text ?? "");
+                  current.uncutUserText.set(key, `${prefix}${uncutUserText}`);
+                } else if (replace) {
+                  current.uncutUserText.delete(key);
+                }
               }
               current.messages.set(key, {
                 createdBy: previous?.createdBy ?? (role === "user" ? "user" : "agent"),
