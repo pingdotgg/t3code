@@ -10,6 +10,7 @@ export interface CdpRelayTarget {
     /** Marks the frame-tree snapshot boundary before the host finishes the command. */
     received?: () => void,
   ) => Promise<unknown>;
+  readonly isBacklogged: () => boolean;
   readonly sessionDetached?: (owner: string) => void;
   /** Whether a page session, by owner as `send` names it, gets the page's screencast frames. */
   readonly receivesScreencast: (owner: string | undefined) => boolean;
@@ -40,6 +41,17 @@ const EXTRA_PAGE_NETWORK_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const EXTRA_PAGE_RUNTIME_EVENTS: ReadonlySet<string> = new Set(["Runtime.consoleAPICalled"]);
 
+// Only diagnostics can be shed. Dropping a binding, context or lifecycle event can
+// leave Playwright waiting forever. Share the budget across all sessions on the tab.
+const DIAGNOSTIC_EVENTS = new Set([
+  "Runtime.consoleAPICalled",
+  "Runtime.exceptionThrown",
+  "Runtime.exceptionRevoked",
+  "Log.entryAdded",
+]);
+const DIAGNOSTICS_PER_SECOND = 200;
+const DIAGNOSTIC_SIZE_PER_SECOND = 1024 * 1024;
+
 interface CdpCommand {
   readonly id: number;
   readonly method: string;
@@ -61,7 +73,7 @@ const MAY_ESCAPE = /[^\x20\x21\x23-\x5b\x5d-\ud7ff\ue000-\uffff]/;
 const serializedSize = (text: string) =>
   (MAY_ESCAPE.test(text) ? text.length * 6 : text.length) + 3;
 
-const fitsPayloadBudget = (message: unknown) => {
+const payloadSizeBound = (message: unknown) => {
   let remaining = MAX_CDP_PAYLOAD_SIZE;
   const visit = (value: unknown): boolean => {
     remaining -= typeof value === "string" ? serializedSize(value) : 26;
@@ -73,7 +85,7 @@ const fitsPayloadBudget = (message: unknown) => {
       return visit(item);
     });
   };
-  return visit(message);
+  return visit(message) ? MAX_CDP_PAYLOAD_SIZE - remaining : Infinity;
 };
 
 const BROWSER_CONTEXT_ID = "t3-preview";
@@ -116,9 +128,29 @@ export function createCdpRelayConnection(
     releaseInitialization = undefined;
     initialization = undefined;
   };
+  let diagnosticWindowEnd = 0;
+  let diagnosticsLeft = 0;
+  let diagnosticSizeLeft = 0;
   const send = (message: Record<string, unknown>) => {
     if (closed) return false;
-    if (fitsPayloadBudget(message)) {
+    const method = message["method"];
+    const diagnostic = typeof method === "string" && DIAGNOSTIC_EVENTS.has(method);
+    if (diagnostic) {
+      const now = performance.now();
+      if (now >= diagnosticWindowEnd) {
+        diagnosticWindowEnd = now + 1_000;
+        diagnosticsLeft = DIAGNOSTICS_PER_SECOND;
+        diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
+      }
+      if (diagnosticsLeft === 0 || diagnosticSizeLeft <= 0 || target.isBacklogged()) return false;
+      diagnosticsLeft--;
+    }
+    const size = payloadSizeBound(message);
+    if (size <= MAX_CDP_PAYLOAD_SIZE) {
+      if (diagnostic) {
+        diagnosticSizeLeft -= size;
+        if (diagnosticSizeLeft < 0) return false;
+      }
       const encoded = JSON.stringify(message);
       // Playwright installs renderer listeners after its first frame-tree reply. Other
       // sessions can consume events immediately, including viewers and raw CDP callers.
@@ -459,7 +491,7 @@ export function createCdpRelayConnection(
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
         }
-        send({ method, params, sessionId: id });
+        if (!send({ method, params, sessionId: id })) return;
       }
     },
   };

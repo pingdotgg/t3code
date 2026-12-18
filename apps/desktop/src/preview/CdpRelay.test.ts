@@ -17,6 +17,7 @@ const makeTarget = (
   title: () => "Fixture",
   userAgent: () => "Electron",
   setDownloadDirectory,
+  isBacklogged: () => false,
   receivesScreencast: () => true,
   ackScreencastFrame,
 });
@@ -116,6 +117,52 @@ describe("CDP relay", () => {
       { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "t3-preview-page" },
       { method: "Runtime.consoleAPICalled", params: {}, sessionId: "iframe-session" },
     ]);
+  });
+
+  it("bounds diagnostic floods across sessions without delaying control traffic", async () => {
+    using now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(
+      makeTarget(async () => ({})),
+      (raw) => written.push(JSON.parse(raw)),
+    );
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach" }));
+    await settle();
+    written.length = 0;
+
+    const sessionId = "t3-preview-page";
+    const exception = { exceptionDetails: { text: "Uncaught (in promise)" } };
+    for (let i = 0; i < 9_000; i++) {
+      relay.event("Runtime.exceptionThrown", exception, "");
+      relay.event("Runtime.consoleAPICalled", { args: [] }, "worker");
+    }
+    expect(written).toHaveLength(200);
+    expect(written.slice(0, 2)).toEqual([
+      { method: "Runtime.exceptionThrown", params: exception, sessionId },
+      { method: "Runtime.consoleAPICalled", params: { args: [] }, sessionId: "worker" },
+    ]);
+    written.length = 0;
+    relay.receive(JSON.stringify({ id: 2, method: "Runtime.evaluate", sessionId }));
+    relay.event("Runtime.executionContextsCleared", {}, "");
+    relay.event("Page.loadEventFired", { timestamp: 1 }, "");
+    relay.event("Target.detachedFromTarget", { sessionId: "worker" }, "");
+    relay.event("Page.screencastFrame", { sessionId: 7, data: "frame" }, "");
+    await settle();
+    expect(written.map((message) => message["method"] ?? message["id"])).toEqual([
+      "Runtime.executionContextsCleared",
+      "Page.loadEventFired",
+      "Target.detachedFromTarget",
+      "Page.screencastFrame",
+      2,
+    ]);
+
+    now.mockReturnValue(1_000);
+    relay.event("Runtime.exceptionThrown", exception, "");
+    expect(written.at(-1)).toEqual({
+      method: "Runtime.exceptionThrown",
+      params: exception,
+      sessionId,
+    });
   });
 
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
@@ -323,6 +370,24 @@ describe("CDP relay payload budget", () => {
     expect(replies).toEqual([
       { id: 1, error: { code: -32000, message: "CDP payload too large" }, size: undefined },
       { id: 2, error: undefined, size: screenshot.length },
+    ]);
+  });
+
+  it("bounds large diagnostics even when there are few of them", async () => {
+    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach" }));
+    await settle();
+    written.length = 0;
+
+    const params = { args: [{ value: "x".repeat(600 * 1024) }] };
+    relay.event("Runtime.consoleAPICalled", params, "");
+    relay.event("Runtime.consoleAPICalled", params, "");
+    relay.event("Page.loadEventFired", {}, "");
+    expect(written.map((message) => message["method"])).toEqual([
+      "Runtime.consoleAPICalled",
+      "Page.loadEventFired",
     ]);
   });
 

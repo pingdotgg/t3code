@@ -1149,7 +1149,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           const semaphore = yield* Semaphore.make(1);
           const scope = yield* Scope.fork(parentScope, "sequential");
           const wcDebugger = wc.debugger;
-          const consoleReleases = yield* Queue.sliding<void>(1);
+          const consoleReleases = yield* Queue.dropping<void>(1);
           // Console eviction leaves strong debugger handles; release the group because we keep only text.
           yield* Effect.forkIn(
             Effect.forever(
@@ -1165,13 +1165,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ),
             scope,
           );
-          const handleDebuggerMessage = Effect.fnUntraced(function* (method: string) {
-            if (method === "Runtime.consoleAPICalled" || method === "Runtime.exceptionThrown") {
-              yield* Queue.offer(consoleReleases, undefined);
-            }
-          });
           const onMessage: BrowserControlSession["onMessage"] = (_event, method) => {
-            runFork(handleDebuggerMessage(method));
+            if (method === "Runtime.consoleAPICalled" || method === "Runtime.exceptionThrown") {
+              Queue.offerUnsafe(consoleReleases, undefined);
+            }
           };
           const control: BrowserControlSession = {
             webContentsId: wc.id,

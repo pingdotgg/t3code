@@ -52,6 +52,7 @@ const PAINT_NUDGE_IN_FLIGHT = 2;
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
 const ERR_ABORTED = -3;
+const DIAGNOSTIC_BACKLOG_LIMIT = 64;
 
 export interface DesktopBrowserTabKey {
   readonly threadId: string;
@@ -276,7 +277,7 @@ export const make = Effect.gen(function* () {
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
-  const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
+  const emit = (event: DesktopBrowserEventType) => PubSub.publishUnsafe(outbox, event);
 
   const nextScreenshot = (tab: AttachedTab) => {
     tab.screenshotTurn = null;
@@ -756,6 +757,8 @@ export const make = Effect.gen(function* () {
           detachedOwners.add(owner);
           dropSessionHolds(tab, owner);
         },
+        // A stalled backend must not accumulate even rate-limited diagnostics across tabs.
+        isBacklogged: () => PubSub.sizeUnsafe(outbox) >= DIAGNOSTIC_BACKLOG_LIMIT,
         receivesScreencast: (owner) => tab.screencasts.has(owner),
         ackScreencastFrame: (frameId) =>
           void debuggee
