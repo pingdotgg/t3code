@@ -33,6 +33,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -421,6 +422,35 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 );
 
 describe("BrowserDocumentFrame", () => {
+  it("forwards the new-tab shortcut but rejects other key reports from a focused HTML file", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const html = `<p>Loading</p><script>
+      addEventListener("message", ({data}) => {
+        if (data?.params?.shortcuts) document.querySelector("p").textContent = "Ready";
+      });
+      addEventListener("click", () => parent.postMessage({
+        jsonrpc: "2.0", method: "t3/notifications/keydown",
+        params: {key: "f", code: "KeyF", ctrlKey: true}
+      }, "*"));
+    </script>${FILE_PREVIEW_SCROLL_SCRIPT}`;
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <div className="flex h-75 w-100 flex-col">
+        <BrowserDocumentFrame pdf={false} src={src} title="Report" />
+      </div>,
+    );
+    const frame = screen.getByTitle("Report");
+    const keys: string[] = [];
+    (frame.element() as HTMLIFrameElement).addEventListener("keydown", (event) =>
+      keys.push(event.key),
+    );
+
+    await page.frameLocator(frame).getByText("Ready").click();
+    await userEvent.keyboard("{Control>}t{/Control}");
+    await vi.waitFor(() => expect(keys).toEqual(["t"]));
+  });
+
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';
