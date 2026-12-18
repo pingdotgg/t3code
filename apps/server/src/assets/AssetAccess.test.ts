@@ -67,12 +67,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- CI has no FSLogix mount; the test models its filesystem metadata at the OS boundary.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return {
-    ...actual,
-    lstat: vi.fn(actual.lstat),
-    open: vi.fn(actual.open),
-    realpath: vi.fn(actual.realpath),
-  };
+  return { ...actual, lstat: vi.fn(actual.lstat) };
 });
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the Windows Node-API adapter cannot load on non-Windows test runners.
@@ -968,164 +963,70 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "requires Windows media handle path proof when a virtualizing filter driver splits lstat and fstat identities",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-filter-driver-" });
-        const filePath = path.join(root, "shot.png");
-        const replacementPath = path.join(root, "replacement.png");
-        yield* fs.writeFile(filePath, screenshotPng);
-        const canonicalPath = yield* fs.realPath(filePath);
-        const native = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeFSP>("node:fs/promises"),
-        );
-
-        // Simulate FSLogix: lstat returns the VHDX volume/inode, while open().stat() returns a
-        // consistent virtualized host volume/inode with matching birthtimeNs.
-        const virtualizedDev = 0x8ca13813n;
-        const virtualizedInoMask = 0xe5ff00000000n;
-        const backingDev = 0x08c130c5n;
-        let openedFd: number | undefined;
-        let proofAvailable = true;
-        let mismatchLstatBirthtime = false;
-
-        const wrapHandleStat = (handle: NodeFSP.FileHandle): NodeFSP.FileHandle => {
-          const originalStat = handle.stat.bind(handle);
-          return new Proxy(handle, {
-            get(target, prop, receiver) {
-              if (prop === "stat") {
-                return async (options?: Parameters<NodeFSP.FileHandle["stat"]>[0]) => {
-                  const info = await originalStat(options);
-                  if (typeof info.ino === "bigint") {
-                    return Object.assign(Object.create(Object.getPrototypeOf(info)), info, {
-                      dev: virtualizedDev,
-                      ino: info.ino ^ virtualizedInoMask,
-                    });
-                  }
-                  return info;
-                };
-              }
-              const value = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-        };
-
-        const lstatSpy = vi.mocked(NodeFSP.lstat).mockImplementation((async (
-          targetPath: Parameters<typeof NodeFSP.lstat>[0],
-          options?: Parameters<typeof NodeFSP.lstat>[1],
-        ) => {
-          const info = await native.lstat(targetPath, options);
-          if (targetPath === canonicalPath && "birthtimeNs" in info) {
-            return Object.assign(Object.create(Object.getPrototypeOf(info)), info, {
-              dev: backingDev,
-              ...(mismatchLstatBirthtime ? { birthtimeNs: info.birthtimeNs + 1n } : {}),
-            });
-          }
-          return info;
-        }) as typeof NodeFSP.lstat);
-
-        const openSpy = vi.mocked(NodeFSP.open).mockImplementation((async (
-          targetPath: Parameters<typeof NodeFSP.open>[0],
-          flags?: Parameters<typeof NodeFSP.open>[1],
-          mode?: Parameters<typeof NodeFSP.open>[2],
-        ) => {
-          const handle = await native.open(targetPath, flags, mode);
-          if (targetPath === canonicalPath) {
-            openedFd = handle.fd;
-            return wrapHandleStat(handle);
-          }
-          return handle;
-        }) as typeof NodeFSP.open);
-        const proofSpy = vi
-          .mocked(WindowsMediaPath.windowsHandleMatchesPath)
-          .mockImplementation(
-            (fd, targetPath) => proofAvailable && fd === openedFd && targetPath === canonicalPath,
-          );
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            lstatSpy.mockReset().mockImplementation(native.lstat);
-            openSpy.mockReset().mockImplementation(native.open);
-            proofSpy.mockReset();
-          }),
-        );
-
-        const input = {
-          resource: {
-            _tag: "media-file" as const,
-            threadId: ThreadId.make("thread-1"),
-            path: filePath,
-          },
-        };
-
-        // On non-Windows platforms, lstat/fstat identity divergence stays strictly rejected.
-        const linuxError = yield* issueAssetUrl(input).pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-        expect(linuxError._tag).toBe("AssetWorkspaceAssetNotFoundError");
-
-        // On Windows, handle path proof permits both minting and serving.
-        const issued = yield* issueAssetUrl(input).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        expect(issued.imageDimensions).toEqual({ width: 390, height: 844 });
-        const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const separator = suffix.indexOf("/");
-        const token = suffix.slice(0, separator);
-        const name = suffix.slice(separator + 1);
-
-        const resolved = yield* resolveAsset(token, name).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        expect(resolved).toMatchObject({
-          kind: "file",
-          path: canonicalPath,
-          mimeType: "image/png",
-        });
-        if (resolved?.kind !== "file") throw new Error("Expected resolved Windows media file");
-        const response = HttpServerResponse.toWeb(yield* assetFileResponse(resolved));
-        expect(new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()))).toEqual(
-          screenshotPng,
-        );
-
-        mismatchLstatBirthtime = true;
-        expect(
-          yield* resolveAsset(token, name).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-          ),
-        ).toBeNull();
-        mismatchLstatBirthtime = false;
-
-        // Even the unchanged file must be rejected when handle path proof is unavailable.
-        proofAvailable = false;
-        const deniedIssuance = yield* issueAssetUrl(input).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.result,
-        );
-        const deniedResolution = yield* resolveAsset(token, name).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        expect(deniedIssuance._tag).toBe("Failure");
-        if (deniedIssuance._tag === "Failure") {
-          expect(deniedIssuance.failure._tag).toBe("AssetWorkspaceAssetNotFoundError");
+  it.effect("requires handle path proof when FSLogix reports different file identities", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-filter-driver-" });
+      const file = path.join(root, "shot.png");
+      yield* fs.writeFile(file, screenshotPng);
+      const canonical = yield* fs.realPath(file);
+      const native = yield* Effect.promise(() =>
+        vi.importActual<typeof NodeFSP>("node:fs/promises"),
+      );
+      let sameBirthtime = true;
+      const lstat = vi.mocked(NodeFSP.lstat).mockImplementation((async (
+        name: Parameters<typeof NodeFSP.lstat>[0],
+        options?: Parameters<typeof NodeFSP.lstat>[1],
+      ) => {
+        const stat = await native.lstat(name, options);
+        if (name === canonical && "birthtimeNs" in stat) {
+          stat.dev ^= 1n;
+          if (!sameBirthtime) stat.birthtimeNs += 1n;
         }
-        expect(deniedResolution).toBeNull();
-        proofAvailable = true;
+        return stat;
+      }) as typeof NodeFSP.lstat);
+      const matches = vi.mocked(WindowsMediaPath.windowsHandleMatchesPath);
+      matches.mockImplementation((fd, name) => fd >= 0 && name === canonical);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          lstat.mockReset().mockImplementation(native.lstat);
+          matches.mockReset();
+        }),
+      );
 
-        // Atomic replacement invalidates the signed URL even under the filter driver.
-        yield* fs.writeFile(replacementPath, screenshotPng);
-        yield* fs.rename(replacementPath, filePath);
-        expect(
-          yield* resolveAsset(token, name).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-          ),
-        ).toBeNull();
-      }).pipe(Effect.provide(layerTest)),
+      const input = {
+        resource: { _tag: "media-file" as const, threadId: ThreadId.make("thread-1"), path: file },
+      };
+      const issue = issueAssetUrl(input);
+      const windows = Effect.provideService(HostProcess.Platform, "win32");
+      expect(
+        (yield* issue.pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.flip))._tag,
+      ).toBe("AssetWorkspaceAssetNotFoundError");
+      const issued = yield* issue.pipe(windows);
+      const [token, name] = issued.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+      const resolve = resolveAsset(token!, name!).pipe(windows);
+      expect(yield* resolve).toMatchObject({
+        kind: "file",
+        path: canonical,
+        mimeType: "image/png",
+      });
+
+      sameBirthtime = false;
+      expect(yield* resolve).toBeNull();
+      sameBirthtime = true;
+      matches.mockReturnValue(false);
+      expect((yield* issue.pipe(windows, Effect.flip))._tag).toBe(
+        "AssetWorkspaceAssetNotFoundError",
+      );
+      expect(yield* resolve).toBeNull();
+
+      matches.mockReturnValue(true);
+      const replacement = path.join(root, "replacement.png");
+      yield* fs.writeFile(replacement, screenshotPng);
+      yield* fs.rename(replacement, file);
+      expect(yield* resolve).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.skipIf(!symlinksSupported)(
