@@ -117,12 +117,8 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
   "server.port",
 ]);
 
-const MAX_SKEW_MS = 5 * 60_000;
-const MAX_SKEW_NS = BigInt(MAX_SKEW_MS) * 1_000_000n;
-
-function exceedsSkew(delta: bigint) {
-  return delta > MAX_SKEW_NS || delta < -MAX_SKEW_NS;
-}
+const SECOND_NS = 1_000_000_000n;
+const MAX_SPAN_AGE_NS = 24n * 60n * 60n * SECOND_NS;
 
 /** The default clock uses device time. {@link layer} supplies a clock calibrated from upload responses. */
 export function nonInterferingTracer(
@@ -131,12 +127,14 @@ export function nonInterferingTracer(
 ): Tracer.Tracer {
   return Tracer.make({
     span(options) {
-      // Relay spans start live. Repair timing here so a later batch flush cannot redate them.
+      // Measure age on the device clock before applying the server offset to both endpoints.
       const ticks = time.monotonicNanos();
-      const started = time.now(ticks);
+      const local = time.localNanos();
+      const started = time.now(ticks, local);
       const originalStart = options.startTime ?? 0n;
+      const age = local - originalStart;
       const startTime =
-        originalStart <= 0n || exceedsSkew(started - originalStart) ? started : originalStart;
+        originalStart <= 0n || age < 0n || age > MAX_SPAN_AGE_NS ? started : started - age;
       const shift = startTime - originalStart;
       const span = delegate.span(
         startTime === options.startTime ? options : { ...options, startTime },
@@ -152,7 +150,7 @@ export function nonInterferingTracer(
           const elapsed = started + (ticksNow - ticks);
           const wall = time.now(ticksNow);
           const finished = wall > elapsed ? wall : elapsed;
-          if (safeEnd < startTime || safeEnd > finished + MAX_SKEW_NS) {
+          if (safeEnd < startTime || safeEnd > finished) {
             safeEnd = finished < startTime ? startTime : finished;
           }
           if (shift !== 0n || safeEnd !== endTime) attribute("t3code.timestamp_corrected", true);
@@ -171,16 +169,19 @@ export function nonInterferingTracer(
 }
 
 function relayClock(clock: Clock.Clock) {
-  let correction: { originNs: bigint; offsetNs: bigint } | undefined;
+  let correction: { originNs: bigint; offsetNs: bigint; maxOffsetNs: bigint } | undefined;
   return {
     monotonicNanos: () => clock.monotonicTimeNanosUnsafe(),
-    now(ticks: bigint) {
-      const local = clock.currentTimeNanosUnsafe();
+    localNanos: () => clock.currentTimeNanosUnsafe(),
+    now(ticks: bigint, local = clock.currentTimeNanosUnsafe()) {
       if (!correction) return local;
       const drift = local - ticks - correction.originNs;
-      if (exceedsSkew(drift)) {
+      if (drift <= -SECOND_NS || drift >= SECOND_NS) {
         // A forward jump that leaves the clock skewed can be sleep with paused monotonic time.
-        if (drift < 0n || !exceedsSkew(drift - correction.offsetNs)) {
+        if (
+          drift < 0n ||
+          (drift >= correction.offsetNs - SECOND_NS && drift <= correction.maxOffsetNs)
+        ) {
           correction = undefined;
           return local;
         }
@@ -196,9 +197,17 @@ function relayClock(clock: Clock.Clock) {
       // A device can sleep during an upload. Don't learn a stale Date on resume.
       if (receivedMs < sentMs || receivedMs - sentMs > 30_000) return;
       if (!Number.isFinite(serverMs) || serverMs < Date.UTC(2025, 0, 1)) return;
+      // HTTP Date is truncated to seconds and can be generated anywhere in the round trip.
+      const offsetMs = serverMs - receivedMs;
+      const maxOffsetMs = serverMs + 1_000 - sentMs;
+      if (offsetMs < 1_000 && maxOffsetMs > -1_000) {
+        correction = undefined;
+        return;
+      }
       correction = {
         originNs: BigInt(receivedMs) * 1_000_000n - clock.monotonicTimeNanosUnsafe(),
-        offsetNs: BigInt(serverMs - receivedMs) * 1_000_000n,
+        offsetNs: BigInt(offsetMs) * 1_000_000n,
+        maxOffsetNs: BigInt(maxOffsetMs) * 1_000_000n,
       };
     },
   };

@@ -146,11 +146,11 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
   );
 });
 
-it.effect.each([-1, 1])("repairs relay spans across sleep and resync (%i h skew)", (hours) =>
+it.effect.each([-1, 60])("repairs relay spans across sleep and resync (%i min skew)", (minutes) =>
   Effect.gen(function* () {
     const date = "Fri, 18 Dec 2026 12:00:00 GMT";
     const serverMs = Date.parse(date);
-    const skewMs = hours * 3_600_000;
+    const skewMs = minutes * 60_000;
     const localMs = serverMs + skewMs;
     const clock = yield* Clock.Clock;
     let wallOffsetMs = skewMs;
