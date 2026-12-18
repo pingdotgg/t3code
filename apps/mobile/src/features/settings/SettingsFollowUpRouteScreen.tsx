@@ -98,6 +98,18 @@ export function SettingsFollowUpRouteScreen() {
           }}
         />
       </SettingsSection>
+      <SettingsSection title={gt`Drafts`}>
+        <SettingsSwitchRow
+          label={gt`Draft handoff`}
+          subtitle={gt`Share unsent text from new threads with other devices on the same server for 10 minutes. Drafts with attachments stay on this phone.`}
+          value={
+            AsyncResult.isSuccess(preferencesResult) &&
+            preferencesResult.value.draftHandoffEnabled === true
+          }
+          disabled={!preferencesReady}
+          onValueChange={(draftHandoffEnabled) => void savePreferences({ draftHandoffEnabled })}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Attachments`}>
         <SettingsSwitchRow
           label={gt`Resize image attachments`}

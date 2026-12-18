@@ -156,6 +156,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as DraftHandoffs from "./draftHandoffs.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -2424,6 +2425,7 @@ export const layerServerConfigWsRpc = (options: {
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          draftHandoff: true,
           pastedSecretFiles: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
@@ -3373,6 +3375,7 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+        const draftHandoffs = yield* DraftHandoffs.DraftHandoffs;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3967,6 +3970,9 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
             ),
+          [WS_METHODS.draftHandoffPublish]: (input) => draftHandoffs.publish(input),
+          [WS_METHODS.draftHandoffSubscribe]: () => draftHandoffs.previews,
+          [WS_METHODS.draftHandoffTake]: (input) => draftHandoffs.take(input),
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(

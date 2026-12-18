@@ -137,7 +137,11 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   }
 
   func readCacheFileSync(path: String) throws -> String? {
-    try? String(contentsOf: try Self.cacheURL(path), encoding: .utf8)
+    do {
+      return try String(contentsOf: Self.cacheURL(path), encoding: .utf8)
+    } catch CocoaError.fileReadNoSuchFile {
+      return nil
+    }
   }
 
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {

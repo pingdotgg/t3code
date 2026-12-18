@@ -329,6 +329,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`2000px`,
             msg({ context: "settings search keyword" })`full resolution`,
             msg({ context: "settings search keyword" })`original size`,
+            msg("Draft handoff"),
+            msg("Drafts"),
             msg({ context: "settings search keyword" })`haptics`,
             msg({ context: "settings search keyword" })`streaming haptics`,
             msg({ context: "settings search keyword" })`vibration`,

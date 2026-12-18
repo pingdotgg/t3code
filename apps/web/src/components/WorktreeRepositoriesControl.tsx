@@ -16,7 +16,6 @@ import {
   rememberWorktreeRepositories,
   setWorktreeBaseBranch,
   useRememberedWorktreeRepositories,
-  useWorktreeBaseBranch,
 } from "../worktreeRepositoryChoiceStore";
 import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
@@ -55,17 +54,15 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   project: EnvironmentProject;
   draftTarget: ComposerThreadTarget;
   /** A plain project folder has no branch picker of its own, so the base branch is named here. */
-  offersBaseBranch: boolean;
+  baseBranch: string | null;
 }) {
-  const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
   const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
-  const drafted = useComposerDraftStore(
-    (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
+  const draft = useComposerDraftStore((store) => store.getDraftThread(props.draftTarget));
+  const remembered = useRememberedWorktreeRepositories(
+    draft?.ignoreWorktreeHistory ? null : props.project,
   );
-  // A new draft starts from the project's last choice.
-  const chosen = useRememberedWorktreeRepositories(props.project) ?? undefined;
-  const effective = drafted ?? chosen;
+  const effective = draft?.worktreeRepositories ?? remembered;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const [filter, setFilter] = useState("");
   const gt = useGT();
@@ -160,7 +157,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
               </MenuCheckboxItem>
             ))}
           </MenuGroup>
-          {props.offersBaseBranch ? (
+          {props.baseBranch !== null ? (
             <>
               <MenuSeparator />
               <MenuGroup>
@@ -168,13 +165,14 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                   <T>Start from this branch where a repository has it</T>
                 </MenuGroupLabel>
                 <MenuSearchInput
-                  value={baseBranch}
-                  onChange={(event) =>
-                    setWorktreeBaseBranch(
-                      props.project,
-                      trimAsciiWhitespace(event.currentTarget.value),
-                    )
-                  }
+                  value={props.baseBranch}
+                  onChange={(event) => {
+                    const branch = trimAsciiWhitespace(event.currentTarget.value);
+                    if (draft?.ignoreWorktreeHistory) {
+                      setDraftThreadContext(props.draftTarget, { branch: branch || null });
+                    }
+                    setWorktreeBaseBranch(props.project, branch);
+                  }}
                   placeholder={gt`Each repository's default branch`}
                   aria-label={gt`Base branch`}
                 />
@@ -191,7 +189,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
           </MenuItem>
           <MenuItem
             closeOnClick={false}
-            disabled={chosen !== undefined && selected.size === 0}
+            disabled={effective !== undefined && selected.size === 0}
             onClick={() => choose([])}
           >
             <T>Select none</T>

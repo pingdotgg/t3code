@@ -46,6 +46,16 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("keeps unsent phone drafts private from read-only sessions", () => {
+    for (const method of [
+      WS_METHODS.draftHandoffPublish,
+      WS_METHODS.draftHandoffSubscribe,
+      WS_METHODS.draftHandoffTake,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

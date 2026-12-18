@@ -29,7 +29,8 @@ export function createMobilePreferencesState(
         Effect.flatMap((store) => store.load),
         Effect.catch((error) =>
           Effect.logWarning("Could not load mobile preferences.", error).pipe(
-            Effect.as<MobilePreferences.Preferences>({}),
+            // A failed read may hide an explicit opt-out.
+            Effect.as<MobilePreferences.Preferences>({ draftHandoffEnabled: false }),
           ),
         ),
       ),
@@ -51,6 +52,7 @@ export function createMobilePreferencesState(
     const confirmed = get(confirmedPreferencesAtom);
     const optimistic = get(optimisticPatchAtom);
     return AsyncResult.map(stored, (preferences) => ({
+      draftHandoffEnabled: true,
       ...preferences,
       ...confirmed,
       ...optimistic.values,

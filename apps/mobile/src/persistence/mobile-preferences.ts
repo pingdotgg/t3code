@@ -176,6 +176,7 @@ export interface Preferences {
   readonly reviewDefaultSection?: ReviewDefaultSection;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
+  readonly draftHandoffEnabled?: boolean;
   /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
   readonly resizeImageAttachments?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
@@ -300,6 +301,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     reviewDefaultSection?: ReviewDefaultSection;
     streamingHapticsEnabled?: boolean;
+    draftHandoffEnabled?: boolean;
     resizeImageAttachments?: boolean;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
@@ -467,6 +469,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.reviewDefaultSection === "latest-turn"
   ) {
     preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
+  if (parsed.draftHandoffEnabled !== undefined) {
+    preferences.draftHandoffEnabled = parsed.draftHandoffEnabled === true;
   }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
@@ -683,7 +688,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
   });
 
-  const loadUnlocked = Effect.gen(function* () {
+  const loadUnlocked = Effect.fnUntraced(function* (access: "read" | "update") {
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
@@ -699,7 +704,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;
-    } else if (Option.isNone(storedJson)) {
+    } else if (access === "update" || Option.isNone(storedJson)) {
       return yield* fallbackResult.failure;
     } else {
       yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
@@ -716,6 +721,12 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       (storedPreferences === null ||
         (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
 
+    // Missing preferences use defaults. A failed read may hide a saved opt-out.
+    let unreadable =
+      !databaseAvailable ||
+      fallbackResult._tag === "Failure" ||
+      (fallbackJson !== null && fallback === null) ||
+      (Option.isSome(storedJson) && storedPreferences === null);
     let parsed: Preferences | null = null;
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
@@ -741,6 +752,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
+      if (legacyJson !== null && legacyPreferences === null) unreadable = true;
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
         yield* saveJson(legacyJson);
         yield* secureStorage
@@ -755,19 +767,33 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    // A partial patch saved as a newer fallback would replace the unreadable record on recovery.
+    if (access === "update" && parsed === null && databaseResult._tag === "Failure") {
+      return yield* databaseResult.failure;
+    }
+    // A replacement for a corrupt record must still protect a possible opt-out on the next load.
+    if (parsed === null && unreadable) {
+      return { preferences: { draftHandoffEnabled: false }, unreadable };
+    }
+    return { preferences: parsed === null ? {} : sanitizePreferences(parsed), unreadable };
   });
 
+  const effectivePreferences = (preferences: Preferences, unreadable: boolean): Preferences =>
+    unreadable ? { ...preferences, draftHandoffEnabled: false } : preferences;
+
   const load = lock
-    .withPermits(1)(loadUnlocked)
-    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
+    .withPermits(1)(loadUnlocked("read"))
+    .pipe(
+      Effect.map(({ preferences, unreadable }) => effectivePreferences(preferences, unreadable)),
+      Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })),
+    );
 
   const update = Effect.fn("MobilePreferencesStore.update")(
     (transform: (current: Preferences) => Partial<Preferences>) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked;
+            const { preferences: current, unreadable } = yield* loadUnlocked("update");
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
@@ -775,7 +801,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
-            return next;
+            // Only an explicit, saved choice can override an uncertain read.
+            return patch.draftHandoffEnabled !== undefined
+              ? next
+              : effectivePreferences(next, unreadable);
           }),
         )
         .pipe(

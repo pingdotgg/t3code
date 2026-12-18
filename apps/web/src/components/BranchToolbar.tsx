@@ -829,7 +829,11 @@ export const BranchToolbar = memo(function BranchToolbar({
     canPickEnvironment: hasMultipleEnvironments,
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
-  const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const rememberedBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const plainProjectBaseBranch = useComposerDraftStore((store) => {
+    const draft = draftId ? store.getDraftSession(draftId) : null;
+    return draft?.ignoreWorktreeHistory ? (draft.branch ?? "") : rememberedBaseBranch;
+  });
 
   if (!activeProject) return null;
 
@@ -968,7 +972,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         <WorktreeRepositoriesControl
           project={activeProject}
           draftTarget={draftId ?? threadRef}
-          offersBaseBranch={!showBranchControls}
+          baseBranch={!showBranchControls ? plainProjectBaseBranch : null}
         />
       ) : null}
       {!showGitControls ? null : !showBranchControls ? (

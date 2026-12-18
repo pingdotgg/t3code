@@ -1,10 +1,14 @@
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { serverEnvironment } from "../../state/server";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { createDraftHandoffPublisher } from "@t3tools/client-runtime/state/server";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
-import { subscribeAppActive } from "../../lib/appState";
+import { isAppActive, subscribeAppActive, subscribeAppState } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
@@ -983,6 +987,66 @@ export function NewTaskFlowProvider(
     if (!awaitsRepositoryChoice) return;
     return subscribeAppActive(() => refreshRepositoryChoices());
   }, [awaitsRepositoryChoice]);
+
+  const handoffEnabled = useAtomValue(
+    mobilePreferencesAtom,
+    (result) => result._tag === "Success" && result.value.draftHandoffEnabled === true,
+  );
+  const canPublish = useAtomValue(
+    serverEnvironment.publishDraftHandoff.permissionAtom(selectedProject?.environmentId ?? null),
+  );
+  const [handoff] = useState(() =>
+    createDraftHandoffPublisher(appAtomRegistry, serverEnvironment, connectedEnvironmentIdsAtom),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- backgrounding can suspend the timer before the last edit reaches the server
+  useEffect(() => {
+    if (!handoffEnabled) return;
+    const unsubscribe = subscribeAppState(() => {
+      if (!isAppActive()) handoff.flush();
+    });
+    return () => {
+      unsubscribe();
+      handoff.update(null);
+    };
+  }, [handoff, handoffEnabled]);
+  const phoneDraft =
+    handoffEnabled &&
+    canPublish &&
+    selectedEnvironmentServerConfig?.draftHandoff &&
+    selectedProject &&
+    selectedModel &&
+    selectedProjectDraft.project?.environmentId === selectedProject.environmentId &&
+    selectedProjectDraft.project.projectId === selectedProject.id &&
+    (isScratchDraft ||
+      selectedProjectDraft.workspaceSelection !== undefined ||
+      projectDefaults.defaultWorkspaceModeSettled) &&
+    props.active !== false &&
+    !submitting &&
+    !attachments.length &&
+    !selectedProjectDraft.context?.records.length &&
+    !workspaceSelection.pullRequestReference &&
+    !selectedWorktreePath &&
+    connectedEnvironments.some(
+      (environment) =>
+        environment.environmentId === selectedProject.environmentId &&
+        environment.connectionState === "connected",
+    )
+      ? {
+          environmentId: selectedProject.environmentId,
+          input: {
+            projectId: selectedProject.id,
+            text: prompt,
+            modelSelection: selectedModel,
+            runtimeMode,
+            envMode: workspaceMode,
+            branch: selectedBranchName,
+            startFromOrigin,
+            ...(draftRepositories ? { repositories: draftRepositories } : {}),
+          },
+        }
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish or withdraw the server preview as the draft changes
+  useEffect(() => handoff.update(phoneDraft), [handoff, phoneDraft]);
 
   const value = {
     activeNewTask,

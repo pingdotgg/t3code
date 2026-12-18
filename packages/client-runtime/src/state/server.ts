@@ -7,6 +7,8 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  type DraftHandoff,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProjectId,
@@ -42,6 +44,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -52,6 +55,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
+  runAtomCommand,
   createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -68,6 +72,7 @@ import {
 } from "../workflows.ts";
 import {
   currentSession,
+  isAuthorizationFailure,
   isRpcClientError,
   request,
   requestGuarded,
@@ -1730,6 +1735,20 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    draftHandoffLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:draft-handoff:live",
+      tag: WS_METHODS.draftHandoffSubscribe,
+      idleTtlMs: 0,
+    }),
+    publishDraftHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:draft-handoff:publish",
+      tag: WS_METHODS.draftHandoffPublish,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    takeDraftHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:draft-handoff:take",
+      tag: WS_METHODS.draftHandoffTake,
+    }),
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
@@ -2244,4 +2263,100 @@ export function createServerEnvironmentAtoms<R, E>(
       },
     }),
   };
+}
+
+type PhoneDraft = { readonly environmentId: EnvironmentId; readonly input: DraftHandoff };
+
+/** Each mounted new-thread composer owns its own timer and withdrawal token. */
+export function createDraftHandoffPublisher(
+  registry: AtomRegistry.AtomRegistry,
+  server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "publishDraftHandoff" | "takeDraftHandoff"
+  >,
+  connectedEnvironmentIds: Atom.Atom<ReadonlyArray<EnvironmentId>>,
+) {
+  let pending: PhoneDraft | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let published: { environmentId: EnvironmentId; projectId: ProjectId; id: string } | undefined;
+
+  // A withdrawal can outlive the composer. Only the matching revision can be discarded.
+  const withdraw = (environmentId: EnvironmentId, id: string) => {
+    const discard = AtomRegistry.toStream(registry, connectedEnvironmentIds).pipe(
+      Stream.filter((ids) => ids.includes(environmentId)),
+      Stream.runHead,
+      Effect.andThen(
+        Effect.promise((signal) =>
+          runAtomCommand(
+            registry,
+            server.takeDraftHandoff,
+            {
+              environmentId,
+              input: { id, discard: true },
+            },
+            { signal },
+          ),
+        ),
+      ),
+    );
+    Effect.runFork(
+      discard.pipe(
+        Effect.repeat({
+          while: (result) => result._tag === "Failure" && !isAuthorizationFailure(result.cause),
+          schedule: Schedule.exponential("1 second"),
+          times: 3,
+        }),
+        Effect.timeoutOption("10 minutes"),
+      ),
+    );
+  };
+
+  let retries = 0;
+  const publish = async (offer: PhoneDraft) => {
+    const result = await runAtomCommand(registry, server.publishDraftHandoff, offer);
+    if (result._tag === "Failure") {
+      if (pending === offer && !isAuthorizationFailure(result.cause) && retries < 3) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- A newer edit or unmount cancels this composer's retry.
+        timer = setTimeout(flush, 1000 * 2 ** retries++);
+      }
+      return;
+    }
+    if (pending !== offer) {
+      withdraw(offer.environmentId, result.value);
+      return;
+    }
+    published = {
+      environmentId: offer.environmentId,
+      projectId: offer.input.projectId,
+      id: result.value,
+    };
+  };
+
+  const flush = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending) void publish(pending);
+  };
+  const update = (next: PhoneDraft | null) => {
+    const offer =
+      next && next.input.text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS && next.input.text.trim()
+        ? next
+        : null;
+    if (sameData(pending, offer)) return;
+    pending = offer;
+    retries = 0;
+    clearTimeout(timer);
+    if (
+      published &&
+      (offer?.environmentId !== published.environmentId ||
+        offer.input.projectId !== published.projectId)
+    ) {
+      withdraw(published.environmentId, published.id);
+      published = undefined;
+    }
+    // oxlint-disable-next-line effecttsgo/global-timers -- The React composer owns the debounce outside the Effect runtime.
+    timer = offer ? setTimeout(flush, 500) : undefined;
+  };
+  return { update, flush };
 }

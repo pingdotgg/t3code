@@ -58,6 +58,12 @@ vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
 }));
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: Atom.make(AsyncResult.success({ draftHandoffEnabled: true })),
+}));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { publishDraftHandoff: { permissionAtom: () => Atom.make(true) } },
+}));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
 }));
@@ -65,6 +71,7 @@ vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
 }));
 vi.mock("../../state/presentation", () => ({
+  connectedEnvironmentIdsAtom: Atom.make([]),
   useEnvironmentPresentation: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
@@ -117,6 +124,7 @@ vi.mock("../../state/workspace", () => ({
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../../lib/appState", () => ({
+  subscribeAppState: () => () => {},
   subscribeAppActive: (onActive: () => void) => {
     mocks.appActive.add(onActive);
     return () => mocks.appActive.delete(onActive);

@@ -2794,7 +2794,9 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
-  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
+  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(
+    draftThread?.ignoreWorktreeHistory ? null : (activeProject ?? null),
+  );
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
     isGitRepo,
