@@ -5,6 +5,7 @@ import {
   type ProjectTrackedFolder,
   type TaskFolderError,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,6 +33,8 @@ export interface TaskFoldersTestState {
   thread: { worktreePath: string | null; branch: string | null } | null;
   /** Runs after each read of an approval, in the fiber that asked. */
   onApprovalRead?: Effect.Effect<void>;
+  /** Runs once the thread worktree query has returned its snapshot. */
+  onWorktreePathsRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
@@ -94,6 +97,31 @@ export const layerTaskFoldersWithGit = (
     workspaceRoot: state.workspaceRoot,
     trackedFolders: state.trackedFolders,
   });
+  const layerProjectionStore = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getThreadWorktreePaths: (options) =>
+          store
+            .getThreadWorktreePaths(options)
+            .pipe(Effect.tap(() => state.onWorktreePathsRead ?? Effect.void)),
+        getThreadShell: () =>
+          Effect.succeed(
+            state.thread === null
+              ? null
+              : ({
+                  projectId: taskFoldersTestProjectId,
+                  ...state.thread,
+                } as OrchestrationV2ThreadShell),
+          ),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(ProjectionStore.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(NodeCrypto.layer),
+  );
   return TaskFolders.layer.pipe(
     Layer.provideMerge(
       Layer.effect(
@@ -145,17 +173,7 @@ export const layerTaskFoldersWithGit = (
               workspaceRoot === state.workspaceRoot ? Option.some(project()) : Option.none(),
             ),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed(
-              state.thread === null
-                ? null
-                : ({
-                    projectId: taskFoldersTestProjectId,
-                    ...state.thread,
-                  } as OrchestrationV2ThreadShell),
-            ),
-        }),
+        layerProjectionStore,
         ServerSettings.layerTest(),
         SqlitePersistence.layerMemory,
         Layer.effect(
