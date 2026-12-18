@@ -1010,7 +1010,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
+          <ScrollArea scrollFade observeContent className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
               {overview.primaryRows.length > 0 ? (
                 <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
