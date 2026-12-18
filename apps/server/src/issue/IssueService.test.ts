@@ -319,7 +319,8 @@ describe("IssueService", () => {
         ],
         trackers: [
           fakeTracker({
-            withCredentialScope: ({ scope }, read) => read(`private-${login(scope)}`),
+            withCredentialScope: ({ scope }, read) =>
+              read(upstream === "app" ? null : `private-${login(scope)}`),
             getViewer: ({ scope }) =>
               Effect.sync(() => {
                 viewers.push(login(scope));
@@ -356,6 +357,11 @@ describe("IssueService", () => {
       yield* service.update({ ...ref, title: "After" });
       upstream = "work";
       expect((yield* service.detail(ref)).title).toBe("After");
+
+      upstream = "app";
+      expect((yield* service.detail(ref)).title).toBe("After");
+      title = "Fresh";
+      expect((yield* service.detail(ref)).title).toBe("Fresh");
     }).pipe(Effect.scoped),
   );
 

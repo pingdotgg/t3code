@@ -614,7 +614,9 @@ export const make = Effect.gen(function* () {
       policy.withRepositoryAccount(
         { host, repository: scope },
         Effect.flatMap(GitHubRequestPolicy.GitHubCredentialRepository, (selected) =>
-          read(selected?.held?.fingerprint ?? null),
+          // GitHub can refuse the app and retry with the user's credential. The
+          // app fingerprint alone cannot identify who served the result.
+          read(selected?.held?.source === "app" ? null : (selected?.held?.fingerprint ?? null)),
         ),
       ),
     getViewer: inRepository(tracker.getViewer),

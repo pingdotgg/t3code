@@ -149,7 +149,7 @@ const decodeVariables = Schema.decodeUnknownSync(
   ),
 );
 
-function transport(httpClient: HttpClient.HttpClient) {
+function transport(httpClient: HttpClient.HttpClient, appSignedIn = false) {
   return GitHubRest.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -157,6 +157,7 @@ function transport(httpClient: HttpClient.HttpClient) {
         SourceControlRateLimit.layer,
         Layer.mock(GitHubCredentials.GitHubCredentials)({
           saved: () => Effect.succeedNone,
+          fingerprint: () => Effect.succeed("app"),
           get: (host, repository) =>
             Effect.succeed({
               host,
@@ -166,8 +167,8 @@ function transport(httpClient: HttpClient.HttpClient) {
             }),
         }),
         Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
-          enabled: false,
-          token: () => Effect.succeedNone,
+          enabled: appSignedIn,
+          token: () => (appSignedIn ? Effect.succeedSome("app") : Effect.succeedNone),
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -544,6 +545,37 @@ describe("GitHubIssueTracker", () => {
           { state: "closed", state_reason: "duplicate" },
         ],
       ]);
+    }),
+  );
+
+  it.effect("keeps reads that can fall back to a personal account out of the app cache", () =>
+    Effect.gen(function* () {
+      const attempts: string[] = [];
+      const http = HttpClient.make((request) => {
+        const fromApp = request.headers["authorization"] === "Bearer app";
+        attempts.push(request.headers["authorization"]!);
+        const body = fromApp
+          ? {
+              data: { viewer: null },
+              errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+            }
+          : { data: { viewer: { login: "alice" } } };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(body), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http, true)));
+      const scope = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      const result = yield* api.withCredentialScope(scope, (credential) =>
+        api.getViewer(scope).pipe(Effect.map((viewer) => ({ credential, viewer }))),
+      );
+      expect(attempts).toEqual(["Bearer app", "Bearer acme"]);
+      expect(result).toEqual({ credential: null, viewer: "alice" });
     }),
   );
 

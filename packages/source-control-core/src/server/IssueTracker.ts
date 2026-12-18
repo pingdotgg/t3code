@@ -112,7 +112,7 @@ export interface IssueTrackerApi {
   readonly capabilities: IssueCapabilities;
 
   /** Run a read under the account chosen for this scope. Its opaque cache key stays on the
-   * server. A null key means no credential could be chosen, so the read must not be shared. */
+   * server. A null key means the serving account is uncertain, so the read must not be shared. */
   readonly withCredentialScope?: <A, E>(
     input: Pick<IssueScopeTarget, "host" | "scope">,
     read: (credential: string | null) => Effect.Effect<A, E>,
