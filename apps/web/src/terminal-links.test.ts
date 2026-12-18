@@ -824,6 +824,24 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "    at load (/tmp/queue:old/source dir/index.js:14:6)",
+      [["/tmp/queue:old/source dir/index.js:14:6", "/tmp/queue:old/source", "dir/index.js:14:6"]],
+    ],
+    ["    at /tmp/a.js: see /tmp/b.js:3:4", [["/tmp/a.js"], ["/tmp/b.js:3:4"]]],
+  ])(
+    "reads a colon in the Node stack frame %j as part of its path unless it ends one",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          ...(link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
+
+  it.each([
     ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],
     ["        ", "/tmp/my app/internal/store.go:7", ""],
     ["\t", "C:/Program Files/Go/src/runtime/panic.go:770", " +0x132"],
