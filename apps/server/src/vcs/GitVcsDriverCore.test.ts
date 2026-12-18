@@ -6146,23 +6146,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
       );
 
-      it.effect("keeps the relaxed checks when the refreshed copy cannot replace the index", () =>
+      it.effect("reads a refreshed copy that cannot replace an fsmonitor index", () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
           const fileSystem = yield* FileSystem.FileSystem;
-          // As when Git drops an fsmonitor extension the refresh ran without.
-          const { poll, revalidations } = yield* makeDriveMountDriver(cwd, (command) =>
-            fileSystem
-              .writeFileString(String(command.options.env?.GIT_INDEX_FILE), "smaller")
-              .pipe(Effect.orDie, Effect.as(makeSuccessfulHandle(""))),
+          const pathService = yield* Path.Path;
+          const readme = pathService.join(cwd, "README.md");
+          const hook = pathService.join(yield* makeTmpDir(), "fsmonitor");
+          yield* fileSystem.writeFileString(hook, "#!/bin/sh\nprintf 'token\\0'\n", {
+            mode: 0o755,
+          });
+          yield* initRepoWithCommit(cwd);
+          // Older than the index, so Git does not compare its content as a racy entry.
+          yield* fileSystem.writeFileString(readme, "abc\n");
+          yield* fileSystem.utimes(readme, 1_000_000_000, 1_000_000_000);
+          yield* git(cwd, ["commit", "-qam", "readme"]);
+          yield* git(cwd, ["config", "core.fsmonitor", hook]);
+          yield* git(cwd, ["update-index", "--fsmonitor"]);
+          const indexPath = pathService.join(cwd, ".git", "index");
+          const index = yield* fileSystem.readFile(indexPath);
+          assert.include(Buffer.from(index).toString("latin1"), "FSMN");
+          // Same size and mtime, as a timestamp-preserving copy leaves it: only the full check sees it.
+          const replacement = `${readme}.new`;
+          yield* fileSystem.writeFileString(replacement, "def\n");
+          yield* fileSystem.utimes(replacement, 1_000_000_000, 1_000_000_000);
+          yield* fileSystem.rename(replacement, readme);
+          const upstream = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const { driver, reads } = yield* makeDriveMountDriver(cwd, (command) =>
+            upstream.spawn(command),
           );
 
-          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
-          // Another refresh of the same index would be rejected again.
-          assert.deepStrictEqual(yield* poll, ["relaxed"]);
-          assert.equal(yield* Queue.size(revalidations), 0);
-        }),
+          for (const expected of [
+            ["refresh", "full", "full"],
+            ["full", "full"],
+          ]) {
+            reads.length = 0;
+            const status = yield* driver.statusDetailsLocal(cwd, { provisional: true });
+            assert.deepStrictEqual(status.workingTree.files, [
+              { path: "README.md", insertions: 1, deletions: 1 },
+            ]);
+            assert.deepStrictEqual(reads, expected);
+          }
+          // The refresh dropped the fsmonitor data, so its copy stays beside the untouched index.
+          assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), index);
+          assert.isTrue(yield* fileSystem.exists(`${indexPath}.t3-refreshed`));
+        }).pipe(
+          // A machine-wide core.checkStat would decide what the full check compares.
+          Effect.provideServiceEffect(
+            HostProcess.Environment,
+            Effect.map(HostProcess.Environment, (env) => ({ ...env, GIT_CONFIG_NOSYSTEM: "1" })),
+          ),
+        ),
       );
 
       it.effect("refreshes again after a refresh that failed", () =>

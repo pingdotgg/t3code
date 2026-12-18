@@ -127,9 +127,10 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
+/** `copyPath` is a refreshed copy to read in place of an index it could not replace. */
 interface IndexRefreshOutcome {
   readonly stamp: string;
-  readonly outcome: "fresh" | "rejected";
+  readonly copyPath?: string;
 }
 
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
@@ -1425,9 +1426,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const mountInfoPath = yield* MountInfoPath;
   // Keyed by worktree path like indexRefreshes. A refresh of a Windows-written index takes minutes.
   const driveIndexRefreshes = yield* FiberMap.make<string>();
-  // The index stamp a completed refresh vouched for. "rejected" is a refreshed copy that could not
-  // replace the index, which another refresh of the same index would only repeat.
+  // The index stamp a completed refresh vouched for.
   const driveIndexes = new Map<string, IndexRefreshOutcome>();
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      driveIndexes.values(),
+      ({ copyPath }) =>
+        copyPath === undefined
+          ? Effect.void
+          : fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
+      { discard: true },
+    ),
+  );
   const provisionalStatusReads = new Map<string, Set<string>>();
   const statusRevalidations = yield* PubSub.unbounded<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
@@ -4517,7 +4527,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     indexPath: string,
     env?: NodeJS.ProcessEnv,
-    timeoutMs?: null,
+    // Off the poll: no time limit, and a refreshed copy that cannot replace the index is kept.
+    background = false,
   ) => {
     const saveFailed = (cause: unknown) =>
       new GitCommandError({
@@ -4574,7 +4585,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             {
               allowNonZeroExit: true,
               env: { ...env, GIT_INDEX_FILE: copyPath },
-              ...(timeoutMs === null ? { timeoutMs } : {}),
+              ...(background ? { timeoutMs: null } : {}),
             },
           );
           // Exit 1 reports unmerged entries after refreshing the rest.
@@ -4583,11 +4594,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             try: () => indexFileStamp(copyPath),
             catch: saveFailed,
           });
-          const fresh: IndexRefreshOutcome = { stamp: original.key, outcome: "fresh" };
+          const fresh: IndexRefreshOutcome = { stamp: original.key };
           if (refreshed.key === copied.key) return fresh;
-          // A size change can mean Git dropped an extension.
+          // A size change can mean Git dropped an extension, as it does to fsmonitor data here.
           if (refreshed.size !== original.size) {
-            return { stamp: original.key, outcome: "rejected" } satisfies IndexRefreshOutcome;
+            if (!background) return null;
+            // One name per index, replaced by rename, so a read never finds its copy missing.
+            const keptPath = `${indexPath}.t3-refreshed`;
+            yield* Effect.try({
+              try: () => NodeFS.renameSync(copyPath, keptPath),
+              catch: saveFailed,
+            });
+            return { stamp: original.key, copyPath: keptPath } satisfies IndexRefreshOutcome;
           }
           const [refreshedBytes, currentBytes] = yield* Effect.all(
             [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
@@ -4603,7 +4621,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 if (indexFileStamp(indexPath).key !== original.key) return null;
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
                 NodeFS.renameSync(copyPath, indexPath);
-                return { stamp: indexFileStamp(indexPath).key, outcome: "fresh" };
+                return { stamp: indexFileStamp(indexPath).key };
               } finally {
                 NodeFS.rmSync(lockPath, { force: true });
               }
@@ -4769,14 +4787,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       (yield* isOnWindowsDriveMount(repositoryPaths.worktreeRoot))
         ? absoluteIndexPath
         : undefined;
-    let driveIndex: IndexRefreshOutcome["outcome"] | "refreshing" | undefined;
+    let driveIndex: IndexRefreshOutcome | "refreshing" | undefined;
     if (driveIndexPath !== undefined && repositoryPaths?.worktreeRoot) {
       const refreshKey = path.resolve(repositoryPaths.worktreeRoot);
       const known = () => {
         const outcome = driveIndexes.get(driveIndexPath);
         try {
-          return outcome?.stamp === indexFileStamp(driveIndexPath).key
-            ? outcome.outcome
+          // Git reads a missing index file as an empty index.
+          return outcome?.stamp === indexFileStamp(driveIndexPath).key &&
+            (outcome.copyPath === undefined || NodeFS.existsSync(outcome.copyPath))
+            ? outcome
             : undefined;
         } catch {
           return undefined;
@@ -4785,7 +4805,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (known() === undefined && !(yield* FiberMap.has(driveIndexRefreshes, refreshKey))) {
         // No timeout: the refresh blocks no read, and one that is cut short has to start over.
         const refresh = yield* withPrivateLfs((env) =>
-          saveIndexRefresh(cwd, driveIndexPath, env, null),
+          saveIndexRefresh(cwd, driveIndexPath, env, true),
         ).pipe(
           Effect.tap((outcome) =>
             Effect.suspend(() => {
@@ -4793,9 +4813,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               provisionalStatusReads.delete(driveIndexPath);
               if (outcome === null) return Effect.void;
               driveIndexes.set(driveIndexPath, outcome);
-              return outcome.outcome === "fresh" && readers !== undefined
-                ? PubSub.publishAll(statusRevalidations, readers)
-                : Effect.void;
+              return readers === undefined
+                ? Effect.void
+                : PubSub.publishAll(statusRevalidations, readers);
             }),
           ),
           FiberMap.run(driveIndexRefreshes, refreshKey),
@@ -4809,8 +4829,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         provisionalStatusReads.set(driveIndexPath, readers.add(cwd));
       }
     }
-    const statConfig =
-      driveIndex === undefined || driveIndex === "fresh" ? [] : SIZE_AND_MTIME_STAT_CONFIG;
+    const statConfig = driveIndex === "refreshing" ? SIZE_AND_MTIME_STAT_CONFIG : [];
+    const refreshedIndexCopy = driveIndex === "refreshing" ? undefined : driveIndex?.copyPath;
+    const withIndex = (env: NodeJS.ProcessEnv | undefined) =>
+      refreshedIndexCopy === undefined ? env : { ...env, GIT_INDEX_FILE: refreshedIndexCopy };
     const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.status",
@@ -4887,9 +4909,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.andThen(
                 Effect.all(
                   [
-                    readStatus(env),
+                    readStatus(withIndex(env)),
                     (includeNumstat
-                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                      ? readWorkingTree(pinnedHead ?? "HEAD", withIndex(env))
                       : Effect.succeed([])
                     ).pipe(Effect.result),
                   ],
@@ -5068,7 +5090,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // A checkout or commit between rev-parse and status invalidates the pinned diff.
     const numstatEntries =
       pinnedHead !== undefined && pinnedHead !== headOid
-        ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", env))
+        ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", withIndex(env)))
         : yield* Effect.fromResult(numstatResult);
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries) {
@@ -5113,9 +5135,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
                   ? { workingTreeTotals: { insertions, deletions } }
                   : {}),
-                ...(index ? { indexPath: index } : {}),
-                ...(env ? { env } : {}),
+                ...(refreshedIndexCopy
+                  ? {
+                      indexPath: refreshedIndexCopy,
+                      env: { ...env, GIT_INDEX_FILE: refreshedIndexCopy },
+                    }
+                  : { ...(index ? { indexPath: index } : {}), ...(env ? { env } : {}) }),
                 statConfig,
+                // A stale drive-mount index takes minutes to refresh; a refreshed copy needs none.
+                refreshIndexCopy: statConfig.length === 0 && refreshedIndexCopy === undefined,
               }),
             ).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined,
@@ -7265,6 +7293,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly env?: NodeJS.ProcessEnv;
       /** Set while a drive mount's index is stale, when refreshing a copy of it would take minutes. */
       readonly statConfig?: ReadonlyArray<string>;
+      readonly refreshIndexCopy?: boolean;
     },
   ) {
     const statConfig = options?.statConfig ?? [];
@@ -7329,7 +7358,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             false,
             options?.indexPath,
             [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, ...statConfig],
-            statConfig.length === 0,
+            options?.refreshIndexCopy !== false,
           );
     if ("unavailable" in untracked) {
       const latestRoots = untrackedRootsGenerations.get(cwd);
