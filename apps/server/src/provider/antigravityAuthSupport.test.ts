@@ -786,6 +786,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(external);
         yield* fs.makeDirectory(path.join(globalConfig, "rules"), { recursive: true });
         yield* fs.writeFileString(path.join(globalConfig, "mcp_config.json"), "{}");
+        yield* fs.makeDirectory(path.join(globalConfig, "plugins", "p"), { recursive: true });
+        yield* fs.writeFileString(path.join(globalConfig, "plugins", "p", "plugin.json"), "{}");
         yield* fs.symlink(external, path.join(profileDirectory, "config"));
 
         const agents = path.join(profileDirectory, "AGENTS.md");

@@ -22,6 +22,7 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityUserSkillDirectories,
+  isSymlink,
   readAntigravityBoundedFile,
   readAntigravityPluginDirectoryLink,
   readAntigravityUserPluginLinkTarget,
@@ -340,12 +341,6 @@ const antigravityUserConfigFiles = [
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
-
-const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
-  fs.readLink(filePath).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
-  );
 
 const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
 const ProfileSkillsConfigJson = Schema.fromJsonString(
