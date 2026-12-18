@@ -84,6 +84,52 @@ it.each([
       const rewritten = desktopViteClient(client.toString(), target);
       expect(rewritten).toContain(`new URL("${target.href}")`);
       expect(rewritten).toContain("const directSocketHost = socketHost;");
+
+      // The desktop client's socket is the relay, driven here the way that socket drives it.
+      expect(rewritten).toContain(`new URL("/@t3code/desktop-frontend/hmr", "${target.href}")`);
+      const hmr = new URL("/@t3code/desktop-frontend/hmr", origin);
+      hmr.search = String(
+        new URLSearchParams({
+          token: server.config.webSocketToken,
+          session: NodeCrypto.randomUUID(),
+        }),
+      );
+      const hot = server.environments.client.hot;
+      const left = new Promise((resolve) => hot.on("vite:client:disconnect", resolve));
+      // Opens the stream as a window that last saw `seen`, and reads up to the wanted message.
+      const read = async (wanted: string, seen?: string) => {
+        const abort = new AbortController();
+        const response = await fetch(hmr, {
+          signal: abort.signal,
+          headers: seen === undefined ? {} : { "Last-Event-ID": seen },
+        });
+        if (!response.ok) return response.status;
+        let text = "";
+        for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+          text += chunk;
+          const id = text.match(new RegExp(`id: (\\d+)\\ndata: .*${wanted}.*\\n\\n`))?.[1];
+          if (id === undefined) continue;
+          // The network drops: the window goes away without telling the relay.
+          abort.abort();
+          return id;
+        }
+      };
+      const connected = await read("connected");
+      hot.send("t3code:missed", 1);
+      const missed = await read("t3code:missed", String(connected));
+      expect(Number(missed)).toBeGreaterThan(Number(connected));
+      const received = new Promise((resolve) => hot.on("t3code:sent", resolve));
+      await fetch(hmr, {
+        method: "POST",
+        body: JSON.stringify({ type: "custom", event: "t3code:sent", data: 2 }),
+      });
+      // Vite still holds the session the window opened, with everything it has loaded.
+      expect(await Promise.race([received, left])).toBe(2);
+
+      // A window whose session is gone has missed updates, so it is refused and reloads.
+      await fetch(hmr + "&close", { method: "POST" });
+      await left;
+      expect(await read("connected", String(missed))).toBe(404);
       // Bundled dev builds in the background and reads its state when done. Closing mid-read
       // rejects that unawaited read ("Failed to get bundle state"), so let the first build finish.
       const bundled = server.environments.client.bundledDev;

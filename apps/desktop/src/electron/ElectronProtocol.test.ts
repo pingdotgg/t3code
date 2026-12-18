@@ -15,9 +15,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
+const { handleMock, netFetchMock, reloadMock, unhandleMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
   netFetchMock: vi.fn(),
+  reloadMock: vi.fn(),
   unhandleMock: vi.fn(),
 }));
 
@@ -38,7 +39,9 @@ const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
   DesktopCustomFrontend.layer.pipe(
     Layer.provideMerge(settings),
     Layer.provideMerge(
-      Layer.mock(DesktopWindow.DesktopWindow, { runMainContentsCommand: () => Effect.void }),
+      Layer.mock(DesktopWindow.DesktopWindow, {
+        runMainContentsCommand: () => Effect.sync(reloadMock),
+      }),
     ),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog, {
@@ -53,6 +56,7 @@ describe("ElectronProtocol", () => {
   beforeEach(() => {
     handleMock.mockReset();
     netFetchMock.mockReset();
+    reloadMock.mockReset();
     unhandleMock.mockReset();
   });
 
@@ -70,6 +74,7 @@ describe("ElectronProtocol", () => {
       yield* protocol.registerDesktopProtocol({
         scheme: "t3code",
         custom: () => undefined,
+        customServed: () => {},
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
@@ -128,6 +133,7 @@ describe("ElectronProtocol", () => {
           scheme: "t3code",
           assetDirectory: directory,
           custom: frontend.current,
+          customServed: frontend.served,
           clerkFrontendApiHostname: undefined,
         });
         const document = () =>
@@ -170,13 +176,20 @@ describe("ElectronProtocol", () => {
         yield* protocol.registerDesktopProtocol({
           scheme: "t3code",
           custom: frontend.current,
+          customServed: frontend.served,
           assetDirectory: directory,
           clerkFrontendApiHostname: undefined,
         });
         const request = (path: string) =>
           Effect.promise(() => handler!(new Request(`t3code://app${path}`)));
         let changed = yield* Deferred.make<void>();
-        yield* frontend.onChange(() => Deferred.doneUnsafe(changed, Effect.void));
+        // Each reconnect is announced before it reloads, so the count taken then covers
+        // the reconnects before it.
+        let reloads = 0;
+        yield* frontend.onChange(() => {
+          reloads = reloadMock.mock.calls.length;
+          Deferred.doneUnsafe(changed, Effect.void);
+        });
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
         for (const origin of [
           "http://127.0.0.1:5733@example.com:5733/",
@@ -245,13 +258,31 @@ describe("ElectronProtocol", () => {
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
+        const reconnect = Effect.gen(function* () {
+          const closed = stream.writable;
+          stream = new TransformStream<Uint8Array, Uint8Array>();
+          changed = yield* Deferred.make<void>();
+          yield* Effect.promise(() => closed.close());
+          yield* Deferred.await(changed);
+          return reloads;
+        });
+        const loadDocument = Effect.promise(() =>
+          handler!(new Request("t3code://app/", { headers: { accept: "text/html" } })),
+        );
+
+        // A network drop: the same Vite answers again, and the page that is open stays.
+        assert.equal((yield* loadDocument).status, 200);
+        reloadMock.mockClear();
+        yield* reconnect;
+        // The page asked for something while the server was out of reach, so it is not whole.
+        assert.equal((yield* request("/app.js")).status, 503);
+        assert.equal(yield* reconnect, 0);
         // A Vite restart: the same checkout key answers with a new instance.
-        const closed = stream.writable;
-        stream = new TransformStream<Uint8Array, Uint8Array>();
+        assert.equal((yield* loadDocument).status, 200);
         instance = "vite-2";
-        changed = yield* Deferred.make<void>();
-        yield* Effect.promise(() => closed.close());
-        yield* Deferred.await(changed);
+        assert.equal(yield* reconnect, 1);
+        assert.equal((yield* loadDocument).status, 200);
+        assert.equal(yield* reconnect, 2);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
@@ -272,6 +303,7 @@ describe("ElectronProtocol", () => {
           yield* protocol.registerDesktopProtocol({
             scheme: "t3code-dev",
             custom: () => undefined,
+            customServed: () => {},
             targetOrigin: new URL("http://127.0.0.1:3773/"),
             clerkFrontendApiHostname: "clerk.t3.codes",
           });

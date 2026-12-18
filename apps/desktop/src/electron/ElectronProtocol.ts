@@ -59,6 +59,7 @@ export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
+  readonly customServed: (response: "document" | "failed") => void;
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
@@ -230,12 +231,14 @@ export const make = Effect.gen(function* () {
                       }),
                     ),
               );
-              if (
-                custom &&
-                !response.ok &&
-                request.method === "GET" &&
-                isDocumentRequest(request)
-              ) {
+              const document = request.method === "GET" && isDocumentRequest(request);
+              // The proxy answers 502 or 503 for a request the frontend did not answer or sign.
+              if (custom && (response.status === 502 || response.status === 503)) {
+                input.customServed("failed");
+              } else if (custom && document && response.ok) {
+                input.customServed("document");
+              }
+              if (custom && !response.ok && document) {
                 await response.body?.cancel().catch(() => {});
                 return new Response(unavailableHtml(custom), {
                   status: 503,

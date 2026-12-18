@@ -24,6 +24,8 @@ export class DesktopCustomFrontend extends Context.Service<
   DesktopCustomFrontend,
   {
     readonly current: () => CustomFrontendSource | undefined;
+    /** The protocol reports what it served, so a reconnect knows whether the page is whole. */
+    readonly served: (response: "document" | "failed") => void;
     readonly start: Effect.Effect<void>;
     readonly choose: (
       input: FrontendInput,
@@ -45,6 +47,10 @@ const make = Effect.gen(function* () {
   const switches = yield* Semaphore.make(1);
   const listeners = new Set<() => void>();
   let current: CustomFrontendSource | undefined;
+  // A request the frontend did not answer since the window last loaded its document.
+  let incomplete = false;
+  const instance = (source: CustomFrontendSource) =>
+    "identity" in source ? source.identity.instance : undefined;
 
   const notify = Effect.sync(() => {
     for (const listener of listeners) listener();
@@ -115,8 +121,9 @@ const make = Effect.gen(function* () {
       : yield* openDirectory(input.directory);
   });
 
-  // A restarted Vite gets a new instance id. Until the same checkout answers again,
-  // requests fail against the old one and the window shows the unavailable page.
+  // A restarted Vite gets a new instance id and fails requests for the old one, so the
+  // window reloads. The same instance back after a network drop still serves the open
+  // page, which reloads only if it missed a request.
   // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
@@ -124,12 +131,13 @@ const make = Effect.gen(function* () {
       yield* next.watch;
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
+      const stale = incomplete || instance(next.source) !== instance(reopened.source);
       next = reopened;
       yield* Effect.sync(() => {
         current = next.source;
       }).pipe(
         Effect.andThen(notify),
-        Effect.andThen(reload),
+        Effect.andThen(stale ? reload : Effect.void),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),
@@ -208,7 +216,16 @@ const make = Effect.gen(function* () {
     }
   }).pipe(switches.withPermits(1), Effect.withSpan("desktop.customFrontend.restore"));
 
-  return DesktopCustomFrontend.of({ current: () => current, start, choose, restore, onChange });
+  return DesktopCustomFrontend.of({
+    current: () => current,
+    served: (response) => {
+      incomplete = response === "failed";
+    },
+    start,
+    choose,
+    restore,
+    onChange,
+  });
 });
 
 export const layer = Layer.effect(DesktopCustomFrontend, make);
