@@ -80,6 +80,15 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
+/** Failures sent before the tool request left, so the call cannot have run there. */
+const sentNothing = new WeakSet<OrchestratorMcpFailure>();
+const nothingSentFailure = (failure: OrchestratorMcpFailure) => {
+  sentNothing.add(failure);
+  return failure;
+};
+/** Whether `failure` is one the transport knows the call never reached the peer with. */
+export const nothingSent = (failure: OrchestratorMcpFailure) => sentNothing.has(failure);
+
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -88,26 +97,32 @@ const OUTCOME_UNKNOWN =
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
+    nothingSentFailure(
+      new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+      }),
+    ),
+  /** The peer answered the reachability check, then no session started. */
+  sessionNotStarted: nothingSentFailure(
     new OrchestratorMcpFailure({
       code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+      message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
     }),
-  /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
-  }),
+  ),
   /** The tool request left and no reply came back. */
   replyLost: new OrchestratorMcpFailure({
     code: "orchestration_error",
     message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
   }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
-  gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
+  gateway: (status: number, toolRequestSent: boolean) => {
+    const failure = new OrchestratorMcpFailure({
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
-    }),
+    });
+    return toolRequestSent ? failure : nothingSentFailure(failure);
+  },
 };
 
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
@@ -137,11 +152,13 @@ const fromLinkError = (error: PeerLinkError) =>
       });
 
 /** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
-const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
-  code: "orchestration_error",
-  message:
-    "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
-});
+const linkedEnvironmentsOffThere = nothingSentFailure(
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message:
+      "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
+  }),
+);
 
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
@@ -218,13 +235,15 @@ const make = Effect.gen(function* () {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
-          message:
-            initialized.status === 401
-              ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
-              : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
-        });
+        return yield* nothingSentFailure(
+          new OrchestratorMcpFailure({
+            code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
+            message:
+              initialized.status === 401
+                ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
+                : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
+          }),
+        );
       }
       yield* recordLinkExpiry(link, initialized.headers);
       const notified = yield* post(

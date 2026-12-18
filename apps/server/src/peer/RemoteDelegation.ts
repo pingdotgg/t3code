@@ -56,6 +56,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as RemoteDelegateLaunches from "../persistence/RemoteDelegateLaunches.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import { nothingSent } from "./PeerMcpClient.ts";
 import { remoteQuestionNotice } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -94,6 +95,11 @@ const PendingLaunch = Schema.Struct({
   parentRunId: RunId,
   parentNodeId: NodeId,
   environmentId: EnvironmentId,
+  /**
+   * When the link it was sent over was made. Linking again starts a new session there, under
+   * which the same key launches another thread, so a replaced link is never sent it again.
+   */
+  linkedAt: Schema.optional(Schema.String),
   launch: ProjectToolkit.tools.t3_thread_launch.parametersSchema,
   task: Schema.String,
   title: Schema.optional(Schema.String),
@@ -392,6 +398,7 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      const linkedAt = yield* linkGeneration(target.environmentId);
       const pending: PendingLaunch = {
         commandId: CommandId.make(
           `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
@@ -403,6 +410,7 @@ const make = Effect.gen(function* () {
         parentRunId: parentRun.id,
         parentNodeId,
         environmentId: target.environmentId,
+        ...(linkedAt === undefined ? {} : { linkedAt }),
         launch: {
           projectId,
           title,
@@ -445,9 +453,11 @@ const make = Effect.gen(function* () {
         ),
       );
       const launched = yield* launchThere(scope, pending).pipe(
-        // Refused there or here, so nothing was launched. Anything else may have reached it.
+        // Refused, or never sent, so nothing was launched. Anything else may have reached it.
         Effect.tapError((error) =>
-          error.code === "orchestration_error" ? Effect.void : forgetLaunch(pending),
+          error.code === "orchestration_error" && !nothingSent(error)
+            ? Effect.void
+            : forgetLaunch(pending),
         ),
         Effect.catchIf(
           (error) =>
@@ -465,6 +475,14 @@ const make = Effect.gen(function* () {
       return { taskId: yield* recordTask(pending, launched) };
     },
   );
+
+  const linkGeneration = (environmentId: EnvironmentId) =>
+    links.get(environmentId).pipe(
+      Effect.map((link) =>
+        Option.isSome(link) ? DateTime.formatIso(link.value.linkedAt) : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
 
   const forgetLaunch = (pending: PendingLaunch) =>
     pendingLaunches.remove(pending.commandId).pipe(Effect.ignoreCause({ log: true }));
@@ -582,7 +600,27 @@ const make = Effect.gen(function* () {
         capabilities: new Set(["orchestration"]),
         issuedAt: 0,
       };
-      const launched = yield* launchThere(scope, pending).pipe(
+      // Under another link the same key would launch a second thread there, not replay this one.
+      const sameLink = linkGeneration(pending.environmentId).pipe(
+        Effect.flatMap((linkedAt) =>
+          linkedAt !== undefined && linkedAt === pending.linkedAt
+            ? Effect.void
+            : Effect.logWarning("remote-delegation.launch-unresolved", {
+                parentThreadId: pending.parentThreadId,
+                environmentId: pending.environmentId,
+                reason: "The link it was sent over was replaced or removed.",
+              }).pipe(
+                Effect.andThen(
+                  new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message: "The link this launch was sent over was replaced.",
+                  }),
+                ),
+              ),
+        ),
+      );
+      const launched = yield* sameLink.pipe(
+        Effect.andThen(launchThere(scope, pending)),
         Effect.retry({
           schedule: followRetry,
           while: (error) => error.code === "orchestration_error",

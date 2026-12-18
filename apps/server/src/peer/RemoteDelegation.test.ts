@@ -2683,3 +2683,92 @@ it.live("a task the box accepted is followed after the laptop restarts before re
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.live("a launch the box never received is not sent after the laptop restarts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          // The box sleeps; the named project skips finding it there, so only the launch fails.
+          yield* Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere"));
+          const result = yield* before.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            target: {
+              environmentId: box.environmentId,
+              providerInstanceId: instanceId,
+              model: "gpt-5.4",
+              projectId: boxProject,
+            },
+            mode: "async",
+            clientRequestId: "suite-on-box",
+          });
+          expect(result.isError).toBe(true);
+        }),
+      );
+      // The links' store is the laptop's database here.
+      const sql = Context.get(linking, SqlClient.SqlClient);
+      expect(yield* sql`SELECT command_id FROM remote_delegate_launches`).toEqual([]);
+
+      // The box wakes and the laptop restarts: nothing launches the task the agent was told failed.
+      yield* Ref.set(b.descriptor, box);
+      const after = yield* makeLaptop(database, offers, linking);
+      yield* after.remote.start();
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("a launch whose link was replaced before a restart is not sent again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const accepted = yield* Deferred.make<void>();
+      yield* Ref.set(
+        thread.afterLaunch,
+        Deferred.succeed(accepted, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          yield* delegateToBox(before).pipe(Effect.forkScoped);
+          yield* Deferred.await(accepted);
+          // The user links the box again, which starts a new session there.
+          yield* linkTo(before.links, b, "full-access");
+        }),
+      );
+      const launched = yield* Ref.get(thread.launched);
+      expect(launched).not.toBeNull();
+      const relaunched = yield* Deferred.make<void>();
+      yield* Ref.set(
+        thread.afterLaunch,
+        Deferred.succeed(relaunched, undefined).pipe(Effect.asVoid),
+      );
+
+      const after = yield* makeLaptop(database, offers, linking);
+      yield* after.remote.start();
+      // Under the new session the same key would launch a second thread there.
+      expect(yield* Deferred.await(relaunched).pipe(Effect.timeoutOption("2 seconds"))).toEqual(
+        Option.none(),
+      );
+      expect(yield* Ref.get(thread.launched)).toBe(launched);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
