@@ -252,7 +252,9 @@ only commits. `main` stays as it was.
     `ClaudeAdapterV2.ts` (read-only tool list), `orchestrationInstructions.ts`,
     `agentContextBudget.json` with `AgentContextBudget.test.ts` (one more always-loaded tool),
     `toolOutput.ts` (`spokenFromToolItem`), `t3McpToolPresentation.ts`, `t3ToolSummary.ts`, web
-    `session-logic.ts`, `MessagesTimeline.logic.ts`, `TimelineAssistantRows.tsx`.
+    `session-logic.ts`, `MessagesTimeline.logic.ts`, `TimelineAssistantRows.tsx`, and OpenCode v2
+    Code Mode (`toolItems.ts` `openCodeCodeModeSpokenMessages`, a loop in `v2/adapter.ts`, and its
+    case in `OpenCode2AdapterV2.test.ts`) so a nested call still shows its spoken row.
   - **RPC:** `rpc.ts`, `ws.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`,
     `clientRpcPermissions.ts`, client-runtime `rpc/client.ts` and `package.json` exports, shared
     `package.json` exports, contracts `index.ts`, `runtimeLayer.ts`, `Migrations.ts` (schema hook),
