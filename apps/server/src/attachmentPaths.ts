@@ -26,6 +26,7 @@ function textSidecars(path: string): [string, ...string[]] {
   const v3: [string, ...string[]] = [`${base}-v3.txt`, v2, legacy];
   if (extension === ".odt")
     return [
+      `${base}-v9.txt`,
       `${base}-v8.txt`,
       `${base}-v7.txt`,
       `${base}-v6.txt`,
@@ -64,8 +65,8 @@ function textSidecars(path: string): [string, ...string[]] {
     const v15: [string, ...string[]] = [`${base}-v15.txt`, ...v14];
     const v16: [string, ...string[]] = [`${base}-v16.txt`, ...v15];
     const v17: [string, ...string[]] = [`${base}-v17.txt`, ...v16];
-    if (extension === ".epub") return v17;
     const v18: [string, ...string[]] = [`${base}-v18.txt`, ...v17];
+    if (extension === ".epub") return v18;
     const v19: [string, ...string[]] = [`${base}-v19.txt`, ...v18];
     const v20: [string, ...string[]] = [`${base}-v20.txt`, ...v19];
     return extension === ".docx"

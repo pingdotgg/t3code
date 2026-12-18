@@ -1017,3 +1017,31 @@ it("keeps MathML accents distinct from EPUB equation limits", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps spaced numbers distinct in EPUB and ODT equations", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-mspace-"));
+  try {
+    const path = NodePath.join(folder, "mspace.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        "book.opf":
+          '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+        "c1.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+          '<p>Rows: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+          '<mn>1</mn><mspace width="1.0em"/><mn>23</mn><mo>≠</mo>' +
+          '<mn>12</mn><mspace width="thinmathspace"/><mn>3</mn><mo>≠</mo>' +
+          '<mn>1</mn><mspace width="1vw"/><mn>.5</mn><mo>≠</mo>' +
+          '<mn>1.</mn><mspace width="1em"/><mn>5</mn><mo>≠</mo>' +
+          '<mn>1</mn><mspace width="0em"/><mn>2</mn><mspace width="-0.167em"/><mn>3</mn></math>.</p>' +
+          "</body></html>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe("Rows: 1 23≠12 3≠1 .5≠1. 5≠123.");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
