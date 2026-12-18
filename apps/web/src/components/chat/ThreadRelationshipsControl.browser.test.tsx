@@ -93,7 +93,7 @@ vi.mock(import("../../state/environments"), () => ({
     id !== null && id === state.connectedEnvironment
       ? { label: "Linked machine", connection: { phase: "connected" } }
       : null) as never,
-  useEnvironmentProviders: () => state.providers,
+  useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
@@ -391,3 +391,55 @@ it.each([true, false])(
     expect(cardTitle?.classList.contains("truncate")).toBe(false);
   },
 );
+
+it("shows a queued follow-up to a linked-environment thread in that thread's one row", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const remoteChild = {
+    environmentId: EnvironmentId.make("linked"),
+    threadId: ThreadId.make("remote-thread"),
+    label: "Linked machine",
+  };
+  const task = (id: string, status: string, startedAt: string, completedAt: string | null) => ({
+    id: NodeId.make(id),
+    threadId: projection.thread.id,
+    runId: null,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: "claudeAgent",
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: null,
+    remoteChild,
+    nativeTaskRef: null,
+    prompt: id,
+    title: "Remote work",
+    model: null,
+    status,
+    result: null,
+    startedAt: DateTime.makeUnsafe(startedAt),
+    completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
+    updatedAt: DateTime.makeUnsafe(startedAt),
+  });
+  state.remoteShells.set("linked/remote-thread", { title: "Remote work" });
+  state.projection = {
+    ...projection,
+    subagents: [
+      task("delegate", "completed", "2026-12-17T12:45:00.000Z", "2026-12-17T13:10:59.000Z"),
+      task("follow-up-1", "running", "2026-12-17T13:11:37.000Z", null),
+      task("follow-up-2", "pending", "2026-12-17T13:15:09.000Z", null),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Lineage · 1 running")).toBeVisible();
+  // Previous agents stays collapsed, so every visible row is in the active group.
+  expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
+});

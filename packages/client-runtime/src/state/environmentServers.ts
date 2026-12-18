@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
-  type ProviderInstanceId,
+  isProviderWorkspaceSnapshotPending,
+  ProviderInstanceId,
   type ServerConfig,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfigStreamEvent,
@@ -9,6 +10,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
   type ServerProviderWorkspaceSnapshot,
+  TrimmedNonEmptyString,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
@@ -22,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -30,11 +33,13 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
+import { persistQuery } from "./queryPersistence.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -575,6 +580,56 @@ export function makeServerConfigValueResolver() {
   };
 }
 
+/**
+ * The personal skills one provider instance listed in this client's newest folder scan, by name
+ * only. Sent messages keep their chips with these while a folder has no scan of its own, which
+ * is every folder after a restart. A folder can override a personal skill, so the description
+ * and the file wait for that folder's scan.
+ */
+const RetainedSkillMentions = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** When the server ran the scan these names come from. It answers from older scans too. */
+  checkedAt: Schema.String,
+  skills: Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString })),
+});
+export type RetainedSkillMentions = typeof RetainedSkillMentions.Type;
+
+const skillMentionsPersistence = persistQuery(Schema.Array(RetainedSkillMentions));
+const SKILL_MENTIONS_KEY = "provider-skill-mentions";
+
+const comparablePath = (pathValue: string) => pathValue.replaceAll("\\", "/").toLowerCase();
+
+function recordSkillMentions(
+  current: ReadonlyArray<RetainedSkillMentions>,
+  instanceId: ProviderInstanceId,
+  scanned: ServerProviderWorkspaceSnapshot,
+): ReadonlyArray<RetainedSkillMentions> {
+  // The server reuses a folder's scan for a while, so a reply can be older than what is held.
+  const held = current.find((entry) => entry.instanceId === instanceId);
+  if (held !== undefined && !(Date.parse(scanned.checkedAt) > Date.parse(held.checkedAt))) {
+    return current;
+  }
+  // A config or plugin directory given relative to the folder reports user scope from inside it.
+  const folders = [scanned.cwd, scanned.fallbackCwd].flatMap((folder) =>
+    folder === undefined ? [] : [`${comparablePath(folder).replace(/\/+$/, "")}/`],
+  );
+  const names = new Set<string>();
+  for (const skill of scanned.skills) {
+    const kind = resolveProviderSkillSourceKind(skill);
+    const skillPath = comparablePath(skill.path);
+    if (
+      (kind === "personal" || kind === "system") &&
+      !folders.some((folder) => skillPath.startsWith(folder))
+    ) {
+      names.add(skill.name);
+    }
+  }
+  return [
+    ...current.filter((entry) => entry.instanceId !== instanceId),
+    { instanceId, checkedAt: scanned.checkedAt, skills: Array.from(names, (name) => ({ name })) },
+  ];
+}
+
 /** What a provider refresh for one cwd brought back, to merge into the environment's config. */
 export interface ProviderRefreshReply {
   readonly instanceId: ProviderInstanceId;
@@ -611,9 +666,13 @@ export class EnvironmentServers extends Context.Service<
     readonly workspaceSnapshots: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<ReadonlyArray<FetchedWorkspaceSnapshot>>;
+    /** Skill names kept from this client's folder scans, restored from the last launch. */
+    readonly skillMentions: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<ReadonlyArray<RetainedSkillMentions>>;
     /** Monotonic token bumped on explicit environment removal to reject late refresh replies. */
     readonly registrationToken: (environmentId: EnvironmentId) => Effect.Effect<number>;
-    /** Keeps the machine lists and workspace snapshot a cwd refresh loaded. */
+    /** Keeps the machine lists, workspace snapshot and skill names a cwd refresh loaded. */
     readonly recordProviderRefresh: (
       environmentId: EnvironmentId,
       reply: ProviderRefreshReply,
@@ -636,6 +695,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     readonly workspaceSnapshots: SubscriptionRef.SubscriptionRef<
       ReadonlyArray<FetchedWorkspaceSnapshot>
     >;
+    readonly skillMentions: SubscriptionRef.SubscriptionRef<ReadonlyArray<RetainedSkillMentions>>;
     holders: number;
   }
   const activeFetched = new Map<EnvironmentId, FetchedLists>();
@@ -649,6 +709,12 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
+            skillMentions: yield* SubscriptionRef.make(
+              Option.getOrElse(
+                yield* skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY),
+                (): ReadonlyArray<RetainedSkillMentions> => [],
+              ),
+            ),
             holders: 0,
           };
           activeFetched.set(environmentId, lists);
@@ -685,6 +751,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         if (lists !== undefined) {
           yield* SubscriptionRef.set(lists.machineCatalogs, []);
           yield* SubscriptionRef.set(lists.workspaceSnapshots, []);
+          yield* SubscriptionRef.set(lists.skillMentions, []);
           // Keep the cleared refs shared while any config or snapshot reader still holds them;
           // the last holder evicts `fetched` on release if the environment is still unregistered.
           if (lists.holders === 0) {
@@ -786,6 +853,16 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         reply.startedProvider,
       ),
     );
+    const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === reply.cwd);
+    // A pending snapshot is rescanned, and its skills can still be incomplete.
+    if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
+    const changed = yield* SubscriptionRef.modify(lists.skillMentions, (held) => {
+      const next = recordSkillMentions(held, reply.instanceId, scanned);
+      return [next === held ? undefined : next, next];
+    });
+    if (changed !== undefined) {
+      yield* skillMentionsPersistence.save(environmentId, SKILL_MENTIONS_KEY, changed);
+    }
   }, Effect.scoped);
 
   return EnvironmentServers.of({
@@ -808,6 +885,12 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       Stream.unwrap(
         Effect.map(acquireFetched(environmentId), (lists) =>
           SubscriptionRef.changes(lists.workspaceSnapshots),
+        ),
+      ),
+    skillMentions: (environmentId) =>
+      Stream.unwrap(
+        Effect.map(acquireFetched(environmentId), (lists) =>
+          SubscriptionRef.changes(lists.skillMentions),
         ),
       ),
     registrationToken,

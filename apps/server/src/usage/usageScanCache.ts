@@ -91,6 +91,7 @@ interface SerializedFile {
 }
 
 interface SerializedCache {
+  readonly grokTurnFallback?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -176,6 +177,7 @@ export function makeScanCacheWriter(): (
     const tail = JSON.stringify({
       ...extra,
       version: USAGE_SCAN_CACHE_VERSION,
+      grokTurnFallback: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -402,10 +404,10 @@ export function decodeScanCache(
     // Keep history for deleted rollouts, but re-parse incompatible reducer state:
     // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
     // v17 time-keyed Grok turns, v18 Grok modelCalls, v19 Claude thinking tokens,
-    // v21 Grok negative model costs.
+    // v21 Grok negative model costs, `grokTurnFallback` all-zero Grok model counts.
     const legacy =
       (entry.p === "claude" && version < 19) ||
-      (entry.p === "grok" && version < 21) ||
+      (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
