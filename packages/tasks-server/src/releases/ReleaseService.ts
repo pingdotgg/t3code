@@ -156,8 +156,10 @@ function conciseError(result: CommandResult, fallback: string): string {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  const tail = lines.slice(-6).join("\n");
-  return tail.length > 900 ? tail.slice(-900) : tail;
+  // Effect/Node failures end with long `at ...` stack traces that otherwise crowd out the error line.
+  const meaningful = lines.filter((line) => !/^at\s+/.test(line) && line !== "{" && line !== "}");
+  const picked = (meaningful.length > 0 ? meaningful : lines).slice(-6).join("\n");
+  return picked.length > 900 ? picked.slice(-900) : picked;
 }
 
 function slugify(value: string): string {
