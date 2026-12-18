@@ -22,6 +22,7 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
@@ -31,6 +32,7 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import {
   getLocalEnvironmentBootstraps,
+  pickFolder,
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
@@ -214,6 +216,72 @@ describe("getLocalEnvironmentBootstraps", () => {
       assert.deepEqual(result, []);
     }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
   });
+});
+
+describe("pickFolder", () => {
+  const pick = (
+    targetEnvironmentId: string,
+    selectedFolder: string,
+    { wslOnly = false, instances = [defaultWslInstance], wslInstalled = true } = {},
+  ) =>
+    pickFolder.handler({ targetEnvironmentId }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: () => Effect.succeedSome(selectedFolder),
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          DesktopBackendPool.layerTest(instances),
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: true,
+            wslBackendEnabled: true,
+            wslOnly,
+          }),
+          // Debian became the Windows default after wsl:default started on Ubuntu.
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            recheckAvailability: () => wslInstalled,
+            distros: [
+              { name: "Ubuntu", isDefault: false, version: 2 },
+              { name: "Debian", isDefault: true, version: 2 },
+            ],
+          }),
+        ),
+      ),
+    );
+
+  it.effect("converts a WSL folder only for the distro the target backend runs", () =>
+    Effect.gen(function* () {
+      const debian = "\\\\wsl$\\Debian\\tmp\\demo";
+      const spaced = "\\\\wsl$\\Debian Dev\\tmp\\demo";
+      assert.strictEqual(yield* pick("wsl:default", debian), debian);
+      assert.strictEqual(yield* pick("wsl:default", spaced), spaced);
+      assert.strictEqual(
+        yield* pick("wsl:default", "\\\\wsl.localhost\\ubuntu\\tmp\\demo"),
+        "/tmp/demo",
+      );
+      // An unpooled target has no known distro, so the renderer routes the folder.
+      assert.strictEqual(yield* pick("wsl:Arch", debian), debian);
+      // WSL-only mode runs the WSL backend as the primary instance.
+      const primaryOnly = {
+        wslOnly: true,
+        instances: [
+          { ...defaultWslInstance, id: DesktopBackendManager.BackendInstanceId("primary") },
+        ],
+      };
+      assert.strictEqual(yield* pick("wsl:Ubuntu", debian, primaryOnly), debian);
+      assert.strictEqual(
+        yield* pick("wsl:Ubuntu", "\\\\wsl$\\Ubuntu\\tmp\\demo", primaryOnly),
+        "/tmp/demo",
+      );
+      // WSL uninstalled while the picker still targets it: no dialog, and no wsl.exe behind it.
+      assert.isNull(yield* pick("wsl:default", debian, { wslInstalled: false }));
+    }),
+  );
 });
 
 describe("toLocalBackendPath", () => {
