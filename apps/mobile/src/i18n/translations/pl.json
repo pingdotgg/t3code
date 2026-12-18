@@ -736,6 +736,7 @@
   "70989c70aca57392": "Niewysłane",
   "52bae2226f9ab016": "Usuń",
   "f2c2d92538d121a6": "Niepowodzenie",
+  "0f5b427987aa98b9": "Szkic",
   "886e14ffa9ebceea": "Wyśle po ponownym połączeniu",
   "a71dbfe78544267d": ["Usuń ", ["title"]],
   "f633934087f0e639": "Przypięte",
@@ -15381,6 +15382,7 @@
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "3b2d9ef9d4799c03": "Otwieranie wątków",
   "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
+  "b7a6a8d6c37949f6": ["Przenieś ", ["name"], " na inną maszynę"],
   "d181b3bad4079daa": [
     [
       "count",

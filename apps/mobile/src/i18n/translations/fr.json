@@ -673,6 +673,7 @@
   "70989c70aca57392": "Non envoyées",
   "52bae2226f9ab016": "Supprimer",
   "f2c2d92538d121a6": "Échec",
+  "0f5b427987aa98b9": "Brouillon",
   "886e14ffa9ebceea": "Envoi à la reconnexion",
   "a71dbfe78544267d": ["Supprimer ", ["title"]],
   "f633934087f0e639": "Épinglés",
@@ -14323,6 +14324,7 @@
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
+  "b7a6a8d6c37949f6": ["Déplacer ", ["name"], " vers une autre machine"],
   "d181b3bad4079daa": [
     [
       "count",
