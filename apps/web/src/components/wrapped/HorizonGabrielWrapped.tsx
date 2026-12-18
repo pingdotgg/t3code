@@ -1083,8 +1083,9 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const hasCrewMeta = model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2;
   const crewStatNum = clamp(28, Math.min(w * 0.044, vp.h * 0.078), 68);
   const crewLabelSize = clamp(11.5, w * 0.0098, 14.5);
-  const copyBottom = top + hero + (portrait ? statement * 2.1 + 18 : 14);
-  const lanesTop = Math.round(copyBottom + (portrait ? 54 : 36));
+  const copyBottom =
+    top + hero + statement * (portrait ? 2.1 : 1.35) + (peakSubagents > 0 ? 34 : 12);
+  const lanesTop = Math.round(copyBottom + (portrait ? 48 : 34));
   const lanesBottom = hy - 22;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
@@ -1099,15 +1100,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
     return Math.abs(x - px) >= (portrait ? 66 : 58);
   });
   const pillW = portrait ? 204 : 228;
-  /* Beside the figure, the statement shares its line with the peak pill. A longer language
-     shrinks to stop short of the pill instead of running under it. */
   const agentsLine = copy.agentsAtOnce(peakAgents);
-  const pillInk =
-    measure(peakAxis.pillLabel.toUpperCase(), clamp(14, w * 0.012, 18), 500, true, 0.1) + 30;
-  const pillLeft = clamp(m, px - Math.max(pillW, pillInk) / 2, w - m - pillW);
-  const lineRoom =
-    pillLeft - 16 - (m + measure(String(peakAgents), hero, 700, false, -0.06) + statement * 0.6);
-  const lineSize = portrait ? statement : fit(agentsLine, statement, 600, false, -0.026, lineRoom);
 
   return (
     <>
@@ -1141,46 +1134,38 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             </p>
           </>
         ) : (
-          <div style={{ display: "flex", alignItems: "flex-end", gap: "clamp(16px, 2cqw, 32px)" }}>
-            <Mask ms={140}>
-              <span className="hz-hero" style={inkInset(String(peakAgents))}>
+          <>
+            <div className="hz-hero" style={inkInset(String(peakAgents))}>
+              <Mask ms={140}>
                 <Count to={peakAgents} ms={200} dur={800} />
-              </span>
-            </Mask>
-            <div style={{ paddingBottom: "clamp(6px, 0.9cqh, 14px)" }}>
+              </Mask>
+            </div>
+            <p className="hz-statement hz-gap hz-fade" style={d(340)}>
+              <b>{agentsLine}</b>
+            </p>
+            {peakSubagents > 0 ? (
               <div
-                className="hz-statement hz-fade"
+                className="hz-mono hz-fade"
                 style={{
-                  ...(lineSize < statement ? { fontSize: lineSize } : {}),
-                  ...d(360),
+                  marginTop: 8,
+                  fontSize: crewLabelSize,
+                  color: "rgba(255,255,255,0.82)",
+                  ...d(440),
                 }}
               >
-                <b>{agentsLine}</b>
+                <T>
+                  <b style={{ color: "#FFFFFF" }}>
+                    <Var>{peakThreads}</Var> threads
+                  </b>{" "}
+                  +{" "}
+                  <b style={{ color: SKY }}>
+                    <Var>{peakSubagents}</Var> subagents
+                  </b>{" "}
+                  running in parallel
+                </T>
               </div>
-              {peakSubagents > 0 ? (
-                <div
-                  className="hz-mono hz-fade"
-                  style={{
-                    marginTop: 8,
-                    fontSize: crewLabelSize,
-                    color: "rgba(255,255,255,0.82)",
-                    ...d(460),
-                  }}
-                >
-                  <T>
-                    <b style={{ color: "#FFFFFF" }}>
-                      <Var>{peakThreads}</Var> threads
-                    </b>{" "}
-                    +{" "}
-                    <b style={{ color: SKY }}>
-                      <Var>{peakSubagents}</Var> subagents
-                    </b>{" "}
-                    running in parallel
-                  </T>
-                </div>
-              ) : null}
-            </div>
-          </div>
+            ) : null}
+          </>
         )}
       </div>
 
