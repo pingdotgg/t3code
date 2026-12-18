@@ -191,6 +191,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./voice-updates": {
+      "types": "./src/voiceUpdates/index.ts",
+      "default": "./src/voiceUpdates/index.ts"
+    },
     "./feedback-request": {
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"

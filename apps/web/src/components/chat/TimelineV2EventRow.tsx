@@ -7,6 +7,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { VoiceConsentCard } from "./VoiceConsentCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
@@ -61,6 +62,15 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "feedback_request") {
     return (
       <FeedbackRequestCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        item={item}
+        visibility={visibility}
+      />
+    );
+  }
+  if (item.type === "voice_consent_request") {
+    return (
+      <VoiceConsentCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}

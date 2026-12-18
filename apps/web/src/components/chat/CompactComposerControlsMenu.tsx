@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";
@@ -6,12 +6,15 @@ import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { ComposerVoiceUpdatesItem } from "./ComposerVoiceUpdatesItem";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 
 export const CompactComposerControlsMenu = memo(function CompactComposerControlsMenu(props: {
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   showPermissions: boolean;
+  /** The saved chat this menu belongs to; drafts have none, so no voice toggle. */
+  threadRef?: ScopedThreadRef | null;
   size?: "sm" | "xs";
   /** Close the portaled popup when its trigger hides. */
   hidden?: boolean;
@@ -48,6 +51,12 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             runtimeMode={props.runtimeMode}
             runtimeModeOptions={props.runtimeModeOptions}
             onRuntimeModeChange={props.onRuntimeModeChange}
+          />
+        ) : null}
+        {props.threadRef ? (
+          <ComposerVoiceUpdatesItem
+            environmentId={props.threadRef.environmentId}
+            threadId={props.threadRef.threadId}
           />
         ) : null}
       </MenuPopup>

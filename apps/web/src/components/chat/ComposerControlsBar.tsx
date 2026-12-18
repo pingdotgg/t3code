@@ -321,6 +321,7 @@ export function ComposerControlsBar(props: {
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
+            threadRef={routeKind === "server" ? routeThreadRef : null}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>

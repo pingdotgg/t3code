@@ -16,6 +16,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
+import { layerWebVoiceUpdates } from "../voice/voiceUpdatesPlatform";
 import * as ConnectionPlatform from "./platform";
 
 /** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
@@ -53,7 +54,8 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivityReporter.layerObserver
-  | typeof BackgroundActivityReporter.layer;
+  | typeof BackgroundActivityReporter.layer
+  | typeof layerWebVoiceUpdates;
 
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
@@ -71,7 +73,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   ),
 );
 
-const layerConnection = BackgroundActivityReporter.layer.pipe(
+const layerConnection = Layer.merge(BackgroundActivityReporter.layer, layerWebVoiceUpdates).pipe(
   Layer.provideMerge(layerProvidedClientConnection),
 );
 

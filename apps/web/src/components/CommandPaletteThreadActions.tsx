@@ -24,8 +24,16 @@ import {
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
+  Volume2Icon,
+  VolumeXIcon,
 } from "lucide-react";
 
+import { useGT } from "gt-react";
+import {
+  useCanSetVoiceThreadState,
+  useSetVoiceThreadState,
+  useVoiceThreadState,
+} from "../state/voiceUpdates";
 import { useLinearMirrorTargets } from "../state/linearAgent";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
@@ -83,6 +91,13 @@ export function useCommandPaletteThreadActions(input: {
     canShareWithGuest: false,
     linearMirrorTargets,
   });
+  const gt = useGT();
+  const voiceState = useVoiceThreadState(
+    input.threadRef?.environmentId ?? null,
+    input.threadRef?.threadId ?? null,
+  );
+  const canSetVoice = useCanSetVoiceThreadState(input.threadRef?.environmentId ?? null);
+  const setVoiceState = useSetVoiceThreadState();
   const menu = readMenu();
   if (!menu) return [];
 
@@ -129,5 +144,33 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  const threadRef = input.threadRef;
+  const voiceItems: Array<CommandPaletteActionItem> =
+    threadRef && voiceState !== null && canSetVoice
+      ? [
+          {
+            kind: "action",
+            value: "thread-action:voice-updates",
+            searchTerms: ["voice", "speak", "talk", "audio", "sound", "updates"],
+            title:
+              voiceState === "on"
+                ? gt`Turn voice updates off for this chat`
+                : gt`Turn voice updates on for this chat`,
+            icon:
+              voiceState === "on" ? (
+                <VolumeXIcon className={ITEM_ICON_CLASS} />
+              ) : (
+                <Volume2Icon className={ITEM_ICON_CLASS} />
+              ),
+            run: async () => {
+              await setVoiceState(
+                threadRef.environmentId,
+                threadRef.threadId,
+                voiceState === "on" ? "off" : "on",
+              );
+            },
+          },
+        ]
+      : [];
+  return [...menu.items.flatMap((item) => toPaletteItem(item) ?? []), ...voiceItems];
 }

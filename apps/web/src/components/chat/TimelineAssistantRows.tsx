@@ -20,6 +20,7 @@ import { feedbackQuoteExcerpt } from "@t3tools/client-runtime/pipeline-run-prese
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { SpokenMessageRow } from "./SpokenMessageRow";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -120,6 +121,9 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  if (row.spoken !== undefined) {
+    return <SpokenMessageRow id={row.id} text={row.text} spoken={row.spoken} />;
+  }
 
   return (
     <div className="min-w-0 px-1 py-0.5">
