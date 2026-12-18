@@ -503,24 +503,16 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
-  it.effect(
-    "runs the setup script for an Auto thread below Full access, as the user chose it",
-    () => {
-      const supervised = makeHarness({ thread: { runtimeMode: "approval-required" } });
-      const auto = makeHarness({
-        thread: { runtimeMode: "approval-required", autoWorktree: true },
-      });
-      return Effect.gen(function* () {
-        const skipped = yield* runHandoff(supervised, { branch: "feature/supervised" });
-        expect(skipped.setupScript).toEqual({ status: "skipped" });
-        expect(supervised.runForThread).not.toHaveBeenCalled();
-
-        const moved = yield* runHandoff(auto, { branch: "feature/auto" });
-        expect(moved.setupScript).toMatchObject({ status: "started" });
-        expect(auto.runForThread).toHaveBeenCalledTimes(1);
-      });
-    },
-  );
+  it.effect("skips the setup script below Full access, for an Auto thread too", () => {
+    const auto = makeHarness({
+      thread: { runtimeMode: "approval-required", autoWorktree: true },
+    });
+    return Effect.gen(function* () {
+      const moved = yield* runHandoff(auto, { branch: "feature/auto" });
+      expect(moved.setupScript).toEqual({ status: "skipped" });
+      expect(auto.runForThread).not.toHaveBeenCalled();
+    });
+  });
 
   it.effect("runs the setup script even when interrupted during the binding dispatch", () =>
     Effect.gen(function* () {
