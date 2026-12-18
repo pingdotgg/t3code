@@ -230,12 +230,10 @@ export const make = Effect.gen(function* () {
                       }),
                     ),
               );
-              if (
-                custom &&
-                !response.ok &&
-                request.method === "GET" &&
-                isDocumentRequest(request)
-              ) {
+              const customDocument =
+                custom && request.method === "GET" && isDocumentRequest(request);
+              if (customDocument && "identity" in custom) custom.documentUnavailable = !response.ok;
+              if (customDocument && !response.ok) {
                 await response.body?.cancel().catch(() => {});
                 return new Response(unavailableHtml(custom), {
                   status: 503,

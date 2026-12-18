@@ -26,9 +26,28 @@ export function frontendFingerprint(publicKeyDigest: string) {
 // Vite derives HMR from import.meta.url (t3code://app on desktop) and otherwise
 // falls back to the dev machine's loopback address, which may be a different host.
 export function desktopViteClient(code: string, target: URL) {
-  return code
+  const client = code
     .replaceAll("import.meta.url", JSON.stringify(target.origin + target.pathname))
     .replace(/const directSocketHost = .*?;/, "const directSocketHost = socketHost;");
+
+  // Desktop watches the signed instance for restarts. Vite's independent HMR
+  // socket should resume live edits after a network drop without reloading too.
+  const connect = "transport.connect(createHMRHandler(handleMessage))";
+  const reload = /await waitForSuccessfulPing\(url\.href\);\s*location\.reload\(\);/;
+  if (
+    !client.includes(connect) ||
+    !client.includes("let pingIntervalId;") ||
+    !client.includes("onDisconnection();") ||
+    !reload.test(client)
+  )
+    return client;
+  // A restarted server accepts vite-ping but rejects the old socket token.
+  // The signed proxy returns 503 for a different instance until desktop reloads.
+  const resume = `await waitForSuccessfulPing(url.href);
+    if ((await fetch(${JSON.stringify(target.pathname)})).status !== 503) await ${connect};`;
+  return client
+    .replace("onDisconnection();", "clearInterval(pingIntervalId); onDisconnection();")
+    .replace(reload, resume);
 }
 
 export function frontendProof(

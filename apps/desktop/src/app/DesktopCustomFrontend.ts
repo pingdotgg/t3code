@@ -18,7 +18,9 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 type Selection = DesktopAppSettings.CustomFrontend;
 type FrontendInput = { readonly server: string } | { readonly directory: string };
-export type CustomFrontendSource = Required<ProxySource> | { readonly assetDirectory: string };
+export type CustomFrontendSource =
+  | (Required<ProxySource> & { documentUnavailable?: boolean })
+  | { readonly assetDirectory: string };
 
 export class DesktopCustomFrontend extends Context.Service<
   DesktopCustomFrontend,
@@ -115,8 +117,8 @@ const make = Effect.gen(function* () {
       : yield* openDirectory(input.directory);
   });
 
-  // A restarted Vite gets a new instance id. Until the same checkout answers again,
-  // requests fail against the old one and the window shows the unavailable page.
+  // The watch can drop without Vite restarting. Only a new signed instance or
+  // an unavailable document needs a reload when the trusted checkout answers.
   // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
@@ -125,11 +127,17 @@ const make = Effect.gen(function* () {
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
       next = reopened;
-      yield* Effect.sync(() => {
+      yield* Effect.gen(function* () {
+        const previous = current;
         current = next.source;
+        const sameInstance =
+          previous !== undefined &&
+          "identity" in previous &&
+          "identity" in current &&
+          previous.identity.instance === current.identity.instance;
+        if (!sameInstance) yield* notify;
+        if (!sameInstance || previous.documentUnavailable) yield* reload;
       }).pipe(
-        Effect.andThen(notify),
-        Effect.andThen(reload),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),

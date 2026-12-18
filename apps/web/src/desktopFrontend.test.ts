@@ -84,6 +84,10 @@ it.each([
       const rewritten = desktopViteClient(client.toString(), target);
       expect(rewritten).toContain(`new URL("${target.href}")`);
       expect(rewritten).toContain("const directSocketHost = socketHost;");
+      expect(rewritten).toContain("clearInterval(pingIntervalId); onDisconnection();");
+      expect(rewritten).toContain(
+        `if ((await fetch("${clientPath}")).status !== 503) await transport.connect(createHMRHandler(handleMessage));`,
+      );
       // Bundled dev builds in the background and reads its state when done. Closing mid-read
       // rejects that unawaited read ("Failed to get bundle state"), so let the first build finish.
       const bundled = server.environments.client.bundledDev;
