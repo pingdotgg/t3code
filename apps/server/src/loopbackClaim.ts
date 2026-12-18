@@ -21,8 +21,10 @@ export const needsLoopbackClaim = (platform: NodeJS.Platform, bindHost: string):
   platform === "win32" && (bindHost === "" || isWildcardHost(bindHost));
 
 /** Holds 127.0.0.1 on the server's port and hands its connections to `server`. */
-export const claimLoopback = (server: NodeNet.Server) =>
-  Effect.acquireRelease(
+export const claimLoopback = Effect.fn("loopbackClaim.claimLoopback")(function* (
+  server: NodeNet.Server,
+) {
+  return yield* Effect.acquireRelease(
     Effect.callback<NodeNet.Server, LoopbackClaimError>((resume) => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
@@ -35,3 +37,4 @@ export const claimLoopback = (server: NodeNet.Server) =>
     // Handed-off sockets belong to `server`; waiting for them here would stall its own shutdown.
     (claim) => Effect.sync(() => claim.close()),
   );
+});
