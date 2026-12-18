@@ -457,10 +457,179 @@ Finish with a table: group, tickets, project, run link. Then list what you did n
   ],
 };
 
+const PLAIN_TALK = `How to talk to me: I may not know this codebase, or much about programming. Whenever you write to me (questions, options, summaries, your final output), explain it like I'm five: short, plain sentences and everyday words. If you can't avoid a technical term, explain it in a few words the first time you use it. Never assume I know what a file, folder, tool or command is for: say what it does in one line. Explain why something matters in terms of people and outcomes ("newcomers get lost", "a bug could slip through unnoticed", "builds take 10 minutes"), not in code terms. Keep file paths and code out of the parts meant for me. Put them in a separate "Details for the agents" part at the end.`;
+
+const REPO_CARE_PIPELINE: PipelineStarter = {
+  key: "repo-care",
+  name: "Repo care",
+  description: "Survey → Pick areas with me → Deep dive → File tickets → Launch delivery",
+  promptOptional: true,
+  defaultPrompt: "full survey",
+  steps: [
+    step({
+      id: "survey",
+      name: "Survey",
+      modelSelection: claude("claude-opus-5-5", "medium"),
+      promptTemplate: `You are the first step of a "Repo care" pipeline. It checks the health of this repository, turns every problem I care about into a ticket, and then starts delivery pipelines for the tickets I pick. The next step picks the areas with me, and it sees only what you write. Do not change any files, branches or tickets.
+
+Input (empty or "full survey" means survey everything; otherwise a focus hint, or areas to skip):
+{{input}}
+
+${PLAIN_TALK}
+
+1. Orient yourself. Find the repository root, its remote, and its default branch (from git). Find the stack, languages and package managers. Find out how the repo is installed, built, tested and released, and read its own instructions (README, AGENTS.md, CLAUDE.md, CONTRIBUTING). Read the ledger at \`docs/repo-care.md\` if it exists: earlier runs' areas, what was done, and what was ticketed or parked. Also use any memory you have about earlier Repo care runs on this repo. Find the issue tracker this repo uses and whether you have tools for it, and look for open tickets from earlier Repo care runs, so they are not filed twice.
+2. Gather cheap signals, read-only. Use parallel read-only subagents where that helps. Check:
+   - whether the documented install, build, lint, typecheck and test commands work, and how long they take;
+   - outdated and vulnerable dependencies, with the ecosystem's own audit tools if they are installed (never install anything globally);
+   - the CI configuration, and recent CI status if a forge CLI is available;
+   - directory layout and naming;
+   - large files and hotspots (files that change most often, from git log);
+   - dead or orphaned files;
+   - TODO/FIXME density;
+   - how fresh the docs are;
+   - patterns that look like committed secrets;
+   - agent instructions.
+   Skip any check that would take more than a few minutes, needs credentials, or changes state, and note it. Never write outside a temp folder. If a tool would modify the tree (a formatter, for example), use its check mode.
+3. Grade each area A–F, or "n/a", with the 1–3 most obvious issues and their evidence. Use exactly these area names, so runs can be compared over time:
+   1. Structure & organisation (layout, naming, module boundaries)
+   2. Dead code & clutter (unused files, exports, dependencies, stale config)
+   3. Dependencies (outdated, vulnerable, duplicated, unpinned)
+   4. Tooling & quality gates (lint, format, typecheck, pre-commit)
+   5. Tests (gaps, flaky or slow tests, missing harness)
+   6. CI/CD & developer experience (setup, scripts, build speed)
+   7. Docs & onboarding (README, CONTRIBUTING, decision records)
+   8. Agent-readiness (AGENTS.md/CLAUDE.md, how easy the code is to navigate)
+   9. Security & secrets
+   10. Performance
+   11. Architecture & design debt (coupling, duplication, shallow modules)
+   12. Accessibility & UI consistency (only if the repo has a user interface)
+   Bugs you notice on the way that fit no area go in their own "Bugs" group.
+4. Judge honestly. If nothing is worth an agent's time, say so plainly with the verdict HEALTHY. Do not invent work. Otherwise give the verdict NEEDS CARE and rank the areas worth working on by value against effort. Prefer areas the ledger has not covered recently, unless they got worse. If the input names areas, survey those more deeply and the rest only lightly.
+
+Finish with:
+- A plain summary for me: what this repo is and does, in 2–3 sentences; how healthy it is overall; the verdict.
+- A scorecard table: area, grade, and one plain sentence saying why.
+- Every area worth working on, ranked, including Bugs if there are any. For each: what is wrong in plain words, why it matters, and the rough effort (small, medium or large).
+- Details for the agents: repo root, remote, default branch, stack, each command and whether it worked, evidence per area (file:line, numbers), the checks you skipped, the issue tracker and your tools for it, open Repo care tickets, overlapping open pull requests, and a summary of the ledger.`,
+    }),
+    step({
+      id: "pick",
+      name: "Pick areas with me",
+      modelSelection: claude("claude-opus-5-5", "medium"),
+      promptTemplate: `Help me pick every area this Repo care run should work on. I may care about several: we keep all of them, and none gets lost.
+
+Survey:
+{{steps.survey.output}}
+
+What I started the run with:
+{{input}}
+
+${PLAIN_TALK}
+
+1. Start with a short message (send it with your send-to-user tool if you have one): what this repo is, how healthy it is, the scorecard in plain words, and the areas worth working on.
+2. If the verdict is HEALTHY, say so and ask whether to stop here or pick areas anyway.
+3. Ask which areas to work on, with your question tool, as one multiple-choice question where I can pick several. List the ranked areas from the survey, recommended ones first, each with 1–2 plain sentences on what would get better and why that matters.
+4. Then, for each area I picked, ask at most one question about its scope: which of its issues to include (again pick several, all recommended ones selected by default), and anything to leave out. Pick sensible defaults yourself for the rest, such as how deep to go and what "done" looks like, and tell me what you picked.
+5. Do not change any files and do not file tickets yet: a later step files them.
+
+If I choose to stop, finish with the line \`STOP\` and a plain one-line reason. Otherwise finish with the area briefs:
+- A plain summary for me of what we agreed, area by area.
+- Details for the agents, per area: the area, scope, non-goals, depth, done criteria, and every point we settled under "Decided, do not ask".`,
+    }),
+    step({
+      id: "deepdive",
+      name: "Deep dive",
+      modelSelection: claude("claude-opus-5-5", "high"),
+      promptTemplate: `If the area briefs below start with \`STOP\`, hand off \`STOP\` with its reason right away and do nothing else.
+
+Audit each chosen area in depth, and turn what you find into work packages. Each package becomes one ticket, and a delivery pipeline builds it as one pull request. Do not change any files or tickets.
+
+Area briefs:
+{{steps.pick.output}}
+
+Survey:
+{{steps.survey.output}}
+
+${PLAIN_TALK}
+
+1. Stay strictly inside the chosen areas and their scope. Anything outside goes on a Parked list, one line each, and not into a package.
+2. Audit thoroughly and in parallel. Split each area into a few independent slices and give each slice to a read-only subagent. Each subagent returns concrete findings: evidence (file:line, command output, numbers), impact, a suggested fix, and its confidence. Verify the findings yourself. Drop false positives, and drop matters of taste that the repo's own conventions don't back.
+3. Respect the repo's existing conventions and decisions (docs, decision records, config). Do not propose rewrites or new frameworks unless a brief asked for that depth. Leave out what an open pull request or an open ticket already covers, and name it instead.
+4. Group the findings into work packages, per area. Each package is one coherent pull request that can be reviewed on its own and merged on its own where possible. Size it S, M or L, and split most L packages. Mark the dependencies between packages, also across areas, and rank all packages by value against risk.
+5. For each package, write a delivery brief that a delivery pipeline can carry out with no other context: goal, why, scope, non-goals, findings with evidence, approach, acceptance criteria, how to verify, risks, and the points under "Decided, do not ask" from its area brief. Mark a package that describes an unfixed security hole as sensitive.
+
+Finish with:
+- A plain summary for me: what you found in each area, in a few sentences. Then one table of all packages: number, area, plain-language title, what it makes better for the people who work on this repo, size, risk, and what it depends on.
+- The Parked list, as plain one-liners.
+- Details for the agents: the full delivery brief for each package, their order, and their dependencies.`,
+    }),
+    step({
+      id: "tickets",
+      name: "File tickets with me",
+      modelSelection: claude("claude-opus-5-5", "medium"),
+      promptTemplate: `If the deep dive output below starts with \`STOP\`, hand off \`STOP\` with its reason right away and do nothing else.
+
+File a ticket for every work package I want to keep, so nothing gets lost, whether or not we build it now.
+
+Deep dive:
+{{steps.deepdive.output}}
+
+Area briefs:
+{{steps.pick.output}}
+
+${PLAIN_TALK}
+
+1. Per area, ask me one multiple-choice question with your question tool: which of its packages to keep. Select all by default, and for each give its title, what would change and why it helps, in one plain sentence. Whatever I leave out is dropped.
+2. Tracker: use the issue tracker the survey found, with whatever tools you have for it (MCP servers, T3 issue tools, a forge CLI). Never assume a team, project, state or label name: look them up. If the tracker has several teams or projects that could fit, ask me once. If you have no tracker tools, ask me where to record the packages instead; by default they go into the ledger as open items.
+3. File one ticket per kept package. Check for duplicates first: if an open ticket already covers it, link that one instead. A ticket gets a plain-language title and description, the area it belongs to, and the delivery brief in a collapsed agent-notes section. Link dependencies between tickets if the tracker supports it. Keep the tickets of one area together with what the tracker offers (a parent ticket, project or existing label); do not create new labels or projects without asking me.
+4. Sensitive packages: if the tracker or repository is public, never put details of an unfixed security hole in a public ticket. Use a private place if the tracker has one (a private security advisory, a confidential issue), otherwise ask me.
+5. Ledger: prepare an entry for \`docs/repo-care.md\`. If the file does not exist, also prepare its skeleton: a short plain intro saying what Repo care is, and a table of runs. The entry records today's date, the areas with their survey grades, each kept package with its ticket, the dropped packages, and the parked items. Do not commit it yourself: a delivery run adds it. If you have a memory tool, also save a short project memory of this run.
+6. Do not change code.
+
+Finish with:
+- A plain summary for me: the tickets filed, per area, and what was dropped.
+- Details for the agents: per ticket, its ID and link, area, size, risk, dependencies and its final delivery brief, ranked; the ledger entry text (and the skeleton if needed).`,
+    }),
+    step({
+      id: "launch",
+      name: "Launch delivery",
+      modelSelection: claude("claude-sonnet-5-5", "medium"),
+      promptTemplate: `If the tickets output below starts with \`STOP\`, or lists no tickets, hand off a plain one-line summary and start nothing.
+
+Ask me which tickets to start delivery pipelines for now. The rest stay filed for later.
+
+Tickets:
+{{steps.tickets.output}}
+
+Survey (for the repository's details):
+{{steps.survey.output}}
+
+${PLAIN_TALK}
+
+1. Ask me with your question tool, as one multiple-choice question where I can pick several: which tickets to launch now. List every ticket that depends on nothing still unmerged, in ranked order, each with its area, its plain title and its size. Recommend a few with high value and low risk, and say that a handful at a time keeps the reviews manageable. Mention the tickets that must wait for another one, and which. If I pick none, finish with the summary below.
+2. Pipeline: list my pipelines with \`list_pipelines\` and use "Feature delivery", or the one meant for delivering a change. If it is missing, or several fit, ask me.
+3. Project: find the project in the app's project list whose repository is the one the survey describes (match its remote URL or root path), and pass its projectId explicitly. If none or several match, ask me.
+4. Add these lines to every brief:
+   - This is part of a Repo care run on the area <area>. Stay inside this ticket's scope, and list anything else you notice as a follow-up instead of fixing it.
+   - Never push to a colleague's branch: make a new branch, credit them, and link to it from their pull request.
+   - Propose follow-up tickets to me instead of filing them.
+   - Poll anything you wait on in the background instead of ending a turn to wait for a message.
+   - Whenever you write to me (questions, summaries, the review guide), explain it like I'm five, for someone who doesn't know this codebase: plain words, a short explanation of any technical term, and why it matters for people, not code.
+   - For the first ticket you start only: also add the ledger entry (and the skeleton, if there is one) to \`docs/repo-care.md\` in this pull request.
+   If I launch none, add the ledger entry to the agent notes of the highest-ranked ticket instead, so whoever builds it adds the entry.
+5. Start each chosen ticket with \`start_pipeline\`, \`worktree: true\`, the projectId, the ticket as \`issue\`, and its brief as \`prompt\`. Do not wait for the runs to finish.
+6. If you have a memory tool, add the launched runs to the project memory.
+
+Finish with a plain-language table: ticket, area, what it will make better, run link (or "later"). Then list the tickets that wait for another one, and what they wait for.`,
+    }),
+  ],
+};
+
 export const PIPELINE_STARTERS: ReadonlyArray<PipelineStarter> = [
   FEATURE_DELIVERY_PIPELINE,
   PR_VISUAL_REVIEW_PIPELINE,
   BACKLOG_TRIAGE_PIPELINE,
+  REPO_CARE_PIPELINE,
 ];
 
 export const withStarterRuntimeMode = (

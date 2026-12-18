@@ -32,6 +32,14 @@ from a template:
   each to you as it asks, and records your decisions on the tickets. Its last step waits until you
   start it, then starts the delivery pipeline you pick in a new worktree for each group of tickets
   you choose, in the project where the tickets' code lives.
+- **Repo care**: for cleaning up and improving a repository. Start it with an empty message to
+  survey everything, or name the areas you care about. It grades the repository's health in twelve
+  areas, such as dependencies, tests, docs and security, in plain language. You pick every area you
+  want worked on, and it audits each one and splits the work into small packages. It files a ticket
+  for every package you keep, in whatever issue tracker your agent has tools for, so nothing gets
+  lost. Then it asks which tickets to build now, and starts the delivery pipeline you pick in a new
+  worktree for each one. The rest stay filed for later. It keeps a record of its runs in
+  `docs/repo-care.md` in the repository.
 
 T3 Code adds each template once. If you delete one, it stays deleted, and you can recreate it from
 the template. While you have not edited a pipeline made from a template, it is updated to the
