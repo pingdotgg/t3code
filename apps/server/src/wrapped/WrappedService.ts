@@ -1305,7 +1305,7 @@ const make = Effect.gen(function* () {
     string,
     { readonly cachedAtMs: number; readonly stats: WrappedOrchestrationStats }
   >();
-  const SQLITE_CACHE_TTL_MS = 2 * 60_000;
+  const SQLITE_CACHE_TTL_MS = 10 * 60_000;
 
   const readSummary = Effect.fn("WrappedService.readSummary")(function* (
     input: WrappedSummaryInput,
@@ -1360,6 +1360,28 @@ const make = Effect.gen(function* () {
       },
     } satisfies WrappedSummary;
   });
+
+  // Pre-warm current year's Wrapped summary shortly after server boot so the very first
+  // cold open of /wrapped answers in <5ms instead of waiting for cold SQLite + usage scans.
+  yield* Effect.forkScoped(
+    Effect.sleep("2 seconds").pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const year = DateTime.toPartsUtc(now).year;
+          const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+          yield* readSummary({
+            year,
+            timeZone,
+            provisional: true,
+            awaitRefresh: false,
+            maxStaleMs: SQLITE_CACHE_TTL_MS,
+          });
+        }),
+      ),
+      Effect.ignore,
+    ),
+  );
 
   return WrappedService.of({ readSummary });
 });
