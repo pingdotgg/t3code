@@ -1358,7 +1358,10 @@ function createComposerExtensions(richText: boolean) {
 type VoiceLivePreviewPluginState = {
   readonly pos: number;
   readonly element: HTMLElement;
+  readonly key: string;
 };
+
+let nextVoiceLivePreviewWidgetId = 0;
 
 const voiceLivePreviewPluginKey = new PluginKey<VoiceLivePreviewPluginState | null>(
   "composerVoiceLivePreview",
@@ -1401,12 +1404,15 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
               | null
               | undefined;
             if (meta !== undefined) {
-              return meta ? { pos: clampInlinePos(tr.doc, meta.pos), element: meta.element } : null;
+              return meta
+                ? { pos: clampInlinePos(tr.doc, meta.pos), element: meta.element, key: meta.key }
+                : null;
             }
             if (value !== null && tr.docChanged) {
               return {
                 pos: clampInlinePos(tr.doc, tr.mapping.map(value.pos, 1)),
                 element: value.element,
+                key: value.key,
               };
             }
             return value;
@@ -1417,9 +1423,9 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
             const value = voiceLivePreviewPluginKey.getState(state);
             if (!value) return DecorationSet.empty;
             return DecorationSet.create(state.doc, [
-              Decoration.widget(value.pos, () => value.element, {
+              Decoration.widget(value.pos, value.element, {
                 side: 1,
-                key: "composer-voice-live-preview",
+                key: value.key,
                 ignoreSelection: true,
               }),
             ]);
@@ -1455,6 +1461,7 @@ function attachVoiceLivePreview(
 
   const ownerDocument = editor.view.dom.ownerDocument;
   const controller = new VoicePreviewDomController(ownerDocument);
+  const widgetKey = `composer-voice-live-preview-${nextVoiceLivePreviewWidgetId++}`;
   let anchorPos = clampInlinePos(editor.state.doc, editor.state.selection.to);
   const initial = readVoicePreview(ownerKey);
   if (initial.capturedDraft) {
@@ -1485,6 +1492,7 @@ function attachVoiceLivePreview(
             .setMeta(voiceLivePreviewPluginKey, {
               pos: currentPos,
               element: controller.element,
+              key: widgetKey,
             })
             .setMeta("addToHistory", false),
         );
