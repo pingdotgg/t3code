@@ -23,17 +23,23 @@ const autolinkParser = unified()
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
   SCRIPT_PUNCTUATION.test(markdown);
 
-/**
- * md4c may read a `$` pair, `\(` or `\[` in this block as math when math rendering is on, and a URL
- * inside math is not a link. A lone `$` can't open math, so it doesn't count.
- */
+// md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
+// and closes, with the same run length, before a line end, whitespace or punctuation.
+const NATIVE_MATH =
+  /(?<![^\s\p{P}\p{S}]|[\\$])(\${1,2})(?!\$)[^]*?(?<![\\$])\1(?!\$)(?![^\s\p{P}\p{S}])|\\[([]/u;
+
+/** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
 export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
   return (
     (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
-    /(?<!\\)\$[^]*(?<!\\)\$|\\[([]/.test(
-      source.slice(node.position?.start.offset, node.position?.end.offset),
-    )
+    NATIVE_MATH.test(source.slice(node.position?.start.offset, node.position?.end.offset))
   );
+}
+
+// `<img src="https://…` is an HTML attribute still streaming in, which brackets would break.
+function inUnfinishedHtmlTag(source: string, start: number): boolean {
+  const tag = source.lastIndexOf("<", start - 1);
+  return tag >= 0 && /^<[a-z][^<>]*=["']?$/i.test(source.slice(tag, start));
 }
 
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
@@ -52,8 +58,7 @@ export function nativeAutolinkEdit(
     start === undefined ||
     end === undefined ||
     !isBareLink(link, source) ||
-    // After `=` or `="` it is an HTML attribute still streaming in, which brackets would break.
-    /=["']?$/.test(source.slice(Math.max(0, start - 2), start))
+    inUnfinishedHtmlTag(source, start)
   )
     return null;
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).

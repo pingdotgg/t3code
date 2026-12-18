@@ -31,6 +31,14 @@ describe("bare URLs", () => {
     ["See **https://example.xyz/glob/*.ts**", "See **<https://example.xyz/glob/*.ts>**"],
     ["See https://example.xyz/price/$5 now", "See <https://example.xyz/price/$5> now"],
     ["参考链接：https://example.xyz/price/$5 。", "参考链接：<https://example.xyz/price/$5> 。"],
+    [
+      "Costs $5 to $10, see https://example.xyz/price/$5 now",
+      "Costs $5 to $10, see <https://example.xyz/price/$5> now",
+    ],
+    [
+      'Use URL="https://demo--app.example.xyz/path"',
+      'Use URL="<https://demo--app.example.xyz/path>"',
+    ],
   ])("are wrapped for the native renderer: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
   });
