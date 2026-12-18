@@ -155,7 +155,7 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
-  readonly canonicalModel: string | undefined;
+  canonicalModel: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -495,6 +495,35 @@ const make = Effect.gen(function* () {
     return account;
   };
 
+  const refreshPendingAliases = (
+    modelsFor: (id: ProviderInstanceId) => ServerProvider["models"] | undefined,
+  ) => {
+    for (const account of accounts.values()) {
+      for (const job of account.pending) {
+        if (job.model === undefined) continue;
+        const models = modelsFor(job.instanceId);
+        if (!models) continue;
+        const canonical = resolveProviderModelSlug(models, job.model);
+        job.canonicalModel = canonical === job.model ? undefined : canonical;
+      }
+    }
+  };
+  const canonicalModelFor = Effect.fn("DelegateLaunches.canonicalModelFor")(function* (
+    instanceId: ProviderInstanceId,
+    model: string | undefined,
+    provider?: ServerProvider,
+  ) {
+    if (model === undefined) return undefined;
+    const models =
+      provider?.models ??
+      (yield* instances
+        .getInstance(instanceId)
+        .pipe(Effect.flatMap((inst) => (inst ? inst.snapshot.getSnapshot : Effect.undefined))))
+        ?.models;
+    const canonical = resolveProviderModelSlug(models, model);
+    return canonical === model ? undefined : canonical;
+  });
+
   // The driver can see a new login before the registry publishes it. Move older
   // waiters before granting a new arrival the checkout under the new login.
   const movePending = (bindingFor: (id: ProviderInstanceId) => string | undefined) => {
@@ -651,6 +680,7 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
+          refreshPendingAliases((id) => sources.get(id)?.provider.models);
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -809,19 +839,7 @@ const make = Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
         // Resolve model aliases from the instance snapshot even when accountKey has no credential binding.
-        const models =
-          provider?.models ??
-          (model === undefined
-            ? undefined
-            : (yield* instances
-                .getInstance(instanceId)
-                .pipe(
-                  Effect.flatMap((instance) =>
-                    instance ? instance.snapshot.getSnapshot : Effect.undefined,
-                  ),
-                ))?.models);
-        const canonical = model === undefined ? undefined : resolveProviderModelSlug(models, model);
-        const canonicalModel = canonical === model ? undefined : canonical;
+        const canonicalModel = yield* canonicalModelFor(instanceId, model, provider);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -865,6 +883,7 @@ const make = Effect.gen(function* () {
         yield* wait;
         const retry = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
+          job.canonicalModel = yield* canonicalModelFor(instanceId, model, current.provider);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
@@ -878,6 +897,7 @@ const make = Effect.gen(function* () {
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
+          job.canonicalModel = yield* canonicalModelFor(instanceId, model, current.provider);
           const launch = account.launches.get(attemptId);
           if (
             !launch ||
@@ -945,6 +965,7 @@ const make = Effect.gen(function* () {
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
+      refreshPendingAliases((id) => sources.get(id)?.provider.models);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);

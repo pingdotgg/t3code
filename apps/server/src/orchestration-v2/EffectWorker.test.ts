@@ -203,6 +203,7 @@ it.effect(
       const makeProvider = (
         checkedAt: string,
         threePWeeklyPercent: number | null,
+        defaultSlug: "gemini-4-neon" | "claude-sonnet-5-5" = "gemini-4-neon",
       ): ServerProvider => ({
         instanceId,
         driver: ProviderDriverKind.make("antigravity"),
@@ -217,7 +218,7 @@ it.effect(
             slug: "gemini-4-neon",
             name: "Gemini 4 Neon",
             isCustom: false,
-            aliases: ["antigravity-default"],
+            ...(defaultSlug === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
             capabilities: null,
           },
           {
@@ -230,6 +231,7 @@ it.effect(
             slug: "claude-sonnet-5-5",
             name: "Claude Sonnet 5.5",
             isCustom: false,
+            ...(defaultSlug === "claude-sonnet-5-5" ? { aliases: ["antigravity-default"] } : {}),
             capabilities: null,
           },
           {
@@ -422,7 +424,14 @@ it.effect(
           );
         yield* TestClock.adjust("5 seconds");
         assert.isUndefined(blockedDefault.pollUnsafe());
-        yield* Fiber.interrupt(blockedDefault);
+
+        // If the provider catalog repoints antigravity-default to a healthy pool, the queued waiter unblocks.
+        yield* SubscriptionRef.set(
+          snapshotRef,
+          makeProvider("2026-12-18T00:35:00.000Z", 40, "claude-sonnet-5-5"),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* Fiber.join(blockedDefault));
       }).pipe(
         Effect.provide(
           DelegateLaunches.layer.pipe(
