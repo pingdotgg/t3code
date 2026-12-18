@@ -12,7 +12,6 @@ import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
 function DraftBlock(props: {
-  excludedEnvironmentIds?: ReadonlySet<string>;
   routeDraftId?: string | null;
   terminalLabels?: ReadonlyMap<string, string>;
   projectDisplayNameByKey?: ReadonlyMap<string, string>;
@@ -20,12 +19,7 @@ function DraftBlock(props: {
 }) {
   const routeDraftId = props.routeDraftId ?? null;
   const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
-  const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    null,
-    routeDraftId,
-    terminalLabels,
-    props.excludedEnvironmentIds,
-  );
+  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId, terminalLabels);
   return (
     <SidebarDraftBlock
       draftIds={draftIds}
@@ -58,14 +52,13 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   const draftId = DraftId.make("draft-preview");
   const threadId = ThreadId.make("draft-preview-thread");
   const onRender = vi.fn();
-  const block = (excludedEnvironmentIds: ReadonlySet<string>) => (
+  await using screen = await render(
     <Profiler id="draft-block" onRender={onRender}>
       <ul>
-        <DraftBlock excludedEnvironmentIds={excludedEnvironmentIds} />
+        <DraftBlock />
       </ul>
-    </Profiler>
+    </Profiler>,
   );
-  await using screen = await render(block(new Set()));
   const row = screen.getByTestId("sidebar-draft-row");
   await expect.element(row).not.toBeInTheDocument();
 
@@ -75,10 +68,6 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   });
   await expect.element(row).toHaveAccessibleName("First draft preview, Unsent draft");
 
-  await screen.rerender(block(new Set([environmentId])));
-  await expect.element(row).not.toBeInTheDocument();
-  await screen.rerender(block(new Set()));
-  await expect.element(row).toHaveAccessibleName("First draft preview, Unsent draft");
   const rendersBeforeOtherComposer = onRender.mock.calls.length;
   await act(() =>
     initial.setPrompt(scopeThreadRef(environmentId, ThreadId.make("other")), "Other composer"),
