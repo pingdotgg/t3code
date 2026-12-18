@@ -18,3 +18,4 @@ assets/prod/*.png merge=ours
 assets/prod/*.ico merge=ours
 apps/web/public/*.png merge=ours
 apps/web/public/favicon.ico merge=ours
+packages/shared/src/htmlRender/assets.generated.ts linguist-generated

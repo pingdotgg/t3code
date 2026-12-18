@@ -5,6 +5,7 @@
   "exports": {
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
+    "./list-format": "./src/listFormat.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {
@@ -450,6 +451,14 @@
     "./state/usage-access": {
       "types": "./src/state/usageAccess.ts",
       "default": "./src/state/usageAccess.ts"
+    },
+    "./state/client-state": {
+      "types": "./src/state/clientState.ts",
+      "default": "./src/state/clientState.ts"
+    },
+    "./state/usage-selection": {
+      "types": "./src/state/usageSelection.ts",
+      "default": "./src/state/usageSelection.ts"
     },
     "./state/shared-settings": {
       "types": "./src/state/sharedSettings.ts",

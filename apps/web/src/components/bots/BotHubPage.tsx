@@ -30,7 +30,6 @@ import { lazy, Suspense, useContext, useState } from "react";
 
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
-import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -527,9 +526,6 @@ function BotHubBody({
     "rightPanel.toggleMaximized",
   );
 
-  const resolvePreviewRuntimeTabId = (tabId: string) =>
-    previewRuntimeTabId(panelRef, previewState.serverEpoch, tabId);
-
   return (
     <div {...workspaceAreaProps("chat", 1)} className="flex min-h-0 flex-1 flex-col bg-background">
       <WorkspacePageHeader electron={isElectron} className="relative bg-background">
@@ -725,9 +721,7 @@ function BotHubBody({
             environmentId={environmentId}
             activeSurfaceId={activeBotSurface.id}
             pendingSurfaceIds={EMPTY_PENDING_SURFACES}
-            previewSessions={previewState.sessions}
-            desktopByTabId={previewState.desktopByTabId}
-            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+            threadRef={panelRef}
             terminalLabelsById={EMPTY_TERMINAL_LABELS}
             onActivate={activateRightPanelSurface}
             onCloseSurface={closeRightPanelSurface}

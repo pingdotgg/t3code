@@ -42,14 +42,16 @@ import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPol
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { encodeWakeProof, TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { KIND, signEvent } from "../teamRelay/nostr.ts";
 import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -519,6 +521,9 @@ it.effect(
 
       const testLayer = ProviderTurnStartService.layer.pipe(
         Layer.provideMerge(turnStartDeps),
+        Layer.provideMerge(
+          DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        ),
         Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer, NodeCrypto.layer)),
       );
 
@@ -879,6 +884,9 @@ it.effect(
 
         const testLayer = ProviderTurnStartService.layer.pipe(
           Layer.provideMerge(turnStartDeps),
+          Layer.provideMerge(
+            DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+          ),
           Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer, NodeCrypto.layer)),
         );
 
