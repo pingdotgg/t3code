@@ -78,7 +78,7 @@ describe("dialog popup mounting", () => {
     await expect.element(page.getByRole("heading", { name: "Uncontrolled dialog" })).toBeVisible();
   });
 
-  it("plays the entry transition when a root mounts on first open", async () => {
+  it("plays the entry transition and returns focus when a root mounts on first open", async () => {
     function Harness() {
       const [open, setOpen] = useState(false);
       const rootOpen = useDialogRootOpen(open);
@@ -109,5 +109,18 @@ describe("dialog popup mounting", () => {
     await expect.element(page.getByRole("heading", { name: "Lazy root dialog" })).toBeVisible();
     observer.disconnect();
     expect(sawStartingStyle).toBe(true);
+
+    const opener = page.getByRole("button", { name: "Open dialog" });
+    for (let round = 0; round < 2; round++) {
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(page.getByRole("heading", { name: "Lazy root dialog" }))
+        .not.toBeInTheDocument();
+      await expect.element(opener).toHaveFocus();
+      if (round === 0) {
+        await userEvent.click(opener);
+        await expect.element(page.getByRole("heading", { name: "Lazy root dialog" })).toBeVisible();
+      }
+    }
   });
 });
