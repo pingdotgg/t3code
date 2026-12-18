@@ -144,13 +144,21 @@ const compareStableVersions = (left: StableVersion, right: StableVersion): numbe
 };
 
 const parseStableTag = (tag: string): StableVersion | undefined => {
-  const match = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(tag);
+  const match = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(tag);
   if (!match) return undefined;
 
-  const [, major, minor, patch, prerelease] = match;
+  const [, major, minor, patch, prerelease, build] = match;
   if (!major || !minor || !patch) return undefined;
 
   const prereleaseIdentifiers = prerelease ? prerelease.split(".") : [];
+  // SemVer forbids empty identifiers and padded numbers except in build metadata.
+  if (
+    [major, minor, patch, ...prereleaseIdentifiers].some(
+      (part) => part === "" || /^0\d+$/.test(part),
+    ) ||
+    build?.split(".").includes("")
+  )
+    return undefined;
   if (prereleaseIdentifiers[0] === "nightly" || prereleaseIdentifiers[0] === "preview") {
     return undefined;
   }
