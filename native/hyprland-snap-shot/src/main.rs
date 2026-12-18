@@ -62,7 +62,7 @@ mod tests {
     // Shaped like Hyprland's j/activewindow and j/clients replies, including fields we ignore.
     fn client(address: &str, title: &str, patch: Value) -> Value {
         let mut client = json!({
-            "address": address, "mapped": true, "hidden": false,
+            "address": address, "stableId": "18000000", "mapped": true, "hidden": false,
             "at": [-1920, 20], "size": [1000, 800], "workspace": {"id": 2, "name": "2"},
             "floating": false, "monitor": 1, "class": "kitty", "title": title,
             "initialClass": "kitty", "initialTitle": "kitty", "pid": 4242, "xwayland": false,
@@ -126,6 +126,7 @@ mod tests {
     fn drops_metadata_when_the_window_identity_or_state_changed() {
         let before = || client("0xabc", "⠋ Document", json!({}));
         for after in [
+            client("0xabc", "⠋ Document", json!({"stableId": "18000001"})),
             client("0xabc", "⠙ Other", json!({})),
             client("0xabc", "⠁ Document", json!({})),
             client("0xabc", "⠙Document", json!({})),

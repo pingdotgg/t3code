@@ -34,6 +34,8 @@ impl Rect {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Window {
     pub address: String,
+    #[serde(rename = "stableId")]
+    pub stable_id: Option<String>,
     pub pid: u32,
     pub title: String,
     pub class: String,
@@ -65,6 +67,7 @@ impl Window {
     /// Same window, geometry and state; only a CLI title spinner may differ.
     pub fn matches_after_capture(&self, current: &Self) -> bool {
         self.address == current.address
+            && self.stable_id == current.stable_id
             && self.pid == current.pid
             && self.class == current.class
             && self.at == current.at
@@ -220,6 +223,7 @@ mod tests {
     fn window(pid: u32, title: &str) -> Window {
         Window {
             address: "0x123456789abcdef".into(),
+            stable_id: None,
             pid,
             title: title.into(),
             class: "t3".into(),
