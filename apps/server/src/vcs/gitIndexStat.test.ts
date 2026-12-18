@@ -148,6 +148,30 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
     }),
   );
 
+  it.effect("rewrites version 3 indexes with skip-worktree entries", () =>
+    Effect.gen(function* () {
+      const { root, repo } = yield* makeCopiedCheckout;
+      const sparse = NodePath.join(root, "sparse");
+      git(repo, ["worktree", "add", "--no-checkout", sparse, "HEAD"]);
+      git(sparse, ["sparse-checkout", "set", "--no-cone", "a.txt"]);
+      git(sparse, ["read-tree", "-mu", "HEAD"]);
+      const indexPath = git(sparse, ["rev-parse", "--git-path", "index"]).trim();
+      const parsed = parseIndex(NodeFS.readFileSync(NodePath.resolve(sparse, indexPath)));
+      assert.isNotNull(parsed);
+      assert.isTrue(parsed!.entries.some((entry) => entry.skipWorktree));
+
+      const restated = restatIndex(
+        parsed!,
+        statAll(
+          sparse,
+          parsed!.entries.map((entry) => entry.path),
+        ),
+        { verify: true },
+      );
+      assert.isNotNull(restated);
+    }),
+  );
+
   it.effect(
     "keeps cached stat data for executable-bit differences when ignoreFileMode is set",
     () =>

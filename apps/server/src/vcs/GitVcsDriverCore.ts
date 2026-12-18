@@ -1483,6 +1483,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  type WorktreeBaseFetch = {
+    readonly fiber: Fiber.Fiber<boolean, GitCommandError>;
+    waiters: number;
+    readonly progressListeners: Set<(progress: WorktreeFetchProgress) => Effect.Effect<void>>;
+    readonly progress: { latest?: WorktreeFetchProgress };
+  };
+  const worktreeBaseFetches = new Map<string, WorktreeBaseFetch>();
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -9991,7 +9998,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: "unbounded" },
     );
     const checkoutWorkers = configuredCheckoutWorkers ?? "0";
-    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
     const fastCheckout =
       checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
@@ -10747,6 +10753,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "fetch",
       "--quiet",
       "--no-tags",
+      "--no-write-fetch-head",
       "--",
       input.remoteName,
       `+refs/heads/${branch}:refs/remotes/${input.remoteName}/${branch}`,
@@ -10769,6 +10776,62 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       stdoutLength: result.stdout.length,
       stderrLength: result.stderr.length,
     });
+  });
+
+  const fetchWorktreeBaseRemote = Effect.fn("fetchWorktreeBaseRemote")(function* (
+    input: GitVcsDriver.GitFetchRemoteInput & {
+      readonly branchName: string;
+      readonly onProgress: ((progress: WorktreeFetchProgress) => Effect.Effect<void>) | undefined;
+    },
+  ) {
+    const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
+    const key = `${gitCommonDir}\0${input.remoteName}\0${input.branchName}`;
+    const listener = (progress: WorktreeFetchProgress) =>
+      input.onProgress?.(progress) ?? Effect.void;
+    return yield* Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        let fetch = worktreeBaseFetches.get(key);
+        if (fetch === undefined) {
+          const progressListeners = new Set<
+            (progress: WorktreeFetchProgress) => Effect.Effect<void>
+          >();
+          const progress: WorktreeBaseFetch["progress"] = {};
+          const fiber = yield* fetchRemote(input, {
+            onProgress: (value) =>
+              Effect.suspend(() => {
+                progress.latest = value;
+                return Effect.forEach([...progressListeners], (notify) => notify(value), {
+                  discard: true,
+                });
+              }),
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (worktreeBaseFetches.get(key)?.progress === progress)
+                  worktreeBaseFetches.delete(key);
+              }),
+            ),
+            Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+          );
+          fetch = { fiber, progressListeners, progress, waiters: 0 };
+          worktreeBaseFetches.set(key, fetch);
+        }
+        fetch.waiters++;
+        if (input.onProgress) fetch.progressListeners.add(listener);
+        return fetch;
+      }),
+      (fetch) =>
+        (fetch.progress.latest ? listener(fetch.progress.latest) : Effect.void).pipe(
+          Effect.andThen(Fiber.join(fetch.fiber)),
+        ),
+      (fetch) =>
+        Effect.suspend(() => {
+          fetch.progressListeners.delete(listener);
+          if (--fetch.waiters > 0 || worktreeBaseFetches.get(key) !== fetch) return Effect.void;
+          worktreeBaseFetches.delete(key);
+          return Fiber.interrupt(fetch.fiber);
+        }),
+    );
   });
 
   const resolveRemoteTrackingCommit: GitVcsDriver.GitVcsDriver["Service"]["resolveRemoteTrackingCommit"] =
@@ -10844,10 +10907,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const remoteRefName = `${remoteName}/${branchName}`;
       // A missing remote branch can leave a stale tracking ref; never resolve it.
       if (
-        !(yield* fetchRemote(
-          { cwd: input.cwd, remoteName, refName: remoteRefName },
-          { onProgress: input.onProgress },
-        ))
+        !(yield* fetchWorktreeBaseRemote({
+          cwd: input.cwd,
+          remoteName,
+          refName: remoteRefName,
+          branchName,
+          onProgress: input.onProgress,
+        }))
       ) {
         return yield* new GitCommandError({
           ...gitCommandContext({

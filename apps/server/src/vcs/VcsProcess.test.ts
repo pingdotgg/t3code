@@ -92,6 +92,13 @@ describe("VcsProcess.run", () => {
                     { ...enter, event: "region_leave", t_rel: 0.031 },
                     {
                       ...enter,
+                      category: "status",
+                      label: "untracked",
+                      event: "region_leave",
+                      t_rel: 0.042,
+                    },
+                    {
+                      ...enter,
                       category: "dir",
                       label: "read_directory",
                       time: "1970-01-01T00:00:00.250123Z",
@@ -134,11 +141,12 @@ describe("VcsProcess.run", () => {
             "slow checkpoint Git command",
             {
               subcommand,
+              ...(capture ? { stage: "probe" } : {}),
               outcome: "interrupt",
               totalMs: 2000,
               queueMs: 0,
               executionMs: 2000,
-              regionMs: { "index/preload": 31 },
+              regionMs: { "index/preload": 31, "status/untracked": 42 },
               unfinishedRegionMs: { "dir/read_directory": 1750, "index/refresh": 1000 },
             },
           ],
@@ -656,6 +664,7 @@ describe("VcsProcess.run", () => {
         "checkpoint.git_stage": "stage",
         "checkpoint.git_permit_acquired": true,
         "checkpoint.git_permit_wait_ms": 250,
+        "checkpoint.git_execution_ms": 500,
       });
       const command = spans.find((span) => span.name === "VcsProcess.spawn");
       expect(Object.fromEntries(command?.attributes ?? [])).toEqual({

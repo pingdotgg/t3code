@@ -392,6 +392,30 @@ it.effect.each([
     }).pipe(Effect.scoped, withIsolatedGitConfig, Effect.provide(layerGitContract)),
 );
 
+it.effect("a new linked worktree baseline includes post-checkout edits and untracked files", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-baseline-hook-" });
+    const root = path.join(sandbox, "source");
+    const cwd = path.join(sandbox, "linked");
+    yield* fs.makeDirectory(root);
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git } = yield* makeCleanCheckpointFixture(driver, root);
+    const hook = path.join(root, ".git/hooks/post-checkout");
+    yield* fs.writeFileString(
+      hook,
+      "#!/bin/sh\necho edited > file.txt\necho generated > new.txt\n",
+    );
+    yield* fs.chmod(hook, 0o755);
+    yield* git(["worktree", "add", "--detach", cwd, "HEAD"]);
+    const checkpointRef = CheckpointRef.make("refs/t3/workspace-baselines/test/0");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "edited\n");
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:new.txt`])).stdout, "generated\n");
+  }).pipe(Effect.scoped, withIsolatedGitConfig, Effect.provide(layerGitContract)),
+);
+
 it.effect.each([
   "dirty",
   "dirty cone",
@@ -1756,7 +1780,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
     const [start, end] = [
-      ["rev-parse", "log", "config"],
+      ["rev-parse", "config", "log"],
       ["commit-tree", "update-ref"],
     ];
     assert.deepStrictEqual(rebuilt, [
