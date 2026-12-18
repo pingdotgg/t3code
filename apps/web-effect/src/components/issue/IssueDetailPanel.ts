@@ -56,6 +56,7 @@ import {
   Button,
   Empty,
   Input,
+  LinkButton,
   LucideIcon,
   Menu,
   PlainButton,
@@ -960,6 +961,7 @@ export const IssueDetailPanel = Html.component({
       const detail = issueOf(result);
       const error = failureOf(result);
       if (detail === null) {
+        const hostUrl = h.props.seed?.url;
         return !AsyncResult.isFailure(result) || result.waiting
           ? IssueDetailGhost(h, h.props.seed ?? null, m)
           : Empty(h, {
@@ -971,6 +973,13 @@ export const IssueDetailPanel = Html.component({
                   size: "compact",
                   onPress: IssueDetailPanelMessage.PressedRetry(),
                 }).children(m(msg("Retry"))),
+                hostUrl
+                  ? LinkButton(h, { href: hostUrl, variant: "outline", size: "compact" }).children(
+                      m(
+                        msg`Open on ${{ provider: providerPresentation(h.props.reference.tracker).name }}`,
+                      ),
+                    )
+                  : null,
               ],
             });
       }
