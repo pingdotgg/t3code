@@ -42,6 +42,11 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+const PLAYBACK_URL_MIN_LIFE_MS = 5 * 60_000;
+
+export function isPlayableAssetUrlFresh(expiresAt: number): boolean {
+  return expiresAt - Date.now() > PLAYBACK_URL_MIN_LIFE_MS;
+}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -128,7 +133,7 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
-/** Explicit playback and sharing must reauthorize files that may have been replaced on disk. */
+/** Retry and sharing must reauthorize files that may have been replaced on disk. */
 export function useRefreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
@@ -142,18 +147,18 @@ export function useRefreshAssetUrlSuccess(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ) {
-  const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
   });
   return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const state = assetUrlStateFromResult(
-      await createUrl({ environmentId, input: { resource } }),
-      httpBaseUrl,
-    );
+    if (environmentId === null || resource === null) return null;
+    const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+    if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+    const result = await createUrl({ environmentId, input: { resource } });
+    const connection = appAtomRegistry.get(connectionAtom);
+    if (connection._tag === "None") return null;
+    const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
     return state._tag === "Success" ? state : null;
   };
 }
@@ -167,21 +172,80 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await getPlayableAssetUrl(environmentId, resource, { force: true, signal }))?.url ?? null;
+}
+
+function preparePlaybackQuery(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal: AbortSignal | undefined,
+  force = false,
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
-  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+  const current = appAtomRegistry.get(connectionAtom);
+  if (current._tag === "None" || signal?.aborted) return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  const result = await executeAtomQuery(appAtomRegistry, atom, {
-    label: atom.label?.[0] ?? "asset url",
-    refresh: true,
+  if (!force) {
+    const result = appAtomRegistry.get(atom);
+    const cached = assetUrlStateFromResult(result, current.value.httpBaseUrl);
+    if (cached._tag === "Success" && isPlayableAssetUrlFresh(cached.expiresAt)) {
+      return { atom, connectionAtom, cachedUrl: cached.url };
+    }
+    // A suspended app can miss interval renewal. A non-refreshing read would return the
+    // same expired URL (or cached failure); invalidate only a settled, unusable value.
+    if (result._tag !== "Initial" && !result.waiting) appAtomRegistry.refresh(atom);
+  }
+  return { atom, connectionAtom, cachedUrl: null };
+}
+
+export async function prefetchAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal: AbortSignal,
+) {
+  const query = preparePlaybackQuery(environmentId, resource, signal);
+  if (!query || query.cachedUrl !== null) return;
+  await executeAtomQuery(appAtomRegistry, query.atom, {
+    refresh: false,
     reportFailure: false,
-    ...(signal ? { signal } : {}),
+    reportDefect: false,
+    signal,
   });
-  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  // A route can change while the query runs; resolve against the connection now current.
-  const connection = appAtomRegistry.get(connectionAtom);
-  if (connection._tag === "None") return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+}
+
+export async function getPlayableAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  { force = false, signal }: { force?: boolean; signal?: AbortSignal | undefined } = {},
+): Promise<{ url: string; fromCache: boolean } | null> {
+  const query = preparePlaybackQuery(environmentId, resource, signal, force);
+  if (!query) return null;
+  const { atom, connectionAtom, cachedUrl } = query;
+  if (cachedUrl !== null) return { url: cachedUrl, fromCache: true };
+  const resolve = async (refresh: boolean) => {
+    const result = await executeAtomQuery(appAtomRegistry, atom, {
+      label: atom.label?.[0] ?? "asset url",
+      refresh,
+      reportFailure: false,
+      ...(signal ? { signal } : {}),
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    // A route can change while the query runs; resolve against the connection now current.
+    const connection = appAtomRegistry.get(connectionAtom);
+    if (connection._tag === "None" || signal?.aborted) return null;
+    const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+    return state._tag === "Success" ? state : null;
+  };
+  // Even a forced query can join a mint already in flight when the app was suspended.
+  let remainingRefreshes = 1;
+  let state = await resolve(force);
+  while (state && !isPlayableAssetUrlFresh(state.expiresAt) && remainingRefreshes > 0) {
+    if (signal?.aborted) return null;
+    remainingRefreshes--;
+    state = await resolve(true);
+  }
+  if (!state || state.expiresAt <= Date.now()) return null;
+  return { url: state.url, fromCache: false };
 }
 
 export interface AuthorizedAssetUrl {

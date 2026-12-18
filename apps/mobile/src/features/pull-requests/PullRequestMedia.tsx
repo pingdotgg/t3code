@@ -43,6 +43,7 @@ export function usePullRequestMediaUrl(url: string) {
   const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
   return {
     uri,
+    uriExpiresAt: asset._tag === "Success" ? asset.expiresAt : undefined,
     cacheKey:
       context && resource && proxied
         ? assetImageCacheKey(context.environmentId, resource)
@@ -148,6 +149,7 @@ export function PullRequestMedia(props: {
       ) : (
         <MediaVideoPlayer
           uri={media.uri}
+          uriExpiresAt={media.uriExpiresAt}
           unavailable={media.unavailable}
           name={name}
           thumbnailKey={props.url}

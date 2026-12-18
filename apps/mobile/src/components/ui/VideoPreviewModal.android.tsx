@@ -26,6 +26,7 @@ export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 
 interface PlaybackState {
   readonly uri: string | null;
+  readonly uriExpiresAt?: number | undefined;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
@@ -43,6 +44,7 @@ function useMediaPlayback(source: MediaVideoPreviewSource): PlaybackState {
   const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
   return {
     uri,
+    uriExpiresAt: asset._tag === "Success" ? asset.expiresAt : undefined,
     ...(resource !== null
       ? { resolvePlaybackUri: async () => mediaVideoPreviewUri(source, await refreshAssetUrl()) }
       : {}),
@@ -151,6 +153,7 @@ function OpenVideoPreviewModal(props: {
         ) : (
           <MediaVideoPlayer
             uri={playback.uri}
+            uriExpiresAt={playback.uriExpiresAt}
             resolvePlaybackUri={playback.resolvePlaybackUri}
             name={props.name}
             thumbnailKey={props.thumbnailKey}

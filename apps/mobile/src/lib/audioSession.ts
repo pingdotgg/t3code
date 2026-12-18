@@ -8,7 +8,13 @@ type AudioSessionToken = {
 };
 
 let owner: AudioSessionToken | null = null;
+let acquisitionEpoch = 0;
 let pending = Promise.resolve();
+
+// A loading player can lose its turn even while it has no token to cancel.
+export function getAudioSessionEpoch(): number {
+  return acquisitionEpoch;
+}
 
 // Native session calls are async. Finish an old activation before releasing it
 // or configuring its successor, so it cannot reactivate a released session.
@@ -52,6 +58,7 @@ export function acquireAudioSession(
   // Publish before cancelling the old player, including callbacks already queued by Expo.
   AudioModule.setAudioSessionOwner?.(true);
   owner = token;
+  acquisitionEpoch++;
   if (previous && !previous.released) previous.onCancel?.();
   return token;
 }
