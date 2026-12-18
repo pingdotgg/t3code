@@ -282,6 +282,7 @@ describe("attachment preview classification", () => {
     ["flake.nix", "", "text"],
     ["build.zig.zon", "application/octet-stream", "text"],
     ["App.csproj", "application/octet-stream", "text"],
+    ["web-app.iml", "", "text"],
     ["App.sln", "", "text"],
     ["App.slnx", "", "text"],
     ["Engine.vcxproj", "application/octet-stream", "text"],
