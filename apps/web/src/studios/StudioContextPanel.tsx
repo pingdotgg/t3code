@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  isStudioProject,
   type EnvironmentId,
   type ProjectIconOverride,
   type ProjectId,
@@ -14,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -26,8 +28,12 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   LayersIcon,
+  MoreHorizontalIcon,
+  PaletteIcon,
   PencilIcon,
+  PlusIcon,
   SaveIcon,
+  SearchIcon,
   Trash2Icon,
   Undo2Icon,
   UploadIcon,
@@ -38,21 +44,24 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
 import { scheduleLabel } from "~/components/settings/scheduledTasksSettings.logic";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useProject, useVisibleThreadShells } from "~/state/entities";
+import {
+  useProject,
+  useProjects,
+  useServerConfigs,
+  useVisibleThreadShells,
+} from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { LinkedProjectsPicker } from "./LinkedProjectsPicker";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("~/components/settings/ProjectIconPickerDialog").then((module) => ({
@@ -89,9 +98,12 @@ export function StudioContextPanel({
   const router = useRouter();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const studio = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
+  const allProjects = useProjects();
+  const serverConfigs = useServerConfigs();
   const allThreads = useVisibleThreadShells();
 
   const workspaceRoot = studio?.workspaceRoot ?? ".";
+  const scratchRoot = serverConfigs.get(environmentId)?.scratchWorkspaceRoot;
 
   const instructionsAtom = projectEnvironment.readFile({
     environmentId,
@@ -133,6 +145,8 @@ export function StudioContextPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
 
+  const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
+  const [linkQuery, setLinkQuery] = useState("");
   const [addingNote, setAddingNote] = useState(false);
   const [newNoteName, setNewNoteName] = useState("");
   const [savingNote, setSavingNote] = useState(false);
@@ -141,7 +155,6 @@ export function StudioContextPanel({
 
   const [addingFolder, setAddingFolder] = useState(false);
   const [folderPathDraft, setFolderPathDraft] = useState("");
-
   const [deletingStudio, setDeletingStudio] = useState(false);
 
   const instructionsValue = draftInstructions ?? loadedInstructions;
@@ -217,6 +230,28 @@ export function StudioContextPanel({
   };
 
   const linkedIds = studio?.linkedProjectIds ?? [];
+  const linkableProjects = allProjects
+    .filter(
+      (project) =>
+        project.environmentId === environmentId &&
+        project.archivedAt == null &&
+        !isStudioProject(project) &&
+        !isScratchProject(project, scratchRoot),
+    )
+    .toSorted((left, right) => left.title.localeCompare(right.title));
+
+  const linkedProjects = linkedIds
+    .map((id) => linkableProjects.find((project) => project.id === id))
+    .filter((project): project is NonNullable<typeof project> => project !== undefined);
+
+  const normalizedLinkQuery = linkQuery.trim().toLowerCase();
+  const filteredLinkable = normalizedLinkQuery
+    ? linkableProjects.filter(
+        (project) =>
+          project.title.toLowerCase().includes(normalizedLinkQuery) ||
+          project.workspaceRoot.toLowerCase().includes(normalizedLinkQuery),
+      )
+    : linkableProjects;
 
   const toggleLinkedProject = (targetId: ProjectId) => {
     if (!studio) return;
@@ -436,6 +471,9 @@ export function StudioContextPanel({
   });
 
   const allContextFiles = [...studioFiles, ...rootDocs];
+  const trackedFolders = studio?.trackedFolders ?? [];
+  const hasAnyContextItems =
+    linkedProjects.length > 0 || trackedFolders.length > 0 || allContextFiles.length > 0;
 
   const studioSchedules = AsyncResult.match(scheduledTasksResult, {
     onInitial: () => [],
@@ -455,41 +493,32 @@ export function StudioContextPanel({
   return (
     <div data-testid="studio-context-panel" className="flex h-full min-h-0 flex-col bg-background">
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-3 p-3">
-          {/* Studio identity (icon + rename) */}
-          <section className="flex items-center gap-2.5 rounded-lg border border-border/70 bg-card p-3">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={gt`Change Studio icon`}
-                    onClick={() => setIconPickerOpen(true)}
-                    className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border/60 bg-secondary/50 transition-colors hover:border-border hover:bg-secondary"
-                  />
-                }
-              >
-                {studio.projectIcon || studio.faviconPath ? (
-                  <ProjectFavicon project={studio} className="size-5" />
-                ) : (
-                  <LayersIcon className="size-4 text-muted-foreground" />
-                )}
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">
-                <T>Change icon</T>
-              </TooltipPopup>
-            </Tooltip>
+        <div className="flex flex-col gap-6 p-4">
+          {/* Clean Studio header with ··· overflow menu */}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              aria-label={gt`Change Studio icon`}
+              onClick={() => setIconPickerOpen(true)}
+              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-muted/70 transition-colors hover:bg-muted"
+            >
+              {studio.projectIcon || studio.faviconPath ? (
+                <ProjectFavicon project={studio} className="size-4" />
+              ) : (
+                <LayersIcon className="size-4 text-muted-foreground" />
+              )}
+            </button>
 
             {editingTitle ? (
               <form
-                className="flex min-w-0 flex-1 items-center gap-1.5"
+                className="flex min-w-0 flex-1 items-center gap-1"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void saveTitle();
                 }}
               >
-                <Input
-                  size="sm"
+                <input
+                  type="text"
                   autoFocus
                   maxLength={200}
                   value={titleDraft}
@@ -497,6 +526,7 @@ export function StudioContextPanel({
                   onKeyDown={(event) => {
                     if (event.key === "Escape") setEditingTitle(false);
                   }}
+                  className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1 text-sm font-medium text-foreground outline-none focus:border-ring"
                 />
                 <Button type="submit" size="icon-xs" variant="ghost" aria-label={gt`Save name`}>
                   <CheckIcon className="size-3.5" />
@@ -513,164 +543,77 @@ export function StudioContextPanel({
               </form>
             ) : (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-foreground">{studio.title}</h2>
-                  <p className="truncate font-mono text-3xs text-muted-foreground">
-                    {studio.workspaceRoot}
-                  </p>
-                </div>
-                <Tooltip>
-                  <TooltipTrigger
+                <h2 className="truncate text-sm font-semibold text-foreground">{studio.title}</h2>
+                <Menu>
+                  <MenuTrigger
                     render={
-                      <Button
+                      <button
                         type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={gt`Rename Studio`}
-                        onClick={() => {
-                          setTitleDraft(studio.title);
-                          setEditingTitle(true);
-                        }}
+                        aria-label={gt`Studio settings`}
+                        className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                       />
                     }
                   >
-                    <PencilIcon className="size-3.5" />
-                  </TooltipTrigger>
-                  <TooltipPopup side="left">
-                    <T>Rename Studio</T>
-                  </TooltipPopup>
-                </Tooltip>
+                    <MoreHorizontalIcon className="size-4" />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem
+                      onClick={() => {
+                        setTitleDraft(studio.title);
+                        setEditingTitle(true);
+                      }}
+                    >
+                      <PencilIcon className="size-4" />
+                      <T>Rename</T>
+                    </MenuItem>
+                    <MenuItem onClick={() => setIconPickerOpen(true)}>
+                      <PaletteIcon className="size-4" />
+                      <T>Change icon</T>
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem onClick={() => void convertBackToProject()}>
+                      <Undo2Icon className="size-4" />
+                      <T>Convert to project</T>
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() =>
+                        void updateProject({
+                          environmentId,
+                          input: {
+                            projectId: studio.id,
+                            archived: studio.archivedAt == null,
+                          },
+                        })
+                      }
+                    >
+                      {studio.archivedAt == null ? (
+                        <>
+                          <ArchiveIcon className="size-4" />
+                          <T>Archive Studio</T>
+                        </>
+                      ) : (
+                        <>
+                          <ArchiveRestoreIcon className="size-4" />
+                          <T>Restore Studio</T>
+                        </>
+                      )}
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem
+                      variant="destructive"
+                      disabled={deletingStudio}
+                      onClick={() => void handleDeleteStudio()}
+                    >
+                      <Trash2Icon className="size-4" />
+                      {deletingStudio ? <T>Deleting…</T> : <T>Delete Studio</T>}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               </div>
             )}
-          </section>
+          </div>
 
-          {/* Instructions */}
-          <section className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-foreground">
-                <T>Instructions</T>
-              </h3>
-              <span className="text-2xs text-muted-foreground">
-                <T>Shared with all threads</T>
-              </span>
-            </div>
-            <Textarea
-              size="sm"
-              rows={4}
-              placeholder={gt`Add context, rules, or goals for this Studio…`}
-              value={instructionsValue}
-              onChange={(event) => setDraftInstructions(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  (event.metaKey || event.ctrlKey) &&
-                  event.key === "Enter" &&
-                  instructionsDirty
-                ) {
-                  event.preventDefault();
-                  void saveInstructions();
-                }
-              }}
-            />
-            {instructionsDirty ? (
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setDraftInstructions(null)}
-                >
-                  <T>Discard</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={savingInstructions}
-                  onClick={() => void saveInstructions()}
-                >
-                  <SaveIcon className="size-3" />
-                  {savingInstructions ? <T>Saving…</T> : <T>Save</T>}
-                </Button>
-              </div>
-            ) : null}
-          </section>
-
-          {/* Linked coding projects & local folders */}
-          <section className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-foreground">
-                <T>Linked projects &amp; folders</T>
-              </h3>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => void pickLocalFolder()}
-              >
-                <FolderPlusIcon className="size-3" />
-                <T>Add folder</T>
-              </Button>
-            </div>
-            <LinkedProjectsPicker
-              environmentId={environmentId}
-              selectedIds={linkedIds}
-              onToggle={toggleLinkedProject}
-              size="sm"
-            />
-            {addingFolder ? (
-              <form
-                className="flex items-center gap-1.5 pt-1"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void addLocalFolder(folderPathDraft);
-                }}
-              >
-                <Input
-                  size="sm"
-                  autoFocus
-                  placeholder={gt`/path/to/local/folder`}
-                  value={folderPathDraft}
-                  onChange={(event) => setFolderPathDraft(event.target.value)}
-                />
-                <Button type="submit" size="xs" disabled={!folderPathDraft.trim()}>
-                  <T>Add</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Cancel`}
-                  onClick={() => setAddingFolder(false)}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </form>
-            ) : null}
-            {(studio.trackedFolders?.length ?? 0) > 0 ? (
-              <div className="mt-1 flex flex-col gap-1 border-t border-border/50 pt-2">
-                {studio.trackedFolders?.map((folder) => (
-                  <div
-                    key={folder.path}
-                    className="group flex items-center justify-between gap-2 text-2xs text-muted-foreground"
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      <FolderIcon className="size-3.5 shrink-0" />
-                      <span className="truncate font-mono">{folder.name}</span>
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={gt`Remove folder ${{ name: folder.name }}`}
-                      onClick={() => removeLocalFolder(folder.path)}
-                      className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </section>
-
-          {/* Files & notes */}
+          {/* Unified Context section: linked projects, local folders, files & notes */}
           <section
             onDragOver={(event) => {
               event.preventDefault();
@@ -685,42 +628,111 @@ export function StudioContextPanel({
               }
             }}
             className={cn(
-              "flex flex-col gap-2 rounded-lg border bg-card p-3 transition-colors",
-              draggingFiles ? "border-primary bg-secondary/40" : "border-border/70",
+              "flex flex-col gap-2 rounded-2xl transition-colors",
+              draggingFiles && "bg-muted/40 ring-2 ring-primary/40",
             )}
           >
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <h3 className="text-xs font-semibold text-foreground">
-                <T>Files &amp; notes</T>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                <T>Files &amp; folders</T>
               </h3>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setAddingNote((current) => !current)}
-                >
-                  <FilePlus2Icon className="size-3" />
-                  <T>Note</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => fileUploadInputRef.current?.click()}
-                >
-                  <UploadIcon className="size-3" />
-                  <T>Upload</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => useRightPanelStore.getState().open(threadRef, "files")}
-                >
-                  <FolderOpenIcon className="size-3" />
-                  <T>Browse</T>
-                </Button>
+              <div className="flex items-center gap-0.5">
+                {linkableProjects.length > 0 ? (
+                  <Popover
+                    open={linkPopoverOpen}
+                    onOpenChange={(nextOpen) => {
+                      setLinkPopoverOpen(nextOpen);
+                      if (!nextOpen) setLinkQuery("");
+                    }}
+                  >
+                    <PopoverTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="cursor-pointer rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        />
+                      }
+                    >
+                      <T>Link project</T>
+                    </PopoverTrigger>
+                    <PopoverPopup align="end" width="sm" padding="compact">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
+                          <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <input
+                            type="text"
+                            autoFocus
+                            placeholder={gt`Search coding projects…`}
+                            value={linkQuery}
+                            onChange={(event) => setLinkQuery(event.target.value)}
+                            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                          />
+                        </div>
+                        <ScrollArea className="max-h-52">
+                          <div className="flex flex-col gap-0.5 pe-1">
+                            {filteredLinkable.map((project) => {
+                              const linked = linkedIds.includes(project.id);
+                              return (
+                                <button
+                                  key={project.id}
+                                  type="button"
+                                  onClick={() => toggleLinkedProject(project.id)}
+                                  className={cn(
+                                    "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted",
+                                    linked
+                                      ? "font-medium text-foreground"
+                                      : "text-muted-foreground",
+                                  )}
+                                >
+                                  <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+                                  <span className="min-w-0 flex-1 truncate">{project.title}</span>
+                                  {linked ? (
+                                    <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </ScrollArea>
+                      </div>
+                    </PopoverPopup>
+                  </Popover>
+                ) : null}
+
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Add to context`}
+                        className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      />
+                    }
+                  >
+                    <PlusIcon className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem onClick={() => setAddingNote(true)}>
+                      <FilePlus2Icon className="size-4" />
+                      <T>New note</T>
+                    </MenuItem>
+                    <MenuItem onClick={() => fileUploadInputRef.current?.click()}>
+                      <UploadIcon className="size-4" />
+                      <T>Upload files</T>
+                    </MenuItem>
+                    <MenuItem onClick={() => void pickLocalFolder()}>
+                      <FolderPlusIcon className="size-4" />
+                      <T>Add local folder</T>
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem
+                      onClick={() => useRightPanelStore.getState().open(threadRef, "files")}
+                    >
+                      <FolderOpenIcon className="size-4" />
+                      <T>Browse Studio folder</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               </div>
               <input
                 ref={fileUploadInputRef}
@@ -740,141 +752,234 @@ export function StudioContextPanel({
 
             {addingNote ? (
               <form
-                className="flex items-center gap-1.5"
+                className="flex items-center gap-1.5 rounded-xl bg-muted/50 px-2.5 py-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void createNote();
                 }}
               >
-                <Input
-                  size="sm"
+                <input
+                  type="text"
                   autoFocus
-                  placeholder={gt`e.g. launch-checklist.md`}
+                  placeholder={gt`launch-checklist.md`}
                   value={newNoteName}
                   onChange={(event) => setNewNoteName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setAddingNote(false);
+                  }}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
                 />
                 <Button type="submit" size="xs" disabled={!newNoteName.trim() || savingNote}>
                   {savingNote ? <T>Saving…</T> : <T>Create</T>}
                 </Button>
+                <button
+                  type="button"
+                  aria-label={gt`Cancel`}
+                  onClick={() => setAddingNote(false)}
+                  className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
               </form>
             ) : null}
 
-            {allContextFiles.length > 0 ? (
-              <div className="flex flex-col gap-1">
+            {addingFolder ? (
+              <form
+                className="flex items-center gap-1.5 rounded-xl bg-muted/50 px-2.5 py-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void addLocalFolder(folderPathDraft);
+                }}
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder={gt`/path/to/local/folder`}
+                  value={folderPathDraft}
+                  onChange={(event) => setFolderPathDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setAddingFolder(false);
+                  }}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                />
+                <Button type="submit" size="xs" disabled={!folderPathDraft.trim()}>
+                  <T>Add</T>
+                </Button>
+                <button
+                  type="button"
+                  aria-label={gt`Cancel`}
+                  onClick={() => setAddingFolder(false)}
+                  className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </form>
+            ) : null}
+
+            {hasAnyContextItems ? (
+              <div className="flex flex-col gap-0.5">
+                {linkedProjects.map((project) => (
+                  <div
+                    key={project.id}
+                    className="group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-success/12">
+                        <ProjectFavicon project={project} className="size-3.5" />
+                      </span>
+                      <span className="truncate text-sm text-foreground">{project.title}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={gt`Unlink ${{ title: project.title }}`}
+                      onClick={() => toggleLinkedProject(project.id)}
+                      className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </div>
+                ))}
+
+                {trackedFolders.map((folder) => (
+                  <div
+                    key={folder.path}
+                    className="group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-success/12 text-success">
+                        <FolderIcon className="size-3.5" />
+                      </span>
+                      <span className="truncate text-sm text-foreground">{folder.name}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={gt`Remove folder ${{ name: folder.name }}`}
+                      onClick={() => removeLocalFolder(folder.path)}
+                      className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </div>
+                ))}
+
                 {allContextFiles.map((entry) => (
                   <button
                     key={entry.path}
                     type="button"
                     onClick={() => useRightPanelStore.getState().openFile(threadRef, entry.path)}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground transition-colors hover:bg-secondary"
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
                   >
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{entry.path.replace(/^files\//, "")}</span>
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-error/12 text-error">
+                        <FileTextIcon className="size-3.5" />
+                      </span>
+                      <span className="truncate text-sm text-foreground">
+                        {entry.path.replace(/^files\//, "")}
+                      </span>
                     </span>
                   </button>
                 ))}
               </div>
             ) : (
-              <p className="text-2xs text-muted-foreground">
-                <T>
-                  Drop text or markdown files here, create a note, or let agents save deliverables
-                  to <Var>files/</Var>.
-                </T>
-              </p>
+              <button
+                type="button"
+                onClick={() => fileUploadInputRef.current?.click()}
+                className="w-full cursor-pointer rounded-xl border border-dashed border-border/75 px-4 py-6 text-center text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+              >
+                <T>Drop files here, or click + to add notes, folders, or linked projects</T>
+              </button>
             )}
           </section>
 
-          {/* Scheduled tasks */}
-          <section className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-foreground">
+          {/* Soft-surface Instructions */}
+          <section className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                <T>Instructions</T>
+              </h3>
+              {instructionsDirty ? (
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setDraftInstructions(null)}
+                  >
+                    <T>Discard</T>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={savingInstructions}
+                    onClick={() => void saveInstructions()}
+                  >
+                    <SaveIcon className="size-3" />
+                    {savingInstructions ? <T>Saving…</T> : <T>Save</T>}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            <textarea
+              rows={5}
+              placeholder={gt`Add rules, preferences, or goals shared across every thread in this Studio…`}
+              value={instructionsValue}
+              onChange={(event) => setDraftInstructions(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  (event.metaKey || event.ctrlKey) &&
+                  event.key === "Enter" &&
+                  instructionsDirty
+                ) {
+                  event.preventDefault();
+                  void saveInstructions();
+                }
+              }}
+              className="w-full resize-y rounded-xl border border-transparent bg-muted/45 px-3 py-2.5 text-sm leading-relaxed text-foreground transition-colors outline-none placeholder:text-muted-foreground/70 focus:border-border focus:bg-background"
+            />
+          </section>
+
+          {/* Quiet Scheduled tasks section */}
+          <section className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-medium text-muted-foreground">
                 <T>Scheduled tasks</T>
               </h3>
-              <Button
+              <button
                 type="button"
-                size="xs"
-                variant="ghost"
                 onClick={() =>
                   void router.navigate({
                     to: "/settings/scheduled-tasks",
                   })
                 }
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <CalendarClockIcon className="size-3" />
                 <T>Manage</T>
-              </Button>
+              </button>
             </div>
             {studioSchedules.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-0.5">
                 {studioSchedules.map((task) => (
-                  <div key={task.id} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="min-w-0 truncate text-foreground">{task.title}</span>
-                    <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-3xs text-muted-foreground">
+                  <div
+                    key={task.id}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-guest/12 text-guest">
+                        <CalendarClockIcon className="size-3.5" />
+                      </span>
+                      <span className="truncate text-foreground">{task.title}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {scheduleLabel(task.schedule, timestampFormat)}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-2xs text-muted-foreground">
-                <T>No recurring tasks for this Studio yet.</T>
+              <p className="px-1 text-xs text-muted-foreground/80">
+                <T>No recurring tasks yet.</T>
               </p>
             )}
-          </section>
-
-          {/* Studio management / reverse states */}
-          <section className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card p-3">
-            <h3 className="text-xs font-semibold text-foreground">
-              <T>Manage Studio</T>
-            </h3>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => void convertBackToProject()}
-              >
-                <Undo2Icon className="size-3" />
-                <T>Convert to project</T>
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  void updateProject({
-                    environmentId,
-                    input: {
-                      projectId: studio.id,
-                      archived: studio.archivedAt == null,
-                    },
-                  })
-                }
-              >
-                {studio.archivedAt == null ? (
-                  <>
-                    <ArchiveIcon className="size-3" />
-                    <T>Archive</T>
-                  </>
-                ) : (
-                  <>
-                    <ArchiveRestoreIcon className="size-3" />
-                    <T>Restore</T>
-                  </>
-                )}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="destructive-outline"
-                disabled={deletingStudio}
-                onClick={() => void handleDeleteStudio()}
-              >
-                <Trash2Icon className="size-3" />
-                {deletingStudio ? <T>Deleting…</T> : <T>Delete</T>}
-              </Button>
-            </div>
           </section>
         </div>
       </ScrollArea>

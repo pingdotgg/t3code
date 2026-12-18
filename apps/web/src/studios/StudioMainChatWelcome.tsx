@@ -9,7 +9,6 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CheckCircle2Icon,
-  ClockIcon,
   CornerDownLeftIcon,
   FileTextIcon,
   FolderIcon,
@@ -17,11 +16,10 @@ import {
   LayersIcon,
   ListTodoIcon,
   ScrollTextIcon,
+  SettingsIcon,
 } from "lucide-react";
 
 import { ProjectFavicon } from "~/components/ProjectFavicon";
-import { RelativeTime } from "~/components/RelativeTime";
-import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useVisibleThreadShells } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
@@ -95,31 +93,27 @@ export function StudioMainChatWelcome({
         thread.id !== threadRef.threadId,
     )
     .toSorted((left, right) => {
-      const leftNeeds =
+      const leftRank =
         left.hasPendingApprovals || left.hasPendingUserInput
           ? 2
           : threadRuntimeIsActive(left.runtime)
             ? 1
             : 0;
-      const rightNeeds =
+      const rightRank =
         right.hasPendingApprovals || right.hasPendingUserInput
           ? 2
           : threadRuntimeIsActive(right.runtime)
             ? 1
             : 0;
-      if (leftNeeds !== rightNeeds) return rightNeeds - leftNeeds;
+      if (leftRank !== rightRank) return rightRank - leftRank;
       return right.updatedAt.localeCompare(left.updatedAt);
     });
 
-  const recentThreads = childThreads.slice(0, 4);
+  const recentThreads = childThreads.slice(0, 3);
   const linkedCount =
     (studio?.linkedProjectIds?.length ?? 0) + (studio?.trackedFolders?.length ?? 0);
 
-  const openPanelTab = (tab: "studio-threads" | "studio-context" | "files") => {
-    if (tab === "files") {
-      useRightPanelStore.getState().open(threadRef, "files");
-      return;
-    }
+  const openPanelTab = (tab: "studio-threads" | "studio-context") => {
     useRightPanelStore.getState().openStudioWorkspace(threadRef, tab);
   };
 
@@ -128,178 +122,176 @@ export function StudioMainChatWelcome({
   return (
     <div
       data-testid="studio-main-chat-welcome"
-      className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5 px-4 py-8"
+      className="mx-auto flex w-full max-w-xl flex-col gap-6 px-6 py-12"
     >
-      {/* Header */}
+      {/* Editorial greeting */}
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-secondary/50">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted/70">
             {studio.projectIcon || studio.faviconPath ? (
-              <ProjectFavicon project={studio} className="size-6" />
+              <ProjectFavicon project={studio} className="size-4" />
             ) : (
-              <LayersIcon className="size-5 text-muted-foreground" />
+              <LayersIcon className="size-4 text-muted-foreground" />
             )}
           </span>
-          <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
-              {studio.title}
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              <T>Studio main chat</T>
-            </p>
-          </div>
+          <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground">
+            {studio.title}
+          </h1>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          <T>
-            Tell this chat what you need. Cue splits bigger work into parallel threads, keeps files
-            and instructions shared, and flags anything that needs you.
-          </T>
+          <T>Here&apos;s where everything in this Studio lives.</T>
         </p>
       </div>
 
-      {/* Your context card */}
-      <div className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl border border-border/70 bg-card">
-        <div className="flex items-center justify-between px-4 py-2.5">
+      {/* Soft elevated Your context card (divider-free, tinted icons) */}
+      <div className="flex flex-col gap-1 rounded-2xl border border-border/60 bg-card/85 p-3 shadow-xs">
+        <div className="px-2.5 pt-1 pb-1.5">
           <span className="text-xs font-medium text-muted-foreground">
             <T>Your context</T>
-          </span>
-          <span className="font-mono text-3xs text-muted-foreground/80">
-            {studio.workspaceRoot}
           </span>
         </div>
 
         <button
           type="button"
           onClick={() => openPanelTab("studio-context")}
-          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
         >
-          <span className="inline-flex min-w-0 items-center gap-2.5">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-              <GitBranchIcon className="size-3.5" />
+          <span className="inline-flex min-w-0 items-center gap-3">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success">
+              <FolderIcon className="size-3.5" />
             </span>
-            <span className="truncate text-xs font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               {linkedCount > 0 ? (
                 <T>
                   <Var>{linkedCount}</Var> linked projects &amp; folders
                 </T>
               ) : (
-                <T>No linked projects yet</T>
+                <T>Linked projects &amp; folders</T>
               )}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <T>In the Context tab</T>
-            <ArrowRightIcon className="size-3" />
+            <ArrowRightIcon className="size-3.5" />
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => openPanelTab("studio-context")}
-          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
         >
-          <span className="inline-flex min-w-0 items-center gap-2.5">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+          <span className="inline-flex min-w-0 items-center gap-3">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-warning/12 text-warning">
               <ScrollTextIcon className="size-3.5" />
             </span>
-            <span className="truncate text-xs font-medium text-foreground">
-              {hasInstructions ? <T>Studio instructions active</T> : <T>Add shared instructions</T>}
+            <span className="truncate text-sm font-medium text-foreground">
+              {hasInstructions ? <T>Instructions</T> : <T>Add instructions</T>}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <T>In the Context tab</T>
-            <ArrowRightIcon className="size-3" />
+            <ArrowRightIcon className="size-3.5" />
           </span>
         </button>
 
         <button
           type="button"
-          onClick={() => openPanelTab(fileCount > 0 ? "studio-context" : "files")}
-          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
+          onClick={() => openPanelTab("studio-context")}
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
         >
-          <span className="inline-flex min-w-0 items-center gap-2.5">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-              {fileCount > 0 ? (
-                <FileTextIcon className="size-3.5" />
-              ) : (
-                <FolderIcon className="size-3.5" />
-              )}
+          <span className="inline-flex min-w-0 items-center gap-3">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-error/12 text-error">
+              <FileTextIcon className="size-3.5" />
             </span>
-            <span className="truncate text-xs font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               {fileCount > 0 ? (
                 <T>
-                  <Var>{fileCount}</Var> Studio files
+                  <Var>{fileCount}</Var> files &amp; notes
                 </T>
               ) : (
-                <T>Studio files folder</T>
+                <T>Files &amp; notes</T>
               )}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-            <T>Browse files</T>
-            <ArrowRightIcon className="size-3" />
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            void router.navigate({
-              to: "/settings/scheduled-tasks",
-            })
-          }
-          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
-        >
-          <span className="inline-flex min-w-0 items-center gap-2.5">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
-              <CalendarClockIcon className="size-3.5" />
-            </span>
-            <span className="truncate text-xs font-medium text-foreground">
-              {scheduleCount > 0 ? (
-                <T>
-                  <Var>{scheduleCount}</Var> scheduled tasks
-                </T>
-              ) : (
-                <T>Scheduled tasks</T>
-              )}
-            </span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-            <T>Manage</T>
-            <ArrowRightIcon className="size-3" />
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <T>In the Context tab</T>
+            <ArrowRightIcon className="size-3.5" />
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => openPanelTab("studio-threads")}
-          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
         >
-          <span className="inline-flex min-w-0 items-center gap-2.5">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+          <span className="inline-flex min-w-0 items-center gap-3">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-info/12 text-info">
               <ListTodoIcon className="size-3.5" />
             </span>
-            <span className="truncate text-xs font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               {childThreads.length > 0 ? (
                 <T>
-                  <Var>{childThreads.length}</Var> threads
+                  <Var>{childThreads.length}</Var> Studio threads
                 </T>
               ) : (
                 <T>Threads</T>
               )}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <T>In the Threads panel</T>
-            <ArrowRightIcon className="size-3" />
+            <ArrowRightIcon className="size-3.5" />
           </span>
         </button>
+
+        {scheduleCount > 0 ? (
+          <button
+            type="button"
+            onClick={() =>
+              void router.navigate({
+                to: "/settings/scheduled-tasks",
+              })
+            }
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
+          >
+            <span className="inline-flex min-w-0 items-center gap-3">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-guest/12 text-guest">
+                <CalendarClockIcon className="size-3.5" />
+              </span>
+              <span className="truncate text-sm font-medium text-foreground">
+                <T>
+                  <Var>{scheduleCount}</Var> scheduled tasks
+                </T>
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <T>In settings</T>
+              <SettingsIcon className="size-3.5" />
+            </span>
+          </button>
+        ) : null}
       </div>
+
+      {/* Calm guiding copy */}
+      <p className="text-sm leading-relaxed text-foreground/85">
+        {recentThreads.length > 0 ? (
+          <T>
+            I&apos;ll keep track of the work here, move it along, and flag anything important. Pick
+            up a thread below, or just ask and I&apos;ll start one for you.
+          </T>
+        ) : (
+          <T>
+            I&apos;ll keep track of the work here, split bigger tasks into parallel threads, and
+            flag anything that needs you. Just ask below to get started.
+          </T>
+        )}
+      </p>
 
       {/* Pick up where you left off */}
       {recentThreads.length > 0 ? (
-        <div className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl border border-border/70 bg-card">
-          <div className="px-4 py-2.5">
+        <div className="flex flex-col gap-1 rounded-2xl border border-border/60 bg-card/85 p-3 shadow-xs">
+          <div className="px-2.5 pt-1 pb-1.5">
             <span className="text-xs font-medium text-muted-foreground">
               <T>Pick up where you left off</T>
             </span>
@@ -314,7 +306,7 @@ export function StudioMainChatWelcome({
                 type="button"
                 aria-label={gt`Inspect ${{ title: thread.title }} side by side`}
                 onClick={() => useRightPanelStore.getState().openThread(threadRef, thread.id)}
-                className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-secondary/40"
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
               >
                 <span className="inline-flex min-w-0 items-center gap-2.5">
                   {needsYou ? (
@@ -322,27 +314,20 @@ export function StudioMainChatWelcome({
                   ) : running ? (
                     <span className="size-2 shrink-0 rounded-full bg-info" />
                   ) : resolved ? (
-                    <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
+                    <CheckCircle2Icon className="size-4 shrink-0 text-success" />
                   ) : (
-                    <ClockIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+                    <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="truncate text-xs font-medium text-foreground">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {thread.title}
                   </span>
                   {needsYou ? (
-                    <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
+                    <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-3xs font-medium text-warning">
                       <T>Needs you</T>
                     </span>
                   ) : null}
                 </span>
-                <span
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-2 text-2xs text-muted-foreground tabular-nums",
-                  )}
-                >
-                  <RelativeTime timestamp={thread.updatedAt} />
-                  <CornerDownLeftIcon className="size-3" />
-                </span>
+                <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" />
               </button>
             );
           })}

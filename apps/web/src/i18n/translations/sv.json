@@ -9719,11 +9719,14 @@
   "516ba3b741c07f77": "Ogiltig indata för terminalstart",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "78a3c5c5e2ef4710": "Den här anslutningen kan inte ändra trådar eller projekt.",
-  "bc62c2aaa72d082d": ["Unlink ", ["project"]],
   "5ab97c426366e5be": "Search coding projects…",
+  "55ffc4898b668e31": "Add to context",
+  "7e368771495fd38b": "launch-checklist.md",
   "12d945ad7b7a06ac": "Link project",
-  "7299e21472c048ce": "No matching projects",
-  "bffba7ac87e88235": "No coding projects added yet",
+  "e807fee27e5cd426": "New note",
+  "4e77ec44c1a4d5b0": "Upload files",
+  "db72fb0b109c0b6d": "Add local folder",
+  "a097f3fa9f61fb5a": "Browse Studio folder",
   "b7c8e3cef59ad0ba": "Converted back to a regular project",
   "7e44e36c318c6f70": "All threads and files were kept.",
   "c1af4dd9b9d8218d": ["Delete Studio \"", ["title"], "\"?"],
@@ -10158,6 +10161,8 @@
   "92628396c558d315": "Förbereder",
   "663b7ebb68c09c16": ["Försök ladda upp ", ["name"], " igen"],
   "ca2186d929e928bc": ["Ta bort ", ["name"]],
+  "23ef2bd25373f4fa": "Search Studios…",
+  "6e291707aca458ae": ["Studio actions for ", ["title"]],
   "144142ac0ee6dd52": ["Spela upp ", ["name"]],
   "d02690dfa6033e39": "Bifoga igen",
   "96519fc477521468": "Ta bort för att skicka",
@@ -11532,12 +11537,13 @@
   "9f6da3c4955bdd3a": "Inte påbörjad",
   "8e87a705b94895b2": "Pågår",
   "2263d9174fc07d1d": "Resolved",
-  "4ded69266072369e": "Working…",
-  "6bd3bbd246f0f5e5": "Studio thread",
-  "45afcc05b598dab7": "Side tab",
   "4d3abcce1904a432": "Reopen thread",
   "2cb207fdcf52b892": "Mark resolved",
   "564e34afb30c7f9c": "Open full thread",
+  "2763be595fdda7ff": "All threads",
+  "2543655df54b5176": "Active",
+  "453894637a81520e": "Resolved",
+  "aed763efb0a6d555": "New thread",
   "923f23c203c37117": "Uppgifter",
   "4fe2e7eaec4b8f59": "Loading tasks…",
   "726238e4463d9d75": "No tasks yet.",
@@ -14418,14 +14424,6 @@
   "41c978af6006ea19": "Fler agenter i ACP Registry",
   "2e2db5059c528f47": "Bläddra",
   "baaf07d893736ec8": "Create",
-  "52e7296607092fcd": [
-    "Drop text or markdown files here, create a note, or let agents save deliverables to ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "53d6f3510e1d2505": "Ta med dina projekt",
   "144c0901393aaa05": [
     "Cue can read your ",
@@ -19344,9 +19342,15 @@
   "111a44209dc6e701": "Ta bort",
   "daafb41c2b3c066f": "I arbetsytefilen",
   "2c5c798252f91fdc": "Lägg till",
+  "e6b4ecf3640af829": "Drop files here, or click + to add notes, folders, or linked projects",
   "f0a8f412b1d203dc": "Files & notes",
-  "16062ac4bcd9ab9e": "Note",
-  "0fb7d77d920191f9": "Upload",
+  "9ce88313b81d4c2b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Studio threads"
+  ],
   "7e4d1ce9725c2327": "Spåra ett repo eller en mapp var som helst på projektets dator.",
   "477d4252dc7c3df4": "Mappsökväg",
   "d00aa47a947923ee": "Läser in mappar…",
@@ -19419,6 +19423,10 @@
   "d2ad2df4c015f417": "Grupperingsregeln avgör hur varje utcheckning ansluter till projektgrupper i sidofältet. Om du ändrar den kan en utcheckning flyttas till ett annat projekt.",
   "0bdf6ae2117b6c23": "Hittar du inte en inställning? Behåll projektet valt ovan och gå till valfri annan inställningssida.",
   "3310e10f1efdc9bd": "Välj ikon",
+  "66a55fa84d31d054": "What do you want to work on?",
+  "6ed18c09a3bdca15": "(optional)",
+  "d84e96148706c0f6": "Upload text or markdown files",
+  "f372f612bf85282d": "Drop in files, or add coding projects manually",
   "e4eb359dddf73a25": "Open Studio",
   "aa8650cda88a6732": "Converting…",
   "679c78cf4ac03e17": "Convert to Studio",
@@ -21943,22 +21951,22 @@
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
   "ada7b9a4d96959d2": "Tråd",
-  "3aa1f74c113b2121": "No spawned threads yet",
   "82d19e72f239570e": "No matching threads",
-  "4072158758ac1486": "Ask the main chat to tackle bigger work and it will spin up parallel threads here, or start one yourself.",
-  "56111ac715a96d4c": "Try clearing your search or switching filters.",
   "f1eaf6e22c3201c7": "Could not create Studio",
   "3d2e6471290496ac": "Enable a provider in Settings first",
   "3237a2f8d26877fc": "Could not convert project to Studio",
-  "9ca9cb271e08a3f3": "Filter Studios…",
-  "8499f876ce604cd4": "Search projects to move…",
-  "a0e1aa70984db68b": "e.g. Frankie v2 Launch, Spring Offsite, Content Pipeline",
-  "4c9315a9175e0acd": "Shared rules, context, or goals for the main chat and every thread it spins up.",
+  "9c9acca28d90618a": "Search projects…",
+  "3af917720d04d8e3": "Choose Studio icon",
+  "d0bdf7a649603a1a": "API performance",
+  "61036fd0d15b8f5f": "Finalize the Q3 launch plan",
+  "8f3d79202f1625d2": "Add context",
+  "0bea70f0961d27a1": "Link coding projects…",
+  "23010467b6ed0fb1": ["Remove ", ["title"]],
   "186e0f3b24022dfc": "Studios",
-  "3fd506d309537506": "One main chat runs each Studio, splits bigger work into parallel threads, and keeps files, instructions, and schedules together.",
+  "d35d052dd5032713": "One main chat runs each Studio, splits bigger work into parallel threads, and keeps context in one place.",
   "31671d601ccdad2d": "Move project",
   "86ebb135741276c5": "Move a project into Studios",
-  "d61ff3c3da4c67ef": "Adds a main coordinator chat to an existing project. All existing threads, files, and settings come with it.",
+  "05dd2bf9670021ee": "Your chats, files, and settings come with it, plus a main coordinator chat to run parallel work.",
   "c235142cdebb197f": [
     {
       "i": 1,
@@ -21967,10 +21975,9 @@
     " existing threads"
   ],
   "8fe9fce5c6d47b60": "Moving…",
-  "49b29e10cb87f5ab": "Create a Studio",
-  "5b2ce8a5baca51ff": "Instructions (optional)",
   "a9259586993dea80": "Creating…",
   "6692e39ab6597903": "Create Studio",
+  "dfc70d935f332e3f": "Context & settings",
   "1eedee022669336e": "Enable a provider in Settings before creating a Studio.",
   "e2460ababc299292": [
     {
@@ -21978,6 +21985,13 @@
       "v": "v"
     },
     " threads"
+  ],
+  "7b4c7766378b06a4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " linked"
   ],
   "9691761864f0d4aa": "In the Threads panel",
   "4f1a25ca9cd9eef7": "Pick up where you left off",
@@ -21991,28 +22005,18 @@
     " Studio thread needs you"
   ],
   "178e0f62e7514791": "View all",
-  "ff2c58ffad9ec73c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " linked projects"
-  ],
-  "743e9c63954e2002": "Edit name, icon, instructions, files, and linked projects",
-  "42a77ea8ef78e55b": "To project",
-  "20f03a3fb4e4f4ee": "Convert back to a regular project (keeps all threads)",
-  "c6e1d4f94545dc5a": "Archive",
+  "84f46bbfb6d142e3": "Input",
   "5db050c3558b09d4": "No Studios match your search.",
-  "b55d5b2906e6dd6d": [
-    "Archived (",
+  "1aa84bf857e51778": [
+    "Archived · ",
     {
       "i": 1,
       "v": "v"
-    },
-    ")"
+    }
   ],
   "4fc630d6b2bf647f": "Restore",
   "8d01ed931a4c5812": "Deleting…",
+  "0260c22882502664": "Files & folders",
   "aba29e77e52bca46": "Delete",
   "e0db00ad91271491": "Could not move thread",
   "6ea174a9b46821d4": "This connection cannot change threads.",
@@ -22112,8 +22116,7 @@
   "212001feef0dc379": "Linked projects & folders",
   "df1fb90eb9a77fbf": "Scheduled tasks",
   "9f90d63bcad3e2a7": "Manage",
-  "5fa409640c084cb4": "No recurring tasks for this Studio yet.",
-  "b2a0ee1642fa3dd4": "Manage Studio",
+  "40d67fc6c13cb392": "No recurring tasks yet.",
   "a38f2f1647c48335": "Open Studio threads",
   "0b14253833dffd58": "Studio main chat",
   "b8eda28bdcb0dfd6": [
@@ -22146,7 +22149,7 @@
   "7de6cc7b1fe0d9e6": "Threads",
   "e398ffac9e373fe3": "Context",
   "809ed9461ac3e110": ["Inspect ", ["title"], " side by side"],
-  "a0a65cfb5d2847a8": "Tell this chat what you need. Cue splits bigger work into parallel threads, keeps files and instructions shared, and flags anything that needs you.",
+  "e55af40b3ac574ad": "Here's where everything in this Studio lives.",
   "64e1a051c994d0c7": "Your context",
   "6c7ad8802b0331ca": [
     {
@@ -22155,19 +22158,15 @@
     },
     " linked projects & folders"
   ],
-  "b532a1db3098c7bf": "No linked projects yet",
   "630b52fce2da4d1c": "In the Context tab",
-  "3a9e6821f38b508f": "Studio instructions active",
-  "a459ae33e3161061": "Add shared instructions",
-  "6a3d23b93481af04": [
+  "bee2f44a31f0e957": "Add instructions",
+  "66f4d8054ba84956": [
     {
       "i": 1,
       "v": "v"
     },
-    " Studio files"
+    " files & notes"
   ],
-  "d78eb7b21787014d": "Studio files folder",
-  "555f647614d2403f": "Browse files",
   "1b4686460ed4eaef": [
     {
       "i": 1,
@@ -22175,11 +22174,12 @@
     },
     " scheduled tasks"
   ],
-  "4ca2baf7556ee2af": "Waiting for input",
+  "0a971656e6035fc0": "In settings",
+  "721939222108c7ca": "I'll keep track of the work here, move it along, and flag anything important. Pick up a thread below, or just ask and I'll start one for you.",
+  "a4fe43b5b5c88ccb": "I'll keep track of the work here, split bigger tasks into parallel threads, and flag anything that needs you. Just ask below to get started.",
   "27d2e730321e3af4": ["Reopen ", ["title"]],
   "38cf8d4cfb3f039a": ["Resolve ", ["title"]],
   "edc6db5d05f198c8": ["Open ", ["title"], " full screen"],
-  "b57ddacaa88414fa": "Search Studio threads…",
   "9d751177d2dfe094": "Anslut",
   "1be0173cb31a7f78": "Använd den",
   "55691ca2a2110600": "Trådtitlar och annan genererad text",
@@ -24567,15 +24567,14 @@
   "584ee0b90e6a53e9": "Change Studio icon",
   "4da6e040d1b01cac": "Save name",
   "6e981fbe3388f56a": "Cancel rename",
-  "7f6998e1cae80149": "Rename Studio",
-  "9d7797a29f85175d": "Add context, rules, or goals for this Studio…",
+  "4f3d9aa602e8c437": "Studio settings",
   "fd4d6f910c62e05c": "/path/to/local/folder",
+  "eefd685aaf077e8c": ["Unlink ", ["title"]],
   "e2f5deed4583ed68": ["Remove folder ", ["name"]],
-  "b0409da8f2b7ed78": "e.g. launch-checklist.md",
+  "ddee0050812f3d85": "Add rules, preferences, or goals shared across every thread in this Studio…",
   "6638e46e14af70ba": "Studio context unavailable.",
   "918a19298ead847a": "Change icon",
-  "ae0d793a9028fec2": "Rename Studio",
-  "05d5f7b831d3cb3e": "Shared with all threads",
+  "489aee51fff970b6": "Restore Studio",
   "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
   "63b544ca065ab8d5": "Dölj överhoppade",
@@ -25673,6 +25672,8 @@
   "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
   "a1cf50ddc345b7f3": "Sök arkiverade trådar",
   "7396d44bd1e6a2d7": "Rensa sökning",
+  "f90f0350d232b28f": "Filter threads",
+  "87f6189c0b61dbf1": "New Studio thread",
   "17465962a6b31078": "Inga matchande arkiverade trådar",
   "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",

@@ -15,16 +15,17 @@ import {
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ClockIcon,
+  GitBranchIcon,
+  ListFilterIcon,
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
-import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -35,15 +36,15 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
-type StudioThreadFilter = "all" | "needs-you" | "running" | "resolved";
+type StudioThreadFilter = "all" | "needs-you" | "active" | "resolved";
 
 function threadBucket(
   thread: EnvironmentThreadShell,
-): "needs-you" | "running" | "idle" | "resolved" {
+): "needs-you" | "active" | "idle" | "resolved" {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
     return "needs-you";
   }
-  if (threadRuntimeIsActive(thread.runtime)) return "running";
+  if (threadRuntimeIsActive(thread.runtime)) return "active";
   if (thread.settledAt !== null) return "resolved";
   return "idle";
 }
@@ -51,18 +52,18 @@ function threadBucket(
 function StudioThreadGroupSection({
   title,
   count,
-  tone,
+  showEmptyPlaceholder = false,
   defaultOpen = true,
   children,
 }: {
   readonly title: string;
   readonly count: number;
-  readonly tone: "warning" | "info" | "muted" | "success";
+  readonly showEmptyPlaceholder?: boolean;
   readonly defaultOpen?: boolean;
   readonly children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  if (count === 0) return null;
+  if (count === 0 && !showEmptyPlaceholder) return null;
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <section className="flex flex-col gap-1.5">
@@ -70,24 +71,22 @@ function StudioThreadGroupSection({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex cursor-pointer items-center justify-between gap-2 px-1 py-0.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+        className="inline-flex cursor-pointer items-center gap-1 self-start px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className="inline-flex items-center gap-1.5">
-          <Chevron className="size-3 shrink-0" />
-          <span
-            className={cn(
-              "size-1.5 rounded-full",
-              tone === "warning" && "bg-warning",
-              tone === "info" && "bg-info",
-              tone === "success" && "bg-success",
-              tone === "muted" && "bg-muted-foreground/50",
-            )}
-          />
-          {title}
-        </span>
+        <span>{title}</span>
+        <span aria-hidden>·</span>
         <span className="tabular-nums">{count}</span>
+        <Chevron className="size-3 shrink-0" />
       </button>
-      {open ? <div className="flex flex-col gap-1">{children}</div> : null}
+      {open ? (
+        count > 0 ? (
+          <div className="flex flex-col gap-0.5">{children}</div>
+        ) : showEmptyPlaceholder ? (
+          <div className="rounded-xl border border-dashed border-border/75 px-4 py-6 text-center text-xs text-muted-foreground">
+            <T>No threads yet</T>
+          </div>
+        ) : null
+      ) : null}
     </section>
   );
 }
@@ -137,7 +136,7 @@ export function StudioThreadsPanel({
     : studioThreads;
 
   const needsYou = searched.filter((thread) => threadBucket(thread) === "needs-you");
-  const running = searched.filter((thread) => threadBucket(thread) === "running");
+  const active = searched.filter((thread) => threadBucket(thread) === "active");
   const idle = searched.filter((thread) => threadBucket(thread) === "idle");
   const resolved = searched.filter((thread) => threadBucket(thread) === "resolved");
 
@@ -170,67 +169,48 @@ export function StudioThreadsPanel({
     const bucket = threadBucket(thread);
     const isOpenInPane = openSideThreadIds.has(thread.id);
     const attention = thread.hasPendingApprovals
-      ? gt`Approval needed`
+      ? gt`Approval`
       : thread.hasPendingUserInput
-        ? gt`Waiting for input`
+        ? gt`Input`
         : null;
     return (
       <div
         key={thread.id}
         className={cn(
-          "group flex items-start gap-1.5 rounded-lg border px-2.5 py-2 transition-colors hover:border-border/80",
-          bucket === "needs-you"
-            ? "border-warning/50 bg-card"
-            : isOpenInPane
-              ? "border-primary/40 bg-secondary/40"
-              : "border-border/60 bg-card",
+          "group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50",
+          isOpenInPane && "bg-muted/65",
         )}
       >
         <button
           type="button"
           onClick={() => openInSideTab(thread)}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
         >
-          <span className="mt-1 flex shrink-0 items-center justify-center">
-            {bucket === "resolved" ? (
-              <CheckCircle2Icon className="size-3.5 text-success" />
-            ) : bucket === "needs-you" ? (
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            {bucket === "needs-you" ? (
               <span className="size-2 rounded-full bg-warning" />
-            ) : bucket === "running" ? (
+            ) : bucket === "active" ? (
               <span className="size-2 rounded-full bg-info" />
+            ) : bucket === "resolved" ? (
+              <CheckCircle2Icon className="size-3.5 text-muted-foreground" />
             ) : (
-              <ClockIcon className="size-3.5 text-muted-foreground/70" />
+              <GitBranchIcon className="size-3.5 text-muted-foreground" />
             )}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-medium text-foreground">{thread.title}</span>
-              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                <RelativeTime timestamp={thread.updatedAt} />
-              </span>
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{thread.title}</span>
+          {attention ? (
+            <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
+              {attention}
             </span>
-            <span className="mt-0.5 flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-              {attention ? (
-                <span className="font-medium text-warning">{attention}</span>
-              ) : bucket === "running" ? (
-                <span className="text-info">
-                  <T>Working…</T>
-                </span>
-              ) : thread.branch ? (
-                <span className="font-mono">{thread.branch}</span>
-              ) : (
-                <T>Studio thread</T>
-              )}
-              {isOpenInPane ? (
-                <span className="rounded-sm bg-secondary px-1 py-0.5 text-3xs font-medium text-foreground">
-                  <T>Side tab</T>
-                </span>
-              ) : null}
-            </span>
-          </span>
+          ) : null}
         </button>
-        <div className="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          {bucket !== "running" ? (
+
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-hover:hidden">
+          <RelativeTime timestamp={thread.updatedAt} />
+        </span>
+
+        <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex focus-within:flex">
+          {bucket !== "active" ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -280,113 +260,137 @@ export function StudioThreadsPanel({
   };
 
   const showNeedsYou = filter === "all" || filter === "needs-you";
-  const showRunning = filter === "all" || filter === "running";
+  const showActive = filter === "all" || filter === "active";
   const showIdle = filter === "all";
   const showResolved = filter === "all" || filter === "resolved";
-  const visibleCount =
+  const isFilteredEmpty =
+    (normalizedQuery.length > 0 || filter !== "all") &&
     (showNeedsYou ? needsYou.length : 0) +
-    (showRunning ? running.length : 0) +
-    (showIdle ? idle.length : 0) +
-    (showResolved ? resolved.length : 0);
+      (showActive ? active.length : 0) +
+      (showIdle ? idle.length : 0) +
+      (showResolved ? resolved.length : 0) ===
+      0;
 
   return (
     <div data-testid="studio-threads-panel" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex flex-col gap-2 border-b border-border/60 p-3">
-        <div className="flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <Input
-              size="sm"
-              placeholder={gt`Search Studio threads…`}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-          {projectId ? (
-            <Button
+      {/* Sleek single-row search + filter + new thread bar */}
+      <div className="flex items-center gap-1.5 px-3 pt-2.5 pb-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5">
+          <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="text"
+            placeholder={gt`Search threads`}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          {query ? (
+            <button
               type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleNewThread(scopeProjectRef(environmentId, projectId))}
+              aria-label={gt`Clear search`}
+              onClick={() => setQuery("")}
+              className="cursor-pointer text-muted-foreground hover:text-foreground"
             >
-              <PlusIcon className="size-3.5" />
-              <T>Thread</T>
-            </Button>
+              <XIcon className="size-3.5" />
+            </button>
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          {(
-            [
-              { id: "all", label: gt`All`, count: searched.length },
-              { id: "needs-you", label: gt`Needs you`, count: needsYou.length },
-              { id: "running", label: gt`Running`, count: running.length },
-              { id: "resolved", label: gt`Resolved`, count: resolved.length },
-            ] as const
-          ).map((pill) => (
-            <button
-              key={pill.id}
-              type="button"
-              aria-pressed={filter === pill.id}
-              onClick={() => setFilter(pill.id)}
-              className={cn(
-                "cursor-pointer rounded-full border px-2.5 py-0.5 text-2xs font-medium transition-colors",
-                filter === pill.id
-                  ? "border-transparent bg-primary text-primary-foreground"
-                  : "border-border/70 bg-transparent text-muted-foreground hover:text-foreground",
-              )}
+        <Menu>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`Filter threads`}
+                className={cn(
+                  "relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                  filter !== "all" && "text-foreground",
+                )}
+              />
+            }
+          >
+            <ListFilterIcon className="size-3.5" />
+            {filter !== "all" ? (
+              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
+            ) : null}
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuRadioGroup
+              value={filter}
+              onValueChange={(value) => setFilter(value as StudioThreadFilter)}
             >
-              {pill.label} ({pill.count})
-            </button>
-          ))}
-        </div>
+              <MenuRadioItem value="all">
+                <T>All threads</T>
+              </MenuRadioItem>
+              <MenuRadioItem value="needs-you">
+                <T>Needs you</T>
+              </MenuRadioItem>
+              <MenuRadioItem value="active">
+                <T>Active</T>
+              </MenuRadioItem>
+              <MenuRadioItem value="resolved">
+                <T>Resolved</T>
+              </MenuRadioItem>
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
+
+        {projectId ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`New Studio thread`}
+                  onClick={() => void handleNewThread(scopeProjectRef(environmentId, projectId))}
+                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                />
+              }
+            >
+              <PlusIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>New thread</T>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-4 p-3">
+        <div className="flex flex-col gap-5 px-3 py-2">
           {showNeedsYou ? (
-            <StudioThreadGroupSection title={gt`Needs you`} count={needsYou.length} tone="warning">
+            <StudioThreadGroupSection title={gt`Needs you`} count={needsYou.length}>
               {needsYou.map(renderRow)}
             </StudioThreadGroupSection>
           ) : null}
 
-          {showRunning ? (
-            <StudioThreadGroupSection title={gt`Running`} count={running.length} tone="info">
-              {running.map(renderRow)}
+          {showActive ? (
+            <StudioThreadGroupSection title={gt`Active`} count={active.length}>
+              {active.map(renderRow)}
             </StudioThreadGroupSection>
           ) : null}
 
           {showIdle ? (
-            <StudioThreadGroupSection title={gt`Open`} count={idle.length} tone="muted">
+            <StudioThreadGroupSection
+              title={gt`Idle`}
+              count={idle.length}
+              showEmptyPlaceholder={
+                needsYou.length === 0 && active.length === 0 && !isFilteredEmpty
+              }
+            >
               {idle.map(renderRow)}
             </StudioThreadGroupSection>
           ) : null}
 
           {showResolved ? (
-            <StudioThreadGroupSection title={gt`Resolved`} count={resolved.length} tone="success">
+            <StudioThreadGroupSection title={gt`Resolved`} count={resolved.length}>
               {resolved.map(renderRow)}
             </StudioThreadGroupSection>
           ) : null}
 
-          {visibleCount === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/70 px-4 py-8 text-center">
-              <p className="text-xs font-medium text-foreground">
-                {studioThreads.length === 0 ? (
-                  <T>No spawned threads yet</T>
-                ) : (
-                  <T>No matching threads</T>
-                )}
-              </p>
-              <p className="max-w-56 text-2xs text-muted-foreground">
-                {studioThreads.length === 0 ? (
-                  <T>
-                    Ask the main chat to tackle bigger work and it will spin up parallel threads
-                    here, or start one yourself.
-                  </T>
-                ) : (
-                  <T>Try clearing your search or switching filters.</T>
-                )}
-              </p>
+          {isFilteredEmpty ? (
+            <div className="rounded-xl border border-dashed border-border/75 px-4 py-6 text-center text-xs text-muted-foreground">
+              <T>No matching threads</T>
             </div>
           ) : null}
         </div>

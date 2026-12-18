@@ -46,7 +46,7 @@ export function StudioNeedsYouBar({
   return (
     <div
       data-testid="studio-needs-you-bar"
-      className="mb-2 flex flex-col gap-1.5 rounded-xl border border-warning/40 bg-card px-3 py-2"
+      className="mb-2 flex flex-col gap-1.5 rounded-2xl border border-warning/30 bg-card/85 px-3.5 py-2.5 shadow-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-2xs font-semibold text-warning">
@@ -73,7 +73,7 @@ export function StudioNeedsYouBar({
               key={thread.id}
               type="button"
               onClick={() => useRightPanelStore.getState().openThread(threadRef, thread.id)}
-              className="inline-flex max-w-64 cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-secondary/50 px-2.5 py-1 text-left text-xs text-foreground transition-colors hover:border-warning/60 hover:bg-secondary"
+              className="inline-flex max-w-64 cursor-pointer items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-left text-xs text-foreground transition-colors hover:bg-muted"
             >
               <span className="shrink-0 text-3xs font-medium text-warning">{reason}</span>
               <span className="truncate">{thread.title}</span>
