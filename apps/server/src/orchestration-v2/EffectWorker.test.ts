@@ -186,6 +186,50 @@ it.effect(
     ),
 );
 
+it.effect("a usage limit that resets in days does not park a new delegate launch", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const now = yield* DateTime.now;
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("weekly-limit"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "You've hit your usage limit.",
+          retryable: false,
+          resetAt: DateTime.formatIso(DateTime.add(now, { days: 3 })),
+        },
+      },
+      { timedRetries: new Map<string, number>() },
+    );
+    const settled = yield* Deferred.make<void>();
+    yield* launches
+      .acquire(instance, threadId, RunAttemptId.make("delegate"), {
+        capacity: 1,
+        release: Effect.void,
+      })
+      .pipe(
+        Effect.scoped,
+        Effect.exit,
+        Effect.andThen(Deferred.succeed(settled, undefined)),
+        Effect.forkScoped,
+      );
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("1 minute");
+    // The parked child should settle with the limit instead of waiting three days.
+    assert.isTrue(yield* Deferred.isDone(settled));
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");
