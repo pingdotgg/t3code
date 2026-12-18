@@ -2849,6 +2849,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               { type: "approval_request" }
             >["requestKind"];
             readonly prompt: string;
+            readonly reason?: string | undefined;
             readonly options: Extract<
               OrchestrationV2TurnItem,
               { type: "approval_request" }
@@ -2922,6 +2923,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               requestId,
               requestKind: body.requestKind,
               prompt: body.prompt,
+              ...(body.reason ? { reason: body.reason } : {}),
               ...(body.options === undefined ? {} : { options: body.options }),
             }
           : {
@@ -2965,6 +2967,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
+          reason: data.message,
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
