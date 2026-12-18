@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/link-batch";
 import {
   ANOTHER_ADDRESS,
+  isPeerLinkUrl,
   type LinkPairingInput,
   linkPairing,
   staleLinkChoices,
@@ -363,8 +364,9 @@ export function LinkEnvironmentDialog({
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
-  // A picked machine that left the list has no address here either.
-  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  // A picked machine that left the list has no address here either, nor one whose addresses
+  // the linking server would all refuse.
+  const needsAddress = selected !== null && (machine === null || !machine.urls.some(isPeerLinkUrl));
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);

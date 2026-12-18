@@ -105,10 +105,15 @@ export interface LinkableMachine {
   readonly urls: ReadonlyArray<string>;
 }
 
+/** A loopback address names whichever machine opens it: the linking server, not this one. */
+const isLoopbackUrl = (url: string) => {
+  const hostname = parsedUrl(url)?.hostname;
+  return hostname !== undefined && isLocalLoopbackHost(hostname);
+};
+
 /**
- * Whether another machine can link to `url`. A loopback address names whichever machine opens
- * it: the linking server, not this one. The linking server sends credentials over plain http
- * only to a Tailscale address, and refuses any other.
+ * Whether a link can use `url`: the linking server sends credentials over plain http only to
+ * a Tailscale address, and skips any other address it is given.
  */
 export const isPeerLinkUrl = (url: string) => {
   const parsed = parsedUrl(url);
@@ -161,7 +166,7 @@ export function linkableMachines(input: {
             ...routes,
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
-        ].filter(isPeerLinkUrl),
+        ].filter((url) => !isLoopbackUrl(url)),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -183,7 +188,7 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         saved: null,
-        urls: [environment.endpoint.httpBaseUrl].filter(isPeerLinkUrl),
+        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };
     });
   return [...saved, ...connectOnly];

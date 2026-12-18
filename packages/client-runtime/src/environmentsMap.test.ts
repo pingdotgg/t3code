@@ -356,6 +356,25 @@ describe("fleetLinkBackOffered", () => {
       expect(edge !== undefined && fleetLinkBackOffered(graph, edge)).toBe(true);
     }
   });
+
+  it("never offers it where the reverse link exists or the target's links are unread", () => {
+    for (const hasLinkAddress of [true, false]) {
+      const twoWay = build([
+        environment("a", [link("b")], { hasLinkAddress }),
+        environment("b", [link("a")], { hasLinkAddress }),
+      ]);
+      const twoWayEdges = twoWay.edges.filter(isLinkEdge);
+      expect(twoWayEdges).toHaveLength(2);
+      for (const edge of twoWayEdges) expect(fleetLinkBackOffered(twoWay, edge)).toBe(false);
+
+      const unread = build([
+        environment("a", [link("b")], { hasLinkAddress }),
+        environment("b", "unknown"),
+      ]);
+      const edge = unread.edges.filter(isLinkEdge)[0];
+      expect(edge !== undefined && fleetLinkBackOffered(unread, edge)).toBe(false);
+    }
+  });
 });
 
 describe("fleetLinkAction", () => {

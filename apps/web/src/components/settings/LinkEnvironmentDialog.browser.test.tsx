@@ -194,7 +194,7 @@ describe("LinkEnvironmentDialog", () => {
         connectOnly: false,
         linked: false,
         saved: null,
-        urls: [],
+        urls: ["http://192.168.1.10:3773"],
       },
     ]);
 
