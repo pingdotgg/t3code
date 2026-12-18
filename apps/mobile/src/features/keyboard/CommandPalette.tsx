@@ -1,4 +1,7 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { useExtensionCommandPrompt } from "../extensions/useExtensionCommandPrompt";
+import { extensionEnvironment } from "../../state/extensions";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
@@ -70,8 +73,9 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
-import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
+import { useActiveNewTaskTarget } from "../../state/active-new-task";
 import {
+  commandPaletteExtensionTarget,
   filterCommandPaletteItems,
   nextPaletteIndex,
   type CommandPaletteItem,
@@ -303,11 +307,31 @@ export function CommandPalette(props: {
   );
   // Without providers, so a provider status push leaves the palette alone.
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const activeNewTaskTarget = useActiveNewTaskTarget();
+  const {
+    onScreenEnvironmentId,
+    environmentId: extensionEnvironmentId,
+    threadId: extensionThreadId,
+    projectId: extensionProjectId,
+  } = commandPaletteExtensionTarget({
+    threadEnvironmentId: activeThreadRef?.environmentId,
+    thread: activeThread,
+    draft: activeNewTaskTarget,
+    fallbackEnvironmentId: searchEnvironmentIds[0],
+  });
+  const extensionSupported =
+    extensionEnvironmentId &&
+    serverConfigs.get(extensionEnvironmentId)?.environment.capabilities.extensions === true;
+  const extensions = useEnvironmentQuery(
+    extensionEnvironmentId && extensionSupported
+      ? extensionEnvironment.state({ environmentId: extensionEnvironmentId, input: {} })
+      : null,
+  );
+  const invokeExtension = useExtensionCommandPrompt();
   const startTriage = useStartTriage();
-  const draftEnvironmentId = useActiveNewTaskEnvironmentId();
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
-    onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
+    onScreen: onScreenEnvironmentId,
     connected: searchEnvironmentIds,
     supportsTriage: (environmentId) =>
       serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
@@ -331,6 +355,13 @@ export function CommandPalette(props: {
   );
   const items = useMemo(() => {
     const actions: CommandPaletteItem[] = [
+      {
+        key: "extensions",
+        kind: "action",
+        title: gt`Manage extensions`,
+        searchTerms: ["plugins", "tools"],
+        run: () => openSettings(navigation, "SettingsExtensions"),
+      },
       {
         key: "newTask",
         kind: "action",
@@ -577,8 +608,35 @@ export function CommandPalette(props: {
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
+    if (extensionEnvironmentId)
+      for (const extension of extensions.data ?? []) {
+        if (extension.status !== "running") continue;
+        for (const command of extension.manifest.commands ?? [])
+          actions.push({
+            key: `extension:${extension.manifest.id}:${command.id}`,
+            kind: "action",
+            title: command.title,
+            searchTerms: [extension.manifest.name, "extension"],
+            run: () =>
+              invokeExtension(
+                extensionEnvironmentId,
+                extension,
+                command,
+                extensionThreadId
+                  ? { threadId: extensionThreadId, projectId: extensionProjectId }
+                  : extensionProjectId
+                    ? { projectId: extensionProjectId }
+                    : undefined,
+              ),
+          });
+      }
     return [...actions, ...projectItems, ...threadItems];
   }, [
+    extensionEnvironmentId,
+    extensionThreadId,
+    extensionProjectId,
+    extensions.data,
+    invokeExtension,
     selectTab,
     activeThread,
     activeThreadRef,

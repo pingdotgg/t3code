@@ -1,3 +1,4 @@
+import { ExtensionCommandHost } from "../components/ExtensionCommandHost";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -212,6 +213,7 @@ function RootRouteBranch() {
       <ReopenClosedViewShortcut />
       {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
+      <ExtensionCommandHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
       <ThreadGroupDialogHost />

@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -31,6 +32,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as ExtensionService from "../extensions/ExtensionService.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
@@ -105,6 +107,7 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
 const layerOfflineHttpClient = Layer.succeed(
@@ -304,8 +307,31 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadIssueService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
+const layerExtensions = Layer.unwrap(
+  Effect.map(HostProcess.Platform, (platform) =>
+    ExtensionService.layer({
+      platform,
+      launch: async () => {
+        throw new Error("The agent context budget fixture does not launch extensions.");
+      },
+      hostCall: async () => {
+        throw new Error("The agent context budget fixture does not call extension host services.");
+      },
+    }),
+  ),
+).pipe(
+  Layer.provide(
+    Layer.succeed(ServerRuntimeStartup.ServerRuntimeStartup, {
+      awaitCommandReady: Effect.void,
+      markHttpListening: Effect.void,
+      enqueueCommand: (effect) => effect,
+    }),
+  ),
+);
+
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(layerExtensions),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
 );

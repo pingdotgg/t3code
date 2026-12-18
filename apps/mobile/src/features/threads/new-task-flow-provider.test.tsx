@@ -22,6 +22,7 @@ import type { ComposerDraft } from "../../state/use-composer-drafts";
 const mocks = vi.hoisted(() => ({
   restoreModelOptions: vi.fn((value: unknown) => value),
   projects: vi.fn(),
+  environments: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
   readFile: vi.fn(),
@@ -112,7 +113,7 @@ vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map()
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
 vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
-  useWorkspaceEnvironments: () => [],
+  useWorkspaceEnvironments: mocks.environments,
 }));
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
@@ -157,6 +158,7 @@ function setup() {
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
+  mocks.environments.mockReturnValue([]);
   mocks.presentation.mockReturnValue({
     isReady: true,
     presentation: { connection: { phase: "connected", error: null } },
@@ -274,14 +276,18 @@ function setup() {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
-            <NewTaskFlowProvider active={active} flowKey="test-flow" routeDraftId={routeDraftId}>
+            <NewTaskFlowProvider
+              active={active}
+              flowKey="test-flow"
+              {...(routeDraftId === undefined ? {} : { routeDraftId })}
+            >
               <Probe pickOnMount={pickOnMount} />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
         ),
       );
       // The draft screen applies a project whenever it shows without a draft.
-      if (active && current.draftKey === null) {
+      if (active && !routeDraftId && current.draftKey === null) {
         await act(async () => current.setProject(projects[0]!));
       }
     },
@@ -298,6 +304,19 @@ function setup() {
     },
   };
 }
+
+it("retains the stamped environment while the route draft's project is pending", async () => {
+  using screen = setup();
+  const environmentId = EnvironmentId.make("remote");
+  mocks.environments.mockReturnValue([{ environmentId, connectionState: "connecting" }]);
+  const draftKey = mocks.createDraft({
+    environmentId,
+    projectId: ProjectId.make("loading-project"),
+  });
+  await screen.render(true, undefined, draftKey);
+  expect(screen.current.selectedProject).toBeNull();
+  expect(screen.current.stampedEnvironmentId).toBe(environmentId);
+});
 
 it("keeps the draft on a project the screen picks as it mounts", async () => {
   using screen = setup();

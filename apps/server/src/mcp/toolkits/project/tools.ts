@@ -86,7 +86,7 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
+    "Register a folder; createWorkspaceRootIfMissing creates it. Rejects already registered folders. Without workspaceRoot, creates a git repo from title with README, icon and first commit; commitError leaves the project intact. Clone first with t3_project_clone when needed.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
@@ -163,7 +163,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model and modes. Outside a thread, pass `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow with `t3_thread_read` or `t3_thread_wait`. Cite its `link`.",
+    "Launch a top-level thread. Task in message. Inherits project/model/modes. Outside a thread pass projectId or scratch. Retry via clientRequestId, or check t3_thread_list. Follow with t3_thread_read or t3_thread_wait. Cite its link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

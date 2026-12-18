@@ -1,3 +1,4 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   foldSearchQuery,
@@ -13,6 +14,29 @@ import {
   type SearchTermsMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+
+export function commandPaletteExtensionTarget(input: {
+  readonly threadEnvironmentId: EnvironmentId | undefined;
+  readonly thread: { readonly id: ThreadId; readonly projectId: ProjectId } | null | undefined;
+  readonly draft: {
+    readonly selectedProject: Pick<EnvironmentProject, "id" | "environmentId"> | null;
+    readonly stampedEnvironmentId: EnvironmentId | null;
+  } | null;
+  readonly fallbackEnvironmentId: EnvironmentId | undefined;
+}) {
+  const draftProject = input.draft?.selectedProject;
+  const onScreenEnvironmentId =
+    input.threadEnvironmentId ??
+    draftProject?.environmentId ??
+    input.draft?.stampedEnvironmentId ??
+    null;
+  return {
+    onScreenEnvironmentId,
+    environmentId: onScreenEnvironmentId ?? input.fallbackEnvironmentId,
+    threadId: input.thread?.id,
+    projectId: input.thread?.projectId ?? draftProject?.id,
+  };
+}
 
 export interface CommandPaletteItem {
   readonly key: string;
