@@ -47,6 +47,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { makeIdleCache } from "./idleCache.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -964,7 +965,6 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  let scanCacheLoadInflight: Deferred.Deferred<void> | undefined;
   let unmergedLegacyPath: string | undefined;
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
 
@@ -1205,6 +1205,24 @@ export const make = Effect.gen(function* () {
 
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
+  const idleScanCache = yield* makeIdleCache({
+    idleMs: IDLE_CACHE_EVICTION_MS,
+    isLoaded: () => scanCacheLoaded,
+    isBusy: () => inflightScans.size > 0 || cacheDirty,
+    load: loadScanCacheFromDisk,
+    evict: () => {
+      fileCache.clear();
+      dedupeKeyCounts.clear();
+      dedupeCollisionVersion += 1;
+      sourceCache.clear();
+      coveredSince.clear();
+      lastFullScans.clear();
+      base = undefined;
+      scanCacheLoaded = false;
+    },
+    persistLock,
+  });
+  const ensureScanCacheLoaded = idleScanCache.ensureLoaded;
 
   // The saved cache supersedes older versions. Temp folders an aborted write left behind are
   // removed once idle for an hour, so a write in progress from another server survives.
@@ -1323,114 +1341,12 @@ export const make = Effect.gen(function* () {
     }
   }).pipe(
     persistLock.withPermit,
-    Effect.tap(() => (!cacheDirty ? scheduleIdleEviction : Effect.void)),
+    Effect.andThen(idleScanCache.schedule),
     Effect.withSpan("UsageService.persistCaches"),
   );
 
   let persistDebounceFiber: Fiber.Fiber<void> | undefined;
   const pendingPersists = new Set<Fiber.Fiber<void>>();
-  let disposed = false;
-  let idleEvictionFiber: Fiber.Fiber<void> | undefined;
-  let idleEvictionGeneration = 0;
-
-  const cancelIdleEviction = Effect.suspend(() => {
-    idleEvictionGeneration += 1;
-    const waiting = idleEvictionFiber;
-    idleEvictionFiber = undefined;
-    return waiting === undefined ? Effect.void : Fiber.interrupt(waiting);
-  });
-
-  const evictIfIdle = (generation: number) =>
-    Effect.sync(() => {
-      if (
-        generation !== idleEvictionGeneration ||
-        !scanCacheLoaded ||
-        inflightScans.size > 0 ||
-        scanCacheLoadInflight !== undefined ||
-        cacheDirty
-      ) {
-        return;
-      }
-      fileCache.clear();
-      dedupeKeyCounts.clear();
-      dedupeCollisionVersion += 1;
-      sourceCache.clear();
-      coveredSince.clear();
-      lastFullScans.clear();
-      base = undefined;
-      scanCacheLoaded = false;
-    }).pipe(persistLock.withPermit);
-
-  const scheduleIdleEviction = Effect.suspend(() => {
-    if (
-      disposed ||
-      !scanCacheLoaded ||
-      inflightScans.size > 0 ||
-      scanCacheLoadInflight !== undefined
-    ) {
-      return Effect.void;
-    }
-    const generation = ++idleEvictionGeneration;
-    const previous = idleEvictionFiber;
-    idleEvictionFiber = undefined;
-    return (previous === undefined ? Effect.void : Fiber.interrupt(previous)).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          if (disposed || generation !== idleEvictionGeneration) return Effect.void;
-          return Effect.forkIn(
-            Effect.interruptible(
-              Effect.sleep(Duration.millis(IDLE_CACHE_EVICTION_MS)).pipe(
-                Effect.andThen(evictIfIdle(generation)),
-              ),
-            ).pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  if (generation === idleEvictionGeneration) idleEvictionFiber = undefined;
-                }),
-              ),
-            ),
-            serviceScope,
-          ).pipe(
-            Effect.map((fiber) => {
-              if (generation === idleEvictionGeneration) idleEvictionFiber = fiber;
-            }),
-          );
-        }),
-      ),
-    );
-  });
-
-  // Share concurrent loads so readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded: Effect.Effect<void> = Effect.suspend(() => {
-    if (scanCacheLoaded) return Effect.void;
-    return Effect.uninterruptible(
-      Effect.gen(function* () {
-        if (scanCacheLoaded) return undefined;
-        if (scanCacheLoadInflight !== undefined) return scanCacheLoadInflight;
-        const loading = Deferred.makeUnsafe<void>();
-        scanCacheLoadInflight = loading;
-        yield* loadScanCacheFromDisk.pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              if (scanCacheLoadInflight === loading) scanCacheLoadInflight = undefined;
-            }).pipe(
-              Effect.andThen(
-                Exit.isSuccess(exit) && inflightScans.size === 0
-                  ? scheduleIdleEviction
-                  : Effect.void,
-              ),
-              Effect.andThen(Deferred.done(loading, exit)),
-            ),
-          ),
-          Effect.forkIn(serviceScope),
-        );
-        return loading;
-      }),
-    ).pipe(
-      Effect.flatMap((loading) => (loading === undefined ? Effect.void : Deferred.await(loading))),
-    );
-  });
-
   const trackPersist = (effect: Effect.Effect<void>) =>
     Effect.forkDetach(effect).pipe(
       Effect.map((fiber) => {
@@ -1483,11 +1399,7 @@ export const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      disposed = true;
-    }).pipe(Effect.andThen(cancelIdleEviction), Effect.andThen(awaitPersisted)),
-  );
+  yield* Effect.addFinalizer(() => idleScanCache.dispose.pipe(Effect.andThen(awaitPersisted)));
 
   /**
    * Reads run concurrently, and the caller stores updates in walk order rather
@@ -2757,7 +2669,7 @@ export const make = Effect.gen(function* () {
         // Register and fork atomically so cancellation cannot leave a Deferred without a scan.
         const created = Deferred.makeUnsafe<UsageSummary, UsageReadError>();
         inflightScans.set(key, created);
-        yield* cancelIdleEviction;
+        yield* idleScanCache.cancel;
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
         yield* readWindow(input, settings, provisional).pipe(
@@ -2768,7 +2680,7 @@ export const make = Effect.gen(function* () {
                   inflightScans.delete(key);
                 }),
               ),
-              Effect.andThen(scheduleIdleEviction),
+              Effect.andThen(idleScanCache.schedule),
               Effect.andThen(Deferred.done(created, exit)),
             ),
           ),
