@@ -411,6 +411,66 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
+      "README.rst:4",
+    ],
+    [
+      'notes.txt:3: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "notes.txt:3",
+    ],
+  ])("opens the file of the Docutils message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    ["README.rst:4: D001 Line too long", "README.rst:4"],
+    ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
+  ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
+    ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
+  ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start, end: start + path.length },
+    ]);
+  });
+
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
@@ -469,6 +529,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
@@ -1081,6 +1142,18 @@ describe("extractTerminalLinks", () => {
         end: text.length,
         fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
       },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.fish (line 12): ", "./deploy.fish:12"],
+    ["~/.config/fish/config.fish (line 12): ", "~/.config/fish/config.fish:12"],
+    ["see ./deploy.fish (line 12", "./deploy.fish"],
+  ])("reads the line from fish's parenthesized line after a path in %j", (line, text) => {
+    const path = text.replace(/:\d+$/u, "");
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
     ]);
   });
 

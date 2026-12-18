@@ -768,3 +768,83 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "a worktree child of a root thread with more than 8 discovered repositories skips a broken one",
+  () =>
+    withGitRepo("launch-child-broken-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const count = 9;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = Array.from({ length: count }, (_, index) =>
+          path.join(umbrella, `repo${index + 1}`),
+        );
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        // Make one auto-discovered nested repository unable to create a worktree.
+        yield* fs.writeFileString(path.join(repositories.at(-1)!, ".git", "worktrees"), "");
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-broken-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const childRepositories = yield* launches.childWorktreeRepositories({
+              projectId,
+              parentWorktreePath: null,
+            });
+            const launched = yield* launches.launch({
+              ...launchInput({
+                command: "launch:child-broken",
+                thread: "thread:child-broken",
+                message: "Start",
+                workspace: {
+                  type: "worktree",
+                  baseRef: "HEAD",
+                  // As delegate_task passes them for a parent at the project root.
+                  ...(childRepositories === undefined
+                    ? {}
+                    : { repositories: childRepositories, discoveredOptional: true }),
+                },
+              }),
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            const settled = yield* preparationSettled(launched.threadId);
+            assert.equal(settled.runs[0]?.status, "starting");
+            const worktreePath = settled.thread.worktreePath;
+            assert(worktreePath !== null);
+            const createdFolder = yield* taskFolders.find(worktreePath);
+            assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);

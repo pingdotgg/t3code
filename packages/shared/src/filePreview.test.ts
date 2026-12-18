@@ -276,6 +276,7 @@ describe("attachment preview classification", () => {
     ["Snakefile", "application/octet-stream", "text"],
     ["defs.bzl", "", "text"],
     ["flake.nix", "", "text"],
+    ["build.zig.zon", "application/octet-stream", "text"],
     ["App.csproj", "application/octet-stream", "text"],
     ["App.sln", "", "text"],
     ["App.slnx", "", "text"],

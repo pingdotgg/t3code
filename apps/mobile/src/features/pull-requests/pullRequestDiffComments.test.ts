@@ -83,6 +83,9 @@ describe("PR comments in continuous native diffs", () => {
       "new",
       "draft:draft",
     ]);
+    expect(
+      annotated.rows.filter((row) => row.kind === "comment").map((row) => row.filePath),
+    ).toEqual(["a.ts", "a.ts"]);
     expect(annotated.commentTargetsByRowId).toBe(data.commentTargetsByRowId);
   });
 });
