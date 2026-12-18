@@ -187,6 +187,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+    // The t3 command in WSL runs whichever runtime the backend selected last.
+    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/current`)}`);
+    expect(current.stdout.trim()).toBe(fixture.runtimeId);
   });
 
   it("reinstalls a cache whose executable was truncated", () => {
