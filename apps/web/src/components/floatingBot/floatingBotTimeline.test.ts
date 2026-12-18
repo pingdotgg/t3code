@@ -63,7 +63,10 @@ function userMessage(
   fields: Fields,
   text: string,
   sender: Partial<
-    Pick<Extract<OrchestrationV2TurnItem, { type: "user_message" }>, "createdBy" | "creationSource">
+    Pick<
+      Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+      "createdBy" | "creationSource" | "inputIntent"
+    >
   > = {},
 ): OrchestrationV2TurnItem {
   return {
@@ -168,6 +171,18 @@ describe("floatingBotTimeline", () => {
     ];
     expect(bubblesOf(local, [RUN_ID])).toEqual(["오늘 일정 알려줘"]);
     expect(bubblesOf(local)).toEqual(["오늘 일정 알려줘", "오늘은 회의가 두 건 있습니다."]);
+
+    // A message that steers the run does not end the exchange, so the text before it is no reply.
+    const turn = { providerTurnId: "turn-2" as ProviderTurnId };
+    expect(
+      bubblesOf([
+        userMessage(baseFields("u1", 1), "배포해 줘"),
+        assistantMessage(baseFields("a1", 2), "로그부터 보겠습니다."),
+        userMessage(baseFields("u2", 3), "스테이징에만", { inputIntent: "steer" }),
+        sendMessage(baseFields("dt1", 4, turn), "스테이징에 배포했습니다.", true),
+        assistantMessage(baseFields("a2", 5, turn), "스테이징에 배포했습니다."),
+      ]),
+    ).toEqual(["배포해 줘", "스테이징에만", "스테이징에 배포했습니다."]);
 
     const synced = { runId: null };
     expect(

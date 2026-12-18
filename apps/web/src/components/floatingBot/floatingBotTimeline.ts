@@ -68,6 +68,11 @@ function isWrittenByUser(item: UserMessageItem): boolean {
   return item.createdBy === "user" && item.scheduledTaskId === undefined;
 }
 
+/** A message that joined the run in progress instead of opening an exchange of its own. */
+function isSteer(item: UserMessageItem): boolean {
+  return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer";
+}
+
 /**
  * The replies the bot left as plain text, at most one per exchange: the last text after a message
  * the user wrote, when the bot ended that exchange without sending its reply. History from another
@@ -90,8 +95,12 @@ function unsentReplyItemIds(
   };
   for (const { item } of rows) {
     if (item.type === "user_message") {
-      closeExchange();
-      askedByUser = isWrittenByUser(item);
+      if (isSteer(item)) {
+        askedByUser ||= isWrittenByUser(item);
+      } else {
+        closeExchange();
+        askedByUser = isWrittenByUser(item);
+      }
     } else if (item.type === "assistant_message") {
       if (sentReplyMeta.has(item.id)) {
         replySent = true;

@@ -774,10 +774,21 @@ function FloatingBotAirFloatShell({
     };
   }, [ownerWindow, popupContainer, desktopPanel, endGesture]);
 
-  const handleDockPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+  // A menu opened from the dock is its child in React, so its events arrive here, but it is not
+  // inside the dock's element. Capturing the pointer for it would swallow the click on its item.
+  const isDockSurface = (
+    event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>,
+  ) => {
     const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-    if (targetEl?.closest(DOCK_CONTROL_SELECTOR)) return;
+    return (
+      targetEl !== null &&
+      event.currentTarget.contains(targetEl) &&
+      targetEl.closest(DOCK_CONTROL_SELECTOR) === null
+    );
+  };
+
+  const handleDockPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !isDockSurface(event)) return;
     event.preventDefault();
     if (desktopPanel && lastIgnoreMouseRef.current !== false) {
       lastIgnoreMouseRef.current = false;
@@ -832,8 +843,7 @@ function FloatingBotAirFloatShell({
   };
 
   const handleDockDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-    if (targetEl?.closest(DOCK_CONTROL_SELECTOR)) return;
+    if (!isDockSurface(event)) return;
     setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
   };
   const dockDragHandlers: FloatingBotDockDragHandlers = {

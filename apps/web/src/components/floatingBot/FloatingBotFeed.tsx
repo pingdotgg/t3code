@@ -172,7 +172,11 @@ export function FloatingBotFeed({
           .filter(
             (opt) =>
               visibleTurnItems.some(
-                ({ item }) => item.type === "user_message" && item.messageId === opt.id,
+                ({ item }) =>
+                  item.type === "user_message" &&
+                  item.messageId === opt.id &&
+                  // A queued message has no bubble of its own until its run starts.
+                  !(item.inputIntent === "queued_turn" && item.status === "pending"),
               ) ||
               (projection?.runs.some(
                 (run) =>
