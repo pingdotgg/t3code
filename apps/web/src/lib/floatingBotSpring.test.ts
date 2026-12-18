@@ -63,12 +63,14 @@ describe("floatingBotSpring", () => {
     });
   });
 
-  it("hands scrolling bubbles to the feed mask at full size and keeps empty air click-through", () => {
+  it("hands scrolling bubbles to the feed mask, cut only where it hides them, and keeps empty air click-through", () => {
     const frame = buildFloatingBotGlassFrame({
       elements: [
         { role: "header", x: 12, y: 6, width: 380, height: 26, cornerRadius: 13 },
         // Scrolled far above the viewport — omitted
         { role: "bubble", x: 12, y: -200, width: 300, height: 30, cornerRadius: 16 },
+        // Far taller than the feed: its glass stops 24px past the mask's outer stop
+        { role: "bubble", x: 12, y: -300, width: 300, height: 400, cornerRadius: 16 },
         // Crossing the top edge: stays whole, the mask fades it
         { role: "bubble", x: 12, y: 20, width: 300, height: 32, cornerRadius: 16 },
         // Fully visible bubble
@@ -94,6 +96,7 @@ describe("floatingBotSpring", () => {
     expect(frame.feedRects).toEqual([
       { x: 92, y: 180, width: 300, height: 40, cornerRadius: 16, opacity: 1 },
       { x: 12, y: 20, width: 300, height: 32, cornerRadius: 16, opacity: 1 },
+      { x: 12, y: 16, width: 300, height: 84, cornerRadius: 16, opacity: 1 },
     ]);
     // Scrolled content fades in below the top edge. Nothing crosses the bottom edge at rest,
     // so its fade sits outside the viewport and only softens the last bubble's shadow.
