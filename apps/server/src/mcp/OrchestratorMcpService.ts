@@ -102,6 +102,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -290,6 +291,9 @@ export class OrchestratorMcpService extends Context.Service<
 >()("t3/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
+
+const resetField = (usageLimitResetAt: string | undefined) =>
+  usageLimitResetAt === undefined ? {} : { usageLimitResetAt };
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
@@ -1606,6 +1610,35 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  // The runtime's own queue, so a refusal here matches what a start would meet.
+  const launches = Option.getOrUndefined(
+    yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
+  );
+  const usageLimitResets = Effect.map(launches?.quotaBlocks ?? Effect.succeed([]), (blocks) => {
+    const refusedUntil = (
+      instanceId: ModelSelection["instanceId"],
+      matches: (model: string | null) => boolean,
+    ) => {
+      const until = blocks.reduce(
+        (latest, [blocked, model, refused]) =>
+          blocked === instanceId && refused !== null && matches(model)
+            ? Math.max(latest, refused)
+            : latest,
+        0,
+      );
+      return until === 0 ? undefined : DateTime.formatIso(DateTime.makeUnsafe(until));
+    };
+    return {
+      /** Every model of the instance is refused until then. */
+      instance: (instanceId: ModelSelection["instanceId"]) =>
+        refusedUntil(instanceId, (model) => model === null),
+      /** This model alone is refused until then. */
+      model: (instanceId: ModelSelection["instanceId"], model: string) =>
+        refusedUntil(instanceId, (blocked) => blocked === model),
+      target: ({ instanceId, model }: Pick<ModelSelection, "instanceId" | "model">) =>
+        refusedUntil(instanceId, (blocked) => blocked === null || blocked === model),
+    };
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2337,6 +2370,10 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const startHold =
+      status === "starting" && launches !== undefined && childRun?.activeAttemptId != null
+        ? yield* launches.startHold(childRun.activeAttemptId)
+        : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2376,6 +2413,17 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(startHold === undefined
+        ? {}
+        : {
+            startHeld: {
+              until:
+                startHold.until === null
+                  ? null
+                  : DateTime.formatIso(DateTime.makeUnsafe(startHold.until)),
+              reason: startHold.reason,
+            },
+          }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -3253,6 +3301,7 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const usageLimits = yield* usageLimitResets;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -3303,6 +3352,7 @@ const make = Effect.gen(function* () {
                   : { label: model.name }),
                 ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                ...resetField(usageLimits.model(provider.instanceId, model.slug)),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
@@ -3313,6 +3363,7 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...resetField(usageLimits.instance(provider.instanceId)),
           };
         }),
         features: {
@@ -3385,6 +3436,16 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // A replay starts nothing, so only a new child is refused for a limit.
+      const limitedUntil = isRetryOfAcceptedDelegation
+        ? undefined
+        : (yield* usageLimitResets).target(target.modelSelection);
+      if (limitedUntil !== undefined) {
+        return yield* failure(
+          "provider_unavailable",
+          `Provider ${target.modelSelection.instanceId} has reached its usage limit for ${target.modelSelection.model}, which resets at ${limitedUntil}. Delegate to another provider or model, or try again after the reset.`,
+        );
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

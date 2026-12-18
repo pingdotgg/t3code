@@ -308,6 +308,15 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  startHeld: Schema.optional(
+    Schema.Struct({
+      until: Schema.NullOr(IsoDateTime),
+      reason: Schema.Literals(["usage_limit", "provider_busy"]),
+    }).annotate({
+      description:
+        "Set while a starting child waits for its provider to accept new work. `until` is when that is expected, or null when unknown.",
+    }),
+  ),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -754,6 +763,11 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+const OrchestratorMcpUsageLimitResetAt = IsoDateTime.annotate({
+  description:
+    "Set while a usage limit is reached: delegate_task refuses this provider or model until then.",
+});
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -766,6 +780,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
@@ -774,6 +789,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 

@@ -186,6 +186,91 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a confirmed reset over five minutes away refuses a delegated start, and a nearer one queues it",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const slot = { capacity: 4, release: Effect.void };
+      const context = { timedRetries: new Map<string, number>() };
+      const resetIn = (duration: Duration.Input) =>
+        Effect.map(DateTime.now, (now) =>
+          DateTime.formatIso(DateTime.addDuration(now, Duration.fromInputUnsafe(duration))),
+        );
+      const limited = Effect.fnUntraced(function* (instance: ProviderInstanceId, resetAt: string) {
+        const now = yield* DateTime.now;
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make(`limit:${instance}`),
+            providerThreadId,
+            startedAt: now,
+            status: "failed",
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              code: "usageLimitExceeded",
+              message: "You've hit your usage limit.",
+              retryable: false,
+              resetAt,
+            },
+          },
+          context,
+        );
+      });
+      const start = (instance: ProviderInstanceId, attempt: string) =>
+        launches.acquire(instance, threadId, RunAttemptId.make(attempt), slot).pipe(
+          Effect.flatMap((admission) =>
+            admission.limitedUntil === undefined
+              ? Effect.as(admission.valid, "started" as const)
+              : Effect.succeed(DateTime.formatIso(DateTime.makeUnsafe(admission.limitedUntil))),
+          ),
+          Effect.scoped,
+        );
+
+      // After a restart the stored limit is only a candidate: one start probes it.
+      const weekly = ProviderInstanceId.make("codex");
+      const reset = yield* resetIn("3 days");
+      yield* launches.observe(weekly, {
+        resetAt: reset,
+        updatedAt: yield* DateTime.now,
+        model: "gpt-test",
+      });
+      const probe = RunAttemptId.make("probe");
+      const probing = yield* launches.acquire(weekly, threadId, probe, slot);
+      assert.isTrue(yield* probing.valid);
+      const sibling = yield* start(weekly, "sibling").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 minute");
+      assert.isUndefined(sibling.pollUnsafe());
+      assert.deepEqual(yield* launches.startHold(RunAttemptId.make("sibling")), {
+        until: null,
+        reason: "provider_busy",
+      });
+      // The probe's failure confirms the reset while the sibling waits.
+      yield* limited(weekly, reset);
+      yield* launches.finish(probe, false);
+      assert.equal(yield* Fiber.join(sibling), reset);
+      assert.equal(yield* start(weekly, "later"), reset);
+
+      const hourly = ProviderInstanceId.make("claudeAgent");
+      const soon = yield* resetIn("4 minutes");
+      yield* limited(hourly, soon);
+      const queued = yield* start(hourly, "queued").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("3 minutes");
+      assert.isUndefined(queued.pollUnsafe());
+      assert.deepEqual(yield* launches.startHold(RunAttemptId.make("queued")), {
+        until: Date.parse(soon),
+        reason: "usage_limit",
+      });
+      yield* TestClock.adjust("1 minute");
+      assert.equal(yield* Fiber.join(queued), "started");
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");
