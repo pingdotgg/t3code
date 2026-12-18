@@ -2760,33 +2760,30 @@ const make = Effect.gen(function* () {
             /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
           );
         });
-        const prefixesByThread = new Map<ThreadId, Set<string>>();
-        for (const prefix of prefixes) {
-          const threadId = threadIdByPrefix.get(prefix);
-          if (threadId === undefined) continue;
-          const owned = prefixesByThread.get(threadId) ?? new Set<string>();
-          owned.add(prefix);
-          prefixesByThread.set(threadId, owned);
-        }
-        const refsByThread = new Map<ThreadId, string[]>();
-        for (const ref of refs) {
-          const threadId = threadIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
-          if (threadId === undefined) continue;
-          const owned = refsByThread.get(threadId) ?? [];
-          owned.push(ref);
-          refsByThread.set(threadId, owned);
-        }
-        const scopeIdsByThread = new Map<ThreadId, Set<string>>();
-        for (const scopeId of scopeIds) {
-          const threadId = threadIdByScopeId.get(scopeId);
-          if (threadId === undefined) continue;
-          const owned = scopeIdsByThread.get(threadId) ?? new Set<string>();
-          owned.add(scopeId);
-          scopeIdsByThread.set(threadId, owned);
-        }
+        const byThread = new Map<
+          ThreadId,
+          { prefixes: Set<string>; refs: string[]; scopeIds: Set<string> }
+        >();
+        const bucket = (threadId: ThreadId | undefined) => {
+          if (threadId === undefined) return undefined;
+          let entry = byThread.get(threadId);
+          if (entry === undefined) {
+            entry = { prefixes: new Set(), refs: [], scopeIds: new Set() };
+            byThread.set(threadId, entry);
+          }
+          return entry;
+        };
+        for (const prefix of prefixes) bucket(threadIdByPrefix.get(prefix))?.prefixes.add(prefix);
+        for (const ref of refs)
+          bucket(threadIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1)))?.refs.push(ref);
+        for (const scopeId of scopeIds)
+          bucket(threadIdByScopeId.get(scopeId))?.scopeIds.add(scopeId);
         let removedRefCount = 0;
-        for (const [threadId, threadPrefixes] of prefixesByThread) {
-          if (skippedThreadIds.has(threadId)) continue;
+        for (const [
+          threadId,
+          { prefixes: threadPrefixes, refs: threadRefs, scopeIds: threadScopeIds },
+        ] of byThread) {
+          if (threadPrefixes.size === 0 || skippedThreadIds.has(threadId)) continue;
           const deletedAt = deletedAtByThread.get(threadId);
           if (deletedAt === undefined) continue;
           yield* threadCommands.withLock(
@@ -2798,7 +2795,6 @@ const make = Effect.gen(function* () {
                 return;
               }
               yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, threadPrefixes);
-              const threadRefs = refsByThread.get(threadId) ?? [];
               if (threadRefs.length > 0) {
                 yield* git.execute({
                   operation: "StorageCleanup.deleteCheckpointRefs",
@@ -2812,7 +2808,7 @@ const make = Effect.gen(function* () {
               // A cut-off listing can hide refs of any scope; the next sweep lists what is left.
               if (result.stdoutTruncated) return;
               const cleaned = cleanedScopeIdsByThread.get(threadId) ?? new Set<string>();
-              for (const scopeId of scopeIdsByThread.get(threadId) ?? []) cleaned.add(scopeId);
+              for (const scopeId of threadScopeIds) cleaned.add(scopeId);
               // Refs found here prove this repository held the scope, wherever its cwd sat in it.
               for (const ref of threadRefs) {
                 const scopeId = scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
