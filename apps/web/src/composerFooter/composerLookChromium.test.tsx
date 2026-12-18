@@ -593,7 +593,7 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
       expect(glass.listAlpha).toBe(0);
       expect(glass.backdropFilter).toContain("blur(28px)");
       expect(glass.backdropFilter).toContain("saturate(1.6)");
-      expect(glass.borderRadius).toBe("16px");
+      expect(glass.borderRadius).toBe(theme.id === CUE_THEME.id ? "18px" : "16px");
       expect(glass.translate).toBe("0px -4px");
     }
 

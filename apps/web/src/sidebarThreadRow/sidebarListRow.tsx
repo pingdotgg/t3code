@@ -28,7 +28,9 @@ export const SIDEBAR_LIST_ROW_REST = "text-sidebar-foreground hover:bg-sidebar-r
 export function sidebarListRowTitleClassName(isActive: boolean) {
   return cn(
     "min-w-0 flex-1 truncate text-sm",
-    isActive ? "text-foreground" : cn(SIDEBAR_ROW_TEXT, "group-hover/sidebar-row:text-foreground"),
+    isActive
+      ? "font-medium text-foreground"
+      : cn(SIDEBAR_ROW_TEXT, "group-hover/sidebar-row:text-foreground"),
   );
 }
 

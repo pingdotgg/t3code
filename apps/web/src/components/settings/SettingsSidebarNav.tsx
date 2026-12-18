@@ -522,7 +522,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       <h3
                         id={`settings-nav-group-${index}`}
                         className={cn(
-                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                          "px-2 text-xs font-medium text-sidebar-muted-foreground/75",
                           group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
                         )}
                       >
@@ -552,6 +552,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   <span
                                     className={cn(
                                       "truncate",
+                                      isActive
+                                        ? "font-semibold text-sidebar-foreground"
+                                        : "font-normal text-sidebar-muted-foreground group-hover/menu-item:text-sidebar-foreground",
                                       !compactSearchOpen && "max-md:sr-only",
                                     )}
                                   >

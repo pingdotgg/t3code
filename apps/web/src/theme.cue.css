@@ -44,6 +44,8 @@
  * Palette roles alias packages/shared/src/cueTheme.ts so the theme editor stays
  * the one place to change them; the rest are set per mode below. */
 html[data-theme-id="cue"] {
+  --radius: 0.625rem;
+  --control-radius: 0.625rem;
   --bg-canvas: var(--app-theme-canvas);
   --bg-sidebar: var(--app-theme-sidebar);
   --bg-elevated: var(--app-theme-surface);
@@ -69,6 +71,7 @@ html[data-theme-id="cue"] {
 }
 
 html[data-theme-id="cue"]:not(.dark) {
+  --sidebar-divider: color-mix(in srgb, var(--text-primary) 6%, transparent);
   --bg-right-panel: #e1dcd2;
   --status-active: #2a5984;
   --status-done: #326134;
@@ -201,6 +204,11 @@ html[data-theme-id="cue"] {
   }
 }
 
+html[data-theme-id="cue"]:not(.dark) [data-app-sidebar] {
+  --sidebar-border: var(--sidebar-divider);
+  border-color: var(--sidebar-divider);
+}
+
 /* Sidebar vibrancy for the macOS desktop app. The window paints native vibrancy
  * behind the page (`apps/desktop/src/window/CueWindowVibrancy.ts`), and
  * `sidebarVibrancy/sidebarVibrancy.ts` marks the document there. Only with Cue,
@@ -330,6 +338,16 @@ html[data-theme-id="cue"].dark
   color: var(--bg-sidebar);
 }
 
+html[data-theme-id="cue"]:not(.dark)
+  :is(.dropdown-glass, [data-slot="popover-popup"]):not(
+    :has([data-model-picker-effort]),
+    .shadow-none
+  ) {
+  box-shadow:
+    0 10px 28px -12px rgb(35 42 38 / 14%),
+    0 2px 6px -2px rgb(35 42 38 / 6%);
+}
+
 /* Composer docked model picker: frosted glass drop-up matching the sidebar's
  * `--glass-opacity` curve (17% tint at 40%, 34% at default 80%, solid at 100%)
  * across every bundled theme; custom user themes keep full control. Clears inner
@@ -337,7 +355,7 @@ html[data-theme-id="cue"].dark
  * left-aligned trigger, and falls back to solid at 100% glass or without blur. */
 html:not([data-theme-custom="true"]) [data-slot="popover-popup"]:has([data-model-picker-effort]) {
   --muted: transparent;
-  border-radius: 1rem;
+  border-radius: var(--radius-2xl);
   background: color-mix(
     in srgb,
     var(--popover)
@@ -382,7 +400,7 @@ html:not([data-theme-custom="true"]) [data-slot="popover-popup"]:has([data-model
   }
 
   & [data-slot="popover-viewport"] {
-    border-radius: calc(1rem - 1px);
+    border-radius: calc(var(--radius-2xl) - 1px);
   }
 
   & [data-model-picker-sidebar],

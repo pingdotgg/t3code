@@ -225,8 +225,8 @@ const CUE_SIDEBAR = {
   light: {
     sidebar: rgbaOf(LIGHT_COLORS.sidebar, 1),
     row: rgbaOf(LIGHT_COLORS.sidebarRowSelected, 1),
-    edge: rgbaOf(LIGHT_COLORS.sidebarBorder, 1),
-    border: rgbaOf(LIGHT_COLORS.sidebarBorder, 1),
+    edge: rgbaOf(LIGHT_COLORS.text, 0.06),
+    border: rgbaOf(LIGHT_COLORS.text, 0.06),
     text: rgbaOf(LIGHT_COLORS.sidebarForeground, 1),
   },
   dark: {
