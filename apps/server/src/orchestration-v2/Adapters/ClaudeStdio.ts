@@ -15,6 +15,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
@@ -65,6 +66,21 @@ const stringify = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown)
 const decodeCatalog = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ time: Schema.Number, catalog: Schema.NullOr(Catalog) })),
 );
+
+// Claude Code's MCP_DISCOVERY_CACHE_TTL_S and MCP_DISCOVERY_CACHE_MAX_STALE_S defaults.
+const refreshMs = 15 * 60_000;
+const maxAgeMs = 4 * 60 * 60_000;
+
+function catalogTtl(catalog: typeof Catalog.Type) {
+  const results = [catalog.handshake, ...Object.values(catalog.pages).map((page) => page.result)];
+  const hints = results.flatMap((result) =>
+    Predicate.isReadonlyObject(result) && typeof result.ttlMs === "number" ? [result.ttlMs] : [],
+  );
+  return hints.length ? Math.max(refreshMs, Math.min(...hints)) : refreshMs;
+}
+
+const credentialName = /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION)$/i;
+
 const hasPolicy = (s: Record<string, unknown>) =>
   s.allowedMcpServers !== undefined ||
   s.deniedMcpServers !== undefined ||
@@ -253,6 +269,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const now = yield* Clock.currentTimeMillis;
+    const runFork = Effect.runForkWith(yield* Effect.context<never>());
     const platform = yield* HostProcess.Platform;
     const root = (yield* path.toFileUrl(cwd)).href;
     const startupMs = timeoutMs(source.environment.MCP_TIMEOUT, 30_000);
@@ -281,29 +298,37 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         )
       )
         continue;
-      // Settings can select a backend. The inherited environment also contains per-session IDs.
+      const environment: NodeJS.ProcessEnv = {
+        ...source.environment,
+        CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
+        ...mcpServerVariableRecord(transport.env),
+      };
+      // Hash the credentials the command receives, without per-session IDs.
+      const credentials = Object.keys(environment)
+        .filter((key) => credentialName.test(key) && environment[key] !== undefined)
+        .sort()
+        .map((key) => [key, environment[key]]);
       const hash = NodeCrypto.createHash("sha256")
         .update(
           stringify([
             session.providerInstanceId,
             source.local,
             source.settingsEnv,
+            credentials,
             name,
             transport,
           ]),
         )
         .digest("hex");
       const file = path.join(directory, hash);
+      const stale = file + ".stale";
       const readCatalog = fs.readFileString(file).pipe(
         Effect.flatMap(decodeCatalog),
         Effect.orElseSucceed(() => undefined),
       );
       const saved = yield* readCatalog;
-      const environment = {
-        ...source.environment,
-        CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
-        ...mcpServerVariableRecord(transport.env),
-      };
+      const age = saved ? now - saved.time : Infinity;
+      const catalog = age < maxAgeMs ? saved?.catalog : undefined;
       const command = yield* resolveSpawnCommand(transport.command, transport.args, {
         env: environment,
       });
@@ -341,7 +366,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
       const server = { name, transport, fromClaude };
-      if (!saved || now - saved.time > 30 * 60_000) {
+      if (age >= (catalog ? catalogTtl(catalog) : refreshMs) || (yield* fs.exists(stale))) {
         // A session can lose access even before its delayed discovery starts.
         const revoked = yield* Deferred.make<void>();
         routes.discoveries.set(server, revoked);
@@ -373,6 +398,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
               const temp = file + "." + NodeCrypto.randomUUID();
               yield* fs.writeFileString(temp, safe, { mode: 0o600, flag: "wx" });
               yield* fs.rename(temp, file);
+              yield* fs.remove(stale, { force: true });
             }).pipe(
               Effect.ignore,
               Effect.raceFirst(Deferred.await(revoked)),
@@ -381,12 +407,19 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
           }).pipe(Effect.ensuring(Effect.sync(() => routes.discoveries.delete(server)))),
         );
       }
-      if (!saved?.catalog) continue;
+      if (!catalog) continue;
       const id = "~" + NodeCrypto.randomUUID();
       const route = yield* makeStdioRoute(
         server,
-        connect,
-        saved.catalog,
+        (push) =>
+          connect((event) => {
+            if (event.method?.endsWith("/list_changed"))
+              runFork(
+                fs.writeFileString(stale, "", { mode: 0o600, flag: "wx" }).pipe(Effect.ignore),
+              );
+            push(event);
+          }),
+        catalog,
         NodeCrypto.randomUUID(),
         forget,
         startupMs,
@@ -435,9 +468,7 @@ function exposesSecret(
         : [],
     ) ?? []),
     ...transport.env.map((v) => v.value),
-    ...Object.entries(env).flatMap(([key, s]) =>
-      s && /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION)$/i.test(key) ? [s] : [],
-    ),
+    ...Object.entries(env).flatMap(([key, s]) => (s && credentialName.test(key) ? [s] : [])),
   ];
   return secrets.some((s) => s && text.includes(JSON.stringify(s).slice(1, -1)));
 }
