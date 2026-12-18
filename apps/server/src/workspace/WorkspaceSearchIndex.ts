@@ -1530,7 +1530,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const readIgnoreFile = Effect.fn("WorkspaceSearchIndex.readIgnoreFile")(function* (
       directory: string,
     ) {
-      if (ignoreFiles.has(directory)) return ignoreFiles.get(directory);
       const contents = yield* fileSystem
         .readFileString(path.join(cwd, directory, ".ignore"))
         .pipe(Effect.option);
@@ -1545,9 +1544,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const segments = relativePath.split("/");
       for (let ancestor = segments.length - 1; ancestor >= 0; ancestor -= 1) {
         const directory = segments.slice(0, ancestor).join("/");
-        const file = yield* readIgnoreFile(directory);
+        const file = ignoreFiles.has(directory)
+          ? ignoreFiles.get(directory)
+          : yield* readIgnoreFile(directory);
+        if (!file) continue;
         const relative = directory ? relativePath.slice(directory.length + 1) : relativePath;
-        const decision = file?.decide(relative, isFolder);
+        const decision = file.decide(relative, isFolder);
         if (decision) return decision;
       }
       return undefined;
