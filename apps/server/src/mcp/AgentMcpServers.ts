@@ -6,13 +6,12 @@ import {
   ClaudeSettings,
   CodexSettings,
   ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
   resolveProviderInstanceEnabled,
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -27,6 +26,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as McpServerIcons from "./McpServerIcons.ts";
 
@@ -225,22 +225,16 @@ interface ConfigFile {
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
-/** Each enabled instance of a driver, the unconfigured default one included. */
-function enabledInstances(
-  providerInstances: ServerSettings["providerInstances"],
+const enabledInstances = (
+  providerInstances: ProviderInstanceConfigMap,
   driver: "claudeAgent" | "codex",
-) {
-  const instances = Object.values(providerInstances).filter(
-    (instance) => instance.driver === driver,
+) =>
+  Object.values(providerInstances).filter(
+    (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
   );
-  if (!Object.hasOwn(providerInstances, ProviderInstanceId.make(driver))) {
-    instances.push({ driver: ProviderDriverKind.make(driver) });
-  }
-  return instances.filter(resolveProviderInstanceEnabled);
-}
 
 const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
-  providerInstances: ServerSettings["providerInstances"],
+  providerInstances: ProviderInstanceConfigMap,
 ) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -271,8 +265,11 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isNone(config)) continue;
     const codexHome = variable(instance, "CODEX_HOME");
+    // Managed Codex keeps its configured shared home and sets CODEX_HOME itself at launch.
     const settings =
-      config.value.homePath.trim().length === 0 && codexHome.length > 0
+      config.value.setupMode !== "managed" &&
+      config.value.homePath.trim().length === 0 &&
+      codexHome.length > 0
         ? { ...config.value, homePath: codexHome }
         : config.value;
     // A shadow home links the shared home's config.toml.
@@ -354,9 +351,11 @@ const make = Effect.gen(function* () {
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
   const list = Effect.fn("AgentMcpServers.list")(function* () {
-    // Unreadable settings name no Claude or Codex instance, so no file of theirs is offered.
-    const { providerInstances } = yield* serverSettings.getSettings.pipe(
-      Effect.orElseSucceed(() => ({ providerInstances: {} })),
+    // The instances the registry runs, project-enabled ones included. Unreadable settings name
+    // no Claude or Codex instance, so no file of theirs is offered.
+    const providerInstances = yield* serverSettings.getSettings.pipe(
+      Effect.map(deriveProviderInstanceConfigMap),
+      Effect.orElseSucceed((): ProviderInstanceConfigMap => ({})),
     );
     return yield* listFrom(fs, icons, providerInstances).pipe(
       Effect.provideService(Path.Path, path),
@@ -370,7 +369,7 @@ export const layer = Layer.effect(AgentMcpServers, make);
 const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
   fs: FileSystem.FileSystem,
   icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
-  providerInstances: ServerSettings["providerInstances"],
+  providerInstances: ProviderInstanceConfigMap,
 ) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) =>

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -274,4 +274,80 @@ it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Cod
       ),
     ),
   ),
+);
+
+const serverNamesWith = (
+  settings: (home: string) => Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0],
+  files: Record<string, string>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    for (const [file, text] of Object.entries(files)) {
+      yield* fs.makeDirectory(path.dirname(path.join(home, file)), { recursive: true });
+      yield* fs.writeFileString(path.join(home, file), text);
+    }
+    const { servers } = yield* AgentMcpServers.AgentMcpServers.pipe(
+      Effect.flatMap((agentServers) => agentServers.list),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        AgentMcpServers.layer.pipe(
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest(settings(home))),
+        ),
+      ),
+    );
+    return servers.map(({ name }) => name);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+it.effect("reads an instance turned off machine-wide but enabled for a project", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      () => ({
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: false,
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+          },
+        },
+        projectSettingsOverrides: {
+          [ProjectId.make("project-1")]: {
+            providerInstances: { [ProviderInstanceId.make("claudeAgent")]: { enabled: true } },
+          },
+        },
+      }),
+      { ".claude.json": JSON.stringify({ mcpServers: { "project-only": { command: "echo" } } }) },
+    );
+    assert.deepStrictEqual(names, ["project-only"]);
+  }),
+);
+
+it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrides", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      (home) => ({
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: false,
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { setupMode: "managed" },
+            environment: [{ name: "CODEX_HOME", value: `${home}/other`, sensitive: false }],
+          },
+        },
+      }),
+      {
+        ".codex/config.toml": '[mcp_servers.managed-home]\ncommand = "echo"\n',
+        "other/config.toml": '[mcp_servers.other-home]\ncommand = "echo"\n',
+      },
+    );
+    assert.deepStrictEqual(names, ["managed-home"]);
+  }),
 );
