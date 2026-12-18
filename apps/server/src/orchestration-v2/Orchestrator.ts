@@ -198,6 +198,7 @@ import {
   decideFullGuestMessage,
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
+  liveFullGuestShare,
   releasedGuestAttachmentIds,
   withoutGuestAttribution,
   decideGuestShareCommand,
@@ -505,8 +506,12 @@ type GuestActed<Type extends OrchestrationV2Command["type"], Actor> = Extract<
   { readonly type: Type }
 > & { readonly guestActor?: Actor };
 export type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "thread.stop" | "message.dispatch" }
+    >
   | RunInterruptCommand
+  | GuestActed<"thread.stop", GuestActor>
   | GuestActed<"message.dispatch", GuestMessageActor>;
 
 export interface OrchestratorV2DispatchResult {
@@ -5113,6 +5118,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     return decided.success;
   });
+
+  /** A guest's Stop or answer commits only while their full-access link is still the live one. */
+  const requireLiveFullGuestShare = Effect.fn("orchestrationV2.dispatch.requireLiveFullGuestShare")(
+    function* (
+      command: Extract<
+        DispatchCommand,
+        { readonly type: "thread.stop" | "runtime-request.respond" }
+      >,
+      actor: GuestActor,
+    ) {
+      const { thread } = yield* projectionStore
+        .getThreadRecords(command.threadId, [])
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const share = liveFullGuestShare(thread, actor.shareId, yield* DateTime.now);
+      if (Result.isFailure(share)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: share.failure,
+        });
+      }
+      return share.success;
+    },
+  );
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
@@ -18723,6 +18756,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       case "thread.stop":
+        if (command.guestActor !== undefined) {
+          yield* requireLiveFullGuestShare(command, command.guestActor);
+        }
         cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
         break;
       case "queued-message.promote-to-steer":
