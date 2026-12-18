@@ -129,8 +129,6 @@ import Animated, {
   FadeOut,
   measure,
   ReduceMotion,
-  runOnJS,
-  runOnUI,
   useAnimatedReaction,
   useAnimatedRef,
   useAnimatedStyle,
@@ -139,7 +137,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { scheduleOnUI } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
@@ -1303,7 +1301,7 @@ function ThreadDetailBody(
     composerResizeSettle.current = setTimeout(() => {
       composerResizeSettle.current = null;
       composerResizingOnJs.current = false;
-      runOnUI(updateInsetBase)();
+      scheduleOnUI(updateInsetBase);
       const state = listRef.current?.getState();
       if (state) setIsAtEnd(state.isAtEnd || state.isFollowingEnd);
     }, COMPOSER_HEIGHT_SETTLE_MS);
@@ -1318,7 +1316,9 @@ function ThreadDetailBody(
   useAnimatedReaction(
     () => composerResizing.get(),
     (resizing, previous) => {
-      if (resizing !== previous) runOnJS(handleComposerResizingChange)(resizing);
+      if (previous !== null && resizing !== previous) {
+        scheduleOnRN(handleComposerResizingChange, resizing);
+      }
     },
     [],
   );
@@ -1918,9 +1918,14 @@ function ThreadDetailBody(
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: handleIsAtEndChange,
-    onDistanceFromEndChange: (distance: number) => feedDistanceFromEnd.set(distance),
-    onContentSlackChange: (slack: number) => feedContentSlack.set(slack),
-    onTopRoomChange: (room: number) => feedTopRoom.set(room),
+    // Only Android lifts the feed by the editor's growth, so only it needs these on every scroll.
+    onDistanceFromEndChange: COMPOSER_EASES_HEIGHT
+      ? (distance: number) => feedDistanceFromEnd.set(distance)
+      : undefined,
+    onContentSlackChange: COMPOSER_EASES_HEIGHT
+      ? (slack: number) => feedContentSlack.set(slack)
+      : undefined,
+    onTopRoomChange: COMPOSER_EASES_HEIGHT ? (room: number) => feedTopRoom.set(room) : undefined,
     skills: selectedProviderSkills,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:

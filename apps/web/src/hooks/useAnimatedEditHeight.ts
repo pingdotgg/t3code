@@ -10,7 +10,7 @@ const MIN_ANIMATED_DELTA_PX = 1;
 const EDIT_EVENTS = ["keydown", "beforeinput", "paste", "cut", "pointerdown"] as const;
 
 export const EDIT_HEIGHT_ATTRIBUTE = "data-edit-height";
-/** Fired on the container when its height animation has ended, so observers can publish the end size. */
+/** Fired on the container when its height animation ended or was cut short, so observers can publish the end size. */
 export const EDIT_HEIGHT_SETTLED_EVENT = "edit-height-settled";
 
 /**
@@ -25,10 +25,9 @@ export function isEditHeightAnimating(root: Element): boolean {
 }
 
 /**
- * Eases `container`'s height when typing, pasting or sending makes its `contentSelector` match
- * grow or shrink. Only a user action inside the nearest `<form>` (the editor itself, a send button)
- * counts; other size changes (window width, a search field elsewhere, thread switch) snap, as before.
- * `instance` re-attaches the observer when the editor is recreated.
+ * Eases `containerRef`'s height, while `enabled`, when a user action inside the nearest `<form>`
+ * (typing, pasting, sending) makes its `contentSelector` match grow or shrink; other size changes
+ * snap. `instance` re-attaches the observer when the editor is recreated.
  */
 export function useAnimatedEditHeight(options: {
   containerRef: RefObject<HTMLElement | null>;
@@ -54,7 +53,9 @@ export function useAnimatedEditHeight(options: {
         lastActionAt = performance.now();
       }
     };
-    for (const type of EDIT_EVENTS) window.addEventListener(type, markAction, true);
+    // A pop-out window has its own event stream, so listen on the window that owns the container.
+    const view = container.ownerDocument.defaultView ?? window;
+    for (const type of EDIT_EVENTS) view.addEventListener(type, markAction, true);
 
     const announceSettled = () =>
       container.dispatchEvent(new Event(EDIT_HEIGHT_SETTLED_EVENT, { bubbles: true }));
@@ -113,8 +114,12 @@ export function useAnimatedEditHeight(options: {
     return () => {
       mountObserver.disconnect();
       stopObserving?.();
-      for (const type of EDIT_EVENTS) window.removeEventListener(type, markAction, true);
-      running?.cancel();
+      for (const type of EDIT_EVENTS) view.removeEventListener(type, markAction, true);
+      if (running !== null) {
+        running.cancel();
+        running = null;
+        announceSettled();
+      }
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `instance` only re-attaches the observers when the editor is recreated.
   }, [containerRef, contentSelector, instance]);

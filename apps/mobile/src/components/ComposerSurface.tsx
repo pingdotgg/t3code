@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { I18nManager, Platform, useWindowDimensions, type ViewStyle } from "react-native";
 import Animated, {
   Easing,
@@ -28,7 +28,7 @@ import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
 
-/** Whether the composer eases its own height, so the screen has to follow it on the UI thread. */
+/** Android eases the composer's height on the UI thread, so the screen follows it frame by frame. */
 export const COMPOSER_EASES_HEIGHT = Platform.OS === "android";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -52,8 +52,8 @@ const EXPANDED_EDITOR_BOTTOM = 52;
 // rows the same height makes the text and the controls sit the same distance from the surface
 // edges at every density, font scale and form factor, with no per-device offsets.
 const STACKED_ROW_HEIGHT = 44;
-// Material "emphasized decelerate": the field leaves quickly and settles softly, as in Telegram's
-// and Claude's input rows.
+const BLUR_EASE_GRACE_MS = 1000;
+// Material 3 standard easing.
 const STACKED_HEIGHT_TIMING = {
   duration: 180,
   easing: Easing.bezier(0.2, 0, 0, 1),
@@ -76,8 +76,7 @@ export function useCompactComposerEditor(
   const editorWidth = useSharedValue(0);
   const lineBox = Math.ceil(text.lineHeight);
   const inset = stacked
-    ? // Centre one line in the toolbar-height row; a taller line keeps the regular inset. The
-      // native side takes whole dp, so round down instead of letting it truncate.
+    ? // Centre one line in the toolbar-height row; a taller line keeps the regular inset.
       Math.max(COLLAPSED_EDITOR_DEFAULT_INSET, Math.floor((STACKED_ROW_HEIGHT - lineBox) / 2))
     : Platform.OS === "android"
       ? COLLAPSED_EDITOR_DEFAULT_INSET
@@ -118,19 +117,34 @@ export function useCompactComposerEditor(
     },
     [target, animate, stacked],
   );
-  const viewportHeight = useDerivedValue(() =>
-    stacked && animate ? withTiming(height, STACKED_HEIGHT_TIMING) : height,
+  const viewportHeight = useSharedValue(height);
+  const viewportTarget = useSharedValue(height);
+  // A send blurs the editor before its emptied height arrives, so a height change still eases for
+  // a moment after focus is lost. A thread switch or restored draft, long after, lands in place.
+  const easeUntil = useSharedValue(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors focus into a UI-thread shared value that the height reaction reads when the editor's height changes
+  useEffect(() => {
+    if (animate) easeUntil.set(Infinity);
+    else if (easeUntil.get() === Infinity) easeUntil.set(Date.now() + BLUR_EASE_GRACE_MS);
+  }, [animate, easeUntil]);
+  useAnimatedReaction(
+    () => height,
+    (next) => {
+      if (next === viewportTarget.get()) return;
+      viewportTarget.set(next);
+      viewportHeight.set(
+        stacked && Date.now() < easeUntil.get() ? withTiming(next, STACKED_HEIGHT_TIMING) : next,
+      );
+    },
   );
   // True while the height is still moving; the screen follows it on the UI thread meanwhile.
   const isResizing = useDerivedValue(
-    () => stacked && animate && Math.abs(viewportHeight.value - height) > 0.5,
+    () => stacked && Math.abs(viewportHeight.value - viewportTarget.value) > 0.5,
   );
   // How much taller than its one-line minimum the editor is right now, frame by frame.
   const growth = useDerivedValue(() => (stacked ? viewportHeight.value - minimum : 0));
   const editorStyle = useAnimatedStyle(() => {
     if (stacked) {
-      // Keep room for the next line in the native editor: Android can scroll
-      // to the new caret before the animated viewport receives the size event.
       return {
         position: "absolute",
         overflow: "hidden",
@@ -204,6 +218,8 @@ export function useCompactComposerEditor(
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
       },
+      // The native editor keeps room for the next line: Android can scroll to the new caret
+      // before the animated viewport receives the size event.
       style: stacked
         ? ({ position: "absolute", top: 0, left: 0, right: 0, height: maxHeight } as const)
         : { flex: 1 },
@@ -211,18 +227,13 @@ export function useCompactComposerEditor(
   };
 }
 
-/** The thread composer's editor: it animates while focused on iOS and Android, and is stacked on Android. */
+/** The thread composer's editor: it animates while focused, and is stacked on Android. */
 export function useThreadComposerEditor(
   text: ScaledTextRole,
   hasContent: boolean,
   focused: boolean,
 ) {
-  return useCompactComposerEditor(
-    text,
-    hasContent,
-    focused && (Platform.OS === "ios" || COMPOSER_EASES_HEIGHT),
-    COMPOSER_EASES_HEIGHT,
-  );
+  return useCompactComposerEditor(text, hasContent, focused, COMPOSER_EASES_HEIGHT);
 }
 
 export const COMPOSER_TRANSITION_DURATION_MS = 220;

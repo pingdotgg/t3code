@@ -70,6 +70,7 @@ describe("useAnimatedEditHeight", () => {
     typeInEditor();
     await grow(screen);
     await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
+    container().getAnimations()[0]!.pause();
     expect(container().getBoundingClientRect().height).toBeLessThan(GROWN_HEIGHT_PX);
     expect(isEditHeightAnimating(document.body)).toBe(true);
   });
@@ -79,6 +80,7 @@ describe("useAnimatedEditHeight", () => {
     typeInEditor();
     await grow(screen);
     await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
+    container().getAnimations()[0]!.pause();
     // The browser does this when the caret lands on a line below the visible edge.
     document.querySelector("[data-tail]")!.scrollIntoView({ block: "end" });
     expect(container().scrollTop).toBe(0);
@@ -87,7 +89,7 @@ describe("useAnimatedEditHeight", () => {
   it("announces the end of the easing so the end size can be published", async () => {
     await using screen = await render(<Probe />, { router: false });
     const settled = vi.fn();
-    document.addEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
+    container().addEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
     typeInEditor();
     await grow(screen);
     await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
@@ -95,13 +97,12 @@ describe("useAnimatedEditHeight", () => {
     container().getAnimations()[0]!.finish();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
     expect(isEditHeightAnimating(document.body)).toBe(false);
-    document.removeEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
   });
 
   it("announces the end size when a resize cancels the easing without starting another", async () => {
     await using screen = await render(<Probe />, { router: false });
     const settled = vi.fn();
-    document.addEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
+    container().addEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
     typeInEditor();
     await grow(screen);
     await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
@@ -112,7 +113,6 @@ describe("useAnimatedEditHeight", () => {
     await grow(screen);
     await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
     expect(container().getAnimations()).toHaveLength(0);
-    document.removeEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
   });
 
   it("snaps a size change with no recent user action", async () => {

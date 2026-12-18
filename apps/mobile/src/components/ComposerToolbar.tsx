@@ -321,11 +321,12 @@ export function ComposerActionButton(props: {
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const iconSize = props.size === "large" ? Math.round(20 * scale) : smallIconSize;
   const fadeIcon = props.disabled === true && props.variant !== "danger";
-  // Android morphs the circle between its idle and ready look, as Telegram's send button does, and
-  // gives the press a small spring. The enabled colour cross-fades instead of switching.
+  // Android cross-fades the circle between its idle and ready look and springs it on press.
   const animated = Platform.OS === "android" && props.variant !== "danger";
+  const disabled = props.disabled === true;
+  // Captures only primitives: the worklet's closure is its dependency list on native.
   const ready = useDerivedValue(() =>
-    animated ? withTiming(props.disabled ? 0 : 1, ACTION_ENABLE_TIMING) : 1,
+    animated ? withTiming(disabled ? 0 : 1, ACTION_ENABLE_TIMING) : 1,
   );
   const pressed = useSharedValue(0);
   const circleStyle = useAnimatedStyle(() => ({

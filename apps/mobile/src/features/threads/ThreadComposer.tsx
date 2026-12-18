@@ -644,6 +644,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     [growthState, slotHidden],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the screen's shared values outlive this composer, so a draft gone mid-animation must not leave them resizing or lifted
+  useEffect(
+    () => () => {
+      resizingState?.set(false);
+      growthState?.set(0);
+    },
+    [resizingState, growthState],
+  );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
