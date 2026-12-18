@@ -29,6 +29,7 @@ import {
   collectUpdateEverythingResult,
   describeUpdateEverything,
   finishMachineProviders,
+  fleetCanFollowRegistry,
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
@@ -88,24 +89,27 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // ahead of it. Preview builds have no registry track. A managed fleet keeps the version this app found.
+  const followsRegistry = fleetCanFollowRegistry(machines);
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
-      machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
+      followsRegistry
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
-  // A browser's app updates with the primary server, so others follow only when that one can move.
+  // A browser's app updates with the primary server, so others follow only when that one can move,
+  // and a managed peer keeps this app's version as above.
   const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
-  const primaryCanMove = environments.some(
-    ({ entry }, index) =>
-      entry.target._tag === "PrimaryConnectionTarget" &&
-      machines[index]!.connected &&
-      machines[index]!.updateState.status !== "running",
-  );
+  const primaryCanMove =
+    followsRegistry &&
+    environments.some(
+      ({ entry }, index) =>
+        entry.target._tag === "PrimaryConnectionTarget" &&
+        machines[index]!.connected &&
+        machines[index]!.updateState.status !== "running",
+    );
   const targetVersion = resolveFleetTargetVersion(
     localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,

@@ -11,6 +11,7 @@ import {
   collectServerUpdateTargets,
   describeUpdateCapsule,
   finishMachineProviders,
+  fleetCanFollowRegistry,
   machineProviderFailure,
   resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
@@ -76,6 +77,26 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
+  });
+});
+
+describe("fleetCanFollowRegistry", () => {
+  it("keeps a managed peer on this app's version when the primary has a newer release", () => {
+    const primary = machine("primary", "1.1.0", "boot-service");
+    const peer = machine("managed-peer", "1.0.0", "boot-service");
+    const managedPeer: UpdateEverythingMachine = {
+      ...peer,
+      serverConfig: {
+        ...peer.serverConfig!,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { updates: { mode: "auto", allowNightly: false } },
+        },
+      },
+    };
+    expect(fleetCanFollowRegistry([primary, peer])).toBe(true);
+    expect(fleetCanFollowRegistry([primary, managedPeer])).toBe(false);
   });
 });
 
