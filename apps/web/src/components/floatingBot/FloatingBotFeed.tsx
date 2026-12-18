@@ -132,7 +132,7 @@ export function FloatingBotFeed({
   const previousLoadingRef = useRef(false);
   const lastLoadBubbleCountRef = useRef(0);
   const lastLoadFirstIdRef = useRef<string | null>(null);
-  const appliedFadeRef = useRef<FloatingBotFeedFade | null>(null);
+  const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
 
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
@@ -205,11 +205,12 @@ export function FloatingBotFeed({
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
 
     const fade = computeFloatingBotFeedFade({ scrollTop: scroller.scrollTop, distanceFromBottom });
-    const applied = appliedFadeRef.current;
-    if (applied === null || applied.top !== fade.top || applied.bottom !== fade.bottom) {
-      appliedFadeRef.current = fade;
+    const viewportHeight = scroller.parentElement?.clientHeight ?? scroller.clientHeight;
+    const fadeKey = `${fade.top}:${fade.bottom}:${viewportHeight}`;
+    if (appliedFadeKeyRef.current !== fadeKey) {
+      appliedFadeKeyRef.current = fadeKey;
       fadeRef.current = fade;
-      for (const [name, value] of floatingBotFeedMaskProperties(fade)) {
+      for (const [name, value] of floatingBotFeedMaskProperties(fade, viewportHeight)) {
         scroller.style.setProperty(name, value);
       }
     }

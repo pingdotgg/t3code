@@ -32,6 +32,7 @@ import {
   destroyFloatingBotSurface,
   ensureFloatingBotSurface,
   markFloatingBotClosed,
+  readFloatingBotContentSize,
   setFloatingBotExpanded,
   toggleFloatingBot,
   toggleFloatingBotPinned,
@@ -355,6 +356,9 @@ function FloatingBotAirFloatShell({
   const feedFadeRef = useRef<FloatingBotFeedFade>(NO_FLOATING_BOT_FEED_FADE);
   const pointerSessionRef = useRef<HeaderPointerSession | null>(null);
   const gestureRef = useRef<FloatingBotGesture | null>(null);
+  const resizeStartSizeRef = useRef<ReturnType<typeof readFloatingBotContentSize>>(
+    Promise.resolve(null),
+  );
   const errorTimerRef = useRef<number | null>(null);
 
   const [hudError, setHudError] = useState<string | null>(null);
@@ -385,7 +389,7 @@ function FloatingBotAirFloatShell({
     if (gesture === null) return;
     gestureRef.current = null;
     window.desktopBridge?.setFloatingBotGesture?.(null);
-    if (gesture !== "move") void commitFloatingBotResize();
+    if (gesture !== "move") void commitFloatingBotResize(resizeStartSizeRef.current);
   });
 
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
@@ -715,12 +719,18 @@ function FloatingBotAirFloatShell({
       }
       const frame = lastGlassFrameRef.current;
       if (frame === null) return;
-      const inside = isClientPointInsideFrame(
-        event.clientX,
-        event.clientY,
-        frame,
-        CLICK_THROUGH_APPROACH_PAD_PX,
-      );
+      // An edge handle beside empty air, in a short conversation, lies outside the frame.
+      const onResizeHandle =
+        isElementOfAnyWindow(event.target) &&
+        event.target.closest("[data-floating-bot-resize]") !== null;
+      const inside =
+        onResizeHandle ||
+        isClientPointInsideFrame(
+          event.clientX,
+          event.clientY,
+          frame,
+          CLICK_THROUGH_APPROACH_PAD_PX,
+        );
       setIgnoreMouse(!inside);
     };
 
@@ -843,6 +853,7 @@ function FloatingBotAirFloatShell({
       if (event.button !== 0) return;
       event.preventDefault();
       floatingBotGesturePressed = true;
+      resizeStartSizeRef.current = readFloatingBotContentSize();
       gestureRef.current = edge;
       window.desktopBridge?.setFloatingBotGesture?.(edge);
       event.currentTarget.setPointerCapture(event.pointerId);

@@ -18,13 +18,6 @@ const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 const INSET_WIDTH = FLOATING_BOT_CONTENT_INSETS.left + FLOATING_BOT_CONTENT_INSETS.right;
 const INSET_HEIGHT = FLOATING_BOT_CONTENT_INSETS.top + FLOATING_BOT_CONTENT_INSETS.bottom;
 
-export type FloatingBotResizeAnchor = "top" | "bottom";
-
-export interface FloatingBotResizedBounds {
-  readonly bounds: FloatingBotRect;
-  readonly anchor: FloatingBotResizeAnchor;
-}
-
 export interface FloatingBotViewSize {
   readonly width: number;
   readonly height: number;
@@ -128,40 +121,33 @@ export function computeFloatingBotPanelBounds(
 }
 
 /**
- * Resizes the panel while anchoring symmetrically to available screen space: growing expands
- * upward from the composer when room exists, or downward when parked near the macOS menu bar;
- * shrinking reuses the remembered expansion anchor so expand→collapse never ratchets upward on
- * shorter displays.
+ * Resizes the panel for the height toggle. Growing extends upward from the composer when there is
+ * room, downward when the panel sits near the menu bar, and otherwise takes the space the screen
+ * has. Shrinking returns to `collapsedY`, the top the panel had before it grew, so an expansion
+ * the screen squeezed does not leave the panel where the screen pushed it.
  */
 export function computeFloatingBotResizedBounds(
   currentBounds: FloatingBotRect,
   content: FloatingBotContentSize,
   area: FloatingBotRect,
-  preferredAnchor: FloatingBotResizeAnchor | null = null,
-): FloatingBotResizedBounds {
+  collapsedY: number | null = null,
+): FloatingBotRect {
   const { width, height } = floatingBotPanelSize(content, area);
   const delta = height - currentBounds.height;
   const areaBottom = area.y + area.height;
   const topGap = Math.max(0, currentBounds.y - area.y);
   const bottomGap = Math.max(0, areaBottom - (currentBounds.y + currentBounds.height));
+  const nearerTop = topGap <= bottomGap;
 
   let desiredY = currentBounds.y;
-  let anchor: FloatingBotResizeAnchor = preferredAnchor ?? (topGap <= bottomGap ? "top" : "bottom");
-
   if (delta > 0) {
     if (currentBounds.y - delta >= area.y) {
       desiredY = currentBounds.y - delta;
-      anchor = "bottom";
-    } else if (currentBounds.y + height <= areaBottom) {
-      desiredY = currentBounds.y;
-      anchor = "top";
-    } else {
-      anchor = topGap <= bottomGap ? "top" : "bottom";
-      desiredY = anchor === "top" ? area.y : areaBottom - height;
+    } else if (currentBounds.y + height > areaBottom) {
+      desiredY = nearerTop ? area.y : areaBottom - height;
     }
   } else if (delta < 0) {
-    anchor = preferredAnchor ?? (topGap <= bottomGap ? "top" : "bottom");
-    desiredY = anchor === "top" ? currentBounds.y : currentBounds.y - delta;
+    desiredY = collapsedY ?? (nearerTop ? currentBounds.y : currentBounds.y - delta);
   }
 
   const clamped = clampFloatingBotPosition(
@@ -169,10 +155,7 @@ export function computeFloatingBotResizedBounds(
     { width, height },
     area,
   );
-  return {
-    bounds: { x: clamped.x, y: clamped.y, width, height },
-    anchor,
-  };
+  return { x: clamped.x, y: clamped.y, width, height };
 }
 
 export function computeFloatingBotDraggedPosition(
@@ -342,17 +325,20 @@ export function floatingBotFeedMaskLocations(
   return [0, ...ordered, 1];
 }
 
-function parseFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+// Sums of huge finite values overflow to Infinity, and CoreAnimation raises on such geometry.
+const MAX_FRAME_COORDINATE = 1_000_000;
+
+function parseFrameNumber(value: unknown): number | null {
+  return typeof value === "number" && Math.abs(value) <= MAX_FRAME_COORDINATE ? value : null;
 }
 
 function parseInteractiveRect(raw: unknown): FloatingBotInteractiveRect | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
-  const x = parseFiniteNumber(value.x);
-  const y = parseFiniteNumber(value.y);
-  const width = parseFiniteNumber(value.width);
-  const height = parseFiniteNumber(value.height);
+  const x = parseFrameNumber(value.x);
+  const y = parseFrameNumber(value.y);
+  const width = parseFrameNumber(value.width);
+  const height = parseFrameNumber(value.height);
   if (x === null || y === null || width === null || height === null) return null;
   return {
     x,
@@ -366,8 +352,8 @@ function parseGlassRect(raw: unknown): FloatingBotGlassRect | null {
   const base = parseInteractiveRect(raw);
   if (base === null) return null;
   const value = raw as Record<string, unknown>;
-  const cornerRadius = parseFiniteNumber(value.cornerRadius);
-  const opacity = parseFiniteNumber(value.opacity);
+  const cornerRadius = parseFrameNumber(value.cornerRadius);
+  const opacity = parseFrameNumber(value.opacity);
   if (cornerRadius === null || opacity === null) return null;
   return {
     ...base,
@@ -391,10 +377,10 @@ function parseGlassRects(raw: unknown): ReadonlyArray<FloatingBotGlassRect> | nu
 function parseFeedMask(raw: unknown): FloatingBotFeedMask | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
-  const fadeInStart = parseFiniteNumber(value.fadeInStart);
-  const fadeInEnd = parseFiniteNumber(value.fadeInEnd);
-  const fadeOutStart = parseFiniteNumber(value.fadeOutStart);
-  const fadeOutEnd = parseFiniteNumber(value.fadeOutEnd);
+  const fadeInStart = parseFrameNumber(value.fadeInStart);
+  const fadeInEnd = parseFrameNumber(value.fadeInEnd);
+  const fadeOutStart = parseFrameNumber(value.fadeOutStart);
+  const fadeOutEnd = parseFrameNumber(value.fadeOutEnd);
   if (fadeInStart === null || fadeInEnd === null || fadeOutStart === null || fadeOutEnd === null) {
     return null;
   }
@@ -621,8 +607,16 @@ export async function attachFloatingBotNativeGlass(
       null,
     );
     const feedIsFlipped = rt.msgSendBool(feedContainer, rt.sel("isFlipped"));
-    const feedLayer = rt.msgSendPtr(feedContainer, rt.sel("layer"));
-    const feedMaskLayer = rt.msgSendPtr(caGradientLayerClass, rt.sel("layer"));
+    // Owned here, not only by the container's layer, which AppKit is free to replace.
+    const feedMaskLayer = rt.msgSendPtr(
+      rt.msgSendPtr(caGradientLayerClass, rt.sel("alloc")),
+      rt.sel("init"),
+    );
+    const releaseFeedViews = () => {
+      rt.msgSendVoid(feedContainer, rt.sel("removeFromSuperview"));
+      rt.msgSendVoid(feedContainer, rt.sel("release"));
+      if (feedMaskLayer) rt.msgSendVoid(feedMaskLayer, rt.sel("release"));
+    };
     const opaqueColor = rt.msgSendPtr(
       rt.msgSendPtr(nsColorClass, rt.sel("blackColor")),
       rt.sel("CGColor"),
@@ -631,9 +625,8 @@ export async function attachFloatingBotNativeGlass(
       rt.msgSendPtr(nsColorClass, rt.sel("clearColor")),
       rt.sel("CGColor"),
     );
-    if (!feedLayer || !feedMaskLayer || !opaqueColor || !clearMaskColor) {
-      rt.msgSendVoid(feedContainer, rt.sel("removeFromSuperview"));
-      rt.msgSendVoid(feedContainer, rt.sel("release"));
+    if (!feedMaskLayer || !opaqueColor || !clearMaskColor) {
+      releaseFeedViews();
       return makeNoopGlass("none");
     }
     const maskColors = rt.msgSendPtr(nsMutableArrayClass, rt.sel("array"));
@@ -648,7 +641,6 @@ export async function attachFloatingBotNativeGlass(
       rt.msgSendVoidPtr(maskColors, rt.sel("addObject:"), color);
     }
     rt.msgSendVoidPtr(feedMaskLayer, rt.sel("setColors:"), maskColors);
-    rt.msgSendVoidPtr(feedLayer, rt.sel("setMask:"), feedMaskLayer);
 
     const resolveAppearance = (isDark: boolean): unknown => {
       if (!nsAppearanceClass || !nsStringClass) return null;
@@ -714,8 +706,7 @@ export async function attachFloatingBotNativeGlass(
 
     const firstChromeView = createGlassView(null, false);
     if (!firstChromeView) {
-      rt.msgSendVoid(feedContainer, rt.sel("removeFromSuperview"));
-      rt.msgSendVoid(feedContainer, rt.sel("release"));
+      releaseFeedViews();
       return makeNoopGlass("none");
     }
     const chromePool: unknown[] = [firstChromeView];
@@ -788,6 +779,8 @@ export async function attachFloatingBotNativeGlass(
         size: { width: viewSize.width, height: viewSize.height },
       };
       rt.msgSendVoidRect(feedContainer, rt.sel("setFrame:"), bounds);
+      const feedLayer = rt.msgSendPtr(feedContainer, rt.sel("layer"));
+      if (feedLayer) rt.msgSendVoidPtr(feedLayer, rt.sel("setMask:"), feedMaskLayer);
       rt.msgSendVoidRect(feedMaskLayer, rt.sel("setFrame:"), bounds);
       const values = rt.msgSendPtr(nsMutableArrayClass, rt.sel("array"));
       for (const location of locations) {
@@ -877,6 +870,7 @@ export async function attachFloatingBotNativeGlass(
         }
         chromePool.length = 0;
         feedPool.length = 0;
+        rt.msgSendVoid(feedMaskLayer, rt.sel("release"));
       },
     };
   } catch {

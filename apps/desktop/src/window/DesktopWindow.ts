@@ -83,7 +83,6 @@ import {
   type FloatingBotNativeGlass,
   type FloatingBotPoint,
   type FloatingBotRect,
-  type FloatingBotResizeAnchor,
 } from "./FloatingBotGlass.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -478,7 +477,7 @@ export const make = Effect.gen(function* () {
   let floatingBotGlass: FloatingBotNativeGlass | null = null;
   let floatingBotGlassReady: Promise<FloatingBotNativeGlass> | null = null;
   const floatingBotOffsetByDisplay = new Map<number, FloatingBotPoint>();
-  const floatingBotExpandAnchorByDisplay = new Map<number, FloatingBotResizeAnchor>();
+  const floatingBotCollapsedYByDisplay = new Map<number, number>();
   let floatingBotTargetSize: FloatingBotContentSize = FLOATING_BOT_DEFAULT_CONTENT_SIZE;
   let lastFloatingBotFrame: FloatingBotGlassFrame | null = null;
   let floatingBotIgnoreMouse = false;
@@ -569,14 +568,19 @@ export const make = Effect.gen(function* () {
     const gesture = floatingBotGesture;
     if (!panel || panel.isDestroyed() || gesture === null) return;
     const cursor = Electron.screen.getCursorScreenPoint();
-    const display = Electron.screen.getDisplayNearestPoint(cursor);
+    // A move follows the cursor across displays; a resize stays on the display the panel is on.
+    const display =
+      gesture.kind === "move"
+        ? Electron.screen.getDisplayNearestPoint(cursor)
+        : Electron.screen.getDisplayMatching(gesture.startBounds);
+    const area = floatingBotPlacementArea(display.workArea);
     let next: FloatingBotRect;
     if (gesture.kind === "move") {
       const position = computeFloatingBotDraggedPosition(
         gesture.startCursor,
         cursor,
         gesture.startBounds,
-        floatingBotPlacementArea(display.workArea),
+        area,
         Electron.screen.getAllDisplays().map((item) => floatingBotPlacementArea(item.workArea)),
       );
       next = { ...gesture.startBounds, ...position };
@@ -586,9 +590,7 @@ export const make = Effect.gen(function* () {
         startCursor: gesture.startCursor,
         currentCursor: cursor,
         startBounds: gesture.startBounds,
-        area: floatingBotPlacementArea(
-          Electron.screen.getDisplayMatching(gesture.startBounds).workArea,
-        ),
+        area,
       });
     }
     const last = gesture.last;
@@ -1201,7 +1203,7 @@ export const make = Effect.gen(function* () {
         floatingBotWindow = popout;
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
-        floatingBotExpandAnchorByDisplay.clear();
+        floatingBotCollapsedYByDisplay.clear();
         // Fixed HUD panel stays at 100% zoom so CSS geometry matches DIP native glass & hit-testing.
         popout.webContents.setZoomLevel(0);
         void popout.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
@@ -1251,7 +1253,7 @@ export const make = Effect.gen(function* () {
             stopFloatingBotGesture();
             stopFloatingBotHoverWatch();
             floatingBotIgnoreMouse = false;
-            floatingBotExpandAnchorByDisplay.clear();
+            floatingBotCollapsedYByDisplay.clear();
             lastFloatingBotFrame = null;
             floatingBotWindow = null;
             floatingBotGlass?.dispose();
@@ -1371,7 +1373,7 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(kind) || !panel || panel.isDestroyed()) return;
       stopFloatingBotGesture();
       stopFloatingBotHoverWatch();
-      floatingBotExpandAnchorByDisplay.clear();
+      floatingBotCollapsedYByDisplay.clear();
       floatingBotIgnoreMouse = false;
       panel.setIgnoreMouseEvents(false);
       if (kind.value !== "move") panel.setResizable(true);
@@ -2021,23 +2023,23 @@ export const make = Effect.gen(function* () {
           current,
           size,
           floatingBotPlacementArea(display.workArea),
-          floatingBotExpandAnchorByDisplay.get(display.id) ?? null,
+          floatingBotCollapsedYByDisplay.get(display.id) ?? null,
         );
-        if (resized.bounds.height > current.height) {
-          floatingBotExpandAnchorByDisplay.set(display.id, resized.anchor);
-        } else if (resized.bounds.height < current.height) {
-          floatingBotExpandAnchorByDisplay.delete(display.id);
+        if (resized.height > current.height) {
+          floatingBotCollapsedYByDisplay.set(display.id, current.y);
+        } else if (resized.height < current.height) {
+          floatingBotCollapsedYByDisplay.delete(display.id);
         }
         if (
-          current.x === resized.bounds.x &&
-          current.y === resized.bounds.y &&
-          current.width === resized.bounds.width &&
-          current.height === resized.bounds.height
+          current.x === resized.x &&
+          current.y === resized.y &&
+          current.width === resized.width &&
+          current.height === resized.height
         ) {
           return;
         }
         panel.setResizable(true);
-        panel.setBounds(resized.bounds, false);
+        panel.setBounds(resized, false);
         panel.setResizable(false);
         rememberFloatingBotOffset(display, panel.getBounds());
       });

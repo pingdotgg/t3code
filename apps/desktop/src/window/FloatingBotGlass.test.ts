@@ -85,50 +85,44 @@ describe("FloatingBotGlass", () => {
   it("expands upward when near bottom and downward when parked near the macOS menu bar without ratcheting", () => {
     const bottomParked = computeFloatingBotPanelBounds(area, undefined, compact);
     const expandedUp = computeFloatingBotResizedBounds(bottomParked, expanded, area);
-    expect(expandedUp.anchor).toBe("bottom");
-    expect(expandedUp.bounds.y + expandedUp.bounds.height).toBe(
-      bottomParked.y + bottomParked.height,
-    );
-    expect(floatingBotContentSize(expandedUp.bounds)).toEqual(expanded);
+    expect(expandedUp.y + expandedUp.height).toBe(bottomParked.y + bottomParked.height);
+    expect(floatingBotContentSize(expandedUp)).toEqual(expanded);
 
-    // Collapsing back with the saved anchor keeps the bottom composer fixed.
-    const collapsedBottom = computeFloatingBotResizedBounds(
-      expandedUp.bounds,
-      compact,
-      area,
-      expandedUp.anchor,
+    // Collapsing returns to the top the panel had before it grew.
+    expect(computeFloatingBotResizedBounds(expandedUp, compact, area, bottomParked.y)).toEqual(
+      bottomParked,
     );
-    expect(collapsedBottom.bounds).toEqual(bottomParked);
 
     // On a short display the expanded panel sits nearer the top than the bottom;
-    // the remembered bottom anchor keeps collapse from ratcheting upward.
+    // the remembered top keeps collapse from ratcheting upward.
     const shortArea = floatingBotPlacementArea({ x: 0, y: 31, width: 1440, height: 600 });
     const shortBottomParked = computeFloatingBotPanelBounds(shortArea, undefined, compact);
     const shortExpanded = computeFloatingBotResizedBounds(shortBottomParked, expanded, shortArea);
-    expect(shortExpanded.anchor).toBe("bottom");
-    const shortCollapsed = computeFloatingBotResizedBounds(
-      shortExpanded.bounds,
-      compact,
-      shortArea,
-      shortExpanded.anchor,
-    );
-    expect(shortCollapsed.bounds).toEqual(shortBottomParked);
+    expect(
+      computeFloatingBotResizedBounds(shortExpanded, compact, shortArea, shortBottomParked.y),
+    ).toEqual(shortBottomParked);
 
     // Parked right under the menu bar: growing expands downward without shifting off-screen.
     const topParked = { x: 500, y: area.y, ...panel };
     const expandedDown = computeFloatingBotResizedBounds(topParked, expanded, area);
-    expect(expandedDown.anchor).toBe("top");
-    expect(expandedDown.bounds.y).toBe(area.y);
-    expect(floatingBotContentSize(expandedDown.bounds)).toEqual(expanded);
-
-    // Collapsing back from upper half keeps the top bar anchored under the menu bar.
-    const collapsedTop = computeFloatingBotResizedBounds(
-      expandedDown.bounds,
-      compact,
-      area,
-      expandedDown.anchor,
+    expect(expandedDown.y).toBe(area.y);
+    expect(floatingBotContentSize(expandedDown)).toEqual(expanded);
+    expect(computeFloatingBotResizedBounds(expandedDown, compact, area, topParked.y)).toEqual(
+      topParked,
     );
-    expect(collapsedTop.bounds).toEqual(topParked);
+
+    // A tall panel has room neither above nor below, so the screen decides where its expansion
+    // sits. Collapsing still returns it to where it was, not to where the screen pushed it.
+    const tall = { width: compact.width, height: 632 };
+    const tallParked = { x: 500, y: area.y + 70, ...floatingBotPanelSize(tall, area) };
+    const squeezed = computeFloatingBotResizedBounds(
+      tallParked,
+      { width: tall.width, height: tall.height + 236 },
+      area,
+    );
+    expect(squeezed.y).toBe(area.y);
+    expect(computeFloatingBotResizedBounds(squeezed, tall, area, tallParked.y)).toEqual(tallParked);
+    expect(computeFloatingBotResizedBounds(squeezed, tall, area).y).toBe(area.y);
   });
 
   it("resizes from a dragged edge, keeping the opposite edge and the minimum size", () => {
@@ -223,6 +217,15 @@ describe("FloatingBotGlass", () => {
         rects: [],
         feedRects: [],
         feedMask: { ...feedMask, fadeOutEnd: Number.NaN },
+        isDark: true,
+      }),
+    ).toBeNull();
+    // Finite, but far outside any view: AppKit would throw on it.
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [{ x: 12, y: -1e300, width: 300, height: 1e300, cornerRadius: 16, opacity: 1 }],
+        feedMask,
         isDark: true,
       }),
     ).toBeNull();

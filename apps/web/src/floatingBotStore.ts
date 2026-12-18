@@ -209,10 +209,11 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
     return surface;
   })();
 
-  warmingPromise = task.finally(() => {
-    if (warmingPromise === task) warmingPromise = null;
+  const warming = task.finally(() => {
+    if (warmingPromise === warming) warmingPromise = null;
   });
-  return warmingPromise;
+  warmingPromise = warming;
+  return warming;
 }
 
 export async function openFloatingBot(options?: { readonly expanded?: boolean }): Promise<boolean> {
@@ -279,10 +280,21 @@ export function setFloatingBotExpanded(expanded: boolean): void {
   }
 }
 
-/** Adopts the size an edge drag left the desktop panel at, as the size to expand from. */
-export async function commitFloatingBotResize(): Promise<void> {
-  const size = await window.desktopBridge?.getFloatingBotContentSize?.();
-  if (size === null || size === undefined) return;
+/** The desktop panel's current content size, read before an edge drag starts. */
+export function readFloatingBotContentSize(): Promise<FloatingBotContentSize | null> {
+  return window.desktopBridge?.getFloatingBotContentSize?.() ?? Promise.resolve(null);
+}
+
+/**
+ * Adopts the size an edge drag left the desktop panel at, as the size to expand from. A press on
+ * an edge that moved nothing changes neither the size nor the expanded state.
+ */
+export async function commitFloatingBotResize(
+  sizeBefore: Promise<FloatingBotContentSize | null>,
+): Promise<void> {
+  const [before, size] = await Promise.all([sizeBefore, readFloatingBotContentSize()]);
+  if (size === null) return;
+  if (before !== null && before.width === size.width && before.height === size.height) return;
   useFloatingBotStore.setState({ size, expanded: false });
   try {
     window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size));

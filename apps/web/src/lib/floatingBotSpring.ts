@@ -58,11 +58,15 @@ function computeFloatingBotFeedMask(
   viewportBottom: number,
   fade: FloatingBotFeedFade,
 ): FloatingBotFeedMask {
+  // The two fades share at most half of a short feed, so its middle stays fully visible.
+  const room = Math.max(0, viewportBottom - viewportTop) / 2;
+  const reach = fade.top + fade.bottom;
+  const scale = reach > room ? room / reach : 1;
   return {
     fadeInStart:
       viewportTop - FLOATING_BOT_FEED_FADE.bleedTop * (1 - fade.top / FLOATING_BOT_FEED_FADE.top),
-    fadeInEnd: viewportTop + fade.top,
-    fadeOutStart: viewportBottom - fade.bottom,
+    fadeInEnd: viewportTop + fade.top * scale,
+    fadeOutStart: viewportBottom - fade.bottom * scale,
     fadeOutEnd:
       viewportBottom +
       FLOATING_BOT_FEED_FADE.bleedBottom * (1 - fade.bottom / FLOATING_BOT_FEED_FADE.bottom),
@@ -72,13 +76,14 @@ function computeFloatingBotFeedMask(
 /** The same fade as CSS custom properties for `.floating-bot-feed`, relative to its own edges. */
 export function floatingBotFeedMaskProperties(
   fade: FloatingBotFeedFade,
+  viewportHeight: number,
 ): ReadonlyArray<readonly [name: string, value: string]> {
-  const mask = computeFloatingBotFeedMask(0, 0, fade);
+  const mask = computeFloatingBotFeedMask(0, viewportHeight, fade);
   return [
     ["--floating-bot-fade-in-start", `${mask.fadeInStart.toFixed(2)}px`],
     ["--floating-bot-fade-in-end", `${mask.fadeInEnd.toFixed(2)}px`],
-    ["--floating-bot-fade-out-start", `${mask.fadeOutStart.toFixed(2)}px`],
-    ["--floating-bot-fade-out-end", `${mask.fadeOutEnd.toFixed(2)}px`],
+    ["--floating-bot-fade-out-start", `${(mask.fadeOutStart - viewportHeight).toFixed(2)}px`],
+    ["--floating-bot-fade-out-end", `${(mask.fadeOutEnd - viewportHeight).toFixed(2)}px`],
   ];
 }
 

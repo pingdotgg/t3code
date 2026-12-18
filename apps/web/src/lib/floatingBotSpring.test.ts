@@ -5,6 +5,7 @@ import {
   buildFloatingBotGlassFrame,
   computeFloatingBotFeedFade,
   computeFloatingBotOpenVisuals,
+  floatingBotFeedMaskProperties,
   NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
   type SpringState,
@@ -132,6 +133,26 @@ describe("floatingBotSpring", () => {
     expect(denseFrame.rects.map((rect) => rect.y)).toEqual([6, 496, 524]);
     expect(denseFrame.feedRects).toHaveLength(37);
     expect(denseFrame.feedRects[0]!.y).toBe(44 + 44 * 10);
+
+    // A feed shorter than both fades together keeps its middle half opaque, and the CSS stops
+    // describe the same band as the native mask.
+    const shortFade = computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 300 });
+    const shortFrame = buildFloatingBotGlassFrame({
+      elements: [{ role: "bubble", x: 12, y: 0, width: 300, height: 200, cornerRadius: 16 }],
+      feedClip: { top: 40, bottom: 70, fade: shortFade },
+      openOpacity: 1,
+      isDark: false,
+    });
+    expect(shortFrame.feedMask?.fadeInStart).toBe(40);
+    expect(shortFrame.feedMask?.fadeInEnd).toBeCloseTo(49.55, 2);
+    expect(shortFrame.feedMask?.fadeOutStart).toBeCloseTo(64.55, 2);
+    expect(shortFrame.feedMask?.fadeOutEnd).toBe(70);
+    expect(Object.fromEntries(floatingBotFeedMaskProperties(shortFade, 30))).toEqual({
+      "--floating-bot-fade-in-start": "0.00px",
+      "--floating-bot-fade-in-end": "9.55px",
+      "--floating-bot-fade-out-start": "-5.45px",
+      "--floating-bot-fade-out-end": "0.00px",
+    });
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {
