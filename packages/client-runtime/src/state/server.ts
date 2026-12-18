@@ -1650,8 +1650,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:npm-release",
       tag: WS_METHODS.serverGetNpmRelease,
       staleTimeMs: 60_000,
-      // Open browsers keep this mounted, and each lookup can start an npm process on the server.
-      refreshIntervalMs: 60 * 60_000,
+      refreshIntervalMs: 5 * 60_000,
     }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
