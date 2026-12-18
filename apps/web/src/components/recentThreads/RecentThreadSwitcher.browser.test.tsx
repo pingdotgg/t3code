@@ -48,6 +48,7 @@ const TEST_KEYBINDINGS = compileResolvedKeybindingsConfig([
   { key: "ctrl+shift+j", command: "thread.recent.previous" },
   { key: "ctrl+k", command: "thread.recent.previous" },
   { key: "ctrl+s", command: "composer.stash" },
+  { key: "ctrl+tab", command: "rightPanel.tabRecent", when: "rightPanelRecentFocus" },
 ]);
 
 const PROJECT = scopeProject(ENVIRONMENT_ID, {
@@ -127,6 +128,9 @@ function createTestRouter(onStash: () => void) {
       return (
         <div>
           <p>{`Answer 0 for ${threadId}.`}</p>
+          <button type="button" data-right-panel-tab-button="panel-tab">
+            Panel tab
+          </button>
           <textarea
             data-testid="composer-editor"
             ref={(node) => {
@@ -259,6 +263,28 @@ it("taps back to the previous thread without drawing the list", async () => {
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("lets an earlier panel scope handle Ctrl+Tab while a panel tab is focused", async () => {
+  const onPanelRecent = vi.fn((event: KeyboardEvent) => event.preventDefault());
+  using _panelScope = {
+    [Symbol.dispose]: registerCommands(
+      { "rightPanel.tabRecent": onPanelRecent },
+      { capture: true, keybindings: () => TEST_KEYBINDINGS },
+    ),
+  };
+  const { router, composer, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+
+  await userEvent.click(page.getByRole("button", { name: "Panel tab" }));
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  expect(onPanelRecent).toHaveBeenCalledTimes(1);
+  expect(router.history.location.pathname).toBe(pathOf(threadC));
+
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
+  expect(onPanelRecent).toHaveBeenCalledTimes(1);
 });
 
 it("shows the list on a held second Tab and opens the highlighted thread on release", async () => {

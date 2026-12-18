@@ -1,7 +1,11 @@
 import "~/index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -249,6 +253,89 @@ describe("preview file tab context menu", () => {
     });
     const keptItems = showContextMenu.mock.calls[1]?.[0] as Array<{ id: string; label: string }>;
     expect(keptItems.some((item) => item.id === "keep-open")).toBe(false);
+  });
+});
+
+describe("right panel tab shortcuts", () => {
+  it("select adjacent tabs and toggle the last used tab without taking editing arrows", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const sideChat = {
+      id: "thread:side-chat-2",
+      kind: "thread",
+      threadId: ThreadId.make("side-chat-2"),
+    } satisfies RightPanelSurface;
+    // A browser reserves Ctrl+Tab; bind the same command to Ctrl+J for this test.
+    const bindings = [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      ...compileResolvedKeybindingsConfig([
+        { key: "ctrl+j", command: "rightPanel.tabRecent", when: "rightPanelRecentFocus" },
+      ]),
+    ];
+    function Example() {
+      const [active, setActive] = useState<RightPanelSurface>(BROWSER_SURFACE);
+      const [surfaces, setSurfaces] = useState([BROWSER_SURFACE, DIFF_SURFACE, sideChat]);
+      return (
+        <>
+          <textarea aria-label="Main composer" />
+          <RightPanelTabs
+            {...(panel(active).props as RightPanelTabsProps)}
+            surfaces={surfaces}
+            keybindings={bindings}
+            onActivate={setActive}
+            onCloseSurface={(surface) =>
+              setSurfaces((current) => current.filter((open) => surface.id !== open.id))
+            }
+          >
+            <div data-side-chat-pane={sideChat.threadId}>
+              <textarea aria-label="Side chat composer" />
+            </div>
+          </RightPanelTabs>
+        </>
+      );
+    }
+    await using screen = await render(<Example />);
+    const browser = screen.getByRole("button", { name: "Browser", exact: true });
+    const diff = screen.getByRole("button", { name: "Diff", exact: true });
+    const chat = screen.getByRole("button", { name: "Thread", exact: true });
+    async function press(target: Element, key: string, options: KeyboardEventInit) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      });
+      await act(() => target.dispatchEvent(event));
+      return event.defaultPrevented;
+    }
+
+    await browser.click();
+    expect(await press(browser.element(), "ArrowRight", { metaKey: true })).toBe(true);
+    expect(document.activeElement).toBe(diff.element());
+    await expect.element(diff).toHaveAttribute("aria-pressed", "true");
+    expect(await press(diff.element(), "ArrowLeft", { metaKey: true })).toBe(true);
+    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
+
+    // The last used tab is Browser, not the adjacent Diff tab.
+    await chat.click();
+    const sideComposer = screen.getByRole("textbox", { name: "Side chat composer" }).element();
+    (sideComposer as HTMLTextAreaElement).focus();
+    expect(await press(sideComposer, "ArrowLeft", { metaKey: true })).toBe(false);
+    expect(await press(sideComposer, "j", { ctrlKey: true })).toBe(true);
+    expect(document.activeElement).toBe(browser.element());
+    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
+    expect(await press(browser.element(), "j", { ctrlKey: true, repeat: true })).toBe(true);
+    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
+    expect(await press(browser.element(), "j", { ctrlKey: true })).toBe(true);
+    expect(document.activeElement).toBe(chat.element());
+    await expect.element(chat).toHaveAttribute("aria-pressed", "true");
+
+    // The most recent closed tab is ignored, and the main composer is not captured.
+    await screen.getByRole("button", { name: "Close Browser" }).click();
+    expect(await press(chat.element(), "j", { ctrlKey: true })).toBe(true);
+    await expect.element(diff).toHaveAttribute("aria-pressed", "true");
+    const mainComposer = screen.getByRole("textbox", { name: "Main composer" }).element();
+    expect(await press(mainComposer, "j", { ctrlKey: true })).toBe(false);
+    expect(await press(mainComposer, "ArrowRight", { metaKey: true })).toBe(false);
   });
 });
 

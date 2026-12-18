@@ -251,17 +251,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
-  const activateRightPanelSurface = (surface: RightPanelSurface) => {
+  const activateRightPanelSurface = (
+    surface: RightPanelSurface,
+    focus: "content" | "tab" = "content",
+  ) => {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
     dockFloatingPreviewInPanel(activeThreadRef);
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
     }
-    if (surface.kind === "terminal") {
+    if (surface.kind === "terminal" && focus === "content") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
-    if (surface.kind === "thread") {
+    if (surface.kind === "thread" && focus === "content") {
       const kind = sideThreadKindOf(
         readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
       );

@@ -89,6 +89,7 @@ import {
 } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { Button } from "~/components/ui/button";
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
 import { Kbd } from "~/components/ui/kbd";
@@ -159,7 +160,7 @@ export interface RightPanelTabsProps {
   /** Maps server-local session ids to desktop runtime ids; session ids cannot address desktop operations. */
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
   terminalLabelsById: ReadonlyMap<string, string>;
-  onActivate: (surface: RightPanelSurface) => void;
+  onActivate: (surface: RightPanelSurface, focus?: "content" | "tab") => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
@@ -1213,6 +1214,7 @@ function RightPanelTab(
                 }
               }}
               className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+              data-right-panel-tab-button={surface.id}
               aria-pressed={props.active || props.selected}
               aria-label={
                 tabActivityState === null
@@ -1295,6 +1297,24 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
+  const [tabHistory, setTabHistory] = useState<{
+    scope: RightPanelTabsProps["selectionScope"];
+    ids: readonly string[];
+  }>({ scope: props.selectionScope, ids: [] });
+  const { activeSurfaceId, selectionScope, surfaces } = props;
+  const openHistory = tabHistory.ids.filter((id) => surfaces.some((surface) => surface.id === id));
+  const currentHistory = tabHistory.scope === selectionScope ? openHistory : [];
+  const activeHistory =
+    activeSurfaceId !== null && currentHistory[0] !== activeSurfaceId
+      ? [activeSurfaceId, ...currentHistory.filter((id) => id !== activeSurfaceId)]
+      : currentHistory;
+  if (
+    tabHistory.scope !== selectionScope ||
+    activeHistory.length !== tabHistory.ids.length ||
+    activeHistory[0] !== tabHistory.ids[0]
+  ) {
+    setTabHistory({ scope: selectionScope, ids: activeHistory });
+  }
   const [selection, setSelection] = useState<{
     scope: RightPanelTabsProps["selectionScope"];
     anchorId: string;
@@ -1458,6 +1478,64 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
+  const onTabShortcut = useEffectEvent(
+    (event: KeyboardEvent, action: "previous" | "next" | "recent") => {
+      const tabList = tabListRef.current;
+      const target = event.target;
+      if (!tabList || !isElementOfAnyWindow(target)) return false;
+      const tabButton = target.closest("[data-right-panel-tab-button]");
+      const inTabStrip = tabButton !== null && tabList.contains(tabButton);
+      const ownPanel = tabList.closest('[data-workspace-area="panel"]');
+      const inSideChat =
+        action === "recent" &&
+        ownPanel !== null &&
+        target.closest('[data-workspace-area="panel"]') === ownPanel &&
+        target.closest("[data-side-chat-pane]") !== null;
+      if (
+        (!inTabStrip && !inSideChat) ||
+        view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)
+      )
+        return false;
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+
+      const index = surfaces.findIndex((surface) => surface.id === props.activeSurfaceId);
+      const destination =
+        action === "recent"
+          ? surfaces.find((surface) => surface.id === activeHistory[1])
+          : index === -1
+            ? undefined
+            : surfaces[index + (action === "next" ? 1 : -1)];
+      if (!destination) return;
+      clearSelection();
+      props.onActivate(destination, "tab");
+      tabList
+        .querySelector<HTMLButtonElement>(
+          `[data-right-panel-tab-button="${globalThis.CSS.escape(destination.id)}"]`,
+        )
+        ?.focus();
+    },
+  );
+  const readTabKeybindings = useEffectEvent(() => props.keybindings);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers window-scoped commands for the mounted panel's tab keyboard navigation
+  useEffect(() => {
+    if (props.open === false) return;
+    return registerCommands(
+      {
+        "rightPanel.tabPrevious": (event) => onTabShortcut(event, "previous"),
+        "rightPanel.tabNext": (event) => onTabShortcut(event, "next"),
+        "rightPanel.tabRecent": (event) => onTabShortcut(event, "recent"),
+      },
+      {
+        capture: true,
+        view,
+        context: () => ({ rightPanelOpen: true }),
+        keybindings: () => readTabKeybindings(),
+      },
+    );
+  }, [props.open, view]);
   const addSurfaceMenuBlocked = () =>
     !addSurfaceMenuOpen && view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
