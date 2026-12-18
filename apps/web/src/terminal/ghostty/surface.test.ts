@@ -561,26 +561,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
-  it("drops a clipboard read pending when Ctrl+D exits the foreground program", async () => {
+  it.each([
+    { name: "Ctrl+C", key: "c", code: "KeyC", kitty: false, sent: "\x03" },
+    { name: "Ctrl+D", key: "d", code: "KeyD", kitty: false, sent: "\x04" },
+    // Kitty mode sends CSI u instead of a control byte; Caps Lock makes the key uppercase.
+    { name: "Kitty Ctrl+D", key: "D", code: "KeyD", kitty: true, sent: "\x1b[100;5u" },
+  ])("does not send a pending paste into the next prompt after $name", async (press) => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
     const surface = await harness.create({ beforeKey: () => true });
-    const pending = surface.pasteFromClipboard(() => Promise.resolve("old input"));
-    key(surface, "d", "KeyD", { ctrlKey: true });
-    await pending;
-    await surface.pasteFromClipboard(() => Promise.resolve("new input"));
-    expect(harness.onData.mock.calls).toEqual([["\x04"], ["new input"]]);
-  });
-
-  it("does not send a pending paste into the next prompt after Ctrl+C", async () => {
-    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
-    const harness = createHarness();
-    const surface = await harness.create({ beforeKey: () => true });
+    if (press.kitty) surface.write("\x1b[>1u");
     const pending = surface.pasteFromClipboard(() => Promise.resolve("stale"));
-    key(surface, "c", "KeyC", { ctrlKey: true });
+    key(surface, press.key, press.code, { ctrlKey: true });
     await pending;
     await surface.pasteFromClipboard(() => Promise.resolve("fresh"));
-    expect(harness.onData.mock.calls).toEqual([["\x03"], ["fresh"]]);
+    expect(harness.onData.mock.calls).toEqual([[press.sent], ["fresh"]]);
   });
 
   it.each(["hidden", "blurred"])(
