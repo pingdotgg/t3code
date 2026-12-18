@@ -679,18 +679,26 @@ export function planSidebarThreadDrop(input: {
       const run = above && from !== -1 ? [...above.slice(from), activeKey] : [activeKey];
       const { before, after } = target.bounds;
       const open = from > 0 || (above && after !== null && placed.get(after) == null);
-      const keys =
-        from === 0 || run.some((id) => !writable.has(id))
-          ? null
-          : orderKeysWithin(
-              {
-                before: above && from > 0 ? above[from - 1]! : before,
-                after: open ? null : after,
-              },
-              placed,
-              run.length,
-              target.section,
-            );
+      // With no key on its first member, no member has one, so the group lists among the
+      // keyless rows and only the row above it bounds the new keys.
+      const first = above?.[0];
+      const lower =
+        from === 0 && first !== undefined
+          ? (order[order.indexOf(first) - 1] ?? null)
+          : above && from > 0
+            ? above[from - 1]!
+            : before;
+      const keys = run.some((id) => !writable.has(id))
+        ? null
+        : orderKeysWithin(
+            {
+              before: lower,
+              after: open ? null : after,
+            },
+            placed,
+            run.length,
+            target.section,
+          );
       if (keys) {
         const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
         // An Active group sits at its oldest member and derives keyless members' keys from it.
