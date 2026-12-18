@@ -34,17 +34,11 @@ const read = (stdout: string, desktop = "ubuntu:GNOME") =>
   );
 
 describe("readGnomeHourCycle", () => {
-  it.effect("matches GNOME case-insensitively as a whole session token", () =>
-    Effect.gen(function* () {
-      assert.strictEqual(yield* read("'12h'\n", "ubuntu:gnome"), "h12");
-      assert.isUndefined(yield* read("'12h'\n", "not-gnome"));
-    }),
-  );
-
   it.effect("maps GNOME's clock-format to an hour cycle", () =>
     Effect.gen(function* () {
       assert.strictEqual(yield* read("'24h'\n"), "h23");
       assert.strictEqual(yield* read("'12h'\n"), "h12");
+      assert.strictEqual(yield* read("'12h'\n", "ubuntu:gnome"), "h12");
       // A missing schema prints nothing on stdout.
       assert.isUndefined(yield* read(""));
     }),
@@ -53,6 +47,7 @@ describe("readGnomeHourCycle", () => {
   it.effect("ignores the GNOME schema outside a GNOME session", () =>
     Effect.gen(function* () {
       assert.isUndefined(yield* read("'24h'\n", "KDE"));
+      assert.isUndefined(yield* read("'24h'\n", "not-gnome"));
     }),
   );
 });
