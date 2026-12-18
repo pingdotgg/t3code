@@ -769,7 +769,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
   });
 
-  it("sends one mouse wheel report per scrolled row", async () => {
+  it("sends one mouse wheel report per scrolled row in a single write", async () => {
     const harness = createHarness();
     const surface = await harness.create();
     surface.write("\x1b[?1000h\x1b[?1006h");
@@ -783,11 +783,7 @@ describe("GhosttyTerminalSurface visibility", () => {
         buttons: 0,
       }),
     );
-    expect(harness.onData.mock.calls).toEqual([
-      ["\x1b[<64;1;1M"],
-      ["\x1b[<64;1;1M"],
-      ["\x1b[<64;1;1M"],
-    ]);
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<64;1;1M".repeat(3)]]);
   });
 
   it("reports browser Back and Forward as side buttons rather than scrolls", async () => {

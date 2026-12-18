@@ -2605,12 +2605,10 @@ export class GhosttyTerminalSurface {
     const resolution = resolveTerminalMouseData(action, report, this.lastMouseMotionData);
     this.lastMouseMotionData = resolution.nextMotionData;
     if (!resolution.send) return;
-    // Each wheel notch has the same position, button and modifiers. Encode
-    // once while preserving individual PTY reports and the binary channel.
-    for (let index = 0; index < count; index += 1) {
-      if (report.binary) this.options.onBinary(report.data);
-      else this.options.onData(report.data);
-    }
+    // Wheel rows share one report; the PTY sees the same bytes from one write as from many.
+    const data = report.data.repeat(count);
+    if (report.binary) this.options.onBinary(data);
+    else this.options.onData(data);
   }
 
   private synchronizeMouseTrackingState(): boolean {
