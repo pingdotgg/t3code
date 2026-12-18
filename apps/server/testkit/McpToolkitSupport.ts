@@ -1,12 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderThreadId,
+  ProviderTurnId,
+  type ExecutionEnvironmentDescriptor,
+  type OrchestrationV2ProviderCapabilities,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -183,11 +195,13 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly name?: string;
   readonly baseDir?: string;
   readonly environmentDescriptor?: ExecutionEnvironmentDescriptor;
+  readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly managedPolicy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly runEffectWorker?: boolean;
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
+  const layerAdapters = options?.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([]);
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
     prefix: options?.prefix ?? "t3-mcp-test-",
   }).pipe(Layer.provide(NodeServices.layer));
@@ -198,7 +212,7 @@ export const makeMcpTestBaseLayer = (options?: {
   ).pipe(Layer.provideMerge(layerDatabase));
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: options?.name ?? "mcp-test" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
+    layerAdapters,
     {
       databaseLayer: layerDatabase,
       runEffectWorker: options?.runEffectWorker ?? false,
@@ -236,11 +250,109 @@ export const makeMcpTestBaseLayer = (options?: {
     Layer.provideMerge(PeerLinks.layer),
     Layer.provide(FetchHttpClient.layer),
   );
-  return layerMcpToolkitSupport.pipe(
+  const layerBase = layerMcpToolkitSupport.pipe(
     Layer.provideMerge(layerPeerLinks),
     Layer.provideMerge(layerEnv),
     Layer.provideMerge(layerThreads),
     Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  return Layer.mergeAll(layerBase, layerAdapters);
 };
+
+export interface ScriptedStartedTurn {
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
+}
+
+/** Minimal in-memory provider adapter for MCP/recovery tests that drive turn events directly. */
+export const makeScriptedProviderAdapter = (options: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly model: string;
+  readonly cwd: string;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+  readonly turns: Array<ScriptedStartedTurn>;
+  readonly onInterrupt?: (
+    input: ProviderAdapter.ProviderAdapterInterruptInput,
+  ) => Effect.Effect<void>;
+}): ProviderAdapter.ProviderAdapter["Service"] => ({
+  instanceId: options.instanceId,
+  driver: options.driver,
+  getCapabilities: () => Effect.succeed(options.capabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: (input) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      return {
+        instanceId: options.instanceId,
+        driver: options.driver,
+        providerSessionId: input.providerSessionId,
+        providerSession: {
+          id: input.providerSessionId,
+          driver: options.driver,
+          providerInstanceId: options.instanceId,
+          status: "ready",
+          cwd: options.cwd,
+          model: options.model,
+          capabilities: options.capabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.fromQueue(events),
+        ensureThread: ({ threadId }) =>
+          Effect.succeed({
+            id: ProviderThreadId.make(`provider-thread:${threadId}`),
+            driver: options.driver,
+            providerInstanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver: options.driver,
+              nativeId: `native:${threadId}`,
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+        startTurn: (turn) =>
+          Effect.gen(function* () {
+            options.turns.push({ turn, events });
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: options.driver,
+              providerTurn: {
+                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                providerThreadId: turn.providerThread.id,
+                nodeId: turn.rootNodeId,
+                runAttemptId: turn.attemptId,
+                nativeTurnRef: null,
+                ordinal: turn.providerTurnOrdinal,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+          }),
+        steerTurn: () => Effect.die("steerTurn is not exercised by this scripted adapter"),
+        interruptTurn: (interrupt) => options.onInterrupt?.(interrupt) ?? Effect.void,
+        respondToRuntimeRequest: () =>
+          Effect.die("respondToRuntimeRequest is not exercised by this scripted adapter"),
+        readThreadSnapshot: () =>
+          Effect.die("readThreadSnapshot is not exercised by this scripted adapter"),
+        rollbackThread: () =>
+          Effect.die("rollbackThread is not exercised by this scripted adapter"),
+        forkThread: () => Effect.die("forkThread is not exercised by this scripted adapter"),
+      };
+    }),
+});
