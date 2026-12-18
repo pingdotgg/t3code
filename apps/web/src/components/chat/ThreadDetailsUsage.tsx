@@ -15,7 +15,12 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatPoolCredits,
+  formatUsageCredits,
+  limitsNotice,
+} from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -93,6 +98,7 @@ export function ThreadDetailsUsage({
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
@@ -102,6 +108,7 @@ export function ThreadDetailsUsage({
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
+  const instanceCredits = limits?.credits;
   const notice = limits && limitsNotice(limits, m);
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
@@ -185,6 +192,15 @@ export function ThreadDetailsUsage({
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
+          const creditsLabel = pool
+            ? formatPoolCredits(
+                pool.members.map((member) => member.account),
+                m,
+                locale,
+              )
+            : accountLabel === undefined
+              ? formatUsageCredits(instanceCredits, m, { locale })
+              : null;
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
           const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
@@ -252,6 +268,11 @@ export function ThreadDetailsUsage({
                       ? gt({ context: "consumed usage" })`Used`
                       : gt({ context: "remaining usage" })`Left`}
                   </span>
+                  {creditsLabel ? (
+                    <span className="hidden shrink-0 text-xs font-normal text-muted-foreground tabular-nums group-aria-expanded/limits:inline">
+                      {creditsLabel}
+                    </span>
+                  ) : null}
                   <ChevronDownIcon
                     aria-hidden
                     className={cn(

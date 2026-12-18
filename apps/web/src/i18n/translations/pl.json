@@ -6732,6 +6732,21 @@
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["resetuje się za ", ["duration"]],
+  "85a23fe67672017d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["balance"], " kredyt"],
+        "few": [["balance"], " kredyty"],
+        "many": [["balance"], " kredytów"],
+        "other": [["balance"], " kredytu"]
+      }
+    ]
+  ],
+  "51b7a4502718bb66": "Bez limitu",
+  "11772e979cf263b8": "Nielimitowane kredyty",
+  "0e36da0aa64af528": [["balance"], " kredytów"],
   "57b9b005b24f55c5": "Zwykły tekst",
   "d09775b3946ffc98": "Asembler",
   "2e90146a23faa738": "Zapytaj o cokolwiek. @ pliki, $ umiejętności, / polecenia",
@@ -10818,6 +10833,7 @@
   "5050d02bde9c371f": "Przełącz widoczność etykiety konta",
   "5c40f1cc9782862d": "Kliknij, aby pokazać konto",
   "e8077c880effb48e": "Kliknij, aby ukryć konto",
+  "a52d525c3ae98ed5": ["Kredyty:", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
   "6df4c22a9ae17336": "Zarządzaj użyciem",
   "afdcf9a76edcdcff": [["additions"], " dodanych, ", ["deletions"], " usuniętych"],
   "4c363d865e9f082e": "Wybierz projekt",
@@ -12971,6 +12987,7 @@
   "0ed43d49be8a8631": "Status Relay niedostępny",
   "2972f2817ea47c52": "Łączenie…",
   "8ac7383058617d75": "Dostępne",
+  "880771454aa34557": "Kredyty dostępne",
   "4e2581faaf504db5": "Sprawdzanie statusu Relay",
   "26f1c8878ff5e122": "Dodawanie…",
   "b7839c9072cf0aa7": "Dodaj trasę",
@@ -23859,6 +23876,7 @@
   "9915572f1f5d2fac": ["Do tej pory zostało ", ["timeLeft"], "%"],
   "1c882890d60a10ff": "Przywraca",
   "978ddc74c8ebe025": ["+", ["percent"], "% puli"],
+  "ec862d197fafa23c": "Kredyty",
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segment",

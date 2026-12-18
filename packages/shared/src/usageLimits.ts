@@ -483,6 +483,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
+        ...((winner.limits.credits ?? previous.limits.credits ?? next.limits.credits)
+          ? { credits: winner.limits.credits ?? previous.limits.credits ?? next.limits.credits }
+          : {}),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),

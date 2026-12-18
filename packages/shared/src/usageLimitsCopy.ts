@@ -1,6 +1,7 @@
 import type {
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  ServerProviderUsageCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitAccount,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -233,4 +235,94 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+const PLAIN_NUMERIC_BALANCE = /^-?\d+(?:\.\d+)?$/;
+
+function formatNumericCredits(
+  value: number,
+  resolve: M,
+  omitUnit: boolean,
+  locale?: string,
+): string {
+  const formatted = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+  if (omitUnit) return formatted;
+  return resolve(
+    msg`${plural(
+      { count: value },
+      {
+        one: part`${{ balance: formatted }} credit`,
+        other: part`${{ balance: formatted }} credits`,
+      },
+    )}`,
+  );
+}
+
+/**
+ * Human-readable remaining provider credits for limits headers, popovers, and thread details.
+ * @public
+ */
+export function formatUsageCredits(
+  credits: ServerProviderUsageCredits | null | undefined,
+  resolve: M = mSource,
+  options?: { readonly omitUnit?: boolean; readonly locale?: string | undefined },
+): string | null {
+  if (!credits) return null;
+  const omitUnit = options?.omitUnit ?? false;
+  if (credits.unlimited) {
+    return omitUnit ? resolve(msg("Unlimited")) : resolve(msg("Unlimited credits"));
+  }
+  const balance = credits.balance?.trim();
+  if (balance) {
+    if (PLAIN_NUMERIC_BALANCE.test(balance)) {
+      const value = Number(balance);
+      if (Number.isFinite(value)) {
+        return formatNumericCredits(value, resolve, omitUnit, options?.locale);
+      }
+    }
+    if (balance.startsWith("$") || omitUnit) return balance;
+    return resolve(msg`${{ balance }} credits`);
+  }
+  if (!credits.hasCredits) return null;
+  return omitUnit ? resolve(msg("Available")) : resolve(msg("Credits available"));
+}
+
+/**
+ * Combined credit summary for a provider pool header.
+ * @public
+ */
+export function formatPoolCredits(
+  accounts: readonly LimitAccount[],
+  resolve: M = mSource,
+  locale?: string,
+): string | null {
+  const withCredits = accounts.flatMap((account) =>
+    account.limits.credits ? [account.limits.credits] : [],
+  );
+  if (withCredits.length === 0) return null;
+  if (withCredits.some((credits) => credits.unlimited)) {
+    return resolve(msg("Unlimited credits"));
+  }
+  if (withCredits.length === 1) {
+    return formatUsageCredits(withCredits[0], resolve, { locale });
+  }
+  let total = 0;
+  let allPlainNumeric = true;
+  for (const credits of withCredits) {
+    const balance = credits.balance?.trim();
+    if (!balance || !PLAIN_NUMERIC_BALANCE.test(balance)) {
+      allPlainNumeric = false;
+      break;
+    }
+    const value = Number(balance);
+    if (!Number.isFinite(value)) {
+      allPlainNumeric = false;
+      break;
+    }
+    total += value;
+  }
+  if (allPlainNumeric) return formatNumericCredits(total, resolve, false, locale);
+  return withCredits.some((credits) => credits.hasCredits)
+    ? resolve(msg("Credits available"))
+    : null;
 }

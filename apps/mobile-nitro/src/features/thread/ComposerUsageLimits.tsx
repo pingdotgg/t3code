@@ -14,7 +14,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatUsageCredits, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -149,6 +149,7 @@ function AccountLimits(props: {
       (String(account.instanceId) !== String(account.driver) ? account.instanceId : driverLabel)
     : account.label;
   const notice = limitsNotice(account.limits, m);
+  const creditsLabel = formatUsageCredits(account.limits.credits, m, { omitUnit: true });
   const resetCreditInput =
     account.resetCreditInput ??
     (account.instanceId ? { instanceId: account.instanceId } : undefined);
@@ -183,6 +184,11 @@ function AccountLimits(props: {
           <WindowRow key={window.id} window={window} color={color} now={now} />
         ))
       )}
+      {creditsLabel ? (
+        <Text fontSize={12} color={theme.secondary}>
+          {m(msg`Credits: ${{ credits: creditsLabel }}`)}
+        </Text>
+      ) : null}
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}

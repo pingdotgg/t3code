@@ -20,7 +20,12 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatUsageCredits,
+  limitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -201,6 +206,7 @@ export function AccountLimits(props: {
   const m = useMessages();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
+  const creditsLabel = formatUsageCredits(limits.credits, m, { omitUnit: true });
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -233,6 +239,13 @@ export function AccountLimits(props: {
           ))}
         </View>
       )}
+      {creditsLabel ? (
+        <Text className="text-xs tabular-nums text-foreground-muted">
+          <T>
+            Credits: <Var>{creditsLabel}</Var>
+          </T>
+        </Text>
+      ) : null}
       {externalUsage ? (
         <Pressable
           accessibilityRole="link"

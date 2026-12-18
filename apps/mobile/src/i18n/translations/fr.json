@@ -3583,6 +3583,7 @@
   "0917c826a5fdee5a": "au rythme",
   "6cd96f5df77bdddd": "en dessous du rythme",
   "0d005f86cce397b6": "Ce fournisseur ne signale pas de limites actuellement.",
+  "1e604c61fc0627bd": ["Crédits : ", ["credits"]],
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "df92dd799e6892c1": "Impossible de confirmer la duplication",
@@ -10512,6 +10513,14 @@
   "83f1507db48c66df": "réinitialisation maintenant",
   "39adbae8d6cc5a6e": ["dans ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " crédit"], "other": [["balance"], " crédits"] }]
+  ],
+  "51b7a4502718bb66": "Illimité",
+  "11772e979cf263b8": "Crédits illimités",
+  "0e36da0aa64af528": [["balance"], " crédits"],
+  "8ac7383058617d75": "Disponible",
+  "880771454aa34557": "Crédits disponibles",
   "816a5b426cba009e": "Archives",
   "16da8b4d8924a6a2": "Discussion",
   "e16a5f04ad34bea6": "Modifier la tâche planifiée",
@@ -13353,6 +13362,7 @@
     },
     " % du quota"
   ],
+  "66cfee6901962843": ["Crédits : ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Crédits de réinitialisation",
   "79846f578813afa9": "Masquer le libellé du compte",
   "405bf172f0f71621": "Afficher le libellé du compte",
