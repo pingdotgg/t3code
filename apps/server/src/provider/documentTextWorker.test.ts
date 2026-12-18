@@ -344,13 +344,14 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
           '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
           '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
+          '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r></w:p>' +
           "</w:body></w:document>",
       }),
     );
     const docxExtracted = await extractDocumentText(docxPath, ".docx");
     expect(docxExtracted).toContain("Before \nItem\tQ1");
     expect(docxExtracted).toContain(
-      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\nx vs x\u0307 vs x\u0308\nSigns: 42 vs −42\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nlog₂16 = 4; 10⁻³",
+      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\nx vs x\u0307 vs x\u0308\nSigns: 42 vs −42\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nlog₂16 = 4; 10⁻³\nCa²⁺ and SO₄²⁻",
     );
 
     const pptxPath = NodePath.join(folder, "math.pptx");
@@ -365,6 +366,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>' +
           '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
           '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
+          '<a:p><a:r><a:t>Ca</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2+</a:t></a:r></a:p>' +
           '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
           `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
           `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
@@ -385,7 +387,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     );
     const pptxExtracted = await extractDocumentText(pptxPath, ".pptx");
     expect(pptxExtracted).toContain(
-      "10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\naccent[◌\u0302](x+y) vs x\u20D7\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
+      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\naccent[◌\u0302](x+y) vs x\u20D7\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
     );
     for (const absent of ["Hidden numbers", "Only decoration", "UnnamedImage.png"]) {
       expect(pptxExtracted).not.toContain(absent);
@@ -510,13 +512,15 @@ it("preserves numeric superscripts in ODT attachments", async () => {
           "<office:body><office:text>" +
           '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
           '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
-          '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O</text:p>' +
+          '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
           `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
           "</office:text></office:body></office:document-content>",
       }),
     );
     const extracted = await extractDocumentText(path, ".odt");
-    expect(extracted).toContain("10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O");
+    expect(extracted).toContain(
+      "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
+    );
     expect(extracted).toContain("Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.");
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
