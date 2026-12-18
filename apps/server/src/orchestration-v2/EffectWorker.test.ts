@@ -186,6 +186,50 @@ it.effect(
     ),
 );
 
+it.effect("an Antigravity third-party pool cooldown does not hold a Gemini delegate", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("antigravity");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 61 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("third-party-quota"),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "RESOURCE_EXHAUSTED",
+          message: "You have reached your Antigravity quota for this period.",
+          retryable: true,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        model: "claude-opus-5-5",
+        modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p-weekly" },
+      },
+    );
+    const slot = { capacity: 1, release: Effect.void };
+    const started = yield* launches
+      .acquire(instance, threadId, RunAttemptId.make("gemini"), slot, "gemini-4-neon")
+      .pipe(
+        Effect.flatMap((admission) => admission.valid),
+        Effect.scoped,
+        Effect.timeoutOption("1 second"),
+        Effect.forkScoped,
+      );
+    yield* TestClock.adjust("1 second");
+    assert.deepEqual(yield* Fiber.join(started), Option.some(true));
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

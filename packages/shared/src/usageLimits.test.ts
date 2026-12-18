@@ -23,6 +23,7 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  windowLimitsModel,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1316,5 +1317,20 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("windowLimitsModel", () => {
+  it("scopes Antigravity pool windows to their model family", () => {
+    for (const id of ["3p-weekly", "3p-5h"]) {
+      expect(windowLimitsModel({ id }, null)).toBe(false);
+      expect(windowLimitsModel({ id }, "claude-opus-5-5")).toBe(true);
+      expect(windowLimitsModel({ id }, "gemini-4-neon")).toBe(false);
+    }
+    for (const id of ["gemini-weekly", "gemini-5h"]) {
+      expect(windowLimitsModel({ id }, null)).toBe(false);
+      expect(windowLimitsModel({ id }, "gemini-4-neon")).toBe(true);
+      expect(windowLimitsModel({ id }, "claude-opus-5-5")).toBe(false);
+    }
   });
 });
