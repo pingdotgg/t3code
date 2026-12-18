@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
   ScheduledTaskUpsertInput,
+  ScheduledTaskWebhookDeliveryId,
   SecretRequestError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -841,4 +842,124 @@ it.effect("checks filters after the signature and max age, and runs only matchin
       ]);
     }),
   ),
+);
+
+it.effect(
+  "keeps replay keys and relay claims when an already-dispatched pending webhook is paused or fails preparation",
+  () => {
+    const workers = new Map<string, Effect.Effect<void>>();
+    return withService(
+      ({ service, sql, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              schedule: {
+                type: "webhook",
+                dedupe: {
+                  replayKey: "{{headers.delivery-id}}",
+                  coalesceKey: "{{headers.content-type}}",
+                  coalesceWindowSeconds: 10,
+                },
+              },
+            }),
+          );
+          const accepted = yield* service.triggerWebhook(
+            requestFor(task, {
+              headers: { "content-type": "application/json", "delivery-id": "evt-paused" },
+              relayDeliveryId: "relay-paused-1",
+            }),
+          );
+          assert.deepInclude(accepted, { _tag: "accepted", outcome: "accepted" });
+          const [pending] = yield* sql<{ readonly delivery_id: string }>`
+            SELECT delivery_id FROM scheduled_task_webhook_pending
+          `;
+          assert.isDefined(pending);
+          const deliveryId = pending!.delivery_id;
+          yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${deliveryId}`;
+          yield* sql`
+            INSERT INTO orchestration_command_receipts
+              (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+            VALUES (${`scheduled-task:${task.id}:webhook:${deliveryId}`}, 'thread',
+              'thread-1', 'thread.launch', '2026-10-04T10:00:00.000Z', 1, 'accepted', NULL)
+          `;
+
+          yield* service.setEnabled({ id: task.id, enabled: false });
+          yield* waitForSpan(
+            workers.get("webhook-coalescing")!,
+            "ScheduledTaskService.dispatchPendingWebhook",
+          );
+
+          assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 0);
+          assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_replay_keys`).length, 1);
+          assert.equal(
+            (yield* sql`SELECT * FROM scheduled_task_webhook_relay_deliveries`).length,
+            1,
+          );
+          assert.equal(yield* Queue.size(launches), 0);
+          const pausedDelivery = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: ScheduledTaskWebhookDeliveryId.make(deliveryId),
+          })).delivery;
+          assert.equal(pausedDelivery.outcome, "accepted");
+          assert.isNull(pausedDelivery.error);
+
+          yield* service.setEnabled({ id: task.id, enabled: true });
+          const redelivered = yield* service.triggerWebhook(
+            requestFor(task, {
+              headers: { "content-type": "application/json", "delivery-id": "evt-paused" },
+              relayDeliveryId: "relay-paused-2",
+            }),
+          );
+          assert.deepInclude(redelivered, { _tag: "accepted", outcome: "duplicate" });
+          assert.equal(yield* Queue.size(launches), 0);
+
+          const second = yield* service.triggerWebhook(
+            requestFor(task, {
+              headers: { "content-type": "application/json", "delivery-id": "evt-corrupt" },
+              relayDeliveryId: "relay-corrupt-1",
+            }),
+          );
+          assert.deepInclude(second, { _tag: "accepted", outcome: "accepted" });
+          const [secondPending] = yield* sql<{ readonly delivery_id: string }>`
+            SELECT delivery_id FROM scheduled_task_webhook_pending
+          `;
+          assert.isDefined(secondPending);
+          const secondDeliveryId = secondPending!.delivery_id;
+          yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running', request_json = 'not-json' WHERE delivery_id = ${secondDeliveryId}`;
+          yield* sql`
+            INSERT INTO orchestration_command_receipts
+              (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+            VALUES (${`scheduled-task:${task.id}:webhook:${secondDeliveryId}`}, 'thread',
+              'thread-1', 'thread.launch', '2026-10-04T10:00:00.000Z', 2, 'accepted', NULL)
+          `;
+
+          yield* waitForSpan(
+            workers.get("webhook-coalescing")!,
+            "ScheduledTaskService.dispatchPendingWebhook",
+          );
+
+          assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 0);
+          assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_replay_keys`).length, 2);
+          assert.equal(
+            (yield* sql`SELECT * FROM scheduled_task_webhook_relay_deliveries`).length,
+            2,
+          );
+          const corruptDelivery = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: ScheduledTaskWebhookDeliveryId.make(secondDeliveryId),
+          })).delivery;
+          assert.equal(corruptDelivery.outcome, "accepted");
+          assert.isNull(corruptDelivery.error);
+          const redeliveredSecond = yield* service.triggerWebhook(
+            requestFor(task, {
+              headers: { "content-type": "application/json", "delivery-id": "evt-corrupt" },
+              relayDeliveryId: "relay-corrupt-2",
+            }),
+          );
+          assert.deepInclude(redeliveredSecond, { _tag: "accepted", outcome: "duplicate" });
+          assert.equal(yield* Queue.size(launches), 0);
+        }),
+      { workers },
+    );
+  },
 );

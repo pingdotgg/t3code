@@ -1341,6 +1341,23 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
+    const hasAcceptedWebhookCommand = (taskId: ScheduledTaskId, deliveryId: string) =>
+      sql<{ readonly command_id: string }>`
+        SELECT command_id FROM orchestration_command_receipts
+        WHERE status = 'accepted' AND command_id = ${`scheduled-task:${taskId}:webhook:${deliveryId}`}
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) =>
+          taskError("Could not check webhook command receipt.", { taskId, cause }),
+        ),
+      );
+
+    const completePendingWebhook = (deliveryId: string) =>
+      sql`UPDATE scheduled_task_webhook_pending SET state = 'completed' WHERE delivery_id = ${deliveryId} AND state = 'running'`.pipe(
+        Effect.mapError(dedupeError),
+      );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1497,7 +1514,18 @@ export const layer = Layer.effect(
                   : !active.enabled
                     ? "The task was paused before this delivery ran."
                     : null;
-          if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
+          if (reason !== null) {
+            if (yield* hasAcceptedWebhookCommand(task.id, webhook.deliveryId)) {
+              yield* Ref.set(webhook.dispatched, true);
+              yield* completePendingWebhook(webhook.deliveryId);
+              return {
+                task: { ...active, lastRunStatus: "succeeded" as const },
+                threadId: null,
+                dispatchFailed: false,
+              };
+            }
+            return yield* new WebhookDeliverySkipped({ reason });
+          }
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -3211,6 +3239,14 @@ export const layer = Layer.effect(
               if (Exit.isFailure(prepared)) {
                 if (Cause.hasInterruptsOnly(prepared.cause))
                   return yield* Effect.failCause(prepared.cause);
+                if (
+                  entry.state === "running" &&
+                  (yield* hasAcceptedWebhookCommand(taskId, entry.delivery_id))
+                ) {
+                  yield* completePendingWebhook(entry.delivery_id);
+                  yield* remove;
+                  continue;
+                }
                 yield* markDeliveryFailed(
                   entry.delivery_id,
                   "The pending webhook payload could not be prepared.",
@@ -3221,8 +3257,15 @@ export const layer = Layer.effect(
               }
               const { task, taskJson, rendered } = prepared.value;
               if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
-                yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
-                yield* releaseFailedDelivery(entry.delivery_id);
+                if (
+                  entry.state === "running" &&
+                  (yield* hasAcceptedWebhookCommand(taskId, entry.delivery_id))
+                ) {
+                  yield* completePendingWebhook(entry.delivery_id);
+                } else {
+                  yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
+                  yield* releaseFailedDelivery(entry.delivery_id);
+                }
               } else {
                 if (taskJson !== null)
                   yield* sql`UPDATE scheduled_task_webhook_pending SET task_json = ${taskJson} WHERE delivery_id = ${entry.delivery_id}`;
