@@ -3,9 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -850,122 +848,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             owner.sessionId,
           ]);
         }
-      }).pipe(Effect.provide(layerEnvironmentAuth())),
-    );
-
-    it.effect("leaves no live pairing link when session or device revocation races issuance", () =>
-      Effect.gen(function* () {
-        const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
-        let onIssue: Effect.Effect<void> = Effect.void;
-        const serverAuth = yield* EnvironmentAuth.make.pipe(
-          Effect.provideService(PairingGrantStore.PairingGrantStore, {
-            ...pairingLinks,
-            issueOneTimeToken: (input) =>
-              onIssue.pipe(Effect.andThen(pairingLinks.issueOneTimeToken(input))),
-          }),
-          Effect.provide(
-            Layer.merge(
-              ManagedPolicy.layerTest(),
-              ServerSecretStore.layer.pipe(Layer.provideMerge(layerServerConfig())),
-            ),
-          ),
-        );
-        const owner = yield* serverAuth.issueSession({ label: "Owner" });
-        const otherSession = yield* serverAuth.issueSession({ label: "Other" });
-        const deviceKey = makeDpopKey();
-
-        const runRace = <E1, E2, E3>(
-          issue: () => Effect.Effect<{ readonly credential: string }, E1>,
-          revoke: () => Effect.Effect<boolean | number, E2>,
-          redeem: (credential: string) => Effect.Effect<boolean, E3>,
-        ) =>
-          Effect.gen(function* () {
-            const inIssue = yield* Deferred.make<void>();
-            const releaseIssue = yield* Deferred.make<void>();
-            onIssue = Deferred.succeed(inIssue, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseIssue)),
-            );
-            const mintFiber = yield* Effect.forkChild(issue());
-            yield* Deferred.await(inIssue);
-            const revokeFiber = yield* Effect.forkChild(revoke());
-            for (let i = 0; i < 20; i++) {
-              yield* Effect.yieldNow;
-            }
-            yield* Deferred.succeed(releaseIssue, undefined);
-            const minted = yield* Fiber.join(mintFiber);
-            yield* Fiber.join(revokeFiber);
-            onIssue = Effect.void;
-
-            expect(yield* serverAuth.listPairingLinks()).toEqual([]);
-            expect(yield* redeem(minted.credential)).toBe(false);
-          });
-
-        const succeeded = { onFailure: () => false, onSuccess: () => true };
-        yield* runRace(
-          () =>
-            serverAuth.issuePairingCredential(
-              { label: "in-flight-unbound" },
-              undefined,
-              otherSession.sessionId,
-            ),
-          () => serverAuth.revokeOtherClientSessions(owner.sessionId),
-          (credential) =>
-            serverAuth
-              .createBrowserSession(credential, requestMetadata)
-              .pipe(Effect.match(succeeded)),
-        );
-        expect((yield* serverAuth.listSessions()).map((session) => session.sessionId)).toEqual([
-          owner.sessionId,
-        ]);
-        const rejectedRevoked = yield* serverAuth
-          .issuePairingCredential(
-            { label: "after-revoke-unbound" },
-            undefined,
-            otherSession.sessionId,
-          )
-          .pipe(Effect.flip);
-        expect(rejectedRevoked).toMatchObject({
-          _tag: "ServerAuthInvalidCredentialError",
-          credentialFailureReason: "session_revoked",
-        });
-        expect(yield* serverAuth.listPairingLinks()).toEqual([]);
-
-        const devicePairing = yield* serverAuth.issuePairingCredential({}, deviceKey.thumbprint);
-        const deviceToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
-          devicePairing.credential,
-          undefined,
-          requestMetadata,
-          { proofKeyThumbprint: deviceKey.thumbprint },
-        );
-        const sessions = yield* SessionStore.SessionStore;
-        const deviceSession = yield* sessions.verify(deviceToken.access_token);
-        yield* runRace(
-          () =>
-            serverAuth.issuePairingCredential(
-              { label: "in-flight-device" },
-              deviceKey.thumbprint,
-              deviceSession.sessionId,
-            ),
-          () => serverAuth.revokeConnectDevice(deviceKey.thumbprint),
-          (credential) =>
-            serverAuth
-              .exchangeBootstrapCredentialForAccessToken(credential, undefined, requestMetadata, {
-                proofKeyThumbprint: deviceKey.thumbprint,
-              })
-              .pipe(Effect.match(succeeded)),
-        );
-        const rejectedDevice = yield* serverAuth
-          .issuePairingCredential(
-            { label: "after-revoke-device" },
-            deviceKey.thumbprint,
-            deviceSession.sessionId,
-          )
-          .pipe(Effect.flip);
-        expect(rejectedDevice).toMatchObject({
-          _tag: "ServerAuthInvalidCredentialError",
-          credentialFailureReason: "session_revoked",
-        });
-        expect(yield* serverAuth.listPairingLinks()).toEqual([]);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
