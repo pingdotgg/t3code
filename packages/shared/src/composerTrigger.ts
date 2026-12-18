@@ -241,6 +241,10 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+export function isForkComposerCommand(text: string): boolean {
+  return text.trim().toLowerCase() === "/fork";
+}
+
 /** The first `/side` or `/btw` that starts a line of `text`, as the user wrote it. */
 export function sideChatCommandIn(text: string): string | null {
   return /^[^\S\n]*(\/(?:side|btw))(?=\s|$)/im.exec(text)?.[1] ?? null;

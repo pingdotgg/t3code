@@ -84,6 +84,11 @@ const GDB_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
   "u",
 );
+// valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
+const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
+  "du",
+);
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 const PSQL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^psql:)${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
@@ -211,6 +216,8 @@ const SPAN_POSITION_PATTERN = /(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$/u;
 const SPAN_AFTER_PATH_PATTERN = /^:\((\d+),\d+\)-\(\d+,\d+\)/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
+// The `[line]` that ksh puts right after a script's name, as in `./deploy.ksh[4]: foo: not found`.
+const KSH_POSITION_PATTERN = /(?<=\.\p{L}[\p{L}\p{N}]*)\[(\d+)\]$/u;
 // The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
 // number is read from the text after it.
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
@@ -468,7 +475,8 @@ function collectMatches(
             text
               .replace(SPAN_POSITION_PATTERN, ":$1:$2")
               .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
-              .replace(BRACKETED_POSITION_PATTERN, toPosition),
+              .replace(BRACKETED_POSITION_PATTERN, toPosition)
+              .replace(KSH_POSITION_PATTERN, ":$1"),
           ).replace(LINE_WORD_PATTERN, (word) => {
             const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
             return row ? `:${row[1]}` : word;
@@ -660,6 +668,10 @@ export function extractTerminalLinks(
     : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrame = continues ? null : VALGRIND_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrameFile = valgrindFrame?.indices?.[1]
+    ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
+    : null;
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
@@ -681,6 +693,7 @@ export function extractTerminalLinks(
       ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
+      ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(hadolintFile ? [hadolintFile] : []),
