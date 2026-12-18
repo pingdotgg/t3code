@@ -135,6 +135,31 @@ describe("splitPullRequestBody", () => {
       ["user-content-user-content-fnref-2", "#user-content-fn-2"],
     ]);
   });
+
+  it("keeps a media table cell in Markdown after lifted media", () => {
+    const cell = (open: string) =>
+      [
+        `<table>\n<tr><td>${open}https://example.com/demo.mp4\nAfter[^a]\n\n</td></tr>\n</table>`,
+        "Then[^b].",
+        "[^a]: First",
+        "[^b]: Second",
+      ].join("\n\n");
+    const segments = splitPullRequestBody(cell("\n\n"));
+    const after = segments[0]?.kind === "table" ? segments[0].rows[0]![0]!.segments[1]! : null;
+    expect(renderFootnotes(after!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(renderFootnotes(segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnotes(segments[2]!).text).toMatch(/First.*Second/su);
+
+    // Without a blank line the cell stays raw HTML across the video.
+    const raw = splitPullRequestBody(cell("\n"));
+    expect(renderFootnotes(raw[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+  });
 });
 
 describe("pullRequestMarkdownExtensions", () => {
@@ -150,11 +175,17 @@ describe("pullRequestMarkdownExtensions", () => {
 describe("pullRequestCommentPreview", () => {
   it.each([
     ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],
+    ["> [!WARNING]\\\n> **Guard** [this](https://example.com).", "Guard this."],
     [
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
+    ['Linux<img src="linux.svg">Windows', "Linux Windows"],
+    ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
+    ["Cache holds 10<sup>6</sup> entries, not 106.", "Cache holds 10⁶ entries, not 106."],
+    ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
+    ["See note<sup>[2](#n2)</sup> and Q<sup>th</sup>.", "See note2 and Qth."],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
