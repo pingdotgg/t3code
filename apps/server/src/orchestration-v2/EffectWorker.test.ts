@@ -3,10 +3,12 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
@@ -27,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -185,6 +188,94 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a restored Codex quota releases parked and new delegates after a missed update", () => {
+  const work = ProviderInstanceId.make("codex-work");
+  const personal = ProviderInstanceId.make("codex-personal");
+  const resetAt = "1970-01-08T00:00:00.000Z";
+  const provider = (
+    instanceId: ProviderInstanceId,
+    checkedAt: string,
+    usedPercent: number,
+  ): ServerProvider => ({
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", email: `${instanceId}@example.com`, workspaceId: instanceId },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        { id: "secondary", kind: "weekly", label: "Weekly", usedPercent, resetsAt: resetAt },
+      ],
+    },
+  });
+  const snapshots = [work, personal].map((id) => provider(id, "1970-01-01T00:00:00.000Z", 100));
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    for (const instanceId of [work, personal])
+      yield* launches.observe(instanceId, {
+        id: TurnItemId.make(instanceId),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "Weekly limit",
+          retryable: false,
+          resetAt,
+        },
+      });
+    const started: string[] = [];
+    const launch = (instanceId: ProviderInstanceId, name: string) =>
+      Effect.gen(function* () {
+        const attempt = RunAttemptId.make(name);
+        const { valid } = yield* launches.acquire(instanceId, threadId, attempt, {
+          capacity: 1,
+          release: Effect.void,
+        });
+        assert.isTrue(yield* valid);
+        started.push(name);
+        yield* launches.finish(attempt, true);
+      }).pipe(Effect.scoped, Effect.forkScoped);
+    const held = yield* launch(work, "held");
+    const other = yield* launch(personal, "other");
+    yield* TestClock.adjust("45 seconds");
+    assert.deepEqual(started, []);
+
+    // A full probe is available, but no registry change reaches the launch queue.
+    snapshots[0] = provider(work, DateTime.formatIso(yield* DateTime.now), 0);
+    const fresh = yield* launch(work, "fresh");
+    yield* TestClock.adjust(1);
+    assert.deepEqual(started, ["held"]);
+    yield* TestClock.adjust("2 seconds");
+    assert.deepEqual(started, ["held", "fresh"]);
+    yield* Fiber.join(held);
+    yield* Fiber.join(fresh);
+
+    // A parked delegate also recovers without another arrival on any instance.
+    snapshots[1] = provider(personal, DateTime.formatIso(yield* DateTime.now), 0);
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(started, ["held", "fresh", "other"]);
+    yield* Fiber.join(other);
+  }).pipe(
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(ProviderInstanceRegistry.layerEmpty),
+        Layer.provide(ProviderRegistryMock.layer(snapshots)),
+      ),
+    ),
+  );
+});
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
