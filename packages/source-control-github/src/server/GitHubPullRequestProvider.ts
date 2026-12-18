@@ -579,6 +579,12 @@ export const make = Effect.gen(function* () {
           Effect.mapError(fail("getChangeRequestChecks")),
         ),
 
+    getChangeRequestHeadSha: (input) =>
+      cli.getPullRequestDetailWithoutLabels(input).pipe(
+        Effect.map((pullRequest) => pullRequest.headSha ?? null),
+        Effect.mapError(fail("getChangeRequestHeadSha")),
+      ),
+
     getChangeRequest: (input) =>
       readChecks(input, cli.getPullRequestDetail(input)).pipe(
         Effect.map((pullRequest): ProviderChangeRequestDetail => ({
@@ -730,7 +736,7 @@ export const make = Effect.gen(function* () {
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
-      return cli.getPullRequestDetail(input).pipe(
+      return cli.getPullRequestDetailWithoutLabels(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
         Effect.map((pullRequest) =>
           gitHubViewerPermissions({
@@ -932,6 +938,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestWatchFingerprint: inRepository(provider.getChangeRequestWatchFingerprint),
     getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
     getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
+    getChangeRequestHeadSha: inRepository(provider.getChangeRequestHeadSha),
     getChangeRequest: inRepository(provider.getChangeRequest),
     getChangeRequestActivity: inRepository(provider.getChangeRequestActivity),
     getReviewThreadComments: inRepository(provider.getReviewThreadComments),

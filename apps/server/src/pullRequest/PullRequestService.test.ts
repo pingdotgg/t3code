@@ -1139,6 +1139,39 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
   }),
 );
 
+it.effect("pins a merge or review through the host's head read when full detail fails", () =>
+  Effect.gen(function* () {
+    const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+    const pinned: Array<string | undefined> = [];
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.fail(requestFailed),
+          getChangeRequestHeadSha: () => Effect.succeed(head),
+          getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
+          runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+          submitReview: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+        }),
+      ],
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* service.submitReview({
+      ...reference,
+      verdict: "approve",
+      body: "",
+      comments: [],
+      expectedHeadSha: "0a1b2c3d4",
+    });
+    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
+    const moved = yield* Effect.flip(
+      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
+    );
+    assert.include(moved.message, head);
+    assert.deepStrictEqual(pinned, [head, head]);
+  }),
+);
+
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
   Effect.gen(function* () {
     const mergedAt = "2026-09-03T02:00:00.000Z";

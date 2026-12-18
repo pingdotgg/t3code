@@ -499,7 +499,8 @@ describe("getViewerPermissions", () => {
   ) =>
     mockApi({
       revalidateChecks: (_input, read) => read,
-      getPullRequestDetail: () =>
+      getPullRequestDetail: () => Effect.die("Permissions do not need applied labels"),
+      getPullRequestDetailWithoutLabels: () =>
         SourceControlRateLimit.Interactive.pipe(
           Effect.tap((allowReserve) => Effect.sync(() => onDetail(allowReserve))),
           Effect.flatMap(() => detail),
