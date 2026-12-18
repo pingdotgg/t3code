@@ -782,7 +782,7 @@ export const Thread = {
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
       readonly expectedEmpty?: boolean;
-      readonly continuation?: { readonly text: string };
+      readonly continuation?: { readonly text: string } | "resume";
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -790,19 +790,25 @@ export const Thread = {
     threadId,
     build: (ctx, tid) => {
       const { continuation, ...rest } = fields;
-      return Effect.succeed({
-        type: "thread.metadata.update",
-        commandId: ctx.nextCommandId("metadata"),
-        threadId: tid,
-        ...rest,
-        ...(continuation === undefined
-          ? {}
-          : {
-              continuation: {
-                messageId: ctx.nextMessageId("continuation"),
-                text: continuation.text,
-              },
-            }),
+      return Effect.gen(function* () {
+        const input =
+          continuation === "resume"
+            ? {
+                resumeRunId: yield* orFail(
+                  activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
+                  "thread.metadata.update: no run to resume",
+                ),
+              }
+            : continuation;
+        return {
+          type: "thread.metadata.update",
+          commandId: ctx.nextCommandId("metadata"),
+          threadId: tid,
+          ...rest,
+          ...(input === undefined
+            ? {}
+            : { continuation: { messageId: ctx.nextMessageId("continuation"), ...input } }),
+        };
       });
     },
   }),

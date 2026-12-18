@@ -952,19 +952,30 @@ function askedForLinkedMachine(
 function metadataUpdateContinuation(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>,
 ): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> | undefined {
-  return command.continuation === undefined
-    ? undefined
-    : {
-        type: "message.dispatch",
-        commandId: command.commandId,
-        threadId: command.threadId,
-        messageId: command.continuation.messageId,
-        text: command.continuation.text,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "mcp",
-      };
+  const continuation = command.continuation;
+  if (continuation === undefined) return;
+  return {
+    type: "message.dispatch",
+    commandId: command.commandId,
+    threadId: command.threadId,
+    messageId: continuation.messageId,
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    ...("text" in continuation
+      ? { text: continuation.text, creationSource: "mcp" as const }
+      : {
+          text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
+          creationSource: "server" as const,
+          senderThreadId: command.threadId,
+          notification: {
+            source: { kind: "system" as const },
+            outcome: "updated" as const,
+            summary: "Resumed thread",
+            sourceRunId: continuation.resumeRunId,
+          },
+        }),
+  };
 }
 
 // A later command for the first message would leave the new thread committed with no run,
@@ -18510,7 +18521,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
-        const continuation = metadataUpdateContinuation(command);
+        let continuation = metadataUpdateContinuation(command);
+        if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
+          const { run, providerThread } = yield* projectionStore
+            .getRunningTurnContext(command.threadId)
+            .pipe(mapDispatchError(command));
+          // Git work can take long enough for the caller's turn to end or be stopped.
+          if (
+            run?.id !== command.continuation.resumeRunId ||
+            providerThread === undefined ||
+            (yield* stopReachedRun(command, command.threadId, run.id))
+          ) {
+            continuation = undefined;
+          } else if (continuation !== undefined) {
+            continuation = {
+              ...continuation,
+              modelSelection: run.modelSelection,
+              ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+            };
+          }
+        }
         if (continuation !== undefined) {
           const thread = yield* refuseNativeSubagentMessage(command);
           yield* refuseMovedThread(command, thread.handoff);
