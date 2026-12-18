@@ -319,6 +319,7 @@ const make = Effect.gen(function* () {
   let tokenExpiresAt = 0;
   let viewerAccount: string | null = null;
   let viewerExpiresAt = 0;
+  let sessionEpoch = 0;
   const currentToken = (cwd: string) =>
     tokenLock.withPermits(1)(
       Effect.gen(function* () {
@@ -353,6 +354,8 @@ const make = Effect.gen(function* () {
         if (token !== null && Result.isSuccess(token) && token.success === refused) {
           token = null;
           viewerAccount = null;
+          viewerExpiresAt = 0;
+          sessionEpoch += 1;
         }
       }),
     );
@@ -462,6 +465,7 @@ const make = Effect.gen(function* () {
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
     if (viewerAccount !== null && viewerExpiresAt > (yield* Clock.currentTimeMillis))
       return viewerAccount;
+    const epoch = sessionEpoch;
     yield* Effect.forkIn(warmUp(cwd), scope);
     return yield* authStatus(cwd).pipe(
       Effect.flatMap((status) => {
@@ -475,10 +479,11 @@ const make = Effect.gen(function* () {
               detail: UNAUTHENTICATED_DETAIL,
             }),
           );
-        viewerAccount = account;
-        return Clock.currentTimeMillis.pipe(
-          Effect.map((now) => {
-            viewerExpiresAt = now + SESSION_TTL_MS;
+        return tokenLock.withPermits(1)(
+          Effect.gen(function* () {
+            if (sessionEpoch !== epoch) return account;
+            viewerAccount = account;
+            viewerExpiresAt = (yield* Clock.currentTimeMillis) + SESSION_TTL_MS;
             return account;
           }),
         );
