@@ -369,10 +369,67 @@ async function* readChunks(
   }
 }
 
+const QUOTE = 0x22;
+const UNDERSCORE = 0x5f;
+const PROBE_MIN_LINE_BYTES = 512;
+const PROBE_MIN_BUDGET = 12;
+const PROBE_MAX_BUDGET = 256;
+
+/**
+ * Four bytes straddling an interior underscore (`xx_y`) from each marker, when
+ * every marker starts with a quote and has one. Quote-leading Buffer.includes
+ * stalls on JSON quotes, while any real match must contain one of these words.
+ */
+function underscoreWords(needles: readonly Buffer[]): ReadonlySet<number> | undefined {
+  const words = new Set<number>();
+  for (const needle of needles) {
+    const underscore = needle.indexOf(UNDERSCORE, 2);
+    if (needle[0] !== QUOTE || underscore === -1 || underscore + 2 > needle.length) {
+      return undefined;
+    }
+    words.add(needle.readInt32LE(underscore - 2));
+  }
+  return words;
+}
+
+function exactLineGate(needles: readonly Buffer[]): (line: Buffer) => boolean {
+  if (needles.length === 1) {
+    const needle = needles[0]!;
+    return (line: Buffer) => line.includes(needle);
+  }
+  return (line: Buffer) => {
+    for (let index = 0; index < needles.length; index += 1) {
+      if (line.includes(needles[index]!)) return true;
+    }
+    return false;
+  };
+}
+
 // Match ASCII markers as raw bytes: UTF-8 cannot false-match them mid-sequence, and no line string is allocated.
 function transcriptLineGate(markers: readonly [string, ...string[]]) {
   const needles = markers.map((marker) => Buffer.from(marker));
-  return (line: Buffer) => needles.some((needle) => line.includes(needle));
+  const exact = exactLineGate(needles);
+  const words = underscoreWords(needles);
+  if (words === undefined) return exact;
+  return (line: Buffer) => {
+    if (line.length < PROBE_MIN_LINE_BYTES) return exact(line);
+    // Underscore-dense output (such as snake_case code) would exhaust the probe budget anyway.
+    const middle = line.length >>> 1;
+    const sampled = line.indexOf(UNDERSCORE, middle);
+    if (sampled !== -1) {
+      const quote = line.indexOf(QUOTE, middle);
+      if (quote === -1 || sampled < quote) return exact(line);
+    }
+    // Only exact search can accept, so probing can only reject lines missing every marker word.
+    const budget = Math.min(PROBE_MAX_BUDGET, Math.max(PROBE_MIN_BUDGET, line.length >>> 9));
+    let underscore = 1;
+    for (let probes = 0; probes < budget; probes += 1) {
+      underscore = line.indexOf(UNDERSCORE, underscore + 1);
+      if (underscore === -1 || underscore + 2 > line.length) return false;
+      if (words.has(line.readInt32LE(underscore - 2))) return exact(line);
+    }
+    return exact(line);
+  };
 }
 
 interface CompiledFormatHelpers<State = unknown> {
