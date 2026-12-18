@@ -1,10 +1,10 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import type { useProject } from "~/state/entities";
+import { useQuietThreadShell, type useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -17,13 +17,14 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 
 export function ThreadChipHoverCard(props: {
+  threadRef: ScopedThreadRef;
   title: string;
   project: ChipProject | null;
-  shell: EnvironmentThreadShell | null;
+  iconFallbacks: ReadonlyArray<ChipProject>;
   unreadable: boolean;
 }) {
   const gt = useGT();
-  const { shell } = props;
+  const shell = useQuietThreadShell(props.threadRef);
   const providers = useEnvironmentProviders();
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
@@ -59,7 +60,11 @@ export function ThreadChipHoverCard(props: {
     >
       {props.project ? (
         <div className="flex min-w-0 items-center gap-2">
-          <ProjectFavicon project={props.project} className="size-3 shrink-0" />
+          <ProjectFavicon
+            project={props.project}
+            fallbackProjects={props.iconFallbacks}
+            className="size-3 shrink-0"
+          />
           <div
             className="min-w-0 truncate text-foreground/75"
             dir={textDirection(props.project.title)}

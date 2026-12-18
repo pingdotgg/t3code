@@ -227,7 +227,7 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
     yield* ctx.device.waitFor(
       "the populated chat list",
       (state) =>
-        (state.homeList?.filter((item) => item.type === "v2-thread").length ?? 0) >=
+        (state.homeList?.filter((item) => item.type === "list-thread").length ?? 0) >=
         SCROLL_HOME_THREAD_COUNT,
       15_000,
     );
