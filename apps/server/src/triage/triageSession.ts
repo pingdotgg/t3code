@@ -11,7 +11,11 @@ import * as Path from "effect/Path";
 import * as BootService from "../cloud/bootService.ts";
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import type * as ServerConfig from "../config.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  isRecordedOnOtherMachine,
+  isRecordedServerAlive,
+  readPersistedServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import {
   buildTriageContext,
   buildTriageSeedPrompt,
@@ -30,7 +34,10 @@ export const describeServerProcess = Effect.fn("triage.describeServerProcess")(f
     state.value.serverVersion === undefined
       ? "version not recorded"
       : `version ${state.value.serverVersion}`;
-  if (!isProcessAlive(state.value.pid)) {
+  if (yield* isRecordedOnOtherMachine(state.value)) {
+    return `recorded by another machine (${String(state.value.hostname)}, ${state.value.origin}, ${version}); its pid cannot be checked from here`;
+  }
+  if (!(yield* isRecordedServerAlive(state.value))) {
     return `not running (state file is stale: pid ${String(state.value.pid)} is dead; last origin ${state.value.origin}, ${version})`;
   }
   return `running (pid ${String(state.value.pid)}, ${state.value.origin}, ${version})`;

@@ -11,7 +11,7 @@ import * as ServerConfig from "../config.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { readServerSettingsFileFailure } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
@@ -39,10 +39,7 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
   yield* ServerOwnership.holdServerOwnershipLock(paths.serverRuntimeStatePath).pipe(
     Effect.catchTags({
       ServerAlreadyRunningError: Effect.fn("runDoctor.nameServerHolder")(function* (cause) {
-        const owner = yield* readPersistedServerRuntimeState(paths.serverRuntimeStatePath).pipe(
-          Effect.map(Option.filter((state) => isProcessAlive(state.pid))),
-          Effect.orElseSucceed(() => Option.none()),
-        );
+        const owner = yield* readLiveServerRuntimeState(paths.serverRuntimeStatePath);
         return yield* new DatabaseMaintenance.DatabaseInUseError({
           path: paths.dbPath,
           cause,

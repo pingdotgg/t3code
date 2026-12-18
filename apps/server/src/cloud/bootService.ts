@@ -746,9 +746,14 @@ export class BootServiceOtherBaseDirError extends Schema.TaggedError<BootService
   {
     installedBaseDir: Schema.String,
     baseDir: Schema.String,
+    // Set when a server on another machine that shares this home folder owns `installedBaseDir`.
+    ownerHostname: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    if (this.ownerHostname !== undefined) {
+      return `The T3 Code service serves ${this.installedBaseDir}, not ${this.baseDir}, and a T3 Code server on ${this.ownerHostname} owns ${this.installedBaseDir}. If this home folder is shared with ${this.ownerHostname}, uninstalling the service here removes it there too. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it.`;
+    }
     return `The T3 Code service on this machine serves ${this.installedBaseDir}, not ${this.baseDir}. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it, or run \`t3 service uninstall ${formatBootServiceBaseDirOption(this.installedBaseDir)}\` first to move it; both data directories are kept.`;
   }
 

@@ -17,6 +17,7 @@ import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/conf
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import { otherMachineOwnerOfBaseDir } from "../serverOwnership.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -256,6 +257,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     return yield* new BootService.BootServiceOtherBaseDirError({
       installedBaseDir: before.service.otherBaseDir,
       baseDir,
+      ownerHostname: yield* otherMachineOwnerOfBaseDir(before.service.otherBaseDir),
     });
   }
   if (before.connect === null && Option.getOrElse(flags.connect, () => false)) {

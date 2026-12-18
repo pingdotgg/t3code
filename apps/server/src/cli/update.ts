@@ -47,7 +47,7 @@ import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { isRecordedServerAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
@@ -406,7 +406,11 @@ const findForegroundServer = Effect.fn("cli.update.find_foreground_server")(func
   readonly serviceInstalled: boolean;
 }) {
   const state = yield* readPersistedServerRuntimeState(input.serverRuntimeStatePath);
-  if (Option.isNone(state) || state.value.serviceManaged || !isProcessAlive(state.value.pid)) {
+  if (
+    Option.isNone(state) ||
+    state.value.serviceManaged ||
+    !(yield* isRecordedServerAlive(state.value))
+  ) {
     return undefined;
   }
   if (input.serviceInstalled && (yield* belongsToBootService(state.value.pid))) return undefined;

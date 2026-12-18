@@ -35,9 +35,10 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import { otherMachineOwner } from "../serverOwnership.ts";
 import {
   type PersistedServerRuntimeState,
-  isProcessAlive,
+  isRecordedServerAlive,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
@@ -78,6 +79,18 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
         : []),
       `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
+    ].join("\n");
+  }
+}
+
+export class ServerOnOtherMachineError extends Schema.TaggedError<ServerOnOtherMachineError>()(
+  "ServerOnOtherMachineError",
+  { hostname: Schema.String, stateDir: Schema.String },
+) {
+  override get message(): string {
+    return [
+      `A T3 Code server on ${this.hostname} owns ${this.stateDir}, so this machine cannot pair with it.`,
+      `To pair with it, run \`t3 pair\` on ${this.hostname}. To run a server on this machine, use a separate T3 home.`,
     ].join("\n");
   }
 }
@@ -293,6 +306,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   }
 
   const checkedStatePaths: Array<string> = [];
+  let otherMachine: ServerOnOtherMachineError | undefined;
   for (const baseDir of new Set(bases)) {
     for (const variant of ["userdata", "dev"] as const) {
       const derivedPaths = yield* ServerConfig.deriveServerPaths(
@@ -307,7 +321,14 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         continue;
       }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
-      if (!isProcessAlive(state.value.pid)) {
+      if (!(yield* isRecordedServerAlive(state.value))) {
+        const hostname = yield* otherMachineOwner(statePath);
+        if (hostname !== undefined) {
+          otherMachine ??= new ServerOnOtherMachineError({
+            hostname,
+            stateDir: derivedPaths.stateDir,
+          });
+        }
         continue;
       }
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);
@@ -321,6 +342,9 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         descriptor: probed.descriptor,
       } satisfies DiscoveredPairTarget;
     }
+  }
+  if (otherMachine !== undefined) {
+    return yield* otherMachine;
   }
   const baseDirArgs = hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [];
   return yield* new NoRunningServerError({

@@ -15,6 +15,7 @@ import type { PinnedRuntimeProgress } from "../cloud/pinnedRuntime.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import { otherMachineOwnerOfBaseDir } from "../serverOwnership.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
@@ -133,6 +134,7 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
     return yield* new BootService.BootServiceOtherBaseDirError({
       installedBaseDir: status.otherBaseDir,
       baseDir,
+      ownerHostname: yield* otherMachineOwnerOfBaseDir(status.otherBaseDir),
     });
   }
   if (status.installed && status.current) {

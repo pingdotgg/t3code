@@ -10,7 +10,11 @@ import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootService.ts";
+import {
+  BootServiceOtherBaseDirError,
+  renderBootServicePlist,
+  renderBootServiceUnit,
+} from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -251,6 +255,87 @@ describe("server ownership", () => {
       yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
     }).pipe(Effect.provide(layerOwnership)),
   );
+
+  describe("on a home folder shared with another machine", () => {
+    const recordFrom = Effect.fn("test.recordFrom")(function* (
+      statePath: string,
+      hostname: string,
+    ) {
+      // This process's PID is alive here, as an unrelated process can be on the reading machine.
+      yield* ServerRuntimeState.persistServerRuntimeState({
+        path: statePath,
+        state: { ...(yield* makeState), hostname, ownerId: "another-owner" },
+      });
+    });
+
+    it.effect("names the machine whose live server owns the home", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-shared-" });
+        const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+        yield* fs.makeDirectory(path.dirname(statePath));
+        yield* recordFrom(statePath, "other-machine");
+        yield* ServerOwnership.holdServerOwnershipLock(statePath);
+
+        assert.isTrue(
+          (yield* ServerRuntimeState.readLiveServerRuntimeState(statePath))._tag === "None",
+        );
+        assert.equal(yield* ServerOwnership.otherMachineOwner(statePath), "other-machine");
+        const refused = yield* Effect.scoped(
+          ServerOwnership.acquireServerOwnership(statePath),
+        ).pipe(Effect.flip);
+        assert.equal(refused._tag, "ServerAlreadyRunningError");
+        assert.include(refused.message, "A T3 Code server on other-machine already owns");
+        assert.notInclude(refused.message, "Stop that server");
+        // The unit lives in the shared home, so uninstalling it here removes it there.
+        const otherBaseDir = new BootServiceOtherBaseDirError({
+          installedBaseDir: baseDir,
+          baseDir: "/elsewhere",
+          ownerHostname: yield* ServerOwnership.otherMachineOwnerOfBaseDir(baseDir),
+        });
+        assert.include(otherBaseDir.message, "a T3 Code server on other-machine owns");
+        assert.notInclude(otherBaseDir.message, "t3 service uninstall");
+      }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
+    );
+
+    it.effect("starts over a record another machine left behind, and drops it", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-shared-stale-" });
+        const statePath = path.join(root, "server-runtime.json");
+        yield* recordFrom(statePath, "other-machine");
+
+        assert.isUndefined(yield* ServerOwnership.otherMachineOwner(statePath));
+        yield* ServerOwnership.acquireServerOwnership(statePath);
+        // Unpublished, this server holds the lock; the old record would name the wrong owner.
+        assert.isFalse(yield* fs.exists(statePath));
+        assert.isUndefined(yield* ServerOwnership.otherMachineOwner(statePath));
+      }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
+    );
+
+    it.effect("keeps a record from this machine local while another process holds the lock", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-local-" });
+        const statePath = path.join(root, "server-runtime.json");
+        // What a power loss leaves: this machine's record, with the next holder not yet published.
+        yield* recordFrom(statePath, yield* HostProcess.Hostname);
+        yield* ServerOwnership.holdServerOwnershipLock(statePath);
+
+        assert.isUndefined(yield* ServerOwnership.otherMachineOwner(statePath));
+        assert.isTrue(
+          (yield* ServerRuntimeState.readLiveServerRuntimeState(statePath))._tag === "Some",
+        );
+        const refused = yield* Effect.scoped(
+          ServerOwnership.acquireServerOwnership(statePath),
+        ).pipe(Effect.flip);
+        assert.include(refused.message, "Stop that server");
+      }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
+    );
+  });
 
   describe("beside an installed boot service", () => {
     it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL] as const)(

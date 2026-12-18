@@ -14,7 +14,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
 import { expandHomePath } from "../os-jank.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { isRecordedServerAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 const describePolicy = (
@@ -48,7 +48,7 @@ export const describeRunningServer = Effect.fn("cli.policy.describeRunningServer
   installed: Effect.Success<ReturnType<typeof ManagedPolicy.loadedPolicy>>,
 ) {
   const state = yield* readPersistedServerRuntimeState(statePath);
-  if (Option.isNone(state) || !isProcessAlive(state.value.pid)) {
+  if (Option.isNone(state) || !(yield* isRecordedServerAlive(state.value))) {
     return "No T3 Code server is running from this T3 home. The installed policy applies when one starts.";
   }
   const { pid, startedAt, managedPolicy: loaded } = state.value;

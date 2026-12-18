@@ -57,6 +57,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   isProcessAlive,
+  isRecordedServerAlive,
   readLiveServerRuntimeState,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
@@ -317,7 +318,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
     return { status: "not-running" } satisfies LiveCloudActionResult;
   }
   // A killed server leaves its record behind, and another process may own its port by now.
-  if (!isProcessAlive(runtimeState.value.pid)) {
+  if (!(yield* isRecordedServerAlive(runtimeState.value))) {
     return { status: "server-gone" } satisfies LiveCloudActionResult;
   }
 

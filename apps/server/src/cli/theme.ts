@@ -32,7 +32,7 @@ import {
   readThemeFileGuarded,
 } from "../environmentTheme.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 
@@ -189,8 +189,8 @@ const envT3Home = Config.String("T3CODE_HOME").pipe(Config.option);
 const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 
 const hasLiveServer = (statePath: string) =>
-  readPersistedServerRuntimeState(statePath).pipe(
-    Effect.map((state) => Option.isSome(state) && isProcessAlive(state.value.pid)),
+  readLiveServerRuntimeState(statePath).pipe(
+    Effect.map(Option.isSome),
     Effect.orElseSucceed(() => false),
   );
 

@@ -36,6 +36,7 @@ import * as ProcessRunner from "./processRunner.ts";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,
+  isRecordedOnOtherMachine,
   persistServerRuntimeState,
   readPersistedServerRuntimeState,
   type PersistedServerRuntimeState,
@@ -43,12 +44,16 @@ import {
 
 export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyRunningError>()(
   "ServerAlreadyRunningError",
-  { stateDir: Schema.String },
+  // Set when the owner runs on another machine that shares this home folder.
+  { stateDir: Schema.String, ownerHostname: Schema.optional(Schema.String) },
 ) {
   // Distinct exit codes let supervisors stop restarting an already-owned server.
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
+    if (this.ownerHostname !== undefined) {
+      return `A T3 Code server on ${this.ownerHostname} already owns ${this.stateDir}. To use that server, pair with it on ${this.ownerHostname}. To run a server on this machine, use a separate T3 home. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+    }
     return `A T3 Code server already owns ${this.stateDir}. Stop that server, or use a separate T3 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
 }
@@ -272,6 +277,39 @@ export const isServerOwnershipHeld = (statePath: string): boolean => {
   }
 };
 
+/**
+ * The other machine whose live server owns this state directory, if one does. Its record alone
+ * proves nothing: a machine that lost power leaves it behind, so the lock must be held too.
+ */
+export const otherMachineOwner = Effect.fn("otherMachineOwner")(function* (statePath: string) {
+  const state = yield* readPersistedServerRuntimeState(statePath);
+  return Option.isSome(state) &&
+    (yield* isRecordedOnOtherMachine(state.value)) &&
+    isServerOwnershipHeld(statePath)
+    ? state.value.hostname
+    : undefined;
+});
+
+/** As `otherMachineOwner`, for the server a boot service runs on `baseDir`. */
+export const otherMachineOwnerOfBaseDir = (baseDir: string) =>
+  otherMachineOwner(NodePath.join(baseDir, "userdata", "server-runtime.json"));
+
+const lockStateDir = (statePath: string) =>
+  openOwnershipLock(NodePath.dirname(statePath)).pipe(
+    Effect.catchTags({
+      ServerAlreadyRunningError: (error) =>
+        otherMachineOwner(statePath).pipe(
+          Effect.flatMap((ownerHostname) =>
+            Effect.fail(
+              ownerHostname === undefined
+                ? error
+                : new ServerAlreadyRunningError({ stateDir: error.stateDir, ownerHostname }),
+            ),
+          ),
+        ),
+    }),
+  );
+
 /** Whether a server other than the one on `stateDir` runs on `baseDir`; mirrors the state directories `deriveServerPaths` picks. */
 export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boolean =>
   ["userdata", "dev"].some((name) => {
@@ -286,9 +324,7 @@ export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boole
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
-    Effect.sync(() => db.close()),
-  );
+  yield* Effect.acquireRelease(lockStateDir(statePath), ({ db }) => Effect.sync(() => db.close()));
 });
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
@@ -304,7 +340,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   // A slow service-manager probe under the lock can make the launcher's own trial exit 78.
   const service = yield* bootServiceForStateDir(stateDir);
   yield* checkBootService(service);
-  const lock = yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
+  const lock = yield* Effect.acquireRelease(lockStateDir(statePath), ({ db }) =>
     readPersistedServerRuntimeState(statePath).pipe(
       Effect.flatMap((state) =>
         Option.isSome(state) && state.value.ownerId === ownerId
@@ -325,6 +361,11 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     (yield* legacyOwnerIsLive(previous.value))
   ) {
     return yield* new ServerAlreadyRunningError({ stateDir });
+  }
+  // Holding the lock proves another machine's record stale. Left until publish, it would make
+  // this machine's commands name that machine as the owner while this server starts.
+  if (Option.isSome(previous) && (yield* isRecordedOnOtherMachine(previous.value))) {
+    yield* clearPersistedServerRuntimeState(statePath);
   }
   // Recheck under the lock. A launcher can mark an update pending while we wait for its child.
   yield* checkBootService(service);

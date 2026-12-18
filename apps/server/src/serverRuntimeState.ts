@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
 import type * as ServerConfig from "./config.ts";
@@ -18,6 +19,8 @@ export const RuntimeConnectTunnel = Schema.Struct({
 export const PersistedServerRuntimeState = Schema.Struct({
   version: Schema.Literal(1),
   pid: Schema.Int,
+  // The machine `pid` belongs to; absent from older servers.
+  hostname: Schema.optional(Schema.String),
   ownerId: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   privateNetworkOnly: Schema.optional(Schema.Boolean),
@@ -77,19 +80,22 @@ export const makePersistedServerRuntimeState = (input: {
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
 }): Effect.Effect<PersistedServerRuntimeState> =>
-  Effect.map(DateTime.now, (now) => ({
-    version: 1,
-    pid: process.pid,
-    ...(input.config.host ? { host: input.config.host } : {}),
-    ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
-    port: input.port,
-    origin: runtimeOriginForConfig(input.config, input.port),
-    ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
-    startedAt: DateTime.formatIso(now),
-    ...(input.serviceManaged ? { serviceManaged: true } : {}),
-    serverVersion: packageJson.version,
-    ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
-  }));
+  Effect.all([DateTime.now, HostProcess.Hostname]).pipe(
+    Effect.map(([now, hostname]) => ({
+      version: 1,
+      pid: process.pid,
+      hostname,
+      ...(input.config.host ? { host: input.config.host } : {}),
+      ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
+      port: input.port,
+      origin: runtimeOriginForConfig(input.config, input.port),
+      ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
+      startedAt: DateTime.formatIso(now),
+      ...(input.serviceManaged ? { serviceManaged: true } : {}),
+      serverVersion: packageJson.version,
+      ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
+    })),
+  );
 
 export const persistServerRuntimeState = (input: {
   readonly path: string;
@@ -146,6 +152,23 @@ export const isProcessAlive = (pid: number): boolean => {
   }
 };
 
+/**
+ * Machines that share a home folder read each other's record, and a PID means nothing off its
+ * own machine. Only the ownership lock says whether such a server still runs.
+ */
+export const isRecordedOnOtherMachine = Effect.fn("serverRuntimeState.isRecordedOnOtherMachine")(
+  function* (state: Pick<PersistedServerRuntimeState, "hostname">) {
+    return state.hostname !== undefined && state.hostname !== (yield* HostProcess.Hostname);
+  },
+);
+
+/** Whether the recorded server is a live process on this machine. */
+export const isRecordedServerAlive = Effect.fn("serverRuntimeState.isRecordedServerAlive")(
+  function* (state: Pick<PersistedServerRuntimeState, "hostname" | "pid">) {
+    return !(yield* isRecordedOnOtherMachine(state)) && isProcessAlive(state.pid);
+  },
+);
+
 export const readPersistedServerRuntimeState = Effect.fn(
   "serverRuntimeState.readPersistedServerRuntimeState",
 )(
@@ -201,14 +224,15 @@ export const readPersistedServerRuntimeState = Effect.fn(
 );
 
 /**
- * The runtime record, only while its server process is alive. Read this before sending
+ * The runtime record, only while its server process is alive here. Read this before sending
  * credentials to the recorded origin: a killed server leaves its record behind, and
  * another process may own its port by now.
  */
 export const readLiveServerRuntimeState = Effect.fn(
   "serverRuntimeState.readLiveServerRuntimeState",
-)((path: string) =>
-  readPersistedServerRuntimeState(path).pipe(
-    Effect.map(Option.filter((state) => isProcessAlive(state.pid))),
-  ),
-);
+)(function* (path: string) {
+  const state = yield* readPersistedServerRuntimeState(path);
+  return Option.isSome(state) && (yield* isRecordedServerAlive(state.value))
+    ? state
+    : Option.none<PersistedServerRuntimeState>();
+});
