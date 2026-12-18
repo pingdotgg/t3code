@@ -43,6 +43,9 @@ const OFFICE_MATH_NAMESPACES = new Set([
 const OFFICE_MATH_ELEMENTS = new Set([
   "acc",
   "accPr",
+  "bar",
+  "barPr",
+  "pos",
   "phant",
   "phantPr",
   "show",
@@ -524,15 +527,21 @@ function isPrimeScript(node: XmlNode) {
 
 function formatOfficeMathAccent(node: XmlNode) {
   const parts = children(node).filter((part) => part.officeMath === "element");
-  const properties = parts.find((part) => part.name === "accPr");
+  const properties = parts.find((part) => part.name === "accPr" || part.name === "barPr");
   const base = parts.find((part) => part.name === "e");
   if (!base || properties?.hasText || !hasVisibleText(base)) return;
   if (node.children.some((part) => part !== properties && part !== base)) return;
 
   // An omitted chr supplies a circumflex. An explicit empty chr omits the accent.
+  // A bar is an overline with pos top, else an underline.
   const mark =
-    children(properties).find((part) => part.name === "chr" && part.officeMathChar !== undefined)
-      ?.officeMathChar ?? "\u0302";
+    node.name === "bar"
+      ? children(properties).find((part) => part.name === "pos")?.attrs.val === "top"
+        ? "\u0305"
+        : "\u0332"
+      : (children(properties).find(
+          (part) => part.name === "chr" && part.officeMathChar !== undefined,
+        )?.officeMathChar ?? "\u0302");
   if (!mark) return;
 
   // A combining mark after x+y would apply to y alone. Show its scope explicitly instead.
@@ -1509,7 +1518,7 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
         if (node.name === "nary") formatOfficeMathNary(node);
-        else if (node.name === "acc") formatOfficeMathAccent(node);
+        else if (node.name === "acc" || node.name === "bar") formatOfficeMathAccent(node);
         else if (node.name === "phant") formatOfficeMathPhantom(node);
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
