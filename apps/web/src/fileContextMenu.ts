@@ -62,6 +62,23 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
 
+export function hostFileContextMenuTarget(
+  environmentId: EnvironmentId,
+  hostPath: string,
+): FileContextMenuTarget {
+  // The resolver needs a root to accept an absolute path, so split off the parent folder.
+  // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
+  const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
+  const separator = windows
+    ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
+    : hostPath.lastIndexOf("/");
+  return {
+    environmentId,
+    filePath: hostPath.slice(separator + 1),
+    workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
+  };
+}
+
 const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
 
 export interface FileContextMenuCapabilities {
