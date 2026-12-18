@@ -13,16 +13,16 @@ import {
   terminalPromptNavigationData,
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "./core";
-import { loadGhosttyRuntime } from "./runtime";
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t3tools/terminal-ghostty/core";
+import { loadGhosttyRuntime } from "@t3tools/terminal-ghostty/runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
-import { trackKeyboardLayout } from "../../keyboardLayout";
+import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 
-vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
-  default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
 }));
-vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
-  default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
 
 describe("GhosttyTerminalCore snapshots", () => {
@@ -217,6 +217,26 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.selectionText()).toBe("end");
   });
 
+  it("reports the current selection range across repeated queries", async () => {
+    const core = await createCore();
+    core.write("abc\r\ndef");
+    core.setSelection({ x: 0, y: 0 }, { x: 2, y: 0 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 2, y: 0 } });
+    core.setSelection({ x: 1, y: 1 }, { x: 2, y: 1 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 1, y: 1 }, end: { x: 2, y: 1 } });
+    core.clearSelection();
+    expect(core.selectionRange()).toBeNull();
+  });
+
+  it("maps points between viewport and screen across repeated conversions", async () => {
+    const core = await createCore();
+    core.write("a\r\nb\r\nc\r\nd\r\ne");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(core.viewportPointToScreen(1, 0)).toEqual({ x: 1, y: 2 });
+      expect(core.screenPointToViewport(3, 4)).toEqual({ x: 3, y: 2 });
+    }
+  });
+
   it("encodes Kitty keys with the keyboard layout active at keypress time", async () => {
     let layout = new Map([["KeyQ", "q"]]);
     const keyboard = Object.assign(new EventTarget(), {
@@ -272,6 +292,26 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(optionZ)).toBe("\x1b[122;3u");
   });
 
+  it("encodes key releases only while Kitty report-event-types is on", async () => {
+    const core = await createCore();
+    const keyA = {
+      code: "KeyA",
+      key: "a",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    core.write("\x1b[>1u");
+    expect(core.encodeKey(keyA, "release")).toBe("");
+    core.write("\x1b[=3;1u");
+    expect(core.encodeKey(keyA, "release")).toBe("\x1b[97;1:3u");
+  });
+
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {
     const core = await createCore();
     const runtime = await loadGhosttyRuntime();
@@ -313,6 +353,21 @@ describe("GhosttyTerminalCore snapshots", () => {
       underline: false,
       selected: false,
     });
+  });
+
+  it("rebuilds the grid to the new shape when the terminal grows and shrinks", async () => {
+    const core = await createCore();
+    core.write("ab\r\ncd");
+    const shape = () => {
+      const { rowData } = core.snapshot();
+      return { rows: rowData.length, cols: [...new Set(rowData.map((row) => row.cells.length))] };
+    };
+    expect(shape()).toEqual({ rows: 3, cols: [12] });
+    core.resize(20, 6, 8, 16);
+    expect(shape()).toEqual({ rows: 6, cols: [20] });
+    core.resize(5, 2, 8, 16);
+    expect(shape()).toEqual({ rows: 2, cols: [5] });
+    expect(core.snapshot().rowData.map((row) => row.text)).toEqual(["ab", "cd"]);
   });
 
   it("reads SGR 58 underline colors from RGB and palette indexes", async () => {
@@ -600,6 +655,35 @@ describe("GhosttyTerminalCore scrollback", () => {
       const scrollbar = core.scrollbarState();
       // max_scrollback is a byte budget in the pinned ABI, not a row count.
       expect(scrollbar!.total - scrollbar!.len).toBeGreaterThan(1_000);
+    } finally {
+      core.dispose();
+    }
+  });
+
+  it("scrolls by each delta and back to the bottom with one reused request", async () => {
+    const core = await GhosttyTerminalCore.create(
+      80,
+      10,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write(Array.from({ length: 100 }, (_, index) => `${index}\r\n`).join(""));
+      const bottom = core.scrollbarState()!.offset;
+      core.scroll(-5);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 5);
+      core.scroll(-3);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 8);
+      core.scrollToBottom();
+      expect(core.scrollbarState()!.offset).toBe(bottom);
+      core.scroll(-2);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 2);
     } finally {
       core.dispose();
     }
