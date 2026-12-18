@@ -11704,31 +11704,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
-    const runlessWorkShellColumn = (column: "status" | "started_at") => {
+    // Use nested CASE instead of AND so SQLite checks the indexed relationship (and the sparse
+    // live-node set on wide reads) before parsing t.payload_json for $.creationSource.
+    const runlessWorkShellColumn = (column: "status" | "started_at", useSetGuard: boolean) => {
       const value = sql.literal(`n.${column}`);
+      const lookup = sql`(
+        SELECT ${value}
+        FROM orchestration_v2_projection_nodes n
+          INDEXED BY orchestration_v2_projection_nodes_live_idx
+        WHERE n.thread_id = t.thread_id
+          AND n.status IN ('pending', 'starting', 'running', 'waiting')
+          AND n.kind = 'root_turn' AND n.run_id IS NULL
+        ORDER BY n.started_at DESC, n.node_id DESC
+        LIMIT 1
+      )`;
       return sql`CASE
-        WHEN json_extract(t.payload_json, '$.creationSource') = 'provider'
-          AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-        THEN (
-          SELECT ${value}
-          FROM orchestration_v2_projection_nodes n
-            INDEXED BY orchestration_v2_projection_nodes_live_idx
-          WHERE n.thread_id = t.thread_id
-            AND n.status IN ('pending', 'starting', 'running', 'waiting')
-            AND n.kind = 'root_turn' AND n.run_id IS NULL
-          ORDER BY n.started_at DESC, n.node_id DESC
-          LIMIT 1
-        )
+        WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+        THEN ${
+          useSetGuard
+            ? sql`CASE WHEN t.thread_id IN (${runlessWorkThreadIds}) THEN CASE WHEN json_extract(t.payload_json, '$.creationSource') = 'provider' THEN ${lookup} END END`
+            : sql`CASE WHEN json_extract(t.payload_json, '$.creationSource') = 'provider' THEN ${lookup} END`
+        }
       END`;
     };
 
     const inheritsShellHistory = sql`json_extract(t.payload_json, '$.forkedFrom.type') IS 'run'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1`;
 
-    // Cover every activity_run_status and include queued to match the recovery index.
+    const WIDE_SHELL_READ_IN_FILTER_LIMIT = 64;
+
+    // Cover every activity_run_status and include queued to match the covering recovery index.
     const liveRunThreadIds = sql`
       SELECT r.thread_id FROM orchestration_v2_projection_runs r
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
       WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+    `;
+    const activeNonQueuedRunThreadIds = sql`
+      SELECT r.thread_id FROM orchestration_v2_projection_runs r
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+      WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        AND r.status <> 'queued'
     `;
     // Provider-native subagents can work without a run, as in runlessWorkShellColumn.
     const runlessWorkThreadIds = sql`
@@ -11779,13 +11794,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly listedOnly?: boolean;
         readonly awarenessOnly?: boolean;
       } = {},
-    ) =>
-      sql<ShellThreadRow>`
+    ) => {
+      const useSetGuard =
+        threadId === undefined &&
+        (threadIds === undefined || threadIds.length > WIDE_SHELL_READ_IN_FILTER_LIMIT);
+      // Wrap in CASE rather than an ON-clause AND so SQLite skips the correlated subquery when a
+      // thread has no active non-queued run instead of seeking active/activity first.
+      const guardActiveRun = (expr: Statement.Fragment) =>
+        useSetGuard
+          ? sql`CASE WHEN t.thread_id IN (${activeNonQueuedRunThreadIds}) THEN ${expr} END`
+          : expr;
+      return sql<ShellThreadRow>`
             SELECT
               t.thread_id,
               t.payload_json,
-              ${inheritsShellHistory} AS inherits_history,
-              json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              ${awarenessOnly ? sql`0` : inheritsShellHistory} AS inherits_history,
+              ${worktreePath === undefined ? sql`NULL` : sql`json_extract(t.payload_json, '$.worktreePath')`} AS worktree_path,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -11802,12 +11826,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
-              EXISTS (
+              ${
+                useSetGuard
+                  ? sql`t.thread_id IN (${liveRunThreadIds})`
+                  : sql`EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 WHERE r.thread_id = t.thread_id
                   AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-              ) AS handoff_blocked,
+              )`
+              } AS handoff_blocked,
               activity.status AS activity_run_status,
               -- Mirrors orchestrationV2RunWorkStartedAt.
               COALESCE(
@@ -11815,8 +11843,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(activity.payload_json, '$.startedAt'),
                 activity.requested_at
               ) AS activity_run_started_at,
-              ${runlessWorkShellColumn("status")} AS runless_work_status,
-              ${runlessWorkShellColumn("started_at")} AS runless_work_started_at,
+              ${listedOnly ? sql`NULL` : runlessWorkShellColumn("status", useSetGuard)} AS runless_work_status,
+              ${listedOnly ? sql`NULL` : runlessWorkShellColumn("started_at", useSetGuard)} AS runless_work_started_at,
               (
                 SELECT json_extract(session.payload_json, '$.lastError')
                 -- Keep bindings outermost: one provider instance can hold every session.
@@ -11869,7 +11897,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
-              (
+              ${guardActiveRun(sql`(
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
                 -- history is never fetched. The status IN term must match active_run_idx exactly.
@@ -11884,7 +11912,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND secret.type = 'secret_request' AND secret.status = 'waiting'
                 ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
                 LIMIT 1
-              ) AS pending_secret_request_payload_json,
+              )`)} AS pending_secret_request_payload_json,
               (
                 SELECT link.payload_json
                 FROM orchestration_v2_projection_turn_items link
@@ -11913,7 +11941,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
-            LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
+            LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = ${guardActiveRun(sql`(
               SELECT r.run_id
               FROM orchestration_v2_projection_runs r
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
@@ -11922,8 +11950,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND NOT ${isSilentShellRun("r")}
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
-            )
-            LEFT JOIN orchestration_v2_projection_runs activity ON activity.rowid = (
+            )`)}
+            LEFT JOIN orchestration_v2_projection_runs activity ON activity.rowid = ${guardActiveRun(sql`(
               SELECT r.rowid
               FROM orchestration_v2_projection_runs r
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
@@ -11932,7 +11960,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND NOT ${isSilentShellRun("r")}
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
-            )
+            )`)}
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
@@ -11993,6 +12021,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
+    };
 
     // A retained fork includes even a deleted source. UNION visits shared ancestors once
     // and stops cycles without loading the source's current work or later history.
