@@ -517,14 +517,13 @@ export const make = Effect.gen(function* () {
       windows || (Option.isSome(found) && (yield* leadsHere(found.value)))
         ? found
         : Option.none<string>();
-    const shadowedBy = (yield* foreignFirstOnPath).pipe(
-      Option.filter((first) => first !== Option.getOrUndefined(found)),
+    const first = windows ? Option.none<string>() : yield* firstOnPath;
+    const firstIsOurs = Option.isSome(first) && (yield* runsOurLauncher(first.value));
+    const shadowedBy = first.pipe(
+      Option.filter((candidate) => !firstIsOurs && candidate !== Option.getOrUndefined(found)),
     );
     const shadow = Option.isSome(shadowedBy) ? { shadowedBy: shadowedBy.value } : {};
-    const first = yield* firstOnPath;
-    const onPath = windows
-      ? Option.isSome(installed)
-      : Option.isSome(first) && (yield* runsOurLauncher(first.value));
+    const onPath = windows ? Option.isSome(installed) : firstIsOurs;
     // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
     // on PATH) would still not run this t3.
     const setup =
