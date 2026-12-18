@@ -214,4 +214,20 @@ describe("analyzeTrace", () => {
     expect(key).toMatchObject({ inputTaskMs: 5, sampledMs: 0, longTasks: [] });
     expect(result.steps.map((entry) => entry.label)).toEqual(["switch:diff", "palette:key"]);
   });
+
+  it("reads the renderer carrying the marks over a busier one", () => {
+    const other = { pid: 3, tid: 4 };
+    const busier: ReadonlyArray<TraceEvent> = [
+      { ...other, ph: "M", name: "thread_name", args: { name: "CrRendererMain" } },
+      ...Array.from({ length: events.length }, (_, index) => ({
+        ...other,
+        ph: "X",
+        name: "RunTask",
+        ts: index * 10,
+        dur: 1,
+      })),
+    ];
+    const result = analyzeTrace([...busier, ...events], mapper)!;
+    expect(result.steps.map((entry) => entry.label)).toEqual(["switch:diff", "palette:key"]);
+  });
 });

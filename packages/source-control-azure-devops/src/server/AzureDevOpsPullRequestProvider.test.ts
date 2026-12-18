@@ -333,6 +333,55 @@ describe("getDiff reads", () => {
     }),
   );
 
+  it.effect("keeps a byte-identical binary rename complete without reading it", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () =>
+              Effect.succeed({
+                changes: [
+                  {
+                    path: "new.png",
+                    oldPath: "old.png",
+                    changeKind: "rename-pure",
+                    objectId: "5a1e",
+                    originalObjectId: "5a1e",
+                  },
+                ],
+                truncated: false,
+              }),
+            readBlobs: (input) =>
+              Effect.sync(() => {
+                reads.push(...input.objectIds);
+                return new Map(input.objectIds.map((id) => [id, { contents: "", isBinary: true }]));
+              }),
+            readItemContent: (item) =>
+              Effect.sync(() => {
+                reads.push(item.path);
+                return { contents: "", isBinary: true };
+              }),
+          }),
+        ),
+      );
+
+      const slice = yield* provider.getDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
+      });
+
+      expect(reads).toEqual([]);
+      expect(slice.truncated).toBe(false);
+      expect(slice.patch).toContain("similarity index 100%");
+      expect(slice.patch).not.toContain("Binary files");
+    }),
+  );
+
   it.effect("serves a later slice from the iteration and change list the first one read", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
