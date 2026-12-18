@@ -100,8 +100,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v16.txt");
-        expect(NodeFS.readFileSync(path + "-v16.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v17.txt");
+        expect(NodeFS.readFileSync(path + "-v17.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -911,7 +911,15 @@ describe("DocumentText", () => {
               '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
-              '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
+              "<mo>+</mo><mover><mo>∫</mo><mo>¯</mo></mover>" +
+              '<mo>+</mo><mover accent="false"><mo>∫</mo><mo accent="true">¯</mo></mover>' +
+              '<mo>+</mo><mover><mo>∫</mo><mstyle accent="false"><mo>¯</mo></mstyle></mover>' +
+              "<mo>+</mo><mover><mo>∫</mo><mo>′</mo></mover>" +
+              "<mo>+</mo><munderover><mo>∑</mo><mi>i</mi><mo>′</mo></munderover>" +
+              "<mo>+</mo><msup><mstyle><mi>x</mi></mstyle><mn>2</mn></msup>" +
+              "<mo>+</mo><munder><mstyle><mo>∫</mo></mstyle><mn>2</mn></munder>" +
+              '<mo>+</mo><mover><mo movablelimits="true">∑</mo><mo>¯</mo></mover>' +
+              '<mo>+</mo><munderover accent="TRUE"><mo>∫</mo><mn>0</mn><mo accent="false">¯</mo></munderover></math>.</p>' +
               '<p>Functions: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
               '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
@@ -947,7 +955,7 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
-            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯.",
+            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
             "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
@@ -1015,6 +1023,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
             NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
             NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
+            NodeFS.writeFileSync(path + "-v7.txt", "Integral: ∫^¯.");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
@@ -1065,16 +1074,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v12.txt", "Functions: (log\u2061)_2 n+(sin\u2061)^2 x.");
             NodeFS.writeFileSync(path + "-v13.txt", "Stock: 121; Remaining: 452.");
             NodeFS.writeFileSync(path + "-v14.txt", "Isotope: 6 14 C.");
+            NodeFS.writeFileSync(path + "-v16.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v7.txt"
+              ? path + "-v8.txt"
               : item.ext === "docx"
                 ? path + "-v22.txt"
                 : item.ext === "pptx"
                   ? path + "-v21.txt"
                   : item.ext === "epub"
-                    ? path + "-v16.txt"
+                    ? path + "-v17.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
