@@ -4465,6 +4465,7 @@ export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   /**
    * `progress` streams only parsed progress, for collapsed rows that never show the output.
    * `background` streams the live tail past the row's settlement, for work still in the roster.
+   * Both run until the client unsubscribes, since background work outlives its row.
    */
   mode: Schema.optional(Schema.Literals(["output", "progress", "background"])),
 });

@@ -285,10 +285,13 @@ function backgroundWorkNowItem(
       task,
       // A wait on the user, such as a device login, is quiet by design.
       awaited: pending?.awaited === true && pending.needsUserAction !== true,
+      // The roster names the item too, for a shell a child thread started outside this projection.
       command:
         item?.type === "command_execution"
           ? { threadId: pending?.sourceThreadId ?? item.threadId, itemId: item.id }
-          : null,
+          : pending?.kind === "command" && pending.itemId !== undefined
+            ? { threadId: pending.sourceThreadId ?? input.threadId, itemId: pending.itemId }
+            : null,
       taskId: task.taskId,
       kind: task.kind,
       label:

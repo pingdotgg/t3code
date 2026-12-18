@@ -300,10 +300,20 @@ export const make = Effect.gen(function* () {
       } else {
         setBounded(hints, key, hint, MAX_HINTED_COMMANDS);
       }
-      // Reparse with the new hint, keeping what the run printed once; the estimate restarts.
+      // Reparse with the new hint, keeping what the run printed once; the estimate restarts, and a
+      // generic match seen once must still wait for new output to confirm it.
       const entry = progress.get(key);
       if (entry !== undefined) {
-        Object.assign(entry, { parsedTail: undefined, climb: undefined, etaSeconds: undefined });
+        const remembered = entry.sample?.remembered;
+        Object.assign(entry, {
+          parsedTail: undefined,
+          sample:
+            entry.sample === undefined
+              ? undefined
+              : { progress: undefined, ...(remembered === undefined ? {} : { remembered }) },
+          climb: undefined,
+          etaSeconds: undefined,
+        });
       }
       return Effect.forEach(
         subscribers.get(key) ?? [],

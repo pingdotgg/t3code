@@ -53,9 +53,11 @@ export function commandProgressView(
 ): CommandProgressView {
   const quietMs = frame.progress?.quietMs;
   const etaSeconds = frame.progress?.etaSeconds;
+  const lastOutputAt = quietMs === undefined ? undefined : receivedAt - quietMs;
   return {
     progress: frame.progress,
-    lastOutputAt: quietMs === undefined ? undefined : receivedAt - quietMs,
-    etaAt: etaSeconds === undefined ? undefined : receivedAt + etaSeconds * 1000,
+    lastOutputAt,
+    // The server measures from the latest output, so a resubscribe after a quiet stretch keeps counting.
+    etaAt: etaSeconds === undefined ? undefined : (lastOutputAt ?? receivedAt) + etaSeconds * 1000,
   };
 }

@@ -389,7 +389,12 @@ function BackgroundWorkDetailsContent(
                                       threadId: task.sourceThreadId ?? item.threadId,
                                       itemId: item.id,
                                     }
-                                  : null,
+                                  : task.kind === "command" && task.itemId !== undefined
+                                    ? {
+                                        threadId: task.sourceThreadId ?? props.threadId,
+                                        itemId: task.itemId,
+                                      }
+                                    : null,
                             }}
                             awaited={task.awaited === true && task.needsUserAction !== true}
                             layout="row"
