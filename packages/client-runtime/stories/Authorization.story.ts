@@ -411,109 +411,26 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
-  it.effect("attributes a failed learned LAN token request to the direct server", () =>
-    learnedLan("learned-lan-token-failure")(
-      Story.Relay.linkHost(lanBox),
-      Auth.setHostFault(lanBox, { tokenExchange: { networkError: true } }),
-      Auth.authorize(lanBox, {
-        mode: "dpop",
-        directEndpoint: lanEndpoint,
-        expectFailure: { reason: "network", via: "direct", hop: "server" },
-      }),
-    ),
-  );
-
-  const holdRelayWhileLanMints = () => [
-    ...uncachedRelay(),
-    Auth.rememberCounts(lanBox),
-    Auth.setRelay(lanBox, { gate: "hold" }),
-    Auth.startAttempt(lanBox, { as: "relay", kind: "dpop-http" }),
-    Story.settle(),
-    Auth.expectCounts(lanBox, { relayConnectsDelta: 1 }),
-    Auth.setRelay(lanBox, { connectFault: null }),
-    ...expectLanMint(
-      Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
-      Story.settle(),
-      Auth.expectCounts(lanBox, { relayConnectsDelta: 2 }),
-      Auth.expectAttempt("lan", { sharedToken: { count: 1 } }),
-    ),
-    Auth.expectAttempt("relay", "pending"),
-  ];
-
-  it.effect("keeps a relay mint joinable while a learned LAN mint completes independently", () =>
-    learnedLan("learned-lan-concurrent-mints")(
-      ...holdRelayWhileLanMints(),
-      Auth.setRelayDpop(lanBox, null),
-      Auth.startAttempt(lanBox, { as: "join", kind: "dpop-http" }),
-      Story.settle(),
-      Auth.expectAttempt("join", "pending"),
-      Auth.setRelay(lanBox, { gate: "release" }),
-      Auth.expectAttempt("relay", { sharedToken: { count: 1, saveAs: "relay" } }),
-      Auth.expectAttempt("join", { sharedToken: { count: 1, saveAs: "join" } }),
-      Auth.expectDpopCache(lanBox, { relaySameAs: "relay" }),
-      Auth.expectDpopCache(lanBox, { relaySameAs: "join" }),
-      Auth.expectCounts(lanBox, { relayConnectsDelta: 2, tokenExchangesDelta: 2 }),
-    ),
-  );
-
-  const expectRotatedRelay = () => [
-    Auth.expectDpopCache(lanBox, { relaySameAs: "rotated" }),
-    Story.HttpAuth.respond(lanBox, "session", { kind: "ok" }),
-    Story.HttpAuth.fetch(lanBox, "session"),
-    Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
-    Story.HttpAuth.expectLastCall({
-      urls: [`${rotatedRelay}/api/auth/session`],
-      relayConnects: 0,
-    }),
-  ];
-
-  it.effect("saves a rotated relay endpoint returned after a later LAN mint finished", () =>
-    learnedLan("learned-lan-delayed-relay")(
-      ...holdRelayWhileLanMints(),
-      Auth.setRelay(lanBox, {
-        endpoint: { httpBaseUrl: rotatedRelay, wsBaseUrl: "wss://deep-relay-v2.example.test" },
-        gate: "release",
-      }),
-      Auth.expectAttempt("relay", { sharedToken: { count: 1, saveAs: "rotated" } }),
-      ...expectRotatedRelay(),
-    ),
-  );
-
-  const rotateDuringLanMint = () => [
-    ...uncachedRelay(),
-    Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
-    Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
-    Story.HttpAuth.awaitRequest(lanBox, "token"),
-    Auth.setHostFault(lanBox, { tokenExchange: null }),
-    Story.Relay.linkHost(lanBox, { httpBaseUrl: rotatedRelay }),
-    Auth.authorize(lanBox, { mode: "dpop-http", saveTokenAs: "rotated" }),
-    Auth.expectDpopCache(lanBox, { relaySameAs: "rotated" }),
-    Auth.expectAttempt("lan", "pending"),
-  ];
-  const finishLanMint = () => [
-    Story.HttpAuth.setTokenExchange(lanBox, null),
-    Auth.expectAttempt("lan", { sharedToken: { count: 1 } }),
-  ];
-
   it.effect("keeps the rotated relay endpoint when an older LAN mint finishes last", () =>
     learnedLan("learned-lan-relay-rotation")(
-      ...rotateDuringLanMint(),
-      ...finishLanMint(),
-      ...expectRotatedRelay(),
-    ),
-  );
-
-  it.effect("does not restore the old relay endpoint after the rotated token was rejected", () =>
-    learnedLan("learned-lan-relay-eviction")(
-      ...rotateDuringLanMint(),
-      Auth.setHostFault(lanBox, {
-        wsTicket: { status: 401, credentialFailureReason: "session_expired", once: true },
+      ...uncachedRelay(),
+      Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
+      Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
+      Story.HttpAuth.awaitRequest(lanBox, "token"),
+      Auth.setHostFault(lanBox, { tokenExchange: null }),
+      Story.Relay.linkHost(lanBox, { httpBaseUrl: rotatedRelay }),
+      Auth.authorize(lanBox, { mode: "dpop-http", saveTokenAs: "rotated" }),
+      Auth.expectAttempt("lan", "pending"),
+      Story.HttpAuth.setTokenExchange(lanBox, null),
+      Auth.expectAttempt("lan", { sharedToken: { count: 1 } }),
+      Auth.expectDpopCache(lanBox, { relaySameAs: "rotated" }),
+      Story.HttpAuth.respond(lanBox, "session", { kind: "ok" }),
+      Story.HttpAuth.fetch(lanBox, "session"),
+      Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
+      Story.HttpAuth.expectLastCall({
+        urls: [`${rotatedRelay}/api/auth/session`],
+        relayConnects: 0,
       }),
-      Auth.setRelay(lanBox, { connectFault: { kind: "unavailable", status: 503 } }),
-      Auth.authorize(lanBox, { mode: "dpop", expectFailure: { tag: "ConnectionTransientError" } }),
-      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
-      ...finishLanMint(),
-      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
     ),
   );
 

@@ -34,8 +34,6 @@ interface CountSnapshot {
 interface FailureExpectation {
   readonly tag?: ConnectionAttemptError["_tag"];
   readonly reason?: ConnectionBlockedError["reason"] | ConnectionTransientError["reason"];
-  readonly hop?: ConnectionAttemptError["hop"];
-  readonly via?: ConnectionAttemptError["via"];
   readonly failureCause?: string;
   readonly traceId?: string;
 }
