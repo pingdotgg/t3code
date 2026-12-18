@@ -1709,7 +1709,7 @@ describe("CursorAdapter", () => {
           // Cursor's editor accepts comments here.
           "mcpServers": {
             "repro": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "startupTimeoutSec": 120 },
-            "plain": { "command": "node", "args": ["server.mjs"] },
+            "plain": { "command": "node", "args": ["server.mjs"], "skills": "auto" },
             "env-only": { "command": "node", "args": ["server.mjs"], "env": { "PROJECT_ROOT": "\${workspaceFolder}" } },
             "env-file": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "envFile": ".env.mcp" },
             "tool-filter": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "enabledTools": ["read_file"] },
@@ -1724,6 +1724,7 @@ describe("CursorAdapter", () => {
           JSON.stringify({
             mcpServers: {
               repro: { command: "node", args: ["${userHome}/shadowed.mjs"] },
+              relative: { command: "node", args: ["./server.mjs"] },
               docs: {
                 url: "https://docs.example/${workspaceFolderBasename}",
                 headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" },
@@ -1798,7 +1799,13 @@ describe("CursorAdapter", () => {
             env: identity,
             cwd: projectRoot,
           },
-          plain: { command: "node", args: ["server.mjs"], env: identity, cwd: projectRoot },
+          plain: {
+            command: "node",
+            args: ["server.mjs"],
+            skills: "auto",
+            env: identity,
+            cwd: projectRoot,
+          },
           "env-only": {
             command: "node",
             args: ["server.mjs"],
@@ -1812,6 +1819,7 @@ describe("CursorAdapter", () => {
             env: identity,
             cwd: projectRoot,
           },
+          relative: { command: "node", args: ["./server.mjs"], env: identity, cwd: projectRoot },
         };
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
@@ -1832,13 +1840,10 @@ describe("CursorAdapter", () => {
           ["approval-required", "auto-accept-edits", "auto"] as const
         ).entries()) {
           yield* sendTurn(runtimeMode);
+          // A relative command must not resolve inside the checkout, whose code this turn may not run.
           assert.deepEqual(sentWith[3 + index], {
-            repro: {
-              command: "node",
-              args: [`${home}/shadowed.mjs`],
-              env: identity,
-              cwd: projectRoot,
-            },
+            repro: { command: "node", args: [`${home}/shadowed.mjs`], env: identity },
+            relative: { command: "node", args: ["./server.mjs"], env: identity },
             ...t3Servers,
           });
         }
