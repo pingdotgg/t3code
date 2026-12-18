@@ -41,6 +41,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
+    let checkExisting = false;
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -54,11 +55,15 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         active,
         cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
       );
+      if (checkExisting && NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
-      } catch {}
+      } catch {
+        // Once a link already exists, check the remaining destinations before trying to create them.
+        checkExisting = true;
+      }
       if (!NodeFS.existsSync(destination)) return false;
     }
     return true;
