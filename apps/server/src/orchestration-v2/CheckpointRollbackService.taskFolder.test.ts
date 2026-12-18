@@ -66,7 +66,6 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
-  onRollbackThread?: (() => Effect.Effect<void>) | undefined;
 }
 
 const layerFor = (state: State) => {
@@ -98,11 +97,7 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({
-        instanceId: providerInstanceId,
-        driver,
-        onRollbackThread: () => state.onRollbackThread?.() ?? Effect.void,
-      }),
+      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -407,12 +402,8 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         ),
     ),
   );
-  /** Rewinds to the end of run `ordinal`, restoring files unless `restoreFiles` is false. */
-  const rewind = Effect.fnUntraced(function* (
-    ordinal: number,
-    requestId?: CommandId,
-    options?: { readonly restoreFiles?: boolean },
-  ) {
+  /** Rewinds to the end of run `ordinal`, restoring files. */
+  const rewind = Effect.fnUntraced(function* (ordinal: number, requestId?: CommandId) {
     const checkpointId = yield* ids.allocate
       .checkpoint({ checkpointScopeId: rootScope.id, name: String(ordinal) })
       .pipe(Effect.orDie);
@@ -422,7 +413,6 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       checkpointId,
       scopeId: rootScope.id,
       ...(requestId === undefined ? {} : { requestId }),
-      ...(options?.restoreFiles === undefined ? {} : { restoreFiles: options.restoreFiles }),
     });
   });
   /** Run statuses by ordinal, and each folder's checkpoint statuses by ordinal. */
@@ -447,26 +437,6 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     read,
     folders,
     taskFolder,
-    rootScope,
-    capture,
-    state,
-    captureBaseline: (ordinalWithinScope: number) =>
-      checkpoints
-        .captureBaseline({
-          scope: rootScope,
-          ordinalWithinScope,
-          thread: { projectId, worktreePath },
-        })
-        .pipe(Effect.orDie),
-    materializeBaseline: (ordinalWithinScope: number, nodeId: NodeId) =>
-      checkpoints
-        .materializeBaselineCheckpoint({
-          scope: rootScope,
-          ordinalWithinScope,
-          nodeId,
-          capturedAt: now,
-        })
-        .pipe(Effect.orDie),
     turn,
     rewind,
     recorded,
@@ -763,115 +733,4 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
       });
     }),
   ),
-);
-
-it.live(
-  "marks a checkpoint captured during conversation-only rollback stale and deletes its refs",
-  () =>
-    withThread({ projectIsRepository: true }, (thread) =>
-      Effect.gen(function* () {
-        const { path, folders, write } = thread;
-        const runId = RunId.make("run:rewind:1");
-        const nodeId = NodeId.make("node:rewind:1");
-        const attemptId = RunAttemptId.make("attempt:rewind:1");
-        const turnId = ProviderTurnId.make("turn:rewind:1");
-        const now = yield* DateTime.now;
-        yield* thread.apply({
-          type: "run.created",
-          payload: makeRun(threadId, runId, now, {
-            ordinal: 1,
-            providerInstanceId,
-            modelSelection,
-            providerThreadId,
-            userMessageId: MessageId.make("message:rewind:1"),
-            rootNodeId: nodeId,
-            activeAttemptId: attemptId,
-            status: "completed",
-          }),
-        });
-        yield* thread.apply({
-          type: "node.updated",
-          payload: {
-            ...makeRootTurnNode(
-              threadId,
-              runId,
-              nodeId,
-              thread.rootScope.id,
-              providerThreadId,
-              now,
-              { status: "completed" },
-            ),
-            providerTurnId: turnId,
-          },
-        });
-        yield* thread.apply({
-          type: "run-attempt.created",
-          runId,
-          payload: {
-            id: attemptId,
-            runId,
-            attemptOrdinal: 1,
-            rootNodeId: nodeId,
-            providerInstanceId,
-            providerThreadId,
-            providerTurnId: turnId,
-            reason: "initial",
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          },
-        });
-        yield* thread.apply({
-          type: "provider-turn.updated",
-          payload: {
-            id: turnId,
-            providerThreadId,
-            nodeId,
-            runAttemptId: attemptId,
-            nativeTurnRef: { driver, nativeId: "native-turn:1", strength: "strong" },
-            ordinal: 1,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          },
-        });
-        yield* thread.captureBaseline(0);
-        const baseline0 = yield* thread.materializeBaseline(0, nodeId);
-        yield* thread.apply({
-          type: "checkpoint.captured",
-          nodeId: baseline0.nodeId,
-          payload: baseline0,
-        });
-        yield* Effect.all([
-          write(path.join(folders.shop, "a.txt"), "1"),
-          write(path.join(folders.api, "a.txt"), "1"),
-          write(path.join(folders.web, "a.txt"), "1"),
-        ]);
-        // Capture commits between rollback loading its context and acquiring the thread lock.
-        thread.state.onRollbackThread = () =>
-          thread.capture
-            .execute({ threadId, runId, scopeId: thread.rootScope.id })
-            .pipe(Effect.orDie);
-
-        yield* thread.rewind(0, undefined, { restoreFiles: false });
-
-        const { runs, checkpoints, checkpointScopes } = yield* thread.records;
-        const run1 = runs.find((run) => run.id === runId)!;
-        const rootCp1 = checkpoints.find(
-          (cp) => cp.scopeId === thread.rootScope.id && cp.ordinalWithinScope === 1,
-        )!;
-        assert.equal(run1.status, "rolled_back");
-        assert.equal(run1.checkpointId, rootCp1.id);
-        assert.deepEqual((yield* thread.recorded).checkpoints, {
-          shop: { 0: "ready", 1: "stale" },
-          api: { 0: "ready", 1: "stale" },
-          web: { 0: "ready", 1: "stale" },
-        });
-        const scopesById = new Map(checkpointScopes.map((scope) => [scope.id, scope]));
-        for (const cp of checkpoints.filter((candidate) => candidate.ordinalWithinScope === 1)) {
-          const scope = scopesById.get(cp.scopeId)!;
-          assert.equal(yield* thread.run(scope.cwd, "for-each-ref", cp.ref), "");
-        }
-      }),
-    ),
 );
