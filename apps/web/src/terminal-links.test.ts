@@ -790,13 +790,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]],
-    ["    /tmp/a.go /tmp/b.go:7", ["/tmp/a.go", "/tmp/b.go:7"]],
-  ])("keeps the paths inside the Go frame candidate %j as fallbacks", (line, inner) => {
+  it.each([["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]]])(
+    "keeps the paths inside the Go frame candidate %j as fallbacks",
+    (line, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => (link.inner ?? []).map((path) => path.text)),
+      ).toEqual([inner]);
+    },
+  );
+
+  it("keeps a quoted path whole on an indented line that ends like a Go frame", () => {
     expect(
-      extractTerminalLinks(line).map((link) => (link.inner ?? []).map((path) => path.text)),
-    ).toEqual([inner]);
+      extractTerminalLinks('    /usr/bin/code -g "/tmp/my app/a.go" /tmp/b.go:7', "/repo").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/usr/bin/code", "/tmp/my app/a.go", "/tmp/b.go:7"]);
   });
 
   it.each([
