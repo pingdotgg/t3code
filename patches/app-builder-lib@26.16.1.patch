@@ -150,10 +150,10 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d
            Goto loop
 diff --git a/templates/nsis/include/commandLineParameter.nsh b/templates/nsis/include/commandLineParameter.nsh
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0c25d302789d05ca6146153a06aca8f6cb1571b
+index 0000000000000000000000000000000000000000..1d51fdded70c9cfd6a855b06bd8176b210f0ce09
 --- /dev/null
 +++ b/templates/nsis/include/commandLineParameter.nsh
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,95 @@
 +# Command-line options with the semantics of StdUtils.GetParameter/TestParameter: /name or --name,
 +# optionally =value, matching the whole name case-insensitively. StdUtils 1.14 frees msvcrt's argv
 +# when it unloads, which kills the process with 0xC0000374 when the heap terminates on corruption.
@@ -220,6 +220,20 @@ index 0000000000000000000000000000000000000000..c0c25d302789d05ca6146153a06aca8f
 +    StrCmp $5 "=" 0 ${_CMD_PARAM_L}_next
 +    IntOp $4 $4 + 1
 +    StrCpy $_cmdParamValue $3 "" $4
++
++  # StdUtils trims option values; keep doing so for values like `--package-file=" C:\x.7z"`.
++  ${_CMD_PARAM_L}_ltrim:
++    StrCpy $5 $_cmdParamValue 1
++    StrCmp $5 " " +2
++    StrCmp $5 "$\t" 0 ${_CMD_PARAM_L}_rtrim
++    StrCpy $_cmdParamValue $_cmdParamValue "" 1
++    Goto ${_CMD_PARAM_L}_ltrim
++  ${_CMD_PARAM_L}_rtrim:
++    StrCpy $5 $_cmdParamValue 1 -1
++    StrCmp $5 " " +2
++    StrCmp $5 "$\t" 0 ${_CMD_PARAM_L}_found
++    StrCpy $_cmdParamValue $_cmdParamValue -1
++    Goto ${_CMD_PARAM_L}_rtrim
 +
 +  ${_CMD_PARAM_L}_found:
 +    StrCpy $_cmdParamFound "true"
