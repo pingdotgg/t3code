@@ -1276,8 +1276,8 @@ importers:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
       '@handy-computer/models':
-        specifier: 0.2.3
-        version: 0.2.3
+        specifier: 0.5.0
+        version: 0.5.0
       '@opencode-ai/sdk':
         specifier: 1.15.13
         version: 1.15.13(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
@@ -5194,8 +5194,8 @@ packages:
   '@generaltranslation/vue-extractor@12.0.0-samsara.21':
     resolution: {integrity: sha512-QTnOOQhFzEiCEumwZQ5UY8ftKjao9ErhGIexo1/ADi/KAYTs37bGyxvSMxXjV3F2IrsoK9EXUkm3bkncm/VKqQ==}
 
-  '@handy-computer/models@0.2.3':
-    resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
+  '@handy-computer/models@0.5.0':
+    resolution: {integrity: sha512-AOlaCK6OSfDt3BegtP5dDRD8AjLDhRklpd2CRWwb1Io+83sb1KlwMWa7Nsw6AIm6aviytGdfwVjNLhjoIDu0rw==}
     engines: {node: '>=20.10'}
 
   '@hono/node-server@2.1.6':
@@ -17866,7 +17866,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@handy-computer/models@0.2.3': {}
+  '@handy-computer/models@0.5.0': {}
 
   '@hono/node-server@2.1.6(hono@4.13.17)':
     dependencies:
