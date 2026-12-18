@@ -4226,6 +4226,7 @@ describe("AcpAdapter", () => {
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterExtensionContext["reportForegroundWork"] | undefined;
       const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
         flavor: {
           registerExtensions: (ctx) =>
             Effect.sync(() => void (reportForegroundWork = ctx.reportForegroundWork)),
@@ -4249,6 +4250,22 @@ describe("AcpAdapter", () => {
       const t1 = yield* acp.thread.startTurn("turn 1");
       const firstPrompt = yield* Queue.take(prompts);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "running" });
+      // The open turn's own prompt is foreground work; counting it blocks an in-turn worktree handoff.
+      assert.isFalse(yield* pendingWork);
+      // An unanswered approval still holds the session: releasing it would cancel the approval.
+      const approval = yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "root-command", title: "Run tests", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* t1.awaitRequest((r) => r.status === "pending");
+      assert.isTrue(yield* pendingWork);
+      yield* t1.respond({ requestId: request.id, decision: "accept" });
+      yield* Fiber.join(approval);
+      assert.isFalse(yield* pendingWork);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "idle" });
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.isTrue(yield* pendingWork);
