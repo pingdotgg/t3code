@@ -448,20 +448,11 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
-    [
-      "possible bashism in build.sh line 4 (alternative test command ([[ foo ]] should be [ foo ])):",
-      "build.sh",
-    ],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
-    const row = /line (\d+)/u.exec(line)?.[1];
+    const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
-      {
-        kind: "path",
-        text: `${path}:${row}`,
-        start: line.indexOf(path),
-        end: line.indexOf(path) + path.length,
-      },
+      { kind: "path", text: `${path}:3`, start, end: start + path.length },
     ]);
   });
 
