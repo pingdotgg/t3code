@@ -297,7 +297,9 @@ function detailsAt(
   const opening = DETAILS_START_PATTERN.exec(lines[start]!);
   if (opening === null) return null;
   let depth = 1;
-  let fence: { readonly marker: string; readonly itemIndent: number } | undefined;
+  let fence:
+    | { readonly marker: string; readonly itemIndent: number; readonly flushLeft: boolean }
+    | undefined;
   let comment = false;
   let pre = false;
   for (let end = start + 1; end < lines.length; end += 1) {
@@ -306,6 +308,14 @@ function detailsAt(
       if (fence.itemIndent > 0 && line.trim() && indentColumns(line) < fence.itemIndent) {
         fence = undefined;
       } else {
+        if (
+          !fence.flushLeft &&
+          INDENTED_FENCE_CLOSE_PATTERN.test(line) &&
+          flowLine(end + 1) === "code-end"
+        ) {
+          fence = undefined;
+          continue;
+        }
         const marker =
           fence.itemIndent === 0
             ? INDENTED_CODE_PATTERN.test(line)
@@ -352,6 +362,7 @@ function detailsAt(
       fence = {
         marker: marker[1]!,
         itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(marker[1]!) : 0,
+        flushLeft: line.startsWith(marker[1]!),
       };
       continue;
     }
@@ -737,7 +748,8 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         (detailsFlowLine ??= markdownFlowLineLookup(body))(lineNumber),
       );
       if (details === null) {
-        detailsScannedThrough = lines.length;
+        // A later complete block can still be extracted. The depth limit bounds retries.
+        detailsScannedThrough = index;
       } else if (!details.supported) {
         detailsScannedThrough = details.end;
       } else {

@@ -248,7 +248,7 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
-export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): boolean {
+export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 

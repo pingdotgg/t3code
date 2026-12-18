@@ -138,6 +138,52 @@ describe("pull request body segmentation", () => {
     );
   });
 
+  it("keeps videos inside details after a list-continuation fence closes", () => {
+    const body = [
+      "<details>",
+      "<summary>Demo</summary>",
+      "",
+      "- List",
+      "",
+      "  ```md",
+      "  example",
+      "    ```",
+      "",
+      "https://example.com/real.mp4",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/real.mp4" }),
+    );
+  });
+
+  it("keeps a complete details block after an unclosed opener", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "Unclosed",
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "https://example.com/real.mp4",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "details"]);
+    const details = segments[1];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.summary).toBe("Inner");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/real.mp4" }),
+    );
+  });
+
   it("ends details at a numbered paragraph's apparent fence", () => {
     const body = [
       "<details>",
