@@ -587,4 +587,29 @@ it.layer(layerTest)("ContextHandoffService fork coverage", (it) => {
       assert.include(handoff.history?.coverage, `t3_thread_read({threadId:"${forkThreadId}"`);
     }),
   );
+
+  it.effect(
+    "points a side chat's omitted-item recovery at its source, which it does not inherit",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const sourceThreadId = ThreadId.make("thread:side-chat-parent");
+        const handoff = yield* service.prepareProviderHandoff({
+          threadId: ThreadId.make("thread:side-chat"),
+          sourceThreadId,
+          sideChat: true,
+          targetRunId: RunId.make("run:side-chat"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:parent")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:side-chat"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claude"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+          strategy: "full_thread_summary",
+          items: [importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 })],
+        });
+        assert.include(handoff.history?.coverage, `t3_thread_read({threadId:"${sourceThreadId}"`);
+      }),
+  );
 });

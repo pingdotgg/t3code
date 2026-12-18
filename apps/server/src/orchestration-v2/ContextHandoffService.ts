@@ -77,6 +77,8 @@ export interface ContextHandoffServiceV2Shape {
     readonly threadId: ThreadId;
     /** Thread the items came from, when it is not `threadId` (a fork's source). */
     readonly sourceThreadId?: ThreadId;
+    /** A side chat does not inherit its source's items, so omitted ones are read from the source. */
+    readonly sideChat?: boolean;
     readonly targetRunId: RunId;
     readonly transferId: OrchestrationV2ContextHandoff["transferId"];
     readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
@@ -610,6 +612,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     )(function* (input: {
       readonly threadId: ThreadId;
       readonly sourceThreadId?: ThreadId;
+      readonly sideChat?: boolean;
       readonly targetRunId: RunId;
       readonly transferId: OrchestrationV2ContextHandoff["transferId"];
       readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
@@ -644,8 +647,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
-      // The fork's own read covers its inherited items, even once their source is deleted.
-      const coverage = handoffCoverage(input);
+      // A fork's own read covers its inherited items, even once their source is deleted.
+      const coverage = handoffCoverage({
+        ...input,
+        threadId:
+          input.sideChat === true ? (input.sourceThreadId ?? input.threadId) : input.threadId,
+      });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];

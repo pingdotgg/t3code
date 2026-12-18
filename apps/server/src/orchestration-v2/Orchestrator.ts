@@ -7029,6 +7029,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  type ForkCommand = Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>;
+  const readForkSource = (threadId: ThreadId, sourcePoint: ForkCommand["sourcePoint"]) =>
+    projectionStore.getThreadRecords(threadId, [
+      "runs",
+      ...(sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
+      "providerThreads",
+      "providerTurns",
+      "attempts",
+    ]);
+
+  /**
+   * The run a fork starts from, with the thread that made it. A run or checkpoint the source
+   * inherited stays with that ancestor, which may be deleted; the source reads its history there.
+   */
+  const resolveForkSourceRun = Effect.fn("Orchestrator.resolveForkSourceRun")(function* (
+    source: Effect.Success<ReturnType<typeof readForkSource>>,
+    sourcePoint: ForkCommand["sourcePoint"],
+  ) {
+    let owner = source;
+    let run = runForSourcePoint(source, sourcePoint);
+    const seen = new Set([source.thread.id]);
+    while (run === null && sourcePoint.type !== "latest_stable") {
+      const forkedFrom = owner.thread.lineage.sideChat ? null : owner.thread.forkedFrom;
+      if (forkedFrom?.type !== "run" || seen.has(forkedFrom.threadId)) break;
+      seen.add(forkedFrom.threadId);
+      const ancestor = yield* readForkSource(forkedFrom.threadId, sourcePoint).pipe(
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: forkedFrom.threadId, cause }),
+        ),
+      );
+      const forkPoint = ancestor?.runs.find((candidate) => candidate.id === forkedFrom.runId);
+      if (ancestor === null || forkPoint === undefined) break;
+      const candidate = runForSourcePoint(ancestor, sourcePoint);
+      owner = ancestor;
+      run = candidate !== null && candidate.ordinal <= forkPoint.ordinal ? candidate : null;
+    }
+    return { owner, run };
+  });
+
+  /**
+   * While the thread that made an inherited run is live, the fork is of that thread, under its
+   * lock, as when it is asked for: its parent, history, group and merge-back target are all it.
+   */
+  const forkFromLiveRunOwner = Effect.fnUntraced(function* (command: ForkCommand) {
+    if (command.sourcePoint.type === "latest_stable") return command;
+    const owner = yield* readForkSource(command.sourceThreadId, command.sourcePoint).pipe(
+      Effect.flatMap((source) => resolveForkSourceRun(source, command.sourcePoint)),
+      Effect.map(({ owner, run }) => (run === null ? null : owner.thread)),
+      // Dispatch reads the source again under its lock and reports what failed here.
+      Effect.orElseSucceed(() => null),
+    );
+    return owner === null || owner.id === command.sourceThreadId || owner.deletedAt !== null
+      ? command
+      : { ...command, sourceThreadId: owner.id };
+  });
+
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -7041,15 +7098,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.source_point_type": command.sourcePoint.type,
     });
 
-    const readForkSource = (threadId: ThreadId) =>
-      projectionStore.getThreadRecords(threadId, [
-        "runs",
-        ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
-        "providerThreads",
-        "providerTurns",
-        "attempts",
-      ]);
-    const sourceProjection = yield* readForkSource(command.sourceThreadId).pipe(
+    const sourceProjection = yield* readForkSource(
+      command.sourceThreadId,
+      command.sourcePoint,
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new OrchestratorProjectionError({
@@ -7092,27 +7144,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    // A run or checkpoint the source inherited stays with the ancestor that made it, which may
-    // be deleted: the fork reads its history there, as the source does.
-    let runOwner = sourceProjection;
-    let sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
-    const seenOwners = new Set([sourceProjection.thread.id]);
-    while (sourceRun === null && command.sourcePoint.type !== "latest_stable") {
-      const forkedFrom = runOwner.thread.lineage.sideChat ? null : runOwner.thread.forkedFrom;
-      if (forkedFrom?.type !== "run" || seenOwners.has(forkedFrom.threadId)) break;
-      seenOwners.add(forkedFrom.threadId);
-      const ancestor = yield* readForkSource(forkedFrom.threadId).pipe(
-        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: forkedFrom.threadId, cause }),
-        ),
-      );
-      const forkPoint = ancestor?.runs.find((run) => run.id === forkedFrom.runId);
-      if (ancestor === null || forkPoint === undefined) break;
-      const candidate = runForSourcePoint(ancestor, command.sourcePoint);
-      runOwner = ancestor;
-      sourceRun = candidate !== null && candidate.ordinal <= forkPoint.ordinal ? candidate : null;
-    }
+    const { owner: runOwner, run: sourceRun } = yield* resolveForkSourceRun(
+      sourceProjection,
+      command.sourcePoint,
+    );
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
@@ -7132,47 +7167,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: forkableSourceRunStatusError(sourceRun),
       });
     }
-    // While the run's own thread is live, fork it, as when that thread is the one asked for, so
-    // the fork's parent, history and merge-back target are all that thread.
-    const forkSource = runOwner.thread.deletedAt === null ? runOwner : sourceProjection;
-    if (forkSource !== sourceProjection) {
-      yield* refuseAboveDispatchModeLimit(command, forkSource.thread.id, forkSource.thread);
-    }
     const sourceProviderThread =
       sourceRun === null ? undefined : providerThreadForRun(runOwner, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
       idAllocator.allocate.contextTransfer({
-        sourceThreadId: forkSource.thread.id,
+        sourceThreadId: sourceProjection.thread.id,
         targetThreadId: command.targetThreadId,
         type: "fork",
       }),
     );
     // A fork the user sees as its own thread stays with its source's group, and an ungrouped
     // source joins a new one with it. A side chat does not, nor does a fork of a thread listed
-    // under another, whose group may be stale. Only the requested source's lock is held here, so
-    // an ancestor forked in its place is not regrouped.
+    // under another, whose group may be stale. The source's lock is held here.
     const groupsFork =
       command.sideChat !== true &&
-      canShareGroup(forkSource.thread) &&
+      canShareGroup(sourceProjection.thread) &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
-    const sourceGroup = forkSource.thread.group ?? undefined;
+    const sourceGroup = sourceProjection.thread.group ?? undefined;
     const madeGroup =
-      groupsFork && sourceGroup === undefined && forkSource === sourceProjection
-        ? newGroupFor(forkSource.thread)
-        : undefined;
+      groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
-        sourceProjection: forkSource,
+        sourceProjection,
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
           sourceRun === null ? undefined : providerTurnForRun(runOwner, sourceRun)?.tokenUsage,
         canonicalSourcePoint:
           sourceRun === null
-            ? { threadId: forkSource.thread.id }
+            ? { threadId: sourceProjection.thread.id }
             : contextSourcePointForRun(runOwner, sourceRun),
         transferId,
         targetThreadId: command.targetThreadId,
@@ -10390,6 +10416,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .prepareProviderHandoff({
               threadId: command.threadId,
               sourceThreadId: sourceProjection.thread.id,
+              ...(sideChatFork ? { sideChat: true } : {}),
               targetRunId: runId,
               transferId: pendingForkTransfer.id,
               fromProviderThreadIds:
@@ -19375,7 +19402,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (requested: DispatchCommand) {
+    const command =
+      requested.type === "thread.fork" ? yield* forkFromLiveRunOwner(requested) : requested;
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (

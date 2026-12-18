@@ -543,7 +543,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provideMerge(layerPlatformTest),
 );
@@ -1194,6 +1194,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
       const projectId = ProjectId.make("live-inherited-fork-project");
       const sourceThreadId = ThreadId.make("live-inherited-fork-source");
       const forkThreadId = ThreadId.make("live-inherited-fork-target");
@@ -1234,12 +1235,17 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           creationSource: "web",
         });
       yield* fork(sourceThreadId, forkThreadId);
-      yield* fork(forkThreadId, refork);
-
-      const { thread } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
-        refork,
-        [],
+      // The source is still ungrouped when Thread groups is turned on before the second fork.
+      yield* settings.updateSettings({ threadGroupsEnabled: true });
+      yield* fork(forkThreadId, refork).pipe(
+        Effect.ensuring(settings.updateSettings({ threadGroupsEnabled: false }).pipe(Effect.orDie)),
       );
+
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { thread } = yield* projections.getThreadRecords(refork, []);
+      const source = yield* projections.getThreadRecords(sourceThreadId, []);
+      assert.isDefined(thread.group);
+      assert.deepEqual(source.thread.group, thread.group);
       assert.equal(thread.lineage.parentThreadId, sourceThreadId);
       assert.deepEqual(thread.forkedFrom, {
         type: "run",
