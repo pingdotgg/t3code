@@ -1372,22 +1372,18 @@ function clampInlinePos(doc: ProseMirrorNode, pos: number): number {
   return near.$from.parent.isTextblock ? near.from : TextSelection.atEnd(doc).to;
 }
 
-function voicePreviewBoundaryAt(doc: ProseMirrorNode, pos: number): VoicePreviewBoundary {
-  const $pos = doc.resolve(pos);
-  const parent = $pos.parent;
-  if (!parent.isTextblock || parent.content.size === 0) {
-    return { leadingSpace: false, trailingSpace: false };
-  }
-  const offset = $pos.parentOffset;
-  const before =
-    offset > 0 ? parent.textBetween(Math.max(0, offset - 2), offset, undefined, "\uFFFC") : "";
-  const after =
-    offset < parent.content.size
-      ? parent.textBetween(offset, Math.min(parent.content.size, offset + 2), undefined, "\uFFFC")
-      : "";
+function voicePreviewBoundaryAt(
+  doc: ProseMirrorNode,
+  pos: number,
+  locale: string,
+): VoicePreviewBoundary {
+  const map = serializeEditorDoc(doc);
+  const offset = flatToMarkdown(map, pmToFlat(map, pos));
+  // Carry enough context for resolveTranscriptCommit's combining-mark and quote-hugging rules.
   return {
-    leadingSpace: before.length > 0 && !/\s$/.test(before),
-    trailingSpace: after.length > 0 && !/^\s/.test(after),
+    before: map.value.slice(Math.max(0, offset - 16), offset),
+    after: map.value.slice(offset, offset + 16),
+    locale,
   };
 }
 
@@ -1473,17 +1469,17 @@ function attachVoiceLivePreview(
 
   const sync = (animate: boolean) => {
     if (editor.isDestroyed) return;
-    const { preview } = readVoicePreview(ownerKey);
+    const { preview, locale } = readVoicePreview(ownerKey);
     const pluginState = voiceLivePreviewPluginKey.getState(editor.state);
     const currentPos = clampInlinePos(editor.state.doc, pluginState?.pos ?? anchorPos);
-    const boundary = voicePreviewBoundaryAt(editor.state.doc, currentPos);
+    const boundary = voicePreviewBoundaryAt(editor.state.doc, currentPos, locale);
     const scroller = editor.view.dom;
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
     const hasContent = controller.update(preview, boundary, animate);
 
     if (hasContent) {
       if (container) container.dataset.voiceLivePreview = "true";
-      if (pluginState === null) {
+      if (pluginState?.element !== controller.element) {
         editor.view.dispatch(
           editor.state.tr
             .setMeta(voiceLivePreviewPluginKey, {

@@ -1195,6 +1195,8 @@ it.each([
 it("streams faded voice words into one ProseMirror widget while staying editable", async () => {
   const ownerKey = "editor-live-voice";
   let currentPreview: SpeechStreamText | null = null;
+  let currentCapturedDraft: { text: string; selection: { start: number; end: number } } | null =
+    null;
   const listeners = new Set<() => void>();
   using _sub = vi.mocked(voiceInputSession.subscribeVoicePreview).mockImplementation((key, fn) => {
     if (key !== ownerKey) return () => {};
@@ -1203,7 +1205,8 @@ it("streams faded voice words into one ProseMirror widget while staying editable
   });
   using _read = vi.mocked(voiceInputSession.readVoicePreview).mockImplementation((key) => ({
     preview: key === ownerKey ? currentPreview : null,
-    capturedDraft: null,
+    capturedDraft: key === ownerKey ? currentCapturedDraft : null,
+    locale: "auto",
   }));
   const emit = (next: SpeechStreamText | null) => {
     currentPreview = next;
@@ -1234,7 +1237,7 @@ it("streams faded voice words into one ProseMirror widget while staying editable
   expect(firstWord?.dataset.voiceWord).toBe("tentative");
 
   // Promoting the first word and appending a second reuses the first DOM node without firing onChange.
-  emit({ committed: "hello", tentative: "world" });
+  emit({ committed: "hello ", tentative: "world" });
   const words = preview?.querySelectorAll<HTMLSpanElement>(".composer-voice-live-word");
   expect(words?.length).toBe(2);
   expect(words?.[0]).toBe(firstWord);
@@ -1244,13 +1247,43 @@ it("streams faded voice words into one ProseMirror widget while staying editable
   expect(words?.[1]?.textContent).toBe("world");
   expect(onChangeCalls).toBe(onChangeBeforeStream);
 
-  // Typing mid-dictation keeps the editor editable and shifts the faded preview cleanly after typed text.
+  // Leading space on tentative and subword splits preserve exact concatenation and styling.
+  emit({ committed: "hello", tentative: " world" });
+  expect(preview?.textContent).toBe("hello world");
+  emit({ committed: "trans", tentative: "cription" });
+  expect(preview?.textContent).toBe("transcription");
+  const splitWords = preview?.querySelectorAll<HTMLSpanElement>(".composer-voice-live-word");
+  expect(splitWords?.length).toBe(2);
+  expect(splitWords?.[0]?.textContent).toBe("trans");
+  expect(splitWords?.[0]?.dataset.voiceWord).toBe("committed");
+  expect(splitWords?.[1]?.textContent).toBe("cription");
+  expect(splitWords?.[1]?.dataset.voiceWord).toBe("tentative");
+
+  // Typing mid-dictation keeps the editor editable and follows commit spacing rules.
+  emit({ committed: "hello ", tentative: "world" });
   await focusAt(editor, 1);
   await userEvent.keyboard("Hey");
   await vi.waitFor(() => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe("Hey");
     expect(preview?.textContent).toBe(" hello world");
   });
+
+  // Opening punctuation does not invent spaces and capturedDraft anchors the widget inside ().
+  await act(async () => {
+    editor.view.dispatch(editor.state.tr.insertText("()", 1, editor.state.doc.content.size - 1));
+    editor.commands.setTextSelection(3);
+  });
+  currentCapturedDraft = { text: "()", selection: { start: 1, end: 1 } };
+  await screen.rerender(
+    <Composer value="()" richTextEnabled skills={[]} voiceLivePreviewOwnerKey={null} />,
+  );
+  await screen.rerender(
+    <Composer value="()" richTextEnabled skills={[]} voiceLivePreviewOwnerKey={ownerKey} />,
+  );
+  emit({ committed: "hello", tentative: "" });
+  const parenPreview = document.querySelector<HTMLElement>("[data-composer-voice-live-preview]");
+  expect(parenPreview?.textContent).toBe("hello");
+  expect(editor.view.dom.textContent).toBe("(hello)");
 
   emit(null);
   expect(document.querySelector("[data-composer-voice-live-preview]")).toBeNull();

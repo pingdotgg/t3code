@@ -826,6 +826,10 @@ it("streams partial text to preview subscribers without waking on levels or re-r
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     expect(mocks.partialTexts).toEqual([true]);
+    expect(readVoicePreview(ownerKey).capturedDraft).toEqual({
+      text: "",
+      selection: { start: 0, end: 0 },
+    });
 
     const rendersBeforeActivity = mocks.renders;
     mocks.onLevel?.(0.2);
@@ -841,13 +845,17 @@ it("streams partial text to preview subscribers without waking on levels or re-r
     mocks.onText?.({ committed: "", tentative: "hello" });
     expect(previewNotifications).toBe(1);
 
-    mocks.onText?.({ committed: "hello", tentative: "world" });
+    mocks.onText?.({ committed: "hello ", tentative: "world" });
     expect(previewNotifications).toBe(2);
-    expect(readVoicePreview(ownerKey).preview).toEqual({ committed: "hello", tentative: "world" });
+    expect(readVoicePreview(ownerKey).preview).toEqual({
+      committed: "hello ",
+      tentative: "world",
+    });
     expect(mocks.renders).toBe(rendersBeforeActivity);
 
     await act(() => mocks.voice.cancel());
     expect(readVoicePreview(ownerKey).preview).toBeNull();
+    expect(readVoicePreview(ownerKey).capturedDraft).toBeNull();
 
     await screen.rerender(<Probe ownerKey={ownerKey} readsActivity={false} partialText={false} />);
     await act(() => mocks.voice.start());
