@@ -447,6 +447,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["README.rst:4: D001 Line too long", "README.rst:4"],
+    ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
+  ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
