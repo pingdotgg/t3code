@@ -1558,6 +1558,27 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         Settings.Row(h, {
+          id: "shared-panel-width",
+          title: settingTitle("shared-panel-width", m),
+          description: m(
+            msg(
+              "Use one right panel width in every thread. When off, each thread keeps its own width.",
+            ),
+          ),
+          reset:
+            client.sharedPanelWidth !== DEFAULTS.sharedPanelWidth
+              ? Settings.ResetButton(h, {
+                  label: m(msg("Reset shared panel width to default")),
+                  onPress: setClient({ sharedPanelWidth: DEFAULTS.sharedPanelWidth }),
+                })
+              : null,
+          control: Switch(h, {
+            checked: client.sharedPanelWidth,
+            label: m(msg("Use the same right panel width in every thread")),
+            onToggle: setClient({ sharedPanelWidth: !client.sharedPanelWidth }),
+          }),
+        }),
+        Settings.Row(h, {
           id: "chat-width",
           title: settingTitle("chat-width", m),
           description: m(msg("Set how wide messages and the composer can grow on large screens.")),

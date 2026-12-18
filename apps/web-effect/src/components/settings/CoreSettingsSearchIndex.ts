@@ -141,6 +141,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     ],
   },
   {
+    id: "shared-panel-width",
+    title: msg("Shared panel width"),
+    to: "appearance",
+    searchTerms: [msg("right side panel diff changes browser resize size every all threads")],
+  },
+  {
     id: "chat-width",
     title: msg("Chat width"),
     to: "appearance",

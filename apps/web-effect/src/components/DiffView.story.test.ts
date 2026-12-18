@@ -455,6 +455,35 @@ it("each thread's panel keeps its own width in apps/web's key, so both apps open
   }
 });
 
+it("a shared panel width reads and saves apps/web's app-wide key, as apps/web (#53406)", () => {
+  const key = "t3code:preview-panel-width";
+  const values = new Map([
+    [key, "612"],
+    [
+      `${key}:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`,
+      "400",
+    ],
+  ]);
+  vi.stubGlobal("window", {
+    localStorage: { getItem: (name: string) => values.get(name) ?? null },
+  });
+  try {
+    const s = Story.start(DiffViewNoDeps, { ...props, sharedWidth: true })
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
+    assert.strictEqual(s.current.model.width, 612);
+    s.send(DiffViewMessage.ResizedPanel({ width: 700 }));
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: { key, value: "700" },
+    });
+    s.resolve(PersistStoredValue, Component.noop);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("the panel's maximized state is apps/web's, in its right-panel store and shape", () => {
   const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
   const store = withRightPanelOpen(emptyStore("rightPanel"), key, true);
