@@ -215,6 +215,8 @@ interface StartThreadBootstrap {
     readonly startFromOrigin?: boolean;
     /** Tracked repositories to give a worktree; absent leaves the choice to the server. */
     readonly repositories?: ReadonlyArray<{ readonly path: string }>;
+    /** Ask the server to reject before acceptance when `t3.json` declares unapproved layout commands. */
+    readonly checkWorktreeLayoutApproval?: boolean;
   };
   readonly runSetupScript?: boolean;
 }
@@ -944,6 +946,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(prepareWorktree?.checkWorktreeLayoutApproval === true
+        ? { checkWorktreeLayoutApproval: true }
+        : {}),
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {
         messageId: input.message.messageId,

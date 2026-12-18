@@ -22,3 +22,7 @@ export function wasBootstrapThreadNotCreated(error: unknown): boolean {
 export function wasLaunchThreadIdTaken(error: unknown): boolean {
   return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
 }
+
+export function wasLaunchWorktreeLayoutApprovalRequired(error: unknown): boolean {
+  return isOrchestrationV2ThreadLaunchError(error) && error.worktreeLayoutApprovalRequired === true;
+}

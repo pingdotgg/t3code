@@ -25,13 +25,15 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import type * as ServerSettings from "../serverSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
+  revokeCreateCommand,
+  taskFoldersTestProjectId,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -58,6 +60,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -90,6 +93,13 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
+  const baseWithPolicy =
+    options.managedPolicy === undefined
+      ? base
+      : Layer.provideMerge(
+          ServerSettings.layerTest(options.serverSettings ?? {}, options.managedPolicy),
+          base,
+        );
   const overrides = Layer.mergeAll(
     Layer.effect(
       ProjectService.ProjectService,
@@ -140,7 +150,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         }),
       ),
     ),
-  ).pipe(Layer.provideMerge(base));
+  ).pipe(Layer.provideMerge(baseWithPolicy));
   const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
@@ -563,6 +573,160 @@ it.live(
             assert.equal(yield* readRan, "create\n");
             assert.equal(fixture.setupCalls.length, 1);
           }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "checkWorktreeLayoutApproval rejects unapproved commands without leaking command text, respects policy and accepted replays",
+  () =>
+    withGitRepo("launch-layout-check-", ({ repo }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const secretCommand = "echo secret-layout-command-text-12345";
+        const state: TaskFoldersTestState = {
+          workspaceRoot: repo,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "t3-launch-layout-check-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFoldersService = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: repo,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFoldersService),
+          });
+          const check = (
+            launches: ThreadLaunch.ThreadLaunchService["Service"],
+            input: Parameters<
+              ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeLayoutApproval"]
+            >[0],
+          ) =>
+            launches.checkWorktreeLayoutApproval(input).pipe(
+              Effect.match({
+                onSuccess: () => ({ status: "ok" as const }),
+                onFailure: (error) => ({
+                  status: "failed" as const,
+                  tag: error._tag,
+                  message: error.message,
+                }),
+              }),
+            );
+
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            assert.deepEqual(
+              yield* check(launches, {
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              }),
+              { status: "ok" },
+            );
+
+            const createCommand = `${secretCommand} --create`;
+            const removeCommand = `${secretCommand} --remove`;
+            yield* fs.writeFileString(
+              path.join(repo, "t3.json"),
+              JSON.stringify({
+                worktreeLayout: { create: createCommand, remove: removeCommand },
+              }),
+            );
+            const unapproved = yield* check(launches, {
+              projectId: taskFoldersTestProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            });
+            assert.equal(unapproved.status, "failed");
+            if (unapproved.status === "failed") {
+              assert.equal(unapproved.tag, "ThreadLaunchWorktreeLayoutApprovalRequiredError");
+              assert.notInclude(unapproved.message, secretCommand);
+            }
+
+            assert.deepEqual(
+              yield* check(launches, {
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "root" },
+              }),
+              { status: "ok" },
+            );
+
+            yield* approveLayoutCommands;
+            assert.deepEqual(
+              yield* check(launches, {
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              }),
+              { status: "ok" },
+            );
+            yield* revokeCreateCommand;
+            assert.equal(
+              (yield* check(launches, {
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              })).status,
+              "failed",
+            );
+            yield* approveLayoutCommands;
+
+            const acceptedCommandId = CommandId.make("launch:layout-replay");
+            yield* launches.launch(
+              launchInput({
+                command: acceptedCommandId,
+                thread: "thread:layout-replay",
+                message: "Start",
+                workspace: { type: "root" },
+              }),
+            );
+            yield* fs.writeFileString(
+              path.join(repo, "t3.json"),
+              JSON.stringify({ worktreeLayout: { create: `${secretCommand} --edited` } }),
+            );
+            assert.deepEqual(
+              yield* check(launches, {
+                commandId: acceptedCommandId,
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              }),
+              { status: "ok" },
+            );
+            assert.equal(
+              (yield* check(launches, {
+                commandId: CommandId.make("launch:layout-fresh"),
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              })).status,
+              "failed",
+            );
+          }).pipe(Effect.provide(fixture.layer));
+
+          const policyFixture = makeLaunchFixture({
+            workspaceRoot: repo,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFoldersService),
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { worktreeLayoutCommands: false },
+            },
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            assert.deepEqual(
+              yield* check(launches, {
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: { type: "worktree", baseRef: "main" },
+              }),
+              { status: "ok" },
+            );
+          }).pipe(Effect.provide(policyFixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),

@@ -47,6 +47,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -3762,6 +3763,16 @@ const layerWsRpc = (
                 startup
                   .enqueueCommand(
                     Effect.gen(function* () {
+                      if (
+                        input.checkWorktreeLayoutApproval === true &&
+                        currentSession.scopes.includes(AuthFilesystemReadScope)
+                      ) {
+                        yield* threadLaunch.checkWorktreeLayoutApproval({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          workspaceStrategy: input.workspaceStrategy,
+                        });
+                      }
                       const projectCheckStartedAt =
                         input.workspaceStrategy.type === "worktree" &&
                         input.workspaceStrategy.baseRef === undefined
@@ -3906,6 +3917,14 @@ const layerWsRpc = (
                           projectId: input.projectId,
                           message: cause.message,
                           cause,
+                        }),
+                      ThreadLaunchWorktreeLayoutApprovalRequiredError: (cause) =>
+                        new OrchestrationV2ThreadLaunchError({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          message: cause.message,
+                          cause,
+                          worktreeLayoutApprovalRequired: true as const,
                         }),
                       TaskFolderError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
