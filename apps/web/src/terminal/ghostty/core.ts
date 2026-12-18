@@ -294,6 +294,7 @@ export class GhosttyTerminalCore {
   private writeBuffer = 0;
   private ptyWriterId = 0;
   private ptyWriter: ((data: string) => void) | null = null;
+  private selectionBuffer = 0;
   private scratch = 0;
   private graphemes = 0;
   private graphemeCapacity = 0;
@@ -893,7 +894,8 @@ export class GhosttyTerminalCore {
   selectionRange(): GhosttySelectionRange["screen"] | null {
     this.ensureActive();
     const layout = this.runtime.layout("GhosttySelection");
-    const selection = this.runtime.alloc(layout.size);
+    const selection = this.selectionBuffer || this.runtime.alloc(layout.size);
+    this.selectionBuffer = 0;
     try {
       this.runtime.setField(selection, "GhosttySelection", "size", layout.size);
       if (
@@ -905,7 +907,8 @@ export class GhosttyTerminalCore {
       const end = this.pointFromGridRef(selection + layout.fields.end!.offset, 2);
       return start && end ? { start, end } : null;
     } finally {
-      this.runtime.free(selection, layout.size);
+      if (this.disposed || this.selectionBuffer) this.runtime.free(selection, layout.size);
+      else this.selectionBuffer = selection;
     }
   }
 
@@ -1145,6 +1148,8 @@ export class GhosttyTerminalCore {
         this.runtime.layout("GhosttyTerminalScrollViewport").size,
       );
     }
+    if (this.selectionBuffer)
+      this.runtime.free(this.selectionBuffer, this.runtime.layout("GhosttySelection").size);
     if (this.scratch) this.runtime.free(this.scratch, SCRATCH_BYTES);
     if (this.graphemes) this.runtime.free(this.graphemes, this.graphemeCapacity);
     for (const slot of [
