@@ -466,6 +466,7 @@
   "803b8be95bc84f86": ["In ", ["folder"], " gespeichert"],
   "adf5b34fa8c2558e": "Video konnte nicht gespeichert werden",
   "5d9ec13a4496fad2": "Bild konnte nicht gespeichert werden",
+  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
   "02a856cd05be1a3a": "Teilen",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Dateien",
@@ -653,13 +654,18 @@
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "54088d2b7b56b87b": [
-    "Noch ",
+  "c303b795dd3f7de9": [
     ["free"],
-    " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "a2ef71d438eccb33": "Einige Aufgaben warten auf eine freie CPU.",
   "17fa2f20e4ca5c3f": "Einige Aufgaben warten auf Lese- oder Schreibvorgänge.",
+  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
+  "d2060de662ae94a6": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Cue’s memory total."
+  ],
   "8331636ba4228be0": [["agent"], " (geteilt)"],
   "c1063e828b48acfd": "Der Agent konnte nicht zwangsweise gestoppt werden",
   "64fc680292b5ee66": "Agent erzwungen stoppen?",
@@ -4502,10 +4508,10 @@
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
   "f999afca00c8768e": "Stockt",
-  "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
-  "3790963245580be2": [
+  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
+  "e642f01c7ae55412": [
     ["organization"],
-    " verwaltet die Updates von T3 Code. Nur stabile Versionen können installiert werden."
+    " manages Cue updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [
@@ -4523,7 +4529,7 @@
     ["organization"],
     " erlaubt keine Verbindungen von anderen Geräten."
   ],
-  "9f63780fba436eaf": ["Die Richtlinie von ", ["organization"], " erlaubt T3 Connect nicht."],
+  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
   "ce3cd163937e0408": ["Die Richtlinie von ", ["organization"], " erlaubt keine Webhook-Aufgaben."],
   "dd55ffa14363ed2b": [
     "Die Richtlinie von ",
@@ -4540,12 +4546,12 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
-  "b13dfb8a465528df": [
-    "Kontext vorbereiten, während der Agent mit ",
+  "040ed362d27c9ea7": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    " arbeitet. Für ",
+    ". For ",
     ["openCode"],
-    " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
@@ -4554,7 +4560,7 @@
   "173fdc5b4643db9d": "Auf diesem Rechner nicht installiert.",
   "844111bf06abda7b": "Benötigt Zugriff auf den Schlüsselbund, um die Cookies zu lesen.",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
-  "5ca851d41763ed6e": "Gib T3 Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
+  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "a9c9b92f663fa340": "Der Import aus diesem Browser ist auf dieser Plattform nicht möglich.",
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
@@ -4706,12 +4712,6 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
-  "127f416f5b8ac336": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von T3 Code zählen.",
-  "0720c6a62e83b5b4": [
-    "Lokale Agenten und ihre Tools nutzen etwa ",
-    ["usage"],
-    ". macOS kann diesen Speicher zu T3 Code zählen."
-  ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
   "1dde5015333c008e": "hat dies wieder geöffnet",
@@ -5836,6 +5836,26 @@
       {
         "one": ["Versucht, ", ["count"], " Nachricht zu senden"],
         "other": ["Versucht, ", ["count"], " Nachrichten zu senden"]
+      }
+    ]
+  ],
+  "209371b67b71a45f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started a sign-in ", ["count"], " time"],
+        "other": ["Started a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2925966256eec475": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start a sign-in ", ["count"], " time"],
+        "other": ["Tried to start a sign-in ", ["count"], " times"]
       }
     ]
   ],
@@ -7176,9 +7196,9 @@
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
   "29996e99c60908c9": "Kontext vor dem Senden komprimiert",
-  "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
-  "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
-  "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
+  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
+  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
+  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -7223,7 +7243,7 @@
   ],
   "f2364cf2e915fb11": "Der Autorisierungsnachweis für die WebSocket-Verbindung konnte nicht erstellt werden.",
   "fa218ed09d743bea": "Deine Cloud-Anmeldung hat sich geändert. Melde dich erneut an, um die Umgebung zu autorisieren.",
-  "b333695edbedd54d": "Warte, bis die Anmeldung bei T3 Connect geladen ist.",
+  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
@@ -7232,46 +7252,32 @@
     ["host"],
     " zu verbinden."
   ],
-  "c74f5d4944999841": [
-    "Dieser Client benötigt einen neueren Server. Aktualisiere T3 Code auf ",
+  "513bf7365d7a7b03": [
+    "This client requires a newer server. Update Cue on ",
     ["host"],
-    ", um dich zu verbinden."
+    " to connect."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
-  "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
+  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
+  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
-  "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
-  "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
+  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
-  "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
+  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
-  "ff7dd3aab2eb7853": [
-    "Der Tunnel funktioniert, aber T3 Code auf ",
-    ["host"],
-    " hat nicht geantwortet"
-  ],
-  "d5e292bd317ce0f5": ["T3 Code auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
+  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
+  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["Die Tunneladresse von ", ["host"], " konnte nicht aufgelöst werden"],
   "e10f24b8aaffb6cc": ["Sichere Verbindung zum Tunnel von ", ["host"], " fehlgeschlagen"],
   "89afd6fd3f7e1da0": ["Der Tunnel von ", ["host"], " hat die Verbindung abgelehnt"],
   "b55a208cde6310e5": [["host"], " hat nicht rechtzeitig geantwortet"],
   "0e7c41f9168ff3d4": "Dieses Gerät konnte die Verbindung nicht vorbereiten",
-  "232d79ff914c910d": "T3 Connect hat die Anmeldung dieses Geräts nicht akzeptiert",
-  "c987a6d0235cc6c4": "Dieses Gerät kann T3 Connect nicht erreichen",
+  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
+  "51b43f939d4ffd37": "This device can't reach Cue Connect",
   "8f820ec6dbabefd2": ["Dieses Gerät kann den Tunnel von ", ["host"], " nicht erreichen"],
-  "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
-  "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
-  "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
-  "bb54c41bcdcd711b": [
-    "Prüfe auf ",
-    ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
-  ],
-  "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
-  "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
-  "50aa3d832d08ed63": "Wenn es weiter wartet, lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
   "d8acbd125d2486c5": [
     "Öffne auf einem Gerät, das bereits mit ",
     ["host"],
@@ -7284,47 +7290,59 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+  "8b08906c2d7b1110": [
+    "Or run `cue auth connect-device approve ",
     ["code"],
-    "` auf ",
+    "` on ",
     ["host"],
-    " aus."
+    "."
   ],
-  "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
+  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
     " und versuche es dann erneut."
   ],
-  "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
-  "08623649139481e8": [
-    "Öffne auf ",
+  "79707094de74b10e": [
+    "Open Cue on ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect."
+    ". Signed in to Cue Connect, it reconnects on its own."
   ],
-  "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
-  "da20a85d67fc4a71": "Warte ein paar Minuten. T3 Code versucht es von selbst erneut.",
+  "8d0491b6cf5409c1": [
+    "If it still fails, open Settings > Sharing & access on ",
+    ["host"],
+    " and turn Cue Connect off and on."
+  ],
+  "98b4e342ab47340b": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of Cue Connect and sign in again."
+  ],
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
-  "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und T3 Code darauf läuft."],
+  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
   "39eb7a38b5f05efa": [
     "Ein VPN oder Tailscale-Exit-Node auf ",
     ["host"],
     " kann den Tunnel blockieren (Port 7844). Deaktiviere ihn oder lass den Tunnel zu."
   ],
-  "3819e28f9f4791d8": ["Öffne T3 Code auf ", ["host"], " oder starte es neu."],
+  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Stelle sicher, dass ", ["host"], " wach und online ist."],
-  "66be29976146fa46": "Starte T3 Code auf diesem Gerät neu.",
+  "f8b9a652fb2c07c2": "Restart Cue on this device.",
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
     " von diesem Gerät und füge es erneut hinzu."
   ],
-  "a300aff809415eee": "Melde dich bei T3 Connect ab und wieder an.",
+  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
   "e074b845dd506894": "Prüfe die Internetverbindung dieses Geräts.",
-  "886730f4461ac81a": "Ein VPN, eine Firewall oder ein Werbeblocker auf diesem Gerät kann T3 Connect blockieren.",
+  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
   "78e71c35396e1200": "Ein VPN, eine Firewall oder ein DNS-Filter auf diesem Gerät kann den Tunnel blockieren.",
   "1a91e028fcc66d25": "Versuche ein anderes Netzwerk oder füge eine direkte Route hinzu, etwa eine Tailscale-Adresse.",
+  "1f0da1463b817917": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
+  ],
   "a13e24621d73dee1": [
     "Die Anmeldung dieses Geräts bei ",
     ["host"],
@@ -7332,10 +7350,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
+  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
   "908211dc25baaa25": "Versuche es erneut. Wenn es weiter fehlschlägt, kopiere die Diagnosedaten.",
   "febd60fc49e52e52": ["Tunnel von ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code auf ", ["host"]],
+  "385dfa28c2b0497a": ["Cue on ", ["host"]],
   "19525502f7f9d83d": "Ursache",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
@@ -7349,19 +7367,15 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "14c3786a3f156c23": [
-    "Unter dieser Adresse läuft jetzt eine andere T3 Code-Installation (",
+  "6e66025ef63b0d64": [
+    "This address now runs a different Cue install (",
     ["actual"],
-    ", nicht ",
+    ", not ",
     ["expected"],
-    "). Entferne diese Verbindung und füge sie erneut hinzu."
+    "). Remove this connection and add it again."
   ],
-  "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
-  "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
-  "b554ce38015db36b": "Die Umgebung hat die Authentifizierungsanfrage abgelehnt.",
-  "db50d2b507e02eee": "Der Endpunkt der Umgebung wurde nicht gefunden.",
   "4ae4eca99dafb0dc": "Dieses Gerät wartet auf die Genehmigung auf dem Host.",
-  "c168c9fffdde7ad8": "Die Umgebung konnte die Verbindung nicht autorisieren.",
+  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
   "306dc7a7b3d1ea18": [["host"], " war ", ["seconds"], " s lang eingefroren"],
   "3fefb8cc98706b0e": [
     "Die CPU ist überlastet (Last ",
@@ -7377,35 +7391,35 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
     ["host"],
     ", einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu."
   ],
+  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
-  "b621c5f18bf15dbe": [
-    "Aktualisiere T3 Code auf ",
-    ["host"],
-    " manuell; es kann sich nicht selbst aktualisieren."
-  ],
-  "eb5348123c451d7e": [
-    ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
-  ],
+  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
+  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
   "967e098b5f1cd486": "Verfügbar",
   "e5178e2feb17b236": "Verbinde...",
   "fc6c336587b4276a": "Wartet auf Genehmigung durch den Host",
-  "ad23f0f364e5ddc1": ["Verbindung fehlgeschlagen. Verbinde neu... Grund: ", ["error"]],
+  "21d591df231d252f": [
+    "Cue can't reach this computer right now (",
+    ["reason"],
+    "). It keeps trying."
+  ],
   "41fc7348cf720a15": "Verbinde neu...",
   "3f7a4f552eb9ee75": "Verbunden",
-  "783fe8721ae775b4": ["Verbindung fehlgeschlagen. Grund: ", ["error"]],
+  "e30216308218f01e": "Update needed",
+  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
+  "b80359d3d48ebe13": "Can't connect to this computer",
   "9dbe8b76006179c9": "Verbindung fehlgeschlagen",
   "d6cc08524015978e": "Wartet auf Genehmigung",
-  "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
+  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
   "d1e6755c9ba29266": [
@@ -7459,8 +7473,23 @@
   "4f334daae8d6f5fd": "Dieser Browser kann den WebRTC-Stream des Geräts nicht empfangen.",
   "f1b60a28c714227b": "Dieser Browser kann den Android-Stream nicht decodieren (WebCodecs nicht verfügbar).",
   "65dacd78e64ee408": "Dieser Browser kann den Stream dieses Geräts nicht decodieren (WebCodecs nicht verfügbar).",
-  "d3136d981487784d": "Dein DNS oder deine Firewall blockiert möglicherweise T3 Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
+  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
+  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
+  "199f90c095a15ab6": [
+    ["lead"],
+    ". Pair this device again with full access in Settings, Connections."
+  ],
+  "f7f4d00376c94fa4": [
+    ["lead"],
+    ". Install them by running ",
+    ["command"],
+    " in Terminal, then try again."
+  ],
+  "b6e3bf60c237de59": [
+    ["lead"],
+    ". Try again, and if it keeps failing, check that your computer is connected."
+  ],
   "94bf1f38fc8b649e": [["host"], " hat die Nachricht nicht innerhalb von 60 Sekunden bestätigt."],
   "43f8b64a91308514": "Git-URL",
   "6e7f53f8debf9323": "URL",
@@ -7489,67 +7518,73 @@
   "bebb7714dd6b1312": "Tipp: Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist, und versuche es dann erneut.",
   "a0d101eb315155fe": "Tipp: Versuche es erneut. Wenn es weiter fehlschlägt, kann eine abweichende Uhrzeit die Ursache sein. Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist.",
   "60cda93de4503e9b": "Tipp: Versuche es erneut. Wenn das Problem bestehen bleibt, kopiere die Trace-ID.",
-  "4b158536bcdefb51": "Das Relay hat das Cloud-Sitzungstoken abgelehnt.",
-  "cf2d0f7908e7e145": "Das Relay hat den DPoP-Nachweis abgelehnt.",
-  "c0f95819f7b40c4a": "Das Relay hat die authentifizierte Anfrage abgelehnt.",
-  "d97bd3895f42af39": "Das Relay hat einen abgelaufenen Nachweis für die Umgebungsverknüpfung abgelehnt.",
-  "ef1c3cc4ca798ef0": [
-    "Das Relay hat den Nachweis für die Umgebungsverknüpfung abgelehnt (",
-    ["reason"],
-    ")."
+  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
+  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
+  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
+  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "5bbae43a6af9953d": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute behind."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes behind."
+        ]
+      }
+    ]
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
-  "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
-  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
-  "0185144978496216": [
-    "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt (",
-    ["reason"],
-    ")."
+  "37f5b1fbcb0b969f": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute ahead."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes ahead."
+        ]
+      }
+    ]
   ],
-  "7862e9408c2e2094": "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt.",
-  "a7ae4d73f8f95762": [
-    "Das Relay konnte den Endpunkt der Umgebung nicht erreichen (",
-    ["reason"],
-    ")."
-  ],
-  "7de1163e87f29054": "Zeitüberschreitung des Relays beim Kontaktieren des Endpunkts der Umgebung.",
-  "cb03dfc4be3fd1f0": ["Das Relay konnte die Umgebung nicht verknüpfen (", ["reason"], ")."],
-  "b476062918884875": [
-    "Das Relay kann den verwalteten Endpunkt nicht bereitstellen (",
-    ["reason"],
-    "). Fehlgeschlagener Schritt: ",
+  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
+  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
+  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
+  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
+  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
+  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
+  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
+  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
+  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
+  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
+  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
+  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
+  "3dcd67caa0bd9f69": [
+    "Cue Connect couldn't set up access for this computer right now (failed at ",
     ["stage"],
-    "."
+    "). Try again in a few minutes."
   ],
-  "0eb6b4d6d8d550e8": [
-    "Das Relay kann den verwalteten Endpunkt nicht bereitstellen (",
-    ["reason"],
-    ")."
-  ],
-  "9d908d3bc33e3492": [
-    "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
+  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
+  "68fdc52a6e59f582": [
+    "Your account already has its maximum of ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
-    ["pro"],
-    " an, Premier auf ",
-    ["premier"],
-    "."
+    " computers on Cue Connect. Remove one you don't use, then try again."
   ],
-  "393dd3ea657c1ffd": [
-    "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
-    ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung, um einen freizugeben."
-  ],
-  "0711643f9d3fb731": "Das Relay hat einen abgelaufenen Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt.",
-  "57a2b2f0a8bbe64e": [
-    "Das Relay hat den Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt (",
-    ["reason"],
-    ")."
-  ],
-  "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
-  "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
-  "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
+  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
+  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
+  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -7600,14 +7635,15 @@
   "732a89aba392f0e2": "Das Relay hat unerwartete Berechtigungen für das DPoP-Zugriffstoken gewährt.",
   "5f452876d6f22e93": "Der DPoP-Nachweis für das Relay-Token konnte nicht erstellt werden.",
   "5ccb5d6ac62fb4c4": "Der DPoP-Nachweis für die Relay-Anfrage konnte nicht erstellt werden.",
-  "6901989f53524711": "Das Sitzungstoken für T3 Connect konnte nicht abgerufen werden.",
-  "33a1468c910c1c59": "Zeitüberschreitung beim Abrufen des Sitzungstokens für T3 Connect.",
-  "8d8c6560ae7c6983": "Das Sitzungstoken für T3 Connect ist nicht verfügbar.",
-  "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
-  "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
-  "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
-  "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
-  "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
+  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
+  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
+  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
+  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
+  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
+  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
+  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
+  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
+  "de81eb3963a02ec7": "Could not load Cue Connect data.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " ist nicht verbunden."],
   "0521142bfed308ba": [
@@ -7662,7 +7698,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
-  "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
+  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
   "faf9a54c3da0cfa0": "Geräte-Hub",
   "dd60f32ec278b01d": "Agenten-Tools",
@@ -7688,7 +7724,7 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "6f99299bcc321604": "Der T3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "b99d23b1147d1483": "Kein Relay-Autorisierungsdienst für die Anfrage an die Umgebung verfügbar.",
@@ -7942,32 +7978,31 @@
   "94e485621988ab44": ["Pfad: ", ["path"]],
   "ff56417bdb195448": ["Umgebung: ", ["environment"]],
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
-  "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
+  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
-  "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "d08ccb18ce9f350f": "Die HTTP-Verbindung der Umgebung ist nicht bereit.",
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+  "52339c679e919d92": [
+    "Could not confirm that the server resumed on Cue ",
     ["version"],
-    " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "Das Update auf t3@",
+  "f0e765df45f12561": [
+    "The Cue ",
     ["version"],
-    " wurde beendet, bevor der Server den Neustart angenommen hat."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "a39fc2719a7760d6": ["Das Update auf t3@", ["version"], " wurde übernommen."],
-  "94a4108f41bb9fa7": ["Das Update auf t3@", ["version"], " wurde zurückgerollt."],
-  "b0e78051d0f50f7d": ["Das Update auf t3@", ["version"], " ist fehlgeschlagen."],
+  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
+  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
+  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -8009,7 +8044,7 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
-  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "eb0e4539e69e9083": "Cue tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
@@ -8124,7 +8159,13 @@
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
   "1bd9dfcadea4c554": ["Führt ", ["groups"], " aus"],
   "5caab9cd43475707": ["Wartet auf dich · ", ["kind"]],
-  "ece450a743ee54dc": ["Wartet auf dich · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Wartet auf dich · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Braucht dich",
   "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
   "d0a56145cb89b208": "Wartet auf einen Subagenten",
@@ -8185,7 +8226,7 @@
   "86fd5e56fce46f08": "Konfigurierter Hook",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
-  "ec72bcb7a2beb08b": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. T3 Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
+  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8996,87 +9037,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "b2ac3ece37dac7f9": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads erstellt",
-        "declined": "Erstellen von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht erstellt werden",
-        "inProgress": "T3-Threads werden erstellt",
-        "other": "T3-Threads werden erstellt",
-        "stopped": "Erstellen von T3-Threads abgebrochen"
+        "completed": "Created Cue threads",
+        "declined": "Declined to create Cue threads",
+        "failed": "Failed to create Cue threads",
+        "inProgress": "Creating Cue threads",
+        "other": "Creating Cue threads",
+        "stopped": "Stopped creating Cue threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "14b4e50519d1976c": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gestartet",
-        "declined": "Starten eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gestartet werden",
-        "inProgress": "T3-Thread wird gestartet",
-        "other": "T3-Thread wird gestartet",
-        "stopped": "Starten eines T3-Threads abgebrochen"
+        "completed": "Started a Cue thread",
+        "declined": "Declined to start a Cue thread",
+        "failed": "Failed to start a Cue thread",
+        "inProgress": "Starting a Cue thread",
+        "other": "Starting a Cue thread",
+        "stopped": "Stopped starting a Cue thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "4f1839ffd0b63926": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads aufgelistet",
-        "declined": "Auflisten von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht aufgelistet werden",
-        "inProgress": "T3-Threads werden aufgelistet",
-        "other": "T3-Threads werden aufgelistet",
-        "stopped": "Auflisten von T3-Threads abgebrochen"
+        "completed": "Listed Cue threads",
+        "declined": "Declined to list Cue threads",
+        "failed": "Failed to list Cue threads",
+        "inProgress": "Listing Cue threads",
+        "other": "Listing Cue threads",
+        "stopped": "Stopped listing Cue threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "a19b2f9e7fe1ed08": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gelesen",
-        "declined": "Lesen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gelesen werden",
-        "inProgress": "T3-Thread wird gelesen",
-        "other": "T3-Thread wird gelesen",
-        "stopped": "Lesen eines T3-Threads abgebrochen"
+        "completed": "Read a Cue thread",
+        "declined": "Declined to read a Cue thread",
+        "failed": "Failed to read a Cue thread",
+        "inProgress": "Reading a Cue thread",
+        "other": "Reading a Cue thread",
+        "stopped": "Stopped reading a Cue thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "7314980cabed3622": [
     [
       "status",
       "select",
       {
-        "completed": "An einen T3-Thread gesendet",
-        "declined": "Senden an einen T3-Thread abgelehnt",
-        "failed": "Senden an einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen T3-Thread gesendet",
-        "other": "Wird an einen T3-Thread gesendet",
-        "stopped": "Senden an einen T3-Thread abgebrochen"
+        "completed": "Sent to a Cue thread",
+        "declined": "Declined to send to a Cue thread",
+        "failed": "Failed to send to a Cue thread",
+        "inProgress": "Sending to a Cue thread",
+        "other": "Sending to a Cue thread",
+        "stopped": "Stopped sending to a Cue thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "180693c6b9f8a944": [
     [
       "status",
       "select",
       {
-        "completed": "Auf einen T3-Thread gewartet",
-        "declined": "Warten auf einen T3-Thread abgelehnt",
-        "failed": "Warten auf einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen T3-Thread",
-        "other": "Wartet auf einen T3-Thread",
-        "stopped": "Warten auf einen T3-Thread abgebrochen"
+        "completed": "Waited for a Cue thread",
+        "declined": "Declined to wait for a Cue thread",
+        "failed": "Failed to wait for a Cue thread",
+        "inProgress": "Waiting for a Cue thread",
+        "other": "Waiting for a Cue thread",
+        "stopped": "Stopped waiting for a Cue thread"
       }
     ]
   ],
@@ -9108,17 +9149,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "302e6adbf7a2595f": [
     [
       "status",
       "select",
       {
-        "completed": "Unterbrechung eines T3-Threads angefordert",
-        "declined": "Unterbrechen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht unterbrochen werden",
-        "inProgress": "T3-Thread wird unterbrochen",
-        "other": "T3-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines T3-Threads abgebrochen"
+        "completed": "Requested an interrupt of a Cue thread",
+        "declined": "Declined to interrupt a Cue thread",
+        "failed": "Failed to interrupt a Cue thread",
+        "inProgress": "Interrupting a Cue thread",
+        "other": "Interrupting a Cue thread",
+        "stopped": "Stopped interrupting a Cue thread"
       }
     ]
   ],
@@ -9766,17 +9807,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "67ad99d955a275ef": [
     [
       "status",
       "select",
       {
-        "completed": "Metadaten des T3-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des T3-Threads abgelehnt",
-        "failed": "Metadaten des T3-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des T3-Threads werden aktualisiert",
-        "other": "Metadaten des T3-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des T3-Threads abgebrochen"
+        "completed": "Updated Cue thread metadata",
+        "declined": "Declined to update Cue thread metadata",
+        "failed": "Failed to update Cue thread metadata",
+        "inProgress": "Updating Cue thread metadata",
+        "other": "Updating Cue thread metadata",
+        "stopped": "Stopped updating Cue thread metadata"
       }
     ]
   ],
@@ -9959,6 +10000,20 @@
         "inProgress": "MCP-Server wird entfernt",
         "other": "MCP-Server wird entfernt",
         "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "e20015d39b73d90a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a sign-in",
+        "declined": "Declined to start a sign-in",
+        "failed": "Failed to start a sign-in",
+        "inProgress": "Starting a sign-in",
+        "other": "Starting a sign-in",
+        "stopped": "Stopped starting a sign-in"
       }
     ]
   ],
@@ -10161,6 +10216,7 @@
   "dd4c9171aa1932db": "Kontext übergeben",
   "93518930036bf744": "Thread geforkt",
   "680804065f42e3a9": "Thread erstellt",
+  "93ccde4017dc0a2e": "Feedback for the Cue team",
   "804788512db53b4b": [["target"], " verknüpfen"],
   "3731506899160dae": "Tool-Aufruf",
   "91fd96002f12aebc": "Plan aktualisiert",
@@ -10223,9 +10279,9 @@
   "db5c97ba37b447fc": "Relay ansehen",
   "ab1791be94df42b5": "Die Konnektivität des verwalteten Relays prüfen.",
   "c4753af3e09f2b90": "Relay verwalten",
-  "33b60e0f1fb5dd0a": "Relay-Einstellungen ändern oder T3 Connect trennen.",
+  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
   "131302c65dab486f": "Relay konfigurieren (Admin)",
-  "e1b7c11173f4c01a": "T3 Connect einrichten oder ersetzen, einschließlich der vertrauenswürdigen Stelle, die Kopplungsdaten ausstellt.",
+  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Verbinde dich mit dieser Umgebung, um die Berechtigungen dieser Sitzung zu sehen.",
   "e15223b5e89cdd51": "Diese Umgebung hat deine Sitzung nicht akzeptiert. Verbinde dich erneut, um es noch einmal zu versuchen.",
   "599f8a0035749616": "Deine Berechtigungen konnten nicht überprüft werden. Wird automatisch erneut versucht.",
@@ -10250,19 +10306,19 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "1d532ae8b2574e59": [
-    "Dieser Prompt ist länger als ",
+  "01decf9c9936c932": [
+    "This prompt is longer than ",
     ["maxLength"],
-    " Zeichen, daher hat T3 Code ihn nicht geöffnet."
+    " characters, so Cue did not open it."
   ],
-  "6c259b0d84925fb1": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. T3 Code hat ihn nicht geöffnet.",
-  "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
+  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
+  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
-  "f6dd82054d2c8b75": [
-    "Wenn du stoppst, sendet ",
+  "26add354dc325aee": "This link names a repository Cue cannot read.",
+  "2dfb972a1bbb9015": [
+    "After you stop, ",
     ["environment"],
-    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "Wenn du stoppst, sendet ",
@@ -10307,15 +10363,15 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "65c6ae1b8c479bd9": "T3-Threads erstellen",
-  "0bf893cf81f4d690": "T3-Thread starten",
-  "991645bf3b64de7e": "T3-Threads auflisten",
-  "fd3ad10da61be23e": "T3-Thread lesen",
-  "a4ec28193a956093": "An einen T3-Thread senden",
-  "aff5dac41c1f2c66": "Auf einen T3-Thread warten",
+  "33038caa1d280cc9": "Create Cue threads",
+  "0e6b3286a10adb81": "Start a Cue thread",
+  "98ebf2bffe54387f": "List Cue threads",
+  "b7d43b85c5c812c0": "Read a Cue thread",
+  "dea26174ad092fbe": "Send to a Cue thread",
+  "50b7706cbf7c432b": "Wait for a Cue thread",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "19b48fcc52328f1a": "T3-Thread unterbrechen",
+  "7487174bcc554edf": "Interrupt a Cue thread",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -10362,7 +10418,7 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "aabc7679b1936396": "Metadaten des T3-Threads aktualisieren",
+  "7f0772f6cd623614": "Update Cue thread metadata",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -10513,7 +10569,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Vorschau",
   "72204cfcf2944f48": "Mobile Steuerung für deine laufenden Coding-Umgebungen",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
+  "6cf9139276fa6e69": "Cue, Threads",
   "fef8fba3d31d6e90": ["Hochladen von ", ["name"], " wiederholen"],
   "c487d01b5d9e8bf4": [["name"], " wird hochgeladen, ", ["percent"], " %"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
@@ -11176,6 +11232,11 @@
   "f85063dff043ecce": ["Adresse ", ["url"], ". Browser-Steuerelemente anzeigen"],
   "c2e9b932ea44799a": "Bild-in-Bild beenden",
   "ae2afe28c1d8d481": "Bild-in-Bild",
+  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
+  "4db514af7469aa2b": [
+    ["environment"],
+    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
+  ],
   "ca6caf15eddf0fb3": "Der Upload wurde abgelehnt.",
   "1e1462aa94650d01": "Der Download konnte nicht gespeichert werden",
   "e0dba26c06830eb7": "Dateien auswählen",
@@ -11204,7 +11265,86 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
+  "5d4a9a79493eb94c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs input"],
+        "other": [["count"], " need input"]
+      }
+    ]
+  ],
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finished"],
+        "other": [["count"], " finished"]
+      }
+    ]
+  ],
+  "b2ccf1ee740da201": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Catch up on ", ["count"], " thread"],
+        "other": ["Catch up on ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "36353a18ae5d5658": "Catch Up",
+  "265b1d5b39d42bab": "Hold to reply by voice",
+  "50fbd8d1734a2f2a": "Transcribing…",
+  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
+  "8dbc70562d051090": "Hold mic to reply by voice…",
+  "138890e854c189fb": "An agent action is waiting for your approval.",
+  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
+  "aa6c896ce0a58426": "A proposed plan is ready to review.",
+  "72abc90861892273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn item"],
+        "other": [["count"], " turn items"]
+      }
+    ],
+    " ready to review."
+  ],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ]
+  ],
+  "c83302e59dd9c71f": "Settle",
+  "e01442a298fbed5f": "Snooze 1h",
+  "7b0aa21dde485b57": "Open",
+  "10117df64e752eff": "Snooze for 1 hour",
+  "133c5a72a231824f": "Settle →",
+  "71e35d48722c1a87": "Snooze 1h →",
+  "296e09febc300391": "← Open",
+  "cbfb138c21585e13": [["count"], " Left"],
+  "bcb8d0828081ba9a": "Undo last action",
+  "454d209b26c8d242": "← Swipe to open",
+  "76bd736f796d85c2": "Settling…",
+  "c66b21434ad4fb27": "Settle All",
+  "bfd518c73eb31b2f": "Snooze →",
+  "274d58df44f692d0": "All caught up",
+  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
+  "ab3eb29c2afd79f9": "Needs input",
+  "2d84f2abd5fe5225": "Plan ready",
+  "72dba8a6224b38cf": "Run failed",
+  "153dca26049e2574": "Finished",
+  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
+  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
   "303f9e0e53a6ce33": ["Aktionen für ", ["environment"]],
   "380ac33a4ff9f22e": "Umgebungen werden geladen",
   "5db99c0d6e154509": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
@@ -11245,6 +11385,44 @@
   "607d719bf7cd6933": [["environment"], " aktivieren"],
   "a35685d9ad9de747": "Verknüpfte Cloud-Umgebungen werden geladen.",
   "91ca3ba7b2f9d6b6": "Keine weiteren verknüpften Cloud-Umgebungen.",
+  "c77fa7d2781e5942": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on that computer."
+  ],
+  "7ee85c2476567277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on that computer."
+  ],
+  "7f6e6bff4bf1d3f8": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on each computer."
+  ],
+  "f23ee2a705d5d9f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on each computer."
+  ],
   "30da3cd3e5597bc9": "Was du versuchen kannst",
   "561f8e3097bf9636": ["Details für ", ["environment"], " einklappen"],
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],
@@ -11255,10 +11433,10 @@
   "ce40c21be0818962": "Kopiert die Trace-ID",
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
-  "063bcb497a48e505": [
-    "Erstelle auf ",
+  "9dd0c5cd62bcf532": [
+    "Create a pairing code on ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
   ],
   "7faad0b047fe4aa9": "QR-Code scannen",
   "5aecefdf7630f733": "Zum Scannen tippen",
@@ -11367,14 +11545,15 @@
   "7464b878a45eda77": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",
   "b769ecfb64585798": "Absturzberichte",
   "dc7bb245682702c3": "Absturzberichte senden",
-  "e98d7b1583b5057c": [
-    "Wenn die App über ",
+  "398e3a567f39b00e": [
+    "When the app connects to a computer through ",
     ["product"],
-    " eine Verbindung zu einem Computer herstellt, sendet sie dem T3 Code-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
+    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Absturzprotokoll wird gelesen…",
   "4429ccae147b2b2f": "Füge den Bericht in ein GitHub-Issue ein. Er enthält die App-Version, die JavaScript-Fehlermeldung und den Komponenten-Stack. Fehlermeldungen können Werte aus der App zitieren, also lies ihn vor dem Teilen durch.",
-  "58df920ec2681250": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das T3-Code-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
+  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
   "1dd993097b000338": "Diff konnte nicht angezeigt werden",
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
@@ -11525,6 +11704,7 @@
   "6fe4f3dc8564a2e4": "Weitere Issues werden geladen",
   "916ef61df1b2381a": "Laden weiterer Issues wiederholen",
   "ceb3277ddbff1866": "Weitere Issues laden",
+  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "f101ed3586e8039c": "Befehlspalette schließen",
   "fc080539514cc277": "Befehle, Projekte und Threads durchsuchen",
@@ -12217,6 +12397,7 @@
     " auf der Anmeldeseite ein."
   ],
   "b10ae6065e6c2f3f": "Auf dieser Plattform nicht verfügbar",
+  "66672334127b6072": "Cue Account",
   "2c4a1f91841daf05": "Ein Thread, gleiche Unterhaltung",
   "f6073c3a3b8a7b7a": "Ein Thread, neue Sitzung",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
@@ -12317,10 +12498,13 @@
   "1c86fec6cd534e04": [["item"], " nach hinten verschieben"],
   "7a9aecbb0df4bf6b": [["item"], " nach ", ["line"], " verschieben"],
   "2c1b72057929c0eb": [["item"], " entfernen"],
+  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "a66963f23cc365cc": "Agents send no feedback to the Cue team.",
+  "6ddb4ddafdd8bb1d": "Agents also report Cue problems they hit on their own.",
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
-  "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
+  "f3a202148cb7172e": "Reports go to the Cue team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": [["model"], " herunterladen?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12490,7 +12674,7 @@
   ],
   "cd33167e7c49cac0": "Diese Aktion braucht einen gespeicherten Thread.",
   "bd011a70a5d3a000": "Pullen fehlgeschlagen",
-  "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
+  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
   "bddfc683c21e1362": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden tippst, wird etwas gesendet.",
   "bf19826f81484328": "Unterhaltung mitsenden",
   "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -12724,6 +12908,11 @@
   "f2114d3e53c54952": "Aufgabe ohne Projekt starten",
   "7299e21472c048ce": "Keine passenden Projekte",
   "d99c1065f27bc4be": "Versuch einen anderen Projektnamen oder Arbeitsbereichspfad.",
+  "00305f5d8de99b40": "Listening…",
+  "07e85395daa6e772": "Tell it what to do instead",
+  "f03e8cc5b9869a42": "Finish dictation",
+  "667d1b302070dc92": "Dictate alternative instruction",
+  "3cefa1b3306c6a9d": "Decline and redirect",
   "3554fbab5a8480ce": "Genehmigung erforderlich",
   "a5060e6a344b5097": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
   "72eea7fa7943b0d7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
@@ -12849,6 +13038,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "a2195e7a986c1341": "Ausstehend",
   "c2cd1abeed1da46d": "Kontextkomprimierung",
+  "35d5194fb2dff5e2": "Sent by Cue",
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
   "afe99176d9110617": "Ab dieser Antwort forken",
@@ -13244,7 +13434,7 @@
   ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
-  "b8621dc367f22530": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Du kannst das für jeden Agenten in den Web- oder Desktop-Einstellungen unter Anbieter ändern.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
@@ -13396,7 +13586,7 @@
   "7b24d6356be51736": "Diktieren starten",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
-  "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
+  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "5609160185fd6322": [
     "gefragt",
@@ -13671,6 +13861,8 @@
   "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
   "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
   "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
+  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
   "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
   "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
   "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
@@ -13680,7 +13872,6 @@
   "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
   "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
   "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
-  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
@@ -13714,7 +13905,14 @@
   "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread"],
+        "other": [["shown"], " Threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull Requests: ", ["count"]],
   "3e9a8eef15d24479": "Zeigt die Threads der Gruppe.",
@@ -13742,19 +13940,22 @@
   "d026e4c5624bd14c": [["title"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
-  "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
-  "133b5b6c6db541b9": [
-    "T3 Code auf ",
-    ["host"],
-    " hat den Anmeldenachweis dieses Geräts abgelehnt"
-  ],
+  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
+  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
+  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
+  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
+  "768d94f828b55d77": "Cue Connect returned an error",
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
-  "f121312ffb55e385": [
-    "Die Sitzung dieses Geräts auf ",
+  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
+  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
+  "3cd5bf4cb14bc349": [
+    "On ",
     ["host"],
-    " ist abgelaufen. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+    ", check Settings > Sharing & access or run `cue connect status`."
   ],
+  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
+  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
+  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
   "296de0abdaad2844": [
     "Die Sitzung dieses Geräts auf ",
     ["host"],
@@ -13776,6 +13977,7 @@
     ["host"],
     "."
   ],
+  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Prüfe, ob ein Reverse-Proxy vor ",
     ["host"],
@@ -13783,17 +13985,19 @@
     ["host"],
     "."
   ],
-  "2e7dc4607c528a79": "Versuche es erneut. Wenn es weiterhin fehlschlägt, melde dich bei T3 Connect ab und wieder an.",
   "f6b8265f592c9ff9": [
     "Versuche es erneut. Wenn es weiterhin fehlschlägt, prüfe eventuelle Proxys zwischen diesem Gerät und ",
     ["host"],
     " oder kopple dieses Gerät erneut."
   ],
-  "cfce15ec99663778": [
-    "Die Anmeldung dieses Geräts bei ",
+  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
+  "c014bf3a1a1e227f": [
+    "On ",
     ["host"],
-    " gewährt nicht den erforderlichen Zugriff. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+    ", open Settings > Sharing & access and turn Cue Connect on."
   ],
+  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
+  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
   "be9c037310085460": [
     "Die Anmeldung dieses Geräts bei ",
     ["host"],
@@ -13801,16 +14005,22 @@
     ["host"],
     ", der die benötigten Berechtigungen enthält."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code auf ",
+  "3aba20ef92e0dc1f": [
+    "Cue on ",
     ["host"],
-    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
   ],
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
   "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
+  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
+  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
+  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
+  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
+  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
   "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
   "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
+  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
   "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
   "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",
   "a64fc1719e73c34e": "Ab hier vorlesen",
@@ -13880,7 +14090,7 @@
   "06159fe223ae0433": "Codeblöcke überspringen",
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Läuft in der ausgewählten Umgebung, sodass Antworten vorgelesen werden, ohne sie zu verlassen.",
   "635dac88b4f0e978": ["Download von ", ["name"], " abbrechen"],
   "f3df412f1662e110": [["percent"], " % heruntergeladen"],
@@ -14118,20 +14328,17 @@
   "3191668c53a48a74": "Videoaufnahme beenden",
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
-  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
-  "a00650204a67f954": "Nur eine Adresse, die T3 Connect gefunden hat, kann direkt gekoppelt werden.",
   "3706b4712aa54731": "Verbinde dich mit dieser Umgebung, bevor du direkt koppelst.",
-  "19ec7f443ee94399": "Aktualisiere T3 Code in dieser Umgebung, um direkt zu koppeln.",
+  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
+  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["Die Umgebung konnte keinen Kopplungscode ausstellen: ", ["cause"]],
   "fdf05ae83a79abfe": "Diese Umgebung ist nicht mehr gespeichert.",
   "515cd49a93147b17": "Dieses Gerät konnte die Kopplungsanfrage nicht signieren.",
+  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
   "e0714695efb14842": "automatisch gefunden",
   "ef47854ab3206640": "Wird gekoppelt…",
   "38d7dab5d4d934bd": "Direkt koppeln",
-  "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
-  "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
   "7277ba8fdbec9bf4": "direkt gekoppelt",
   "e5b172ccc7d67441": "Direkt gekoppelt",
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
@@ -14260,8 +14467,8 @@
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
-  "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "d192896b7368510b": [["target"], " is not online in Cue."],
+  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "733b1f24386eec96": "Benachrichtigungen konnten nicht aktualisiert werden",

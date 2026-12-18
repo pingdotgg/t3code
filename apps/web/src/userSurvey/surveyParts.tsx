@@ -1,12 +1,12 @@
 import type { UserSurvey, UserSurveyAnswer, UserSurveyQuestion } from "@t3tools/contracts";
 import { cva, type VariantProps } from "class-variance-authority";
-import { msg, useGT } from "gt-react";
+import { mSource, msg, useGT } from "gt-react";
 import { CheckIcon, PencilIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { APP_BASE_NAME } from "../branding";
 import { Spinner } from "../components/ui/spinner";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import {
@@ -28,7 +28,7 @@ export const USER_SURVEY_TITLE = `How can we improve ${APP_BASE_NAME} for you?`;
 /** The thank-you: a promise to look into a reported problem, or plain thanks. */
 export function surveyThanks(
   reported: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly title: string; readonly text: string } {
   return reported
     ? { title: resolve(msg("Thanks!")), text: resolve(msg("We'll look into it.")) }

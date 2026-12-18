@@ -13,7 +13,8 @@ import { makeCli } from "../binCli.ts";
 
 const helpText = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    yield* Command.runWith(makeCli({ cloudEnabled: true, triage: CUE_PRODUCT_FLAGS.triage }), {
+    const cli = yield* makeCli({ args, cloudEnabled: true, triage: CUE_PRODUCT_FLAGS.triage });
+    yield* Command.runWith(cli, {
       version: "0.0.0",
     })(args);
     return (yield* TestConsole.logLines).join("\n");

@@ -18,7 +18,7 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { mSource, getMessages, msg, select } from "gt-react";
+import { mSource, msg, select } from "gt-react";
 
 import { changeRequestTermKind } from "../components/pullRequest/changeRequestTerm";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -379,7 +379,6 @@ export async function copyActiveReference(
     }
   } catch (error) {
     console.error(error);
-    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -418,7 +417,6 @@ export async function copyThreadReference(
     }
   } catch (error) {
     console.error(error);
-    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "error",

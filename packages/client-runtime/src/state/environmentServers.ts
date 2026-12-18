@@ -65,6 +65,7 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
+  readonly backgroundNotices?: boolean;
 }
 
 type ServerProviderEntry = ServerConfig["providers"][number];
@@ -283,6 +284,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+      ...(subscription.backgroundNotices === true ? { backgroundNotices: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
         const next = applyServerConfigProjection(current, event);

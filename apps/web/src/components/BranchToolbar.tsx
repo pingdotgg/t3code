@@ -102,9 +102,9 @@ import { textDirection } from "~/textDirection";
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
 
-const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
+export const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
 
-const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+export const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
   const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId,

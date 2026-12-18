@@ -15,7 +15,7 @@ import {
 } from "@t3tools/tasks-contracts/v1";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, useGT, type M } from "gt-react";
+import { mSource, msg, useGT, type M } from "gt-react";
 
 export interface TaskHistoryEntry {
   readonly id: string;
@@ -104,7 +104,7 @@ function actorLabel(
 export function taskHistoryEntries(
   events: ReadonlyArray<TaskEvent>,
   agentNameForRun: (runId: string) => string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): TaskHistoryEntry[] {
   return events.flatMap((event): TaskHistoryEntry[] => {
     if (event.kind === TASK_STATUS_CHANGED_EVENT) {

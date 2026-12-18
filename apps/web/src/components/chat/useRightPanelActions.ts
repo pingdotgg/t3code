@@ -3,7 +3,6 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { errorToastDescription } from "~/components/errors/ErrorDetails";
-import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useStableCallback } from "../../hooks/useStableCallback";

@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useMessages, T, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -118,7 +118,6 @@ function BrowserMiniPlayer({
   tabId,
   miniPlayer,
 }: Props & { readonly tabId: string }) {
-  const m = useMessages();
   const gt = useGT();
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;

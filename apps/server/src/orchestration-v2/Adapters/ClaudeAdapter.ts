@@ -156,6 +156,7 @@ import {
   ProviderMcpSignInError,
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
+  type ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
   type ProviderRequestKind,

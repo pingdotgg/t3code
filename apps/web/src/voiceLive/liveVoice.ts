@@ -8,9 +8,8 @@ import {
 } from "@t3tools/contracts";
 import { encodeSpeechPcm16, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { type M, getMessages, mSource, msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { chooseRecordingMicrophone } from "../speech/browserMicrophones";
 import workletUrl from "../speech/pcmWorklet.ts?worker&url";
@@ -80,6 +79,7 @@ class LiveVoiceSession {
   private quietFrames = 0;
   private preRoll: Float32Array[] = [];
   private stopped = false;
+  private m: M = mSource;
   snapshot: LiveVoiceSnapshot;
 
   constructor(threadId: ThreadId | null, hooks: LiveVoiceHooks) {
@@ -95,6 +95,7 @@ class LiveVoiceSession {
   }
 
   async start(prepared: PreparedConnection): Promise<void> {
+    this.m = await getMessages().catch(() => mSource);
     try {
       const url = await runEnvironmentSpeech(getEnvironmentVoiceLiveUrl(prepared));
       if (this.stopped) return;
@@ -121,8 +122,8 @@ class LiveVoiceSession {
     } catch (error) {
       this.fail(
         error instanceof DOMException && error.name === "NotAllowedError"
-          ? m(msg("Allow microphone access to use live voice."))
-          : m(msg("Could not start live voice.")),
+          ? this.m(msg("Allow microphone access to use live voice."))
+          : this.m(msg("Could not start live voice.")),
       );
     }
   }
@@ -150,7 +151,7 @@ class LiveVoiceSession {
       else this.play(event.data);
     });
     socket.addEventListener("close", () => {
-      if (!this.stopped) this.fail(m(msg("Live voice disconnected.")));
+      if (!this.stopped) this.fail(this.m(msg("Live voice disconnected.")));
     });
   }
 
@@ -170,7 +171,7 @@ class LiveVoiceSession {
     try {
       event = decodeEvent(data);
     } catch {
-      return this.fail(m(msg("Live voice sent an invalid response.")));
+      return this.fail(this.m(msg("Live voice sent an invalid response.")));
     }
     switch (event.type) {
       case "preparing":

@@ -35,15 +35,21 @@ import * as Tracer from "effect/Tracer";
 
 import * as AccountEmails from "../../src/accounts/AccountEmails.ts";
 import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPublisher.ts";
+import * as AgentActivityRows from "../../src/agentActivity/AgentActivityRows.ts";
 import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
+import * as Devices from "../../src/agentActivity/Devices.ts";
 import * as FcmDeliveryQueueConsumer from "../../src/agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueueSender.ts";
+import * as WebPushClient from "../../src/agentActivity/WebPushClient.ts";
+import * as WebPushDeliveries from "../../src/agentActivity/WebPushDeliveries.ts";
+import * as WebPushDeliveryQueueSender from "../../src/agentActivity/WebPushDeliveryQueueSender.ts";
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../../src/Config.ts";
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
 import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
+import * as EnvironmentLinks from "../../src/environments/EnvironmentLinks.ts";
 import * as HostRequests from "../../src/environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "../../src/environments/ManagedEndpointReleaseQueue.ts";
@@ -53,6 +59,7 @@ import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
 import * as Upstream from "../../src/hooks/upstream.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
+import * as WebCrypto from "../../src/WebCrypto.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
 import * as Crypto from "./Crypto.ts";
 
@@ -910,6 +917,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
+  const webPushJobs: Array<unknown> = [];
   const tunnelReleaseJobs: Array<unknown> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
@@ -967,9 +975,35 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     ),
   );
 
+  const layerWebPushQueueSender = Layer.succeed(
+    WebPushDeliveryQueueSender.WebPushDeliveryQueueSender,
+    WebPushDeliveryQueueSender.WebPushDeliveryQueueSender.of({
+      send: (body) =>
+        Effect.sync(() => {
+          webPushJobs.push(body);
+        }),
+    }),
+  );
+
+  const layerWebPushDeliveries = WebPushDeliveries.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerWebPushQueueSender,
+        WebPushClient.layer.pipe(
+          Layer.provide(Layer.succeed(WebCrypto.WebCrypto, { subtle: globalThis.crypto.subtle })),
+        ),
+        AgentActivityRows.layer,
+        Devices.layer,
+        EnvironmentLinks.layer,
+        RelayRuntime.layerWebcrypto,
+      ),
+    ),
+  );
+
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
     Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
+    Layer.provideMerge(layerWebPushDeliveries),
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),

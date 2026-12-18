@@ -1,6 +1,6 @@
 import type { NavigateOptions } from "@tanstack/react-router";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { getMessages, msg, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { createElement, useSyncExternalStore } from "react";
 
@@ -11,7 +11,6 @@ import { errorToastDescription } from "../components/errors/ErrorDetails";
 import { toastManager } from "../components/ui/toast";
 import { stackedThreadToast } from "../components/ui/toastHelpers";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
-import { m } from "../i18n/messages";
 import { filterTerminalContextsWithText } from "../lib/terminalContext";
 import { WEB_PRODUCT } from "../product/productEntry";
 import type { ExperimentalWebComposerRecipient } from "../product/WebFeature";
@@ -202,6 +201,7 @@ async function sendComposerRecipientMessage(input: {
   readonly navigate: (options: NavigateOptions) => Promise<void>;
 }): Promise<boolean> {
   if (sendingThreads.has(input.sendKey)) {
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "info",
@@ -212,6 +212,7 @@ async function sendComposerRecipientMessage(input: {
     return false;
   }
   if ("recipients" in input.message) {
+    const m = await getMessages();
     const names = input.message.recipients.map((recipient) => `@${recipient.name}`).join(", ");
     toastManager.add(
       stackedThreadToast({
@@ -225,6 +226,7 @@ async function sendComposerRecipientMessage(input: {
   const { recipient, text } = input.message;
   const mention = `@${recipient.name}`;
   if (draftHasContext(input.sendContext, input.draftTarget)) {
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "warning",
@@ -235,6 +237,7 @@ async function sendComposerRecipientMessage(input: {
     return false;
   }
   if (text === "") {
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "warning",
@@ -248,6 +251,7 @@ async function sendComposerRecipientMessage(input: {
   try {
     ({ repliesHere } = await recipient.send(text));
   } catch (error) {
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -261,6 +265,7 @@ async function sendComposerRecipientMessage(input: {
   }
   // The chat shows the message and, later, the reply.
   if (repliesHere) return true;
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "success",

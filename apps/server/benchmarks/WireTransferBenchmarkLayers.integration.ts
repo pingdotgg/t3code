@@ -278,8 +278,20 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       AnalyticsService.AnalyticsService,
       AnalyticsService.AnalyticsService.of({
         record: Effect.fn("wireBench.AnalyticsService.record")(() => Effect.succeed(false)),
+        recordMilestone: Effect.fn("wireBench.AnalyticsService.recordMilestone")(() => Effect.void),
         flush: Effect.void,
         recordOwners: Effect.fn("wireBench.AnalyticsService.recordOwners")(() => Effect.void),
+        sendNow: Effect.fn("wireBench.AnalyticsService.sendNow")(() => Effect.succeed(false)),
+        enabled: false,
+        preference: Effect.succeed({ enabled: false, lockedBy: null }),
+        setUserEnabled: Effect.fn("wireBench.AnalyticsService.setUserEnabled")((enabled) =>
+          Effect.succeed({ enabled, lockedBy: null }),
+        ),
+        sessionId: undefined,
+        internalDevice: Effect.succeed(false),
+        setInternalDevice: Effect.fn("wireBench.AnalyticsService.setInternalDevice")((enabled) =>
+          Effect.succeed(enabled),
+        ),
       }),
     ),
     Layer.effect(

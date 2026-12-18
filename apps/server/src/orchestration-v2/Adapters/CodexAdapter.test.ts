@@ -826,7 +826,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         scenario: "broken-version",
         ensureThread: false,
         client: {
-          userAgent: "T3 Code/0.144.3 (Mac OS 15.5.0; x86_64) unknown (T3 Code; 0.1.5)",
+          userAgent: "Cue/0.144.3 (Mac OS 15.5.0; x86_64) unknown (Cue; 0.1.5)",
         },
         compatibility: (version) =>
           Effect.succeed(
@@ -2423,8 +2423,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
 describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => {
   it.effect.each([
-    { userAgent: "T3 Code/0.156.1", restores: true },
-    { userAgent: "T3 Code/0.171.0", restores: false },
+    { userAgent: "Cue/0.156.1", restores: true },
+    { userAgent: "Cue/0.171.0", restores: false },
   ])(
     "handles T3 context restoration after compaction on $userAgent (restores=$restores)",
     ({ userAgent, restores }) =>
@@ -2942,7 +2942,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const older = yield* openCodexHarness({
           scenario: "codex-bg-compaction-flag-older",
           backgroundCompaction: Effect.succeed(true),
-          client: { userAgent: "T3 Code/0.163.0-alpha.1" },
+          client: { userAgent: "Cue/0.163.0-alpha.1" },
         });
         const olderStart = older.controller.requests().find((r) => r.method === "thread/start")
           ?.params as {

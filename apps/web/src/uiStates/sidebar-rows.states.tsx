@@ -170,6 +170,7 @@ function draftState(
           layout={resolveSidebarRowLayout({})}
           onNavigateToDraft={noop}
           onDraftContextMenu={noop}
+          onFileDropDraft={noop}
         />
       </ul>
     ),

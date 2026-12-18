@@ -1,5 +1,5 @@
 /** Wall-clock times and durations of schedule entries; ported from wande's calendar time helpers. */
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 
 export const MINUTES_IN_DAY = 24 * 60;
 /** The calendar grid's slot: a quarter hour. */
@@ -90,7 +90,7 @@ export function formatHourLabel(hour: number, locale?: string): string {
 }
 
 /** Components pass their `useMessages()`; without it the text stays English. */
-export function formatDuration(minutes: number, resolve: M = mFallback): string {
+export function formatDuration(minutes: number, resolve: M = mSource): string {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   if (hours === 0) {
@@ -112,7 +112,7 @@ export function formatDuration(minutes: number, resolve: M = mFallback): string 
 export function entryTimingLabel(
   entry: EntryTiming,
   locale?: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return [
     entry.startTime ? formatTime(entry.startTime, locale) : null,

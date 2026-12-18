@@ -388,7 +388,7 @@ describe("DesktopBackendPool", () => {
       }),
   );
 
-  it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>
+  it.effect("names the WSL distro's Cue home when a WSL primary finds it owned", () =>
     Effect.gen(function* () {
       const errorBox = yield* Deferred.make<string>();
       yield* Effect.gen(function* () {

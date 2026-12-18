@@ -76,7 +76,7 @@
     "@t3tools/tasks-contracts": "workspace:*",
     "@tanstack/react-router": "^1.160.2",
     "effect": "catalog:",
-    "gt-react": "12.0.0-samsara.15",
+    "gt-react": "12.0.0-samsara.21",
     "lucide-react": "^0.564.0",
     "react": "catalog:",
     "react-dom": "catalog:"

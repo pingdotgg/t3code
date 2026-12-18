@@ -160,8 +160,7 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
     const decoded = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(response).pipe(
       Effect.option,
     );
-    if (Option.isNone(decoded))
-      return failed("T3 Code could not read the OpenCode Go usage response.");
+    if (Option.isNone(decoded)) return failed("Cue could not read the OpenCode Go usage response.");
     const body = decoded.value;
     const windows: ServerProviderUsageWindow[] = [
       {

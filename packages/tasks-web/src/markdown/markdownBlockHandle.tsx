@@ -5,14 +5,13 @@ import { findParent } from "@milkdown/prose";
 import type { PluginView } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import { GripVerticalIcon, PlusIcon } from "lucide-react";
-import { msg } from "gt-react";
+import { GTProvider, msg, useMessages } from "gt-react";
 import { createRoot, type Root } from "react-dom/client";
 
-import { m } from "../../../../apps/web/src/i18n/messages.ts";
 import type { SlashMenuState } from "./markdownEditorCore.ts";
 
-// Renders in its own root, outside the app's GTProvider, where GT's hooks throw.
 function BlockHandle(props: { readonly onAdd: () => void }) {
+  const m = useMessages();
   return (
     <div className="flex items-center rounded-md border border-border bg-popover p-0.5 text-muted-foreground shadow-xs">
       <button
@@ -58,7 +57,11 @@ class BlockHandleView implements PluginView {
     this.#onOpenMenu = onOpenMenu;
     this.#content.className = "markdown-block-handle";
     this.#root = createRoot(this.#content);
-    this.#root.render(<BlockHandle onAdd={this.#add} />);
+    this.#root.render(
+      <GTProvider>
+        <BlockHandle onAdd={this.#add} />
+      </GTProvider>,
+    );
     this.#provider = new BlockProvider({
       ctx,
       content: this.#content,

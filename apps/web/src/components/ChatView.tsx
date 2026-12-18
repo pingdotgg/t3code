@@ -4918,7 +4918,7 @@ export default function ChatView(props: ChatViewProps) {
                             forceNewWorktree={multipleModelSelections !== null}
                             envMode={envMode}
                             onEnvModeChange={onEnvModeChangeStable}
-                            envLocked={envLocked}
+                            envLocked={workspaceLocked}
                             {...(canOverrideServerThreadEnvMode
                               ? {
                                   activeThreadBranchOverride: activeThreadBranch,
@@ -4938,7 +4938,7 @@ export default function ChatView(props: ChatViewProps) {
                             autoEnvironmentLabel={autoEnvironmentLabel}
                             onAutoEnvironment={
                               draftId &&
-                              !envLocked &&
+                              !machineLocked &&
                               canAutoBalanceEnvironments &&
                               loadBalancingSettings.loadBalancingEnabled
                                 ? onAutoEnvironmentStable

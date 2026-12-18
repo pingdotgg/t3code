@@ -1369,6 +1369,9 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
 
 it.effect("a refused dispatch records its refusal, and opaque causes stay generic", () =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:refused");
     const refusal = "Thread thread:refused was stopped.";
     const refused = (cause: unknown) =>
       new Orchestrator.OrchestratorDispatchError({
@@ -1388,27 +1391,17 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
       [new Error("private-nested-secret"), generic],
     ] as const;
     const failure = yield* Ref.make<unknown>(undefined);
-    const layer = ScheduledTaskService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ManagedPolicy.layerTest(),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
-            sendToThread: () =>
-              Ref.get(failure).pipe(Effect.flatMap((cause) => Effect.fail(refused(cause)))),
-          }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
-            isScratchProject: () => Effect.succeed(false),
-          }),
-          NodeCrypto.layer,
-          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
-        ),
-      ),
-    );
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: () =>
+          Ref.get(failure).pipe(Effect.flatMap((cause) => Effect.fail(refused(cause)))),
+      }),
+    });
     yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:refused"),
@@ -1416,8 +1409,8 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
         prompt: "Check progress",
         enabled: true,
         schedule: { type: "interval", everyMs: 60_000 },
-        projectId: ProjectId.make("project:test"),
-        threadId: ThreadId.make("thread:refused"),
+        projectId,
+        threadId,
         workspaceStrategy: { type: "root" },
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         runtimeMode: "full-access",

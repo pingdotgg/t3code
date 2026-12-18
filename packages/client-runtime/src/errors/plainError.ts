@@ -1,5 +1,5 @@
 import * as Cause from "effect/Cause";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { isTransportConnectionErrorMessage } from "./transport.ts";
@@ -129,11 +129,7 @@ function capitalize(text: string): string {
  * One sentence for a failed action: the reason when it is known, then what to
  * do. `action` reads after "Cue couldn't", e.g. "rename this thread".
  */
-export function plainErrorSentence(
-  error: unknown,
-  action?: string,
-  resolve: M = mFallback,
-): string {
+export function plainErrorSentence(error: unknown, action?: string, resolve: M = mSource): string {
   const { reason, kind } = describeError(error);
   const lead =
     action === undefined

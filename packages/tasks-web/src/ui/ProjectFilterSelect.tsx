@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { mFallback, msg, useGT, useMessages, type M } from "gt-react";
+import { mSource, msg, useGT, useMessages, type M } from "gt-react";
 
 import {
   Select,
@@ -33,7 +33,7 @@ export function projectFilterOptions(
     readonly projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
     readonly scratch: SidebarProjectSnapshot | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ProjectOption[] {
   const { scratch } = input;
   return [

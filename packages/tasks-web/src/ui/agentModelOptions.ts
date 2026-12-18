@@ -4,7 +4,7 @@ import type {
   ProviderOptionSelection,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 
 import { getProviderModelCapabilities } from "../../../../apps/web/src/providerModels.ts";
 import type { ProviderInstanceEntry } from "../../../../apps/web/src/providerInstances.ts";
@@ -39,7 +39,7 @@ export function getTaskRunAgentPresentation(
   run: ScopedTaskAgentRun,
   agents: ReadonlyArray<ScopedTaskAgent>,
   entries: ReadonlyArray<ProviderInstanceEntry> | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly agentName: string; readonly modelLabel: string } {
   const agent = agents.find(
     (candidate) => candidate.environmentId === run.environmentId && candidate.id === run.agentId,

@@ -2177,7 +2177,7 @@ type AssistantMessageRowProps = {
   readonly markdownLinkHandlers: MarkdownLinkHandlers;
   readonly renderMarkdownImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onCiteAssistantText?: (citation: AssistantMessageCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;

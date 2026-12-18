@@ -125,9 +125,6 @@ const T3_MCP_SERVER_ALIASES = new Set([
   "t3_code_direct",
 ]);
 
-export const isT3McpServerName = (server: string): boolean =>
-  T3_MCP_SERVER_ALIASES.has(server.toLowerCase());
-
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
   ["Remove", "Removing", "Removed", "an MCP server"],
@@ -270,7 +267,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "thread-interrupt",
   ),
   t3_thread_force_stop: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Cue thread"],
     "thread-interrupt",
   ),
   t3_worktree_handoff: tool(
@@ -492,6 +489,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   provider_sign_in: tool(["Start", "Starting", "Started", "a sign-in"], "provider-sign-in"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
+  t3_report_problem: tool(["Report", "Reporting", "Reported", "a problem"], "feedback"),
+  cue_panel_list: tool(["List", "Listing", "Listed", "Cue panels"], "widget-list"),
+  cue_panel_write: tool(["Write", "Writing", "Wrote", "a Cue panel"], "widget-set"),
+  cue_panel_delete: tool(["Delete", "Deleting", "Deleted", "a Cue panel"], "widget-delete"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;
 
@@ -543,6 +544,7 @@ function parseT3McpToolName(value: string): string | null {
     return namespaceMatch.groups.tool ?? null;
   }
 
+  if (Object.hasOwn(T3_MCP_TOOLS, label)) return label;
   // Agents that prefix the server's display name: "T3 Code" upstream, "Cue" here.
   const prefixed = /^(?:(?:mcp[-_]{1,2})?t3[-_ ]?code|cue)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;

@@ -158,12 +158,16 @@ export function retryFailedUpdateRunServers(
   if (pending.length === 0) {
     if (settledOutcomes.length > 0) {
       showUpdateEverythingResult(
-        collectUpdateEverythingResult({
-          localVersion: null,
-          localFailures: [],
-          servers: settledOutcomes,
-          providers: [],
-        }),
+        collectUpdateEverythingResult(
+          {
+            localVersion: null,
+            localFailures: [],
+            servers: settledOutcomes,
+            providers: [],
+          },
+          m,
+        ),
+        m,
       );
     }
     return;
@@ -184,12 +188,16 @@ export function retryFailedUpdateRunServers(
     }),
   ).then(() => {
     showUpdateEverythingResult(
-      collectUpdateEverythingResult({
-        localVersion: null,
-        localFailures: [],
-        servers: settledOutcomes,
-        providers: [],
-      }),
+      collectUpdateEverythingResult(
+        {
+          localVersion: null,
+          localFailures: [],
+          servers: settledOutcomes,
+          providers: [],
+        },
+        m,
+      ),
+      m,
     );
   });
 }

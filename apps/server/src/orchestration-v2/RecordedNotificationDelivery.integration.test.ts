@@ -19,14 +19,14 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { setUserInstructions } from "@t3tools/provider-core/server/userInstructions";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -41,7 +41,7 @@ const NOTE = "Note: these notifications were shown in this thread since your las
 function makeHarness(name: string) {
   return Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(name);
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const prompts: string[] = [];
     const turnInstructions: Array<string | undefined> = [];
     let beforeThreadReady: Effect.Effect<void> | undefined;
@@ -52,10 +52,10 @@ function makeHarness(name: string) {
         return (hook ?? Effect.void).pipe(Effect.as(value));
       });
     const providerTurn = (
-      turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turn: ProviderAdapter.ProviderAdapterTurnInput,
       status: "running" | "completed",
       at: DateTime.Utc,
-    ): ProviderAdapter.ProviderAdapterV2Event => ({
+    ): ProviderAdapter.ProviderAdapterEvent => ({
       type: "provider_turn.updated",
       driver,
       providerTurn: {
@@ -70,10 +70,10 @@ function makeHarness(name: string) {
         completedAt: status === "running" ? null : at,
       },
     });
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId,
       driver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (input) =>
         Effect.gen(function* () {
@@ -89,7 +89,7 @@ function makeHarness(name: string) {
               status: "ready",
               cwd,
               model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,

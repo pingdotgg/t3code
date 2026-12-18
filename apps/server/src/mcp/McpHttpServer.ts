@@ -1621,11 +1621,8 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   );
 
 /**
- * Registers a toolkit whose handlers answer with their own `CallToolResult`,
- * such as a product's tools that take raw JSON Schema parameters
- * (`Tool.dynamic`) and answer with text or images. Their handlers declared
- * their access like every other tool on `/mcp`; a refusal answers as an error
- * result with its message.
+ * Registers a toolkit whose handlers return their own `CallToolResult` (e.g. `Tool.dynamic`
+ * product tools). Access checks run as usual; refusals answer as an error result.
  */
 export const resultToolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,

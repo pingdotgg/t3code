@@ -919,7 +919,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     visibleThreads: partition.visibleThreads,
     claimedThreads: claimed,
     searchableThreads:
-      claimed.length === 0 ? partition.searchableThreads : [...partition.searchableThreads, ...claimed],
+      claimed.length === 0
+        ? partition.searchableThreads
+        : [...partition.searchableThreads, ...claimed],
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
   };

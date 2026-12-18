@@ -20,7 +20,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import {
   collectLinkedProjectIds,
   planThreadProjectLinks,
@@ -32,16 +32,16 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { registerThreadProjectMoveGate } from "./ThreadProjectMoveGate.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for link commands"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const database = SqlitePersistence.layerMemory;
 const testLayer = Layer.mergeAll(
   database,
@@ -296,9 +296,21 @@ const runtimePolicyLayer = RuntimePolicy.layerFromProjectStore.pipe(
   ),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provide(
-    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-      forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
-    }),
+    Layer.succeed(
+      WorkspaceFolders.WorkspaceFolders,
+      WorkspaceFolders.WorkspaceFolders.of({
+        forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+        submodules: () => Effect.succeed([]),
+        list: () => Effect.succeed({ folders: [], truncated: false }),
+        scan: () =>
+          Effect.succeed({
+            workspaceRoot: "",
+            isGitRepository: false,
+            codeWorkspaceFile: null,
+            folders: [],
+          }),
+      }),
+    ),
   ),
   Layer.provide(SqlitePersistence.layerMemory),
 );

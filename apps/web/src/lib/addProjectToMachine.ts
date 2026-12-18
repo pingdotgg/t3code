@@ -58,7 +58,7 @@ export interface AddProjectToMachineInput {
   readonly files: ReadonlyArray<string>;
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], _m: M): string {
   const error = squashAtomCommandFailure(result);
   return plainErrorSentence(error);
 }

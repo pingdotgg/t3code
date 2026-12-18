@@ -7,9 +7,8 @@ import {
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react-native";
+import { type M, mSource, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 
@@ -82,13 +81,16 @@ const decodeShareHandoffPayload = Schema.decodeUnknownSync(
 
 const MAX_SHARED_THREADS = 12;
 
-export function buildShareTargetsPayload(input: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
-  readonly connectedEnvironmentIds?: ReadonlySet<string>;
-  readonly defaultEnvironmentId?: string | null;
-}): ShareTargetsPayload {
+export function buildShareTargetsPayload(
+  input: {
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly projects: ReadonlyArray<EnvironmentProject>;
+    readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
+    readonly connectedEnvironmentIds?: ReadonlySet<string>;
+    readonly defaultEnvironmentId?: string | null;
+  },
+  m: M = mSource,
+): ShareTargetsPayload {
   const isConnected = (environmentId: string) =>
     input.connectedEnvironmentIds?.has(environmentId) ?? false;
 

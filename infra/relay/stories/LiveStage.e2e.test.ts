@@ -5,7 +5,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
-import * as Planetscale from "@alchemy.run/planetscale";
 import * as Test from "@alchemy.run/test/Vitest";
 import { createClerkClient } from "@clerk/backend";
 import { describe, expect, it } from "@effect/vitest";
@@ -453,7 +452,6 @@ describe.skipIf(!LIVE_DEPLOY)("Live relay stage E2E (Alchemy deploy + destroy)",
       Axiom.providers(),
       Cloudflare.providers(),
       Drizzle.providers(),
-      Planetscale.providers(),
       PreviewTunnelSweep.PreviewTunnelSweepProvider(),
     ),
     state: Cloudflare.state(),

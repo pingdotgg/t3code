@@ -88,7 +88,6 @@ vi.mock("../state/entities", () => {
     useProject: byRef,
     useProjects: () => state.projects,
     useThreadShells: () => [],
-    useThreadShellsForProjectRefs: () => [],
   };
 });
 vi.mock("../composerDraftStore", () => {
@@ -102,7 +101,14 @@ vi.mock("../composerDraftStore", () => {
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchWorkspaceRootFor: () => state.scratchRoot }),
 }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "updateMetadata" } }));
+vi.mock("../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const emptyShellsAtom = Atom.make([]);
+  return {
+    threadEnvironment: { updateMetadata: "updateMetadata" },
+    environmentThreadShells: { threadShellsForProjectRefsAtom: () => emptyShellsAtom },
+  };
+});
 vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => state.updateMetadata }));
 vi.mock("./useRetargetDraftToProject", () => ({
   useRetargetDraftToProject: () => state.retargetDraft,

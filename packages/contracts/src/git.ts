@@ -436,6 +436,8 @@ const GIT_REASON_SENTENCES: Record<GitCommandFailureReason, string> = {
   not_a_repository: "This folder isn't a Git repository.",
   path_already_exists:
     "The worktree folder already exists. Pick another branch name, or remove the folder.",
+  push_hook_failed:
+    "A pre-push hook stopped the push. Push this branch from a terminal to see its output, then try again.",
   push_rejected_by_remote:
     "The remote refused the push, for example because of a protected branch or a hook. Check the remote's rules, then try again.",
   push_rejected_non_fast_forward:

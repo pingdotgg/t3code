@@ -1,8 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
-import { msg } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 import { BotIcon } from "lucide-react";
-import { m } from "../../../../apps/web/src/i18n/messages.ts";
 import { newMessageId } from "../../../../apps/web/src/lib/utils.ts";
 import {
   readExperimentalFeatureRpcPermission,
@@ -60,10 +59,10 @@ export function subscribeBotRecipients(environmentId: EnvironmentId, onChange: (
  * goes to the bot's chat, queued behind a busy turn, and the server posts the bot's reply back
  * in the chat it was sent from.
  */
-export function botComposerRecipients({
-  environmentId,
-  threadId,
-}: ExperimentalWebComposerRecipientContext): ReadonlyArray<ExperimentalWebComposerRecipient> {
+export function botComposerRecipients(
+  { environmentId, threadId }: ExperimentalWebComposerRecipientContext,
+  resolve: M = mSource,
+): ReadonlyArray<ExperimentalWebComposerRecipient> {
   if (
     !readTasksWebAccess(environmentId).canReadAgents ||
     !readExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.mention)
@@ -73,7 +72,7 @@ export function botComposerRecipients({
   return addressableBots(readShownBots(environmentId) ?? [], threadId).map((bot) => ({
     id: bot.agent.id,
     name: bot.agent.name,
-    description: m(msg("Ask this bot here")),
+    description: resolve(msg("Ask this bot here")),
     icon: BotIcon,
     chatThreadId: bot.threadId,
     send: (text) =>

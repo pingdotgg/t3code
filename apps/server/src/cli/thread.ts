@@ -1242,7 +1242,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
   if (answers.some(([, answer]) => answer === null)) {
     return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in Cue.`,
     });
   }
   yield* tools.call(

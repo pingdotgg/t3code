@@ -1,4 +1,4 @@
-import { mFallback, msg, n, ordinal, part, type M } from "gt-react";
+import { mSource, msg, n, ordinal, part, type M } from "gt-react";
 
 export type CalendarScheduleMode = "daily" | "weekly" | "monthly" | "custom";
 
@@ -118,10 +118,7 @@ export function calendarScheduleToCron(schedule: CalendarSchedule): string | nul
  * The schedule in words. Components pass their `useMessages()`; without it the
  * text stays English.
  */
-export function describeCalendarSchedule(
-  schedule: CalendarSchedule,
-  resolve: M = mFallback,
-): string {
+export function describeCalendarSchedule(schedule: CalendarSchedule, resolve: M = mSource): string {
   const { time } = schedule;
   if (schedule.mode === "custom") {
     return resolve(msg`Custom schedule · ${{ cron: schedule.customCron.trim() }}`);
@@ -147,6 +144,6 @@ export function describeCalendarSchedule(
   return resolve(msg`Every week on ${{ days: labels.join(", ") }} at ${{ time }}`);
 }
 
-export function describeCron(cron: string, resolve: M = mFallback): string {
+export function describeCron(cron: string, resolve: M = mSource): string {
   return describeCalendarSchedule(calendarScheduleFromCron(cron), resolve);
 }

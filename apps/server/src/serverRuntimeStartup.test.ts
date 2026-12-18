@@ -366,7 +366,7 @@ const layerStartupDependencies = (options: {
     layerProjectService,
     layerAuth,
     layerServerEnvironment,
-    ServerLifecycleEvents.layer,
+    ServerLifecycleEvents.layer.pipe(Layer.provide(layerCoreBase)),
     layerGit,
     layerWorkflow,
     Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
@@ -448,41 +448,21 @@ const layerStartupDependencies = (options: {
   );
 };
 
-const startupConfig = Effect.fnUntraced(function* (desktop: boolean) {
-  return Layer.mock(ServerConfig.ServerConfig)({
-    ...(yield* ServerConfig.deriveServerPaths("/bootstrap-project", undefined).pipe(
-      Effect.provide(Path.layer),
-    )),
-    baseDir: "/bootstrap-project",
-    logLevel: "Error",
-    traceMinLevel: "Info",
-    traceTimingEnabled: false,
-    traceBatchWindowMs: 200,
-    traceMaxBytes: 1024,
-    traceMaxFiles: 1,
-    otlpTracesUrl: undefined,
-    otlpMetricsUrl: undefined,
-    otlpLogsUrl: undefined,
-    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
-    otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
-    otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-    otelEnvironment: OtelEnvironment.none,
-    staticDir: undefined,
-    devAllowedOrigins: [],
-    desktopBootstrapToken: desktop ? "test" : undefined,
-    logWebSocketEvents: false,
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
-    mode: desktop ? "desktop" : "web",
-    cwd: "/bootstrap-project",
-    host: "localhost",
-    port: 3773,
-    devUrl: undefined,
-    noBrowser: true,
-    startupPresentation: "browser",
-    autoBootstrapProjectFromCwd: true,
-  });
-});
+const startupConfig = (desktop: boolean) =>
+  Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (config) => ({
+      ...config,
+      mode: desktop ? ("desktop" as const) : ("web" as const),
+      desktopBootstrapToken: desktop ? "test" : undefined,
+    })),
+  ).pipe(
+    Layer.provide(
+      ServerConfig.layerTest("/bootstrap-project", { prefix: "t3code-startup-test-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
 
 it.effect.each([
   "disabled-codex",
@@ -701,9 +681,7 @@ it.effect.each(["desktop", "disconnected", "web"] as const)(
       assert.isTrue(yield* Ref.get(started));
     }).pipe(
       Effect.provide(
-        ServerLifecycleEvents.layer.pipe(
-          Layer.provide(Layer.unwrap(startupConfig(mode !== "web"))),
-        ),
+        ServerLifecycleEvents.layer.pipe(Layer.provide(startupConfig(mode !== "web"))),
       ),
     ),
 );
@@ -738,6 +716,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
                 remoteStatusDetails({
                   isDefaultBranch: false,
                   branch: "feature",
+                  defaultBranch: null,
                   upstreamRef: "origin/feature",
                 }),
               ),
@@ -825,8 +804,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     const workingTreeReads: string[] = [];
     const remoteFacts = (cwd: string) =>
       remoteStatusDetails({
-        branch: cwd === "/feature" ? "feature" : "main",
-        isDefaultBranch: cwd !== "/feature",
+        branch: cwd.startsWith("/feature") ? "feature" : "main",
+        isDefaultBranch: !cwd.startsWith("/feature"),
         aheadCount: cwd === "/ahead" ? 1 : 0,
         behindCount: cwd === "/current" ? 0 : 1,
       });

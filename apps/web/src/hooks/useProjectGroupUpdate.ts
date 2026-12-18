@@ -160,7 +160,7 @@ export function checkProjectAccess(
 export function reportProjectFailure(
   title: string,
   result: AtomCommandResult<unknown, unknown>,
-  m: M,
+  _m: M,
 ) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);

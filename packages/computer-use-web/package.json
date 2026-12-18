@@ -15,7 +15,7 @@
     "@t3tools/computer-use-contracts": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "effect": "catalog:",
-    "gt-react": "12.0.0-samsara.15",
+    "gt-react": "12.0.0-samsara.21",
     "lucide-react": "^0.564.0",
     "react": "catalog:",
     "react-dom": "catalog:"

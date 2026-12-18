@@ -43,11 +43,13 @@ export async function confirmAndInstallLocalUpdate(
   state: DesktopUpdateState,
   gt: ReturnType<typeof useGT>,
 ) {
+  const version = state.downloadedVersion;
+  if (!version) return;
   try {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       getDesktopUpdateInstallConfirmationMessage(state),
     );
-    if (confirmed) await installLocalUpdate(bridge);
+    if (confirmed) await installLocalUpdate(bridge, version);
   } catch (error) {
     toastError(gt`Could not confirm update`, plainErrorSentence(error));
   }
@@ -170,7 +172,10 @@ export function useSidebarUpdates() {
             }
           : {}),
         ...(bridge && action !== "none"
-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
+          ? {
+              installLocal: (reportError, version) =>
+                installLocalUpdate(bridge, version, reportError),
+            }
           : {}),
       }),
     );

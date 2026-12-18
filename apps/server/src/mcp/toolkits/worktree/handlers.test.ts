@@ -35,6 +35,7 @@ import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as ErrorTelemetry from "../../../telemetry/ErrorTelemetry.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
 import * as LayoutCommandApprovals from "../../../workspace/LayoutCommandApprovals.ts";
@@ -181,7 +182,11 @@ const handoffFrom = <A, E>(
     Layer.provide(
       BackgroundPolicy.layer.pipe(
         Layer.provide(HostPowerMonitor.layer),
-        Layer.provide(DesktopTelemetryReceiver.layer),
+        Layer.provide(
+          DesktopTelemetryReceiver.layer.pipe(
+            Layer.provide(ErrorTelemetry.ErrorTelemetry.layerTest),
+          ),
+        ),
       ),
     ),
     Layer.provide(layerWithSetupRecorder),

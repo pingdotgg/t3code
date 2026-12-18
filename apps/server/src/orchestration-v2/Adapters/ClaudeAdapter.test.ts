@@ -195,7 +195,7 @@ interface ClaudeHarnessOptions {
   readonly promptSuggestions?: boolean;
   readonly backgroundCompaction?: boolean;
   /** How the query took the t3-code server when it opened (Cue's MCP status). */
-  readonly t3McpRegistration?: ClaudeAdapterV2.ClaudeT3McpRegistration;
+  readonly t3McpRegistration?: ClaudeAdapter.ClaudeT3McpRegistration;
 }
 
 interface ClaudeTurnOptions {
@@ -908,11 +908,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   it("keeps the T3 tools but drops the orchestration block when the session omits it", () => {
     const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-no-orchestration"));
     const appendFor = (orchestrationInstructions: boolean) => {
-      const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession: { ...mcpSession, orchestrationInstructions },
         readOnlySandbox: false,
       });
-      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      const options = ClaudeAdapter.makeClaudeQueryOptions({
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         nativeThreadId: "native-thread-claude-no-orchestration",
         resume: false,
@@ -923,8 +923,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       return {
         append: (options.systemPrompt as { readonly append?: string }).append ?? "",
         hasMcpServers: options.mcpServers?.["t3-code"] !== undefined,
-        key: ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
-          ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(CLAUDE_TEST_RUNTIME_POLICY),
+        key: ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+          ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(CLAUDE_TEST_RUNTIME_POLICY),
           overrides,
         ),
       };

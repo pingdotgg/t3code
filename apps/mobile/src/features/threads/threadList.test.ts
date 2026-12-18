@@ -1375,7 +1375,7 @@ describe("thread list search filtering and multi-environment metadata", () => {
   });
 
   it("hides bot chat threads and sidebarHidden threads from the mobile thread list", () => {
-    const layout = buildThreadListV2Items({
+    const layout = buildThreadListItems({
       threads: [
         makeThread({ id: ThreadId.make("normal"), title: "Normal thread" }),
         makeThread({ id: ThreadId.make("bot-chat:bot:companion"), title: "Cue Companion" }),

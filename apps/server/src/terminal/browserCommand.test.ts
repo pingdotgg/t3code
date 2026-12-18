@@ -23,9 +23,9 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
         devUrl: input.devUrl,
       }).pipe(
         Effect.provideService(HostProcess.Platform, input.platform ?? "linux"),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/node"),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/Cue/node"),
         Effect.provideService(HostProcess.IsExecutable, false),
-        Effect.provideService(HostProcess.Arguments, ["/opt/T3 Code/node", "/opt/t3/bin.mjs"]),
+        Effect.provideService(HostProcess.Arguments, ["/opt/Cue/node", "/opt/t3/bin.mjs"]),
       );
     const script = (scriptPath: string | undefined) =>
       scriptPath === undefined ? Effect.undefined : fs.readFileString(scriptPath);
@@ -33,7 +33,7 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
     const userdata = yield* write({ stateDir: "userdata", devUrl: new URL("http://x:5733") });
     expect(userdata).toBe(path.join(root, "userdata", "bin", "t3-browser"));
     expect(yield* script(userdata)).toBe(
-      `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '/opt/T3 Code/node' '/opt/t3/bin.mjs' 'browser' 'open' '--base-dir' '${root}' "$@"\n`,
+      `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '/opt/Cue/node' '/opt/t3/bin.mjs' 'browser' 'open' '--base-dir' '${root}' "$@"\n`,
     );
     expect((yield* fs.stat(userdata!)).mode & 0o111).not.toBe(0);
 

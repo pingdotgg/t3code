@@ -48,6 +48,7 @@ const { SidebarThreadRow } = await import("../components/sidebar/SidebarThreadRo
 const EVERY_STATUS: Record<ThreadListStatus, true> = {
   approval: true,
   input: true,
+  action: true,
   request: true,
   preparing: true,
   working: true,
@@ -66,6 +67,7 @@ const EXPECTED_LABELS: Record<ThreadTopStatusKind, string | null> = {
   working: "Working",
   approval: "Pending Approval",
   input: "Awaiting Input",
+  action: "Needs you",
   request: "Guest Request",
   done: "Completed",
   failed: "Failed",

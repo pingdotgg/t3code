@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as SecureStore from "expo-secure-store";
+import { useMessages } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 
@@ -198,6 +199,7 @@ async function consumeAndPresentShareHandoff(): Promise<void> {
  * and consumes any "Continue in Cue" handoffs when Cue returns to the foreground.
  */
 export function ShareBridgeCoordinator() {
+  const m = useMessages();
   const projects = useProjects();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -214,17 +216,20 @@ export function ShareBridgeCoordinator() {
         .filter((env) => env.isEnabled && env.connectionState === "connected")
         .map((env) => String(env.environmentId)),
     );
-    const payload = buildShareTargetsPayload({
-      threads,
-      projects,
-      savedConnectionsById,
-      connectedEnvironmentIds,
-    });
+    const payload = buildShareTargetsPayload(
+      {
+        threads,
+        projects,
+        savedConnectionsById,
+        connectedEnvironmentIds,
+      },
+      m,
+    );
     const encoded = JSON.stringify(payload);
     if (encoded === lastTargetsJsonRef.current) return;
     lastTargetsJsonRef.current = encoded;
     void publishIosShareTargets(encoded);
-  }, [projects, savedConnectionsById, threads, workspaceEnvironments]);
+  }, [m, projects, savedConnectionsById, threads, workspaceEnvironments]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs environment HTTP credentials into the iOS shared Keychain so the Share Extension can send directly
   useEffect(() => {

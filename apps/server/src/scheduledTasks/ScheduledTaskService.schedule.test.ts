@@ -48,22 +48,21 @@ const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 it.effect("reports a created schedule task as a first use, and an edit as nothing", () =>
   Effect.gen(function* () {
     const milestones: Array<{ event: string; properties: unknown }> = [];
-    const layerDependencies = Layer.mergeAll(
-      NodeCrypto.layer,
-      Scheduler.layer,
-      ManagedPolicy.layerTest(),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-      Layer.mock(SecretRequests.SecretRequests)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: () => Effect.succeed(false),
-      }),
-      Layer.mock(AnalyticsService.AnalyticsService)({
+    const layerAnalytics = Layer.succeed(
+      AnalyticsService.AnalyticsService,
+      AnalyticsService.AnalyticsService.of({
         enabled: true,
         sessionId: undefined,
+        record: () => Effect.succeed(true),
         recordMilestone: (event, properties) =>
           Effect.sync(() => void milestones.push({ event, properties })),
+        recordOwners: () => Effect.void,
+        flush: Effect.void,
+        internalDevice: Effect.succeed(false),
+        setInternalDevice: (enabled) => Effect.succeed(enabled),
+        preference: Effect.succeed({ enabled: true, lockedBy: null }),
+        setUserEnabled: (enabled) => Effect.succeed({ enabled, lockedBy: null }),
+        sendNow: () => Effect.succeed(true),
       }),
     );
     yield* Effect.gen(function* () {
@@ -84,14 +83,14 @@ it.effect("reports a created schedule task as a first use, and an edit as nothin
       yield* service.upsert(
         yield* decodeUpsertInput({ ...input, id: created.task.id, title: "Edited" }),
       );
-    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer().pipe(Layer.provide(layerAnalytics))));
     expect(milestones).toEqual([
       {
         event: "app.first_scheduled_task_created",
         properties: { trigger: "schedule", via: "agent" },
       },
     ]);
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  }),
 );
 
 it.effect("keeps one queued occurrence of a recurring task while its bound thread is busy", () =>

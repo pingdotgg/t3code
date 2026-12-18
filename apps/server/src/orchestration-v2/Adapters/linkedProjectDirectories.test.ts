@@ -8,9 +8,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -22,14 +22,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import * as ClaudeAdapter from "./ClaudeAdapter.ts";
+import * as CodexAdapter from "./CodexAdapter.ts";
 
 const linked = ["/work/docs", "/work/infra"];
 
 describe("linked project folders in provider sessions", () => {
   it("Claude grants them next to the cwd and the attachments folder", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-sonnet-4-6",
@@ -46,7 +46,7 @@ describe("linked project folders in provider sessions", () => {
   it.effect("Codex adds them as writable roots of a workspace-write sandbox only", () =>
     Effect.gen(function* () {
       const build = (runtimeMode: "approval-required" | "auto-accept-edits" | "full-access") =>
-        CodexAdapterV2.buildCodexTurnStartParams({
+        CodexAdapter.buildCodexTurnStartParams({
           nativeThreadId: `native-${runtimeMode}`,
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: {
@@ -66,13 +66,13 @@ describe("linked project folders in provider sessions", () => {
 
   it.effect("ACP agents receive them with the session setup input", () =>
     Effect.gen(function* () {
-      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      let runtimeInput: AcpAdapterRuntimeInput | undefined;
       const instanceId = ProviderInstanceId.make("acp-test-linked-folders");
-      const adapter = yield* makeAcpAdapterV2({
+      const adapter = yield* makeAcpAdapter({
         instanceId,
         flavor: {
           driver: ProviderDriverKind.make("acp-test"),
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           // Capture the input and stop before spawning an agent.
           makeRuntime: (input) =>
             Effect.sync(() => {
@@ -92,7 +92,7 @@ describe("linked project folders in provider sessions", () => {
           threadId: ThreadId.make("thread-acp-linked-folders"),
           providerSessionId: ProviderSessionId.make("session-acp-linked-folders"),
           modelSelection: { instanceId, model: "default" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: "/work/home",

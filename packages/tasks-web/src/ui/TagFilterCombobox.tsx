@@ -1,5 +1,5 @@
 import { CheckIcon } from "lucide-react";
-import { mFallback, msg, useGT, useMessages, type M } from "gt-react";
+import { mSource, msg, useGT, useMessages, type M } from "gt-react";
 
 import {
   Combobox,
@@ -13,7 +13,7 @@ import {
 import { SelectButton } from "../../../../apps/web/src/components/ui/select.tsx";
 
 /** Label of the closed tag filter. */
-export function tagFilterLabel(selected: ReadonlyArray<string>, resolve: M = mFallback): string {
+export function tagFilterLabel(selected: ReadonlyArray<string>, resolve: M = mSource): string {
   if (selected.length === 0) return resolve(msg("All tags"));
   if (selected.length === 1) return selected[0]!;
   return `${selected[0]} +${selected.length - 1}`;

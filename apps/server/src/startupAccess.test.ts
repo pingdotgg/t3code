@@ -406,10 +406,10 @@ describe("headlessServeOutput", () => {
     ),
   );
 
-  it.effect("names the service's T3 home in the pair command when it is not the default", () =>
+  it.effect("names the service's Cue home in the pair command when it is not the default", () =>
     Effect.gen(function* () {
       const { text } = yield* output(true, { baseDir: "/srv/t3 home" });
-      expect(text).toContain("Run `t3 pair --base-dir '/srv/t3 home'` on this machine");
+      expect(text).toContain("Run `cue pair --base-dir '/srv/t3 home'` on this machine");
     }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/tester")),
   );
 });

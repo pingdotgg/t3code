@@ -186,6 +186,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.interrupt": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
+  "provider-session.release-idle": "housekeeping",
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",

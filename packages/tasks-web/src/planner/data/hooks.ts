@@ -2,7 +2,7 @@
  * React access to an environment's planner store, under wande's hook names
  * where a ported component reads them. Writes are store methods.
  */
-import { mFallback, useMessages } from "gt-react";
+import { mSource, useMessages } from "gt-react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { TaskScheduleEntry } from "@t3tools/tasks-contracts/v1";
@@ -25,7 +25,7 @@ import {
  * The UI's `useMessages()`, kept current by `usePlannerLive`, so the stores'
  * failure toasts (titles from `msg()`) show in the UI's language.
  */
-let messages: ReturnType<typeof useMessages> = mFallback;
+let messages: ReturnType<typeof useMessages> = mSource;
 
 const stores = new Map<EnvironmentId, PlannerStore>();
 

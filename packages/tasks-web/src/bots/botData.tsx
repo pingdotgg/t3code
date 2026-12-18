@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 import {
   defaultBotAppearance,
   type Bot,
@@ -133,7 +133,7 @@ export function rememberedBotCount(environmentIds: ReadonlyArray<EnvironmentId>)
 }
 
 /** A failed bot action in plain words; the raw text goes behind Details. */
-export const errorText = (error: unknown, resolve: M = mFallback) => {
+export const errorText = (error: unknown, resolve: M = mSource) => {
   const { reason } = describeError(error);
   return reason === undefined
     ? resolve(msg("Something went wrong. Try again."))
@@ -141,7 +141,7 @@ export const errorText = (error: unknown, resolve: M = mFallback) => {
 };
 
 /** The reason inside a sentence, such as "Couldn't save Nova's settings: <reason>." */
-export const errorReason = (error: unknown, resolve: M = mFallback) =>
+export const errorReason = (error: unknown, resolve: M = mSource) =>
   describeError(error).reason ?? resolve(msg("something went wrong"));
 
 /**

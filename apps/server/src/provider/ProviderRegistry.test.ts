@@ -162,6 +162,7 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
     shouldRunScopeWork: () => Effect.succeed(true),
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
+    hostPowerChanged: Effect.never,
   }),
 );
 
@@ -1574,9 +1575,16 @@ it.layer(
             yield* Layer.build(
               ProviderHostPathWatcher.layer.pipe(
                 Layer.provide(
-                  Layer.mock(ServerLifecycleEvents)({
-                    awaitProviderStartup: Deferred.await(release),
-                  }),
+                  Layer.succeed(
+                    ServerLifecycleEvents,
+                    ServerLifecycleEvents.of({
+                      publish: () => Effect.die("unused in ProviderHostPathWatcher test"),
+                      snapshot: Effect.succeed({ sequence: 0, events: [] }),
+                      stream: Stream.empty,
+                      awaitProviderStartup: Deferred.await(release),
+                      initialShellSent: Effect.void,
+                    }),
+                  ),
                 ),
                 Layer.provide(
                   DesktopTelemetryReceiver.layerTest({ pathChanges: updates.pathChanges }),

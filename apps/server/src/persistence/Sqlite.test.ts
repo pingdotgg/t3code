@@ -79,34 +79,31 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "runs pending core feature migrations even when SQL migrations are already at head",
-  () => {
-    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-core-feature-"));
-    const dbPath = NodePath.join(tempDir, "state.sqlite");
+it.effect("runs pending core feature migrations even when SQL migrations are already at head", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-core-feature-" });
+    const dbPath = path.join(tempDir, "state.sqlite");
 
-    return Effect.gen(function* () {
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`PRAGMA journal_mode = WAL;`;
-        yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const columns = yield* sql<{ readonly name: string }>`
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(projection_projects)
       `;
-        assert.isTrue(columns.some((column) => column.name === "studio_main_thread_id"));
-      }).pipe(
-        Effect.provide(
-          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
-        ),
-      );
+      assert.isTrue(columns.some((column) => column.name === "studio_main_thread_id"));
     }).pipe(
-      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
     );
-  },
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const ownT3Home = Effect.fn(function* () {

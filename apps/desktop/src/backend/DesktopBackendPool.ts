@@ -265,10 +265,10 @@ export const layer = Layer.effect(
     // A forced quit can leave this app's own server running, holding the data
     // folder. Offer to stop exactly that process; anything else (the background
     // service, another copy) only gets an explanation.
-    const handlePrimaryStateDirOwned = (
-      run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
-    ) =>
-      Effect.gen(function* () {
+    const handlePrimaryStateDirOwned = Effect.fn("DesktopBackendPool.handlePrimaryStateDirOwned")(
+      function* (
+        run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+      ) {
         // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
         if (run.runningDistro !== undefined) {
           yield* electronDialog.showErrorBox(
@@ -315,7 +315,8 @@ export const layer = Layer.effect(
         }
         yield* electronApp.relaunch({});
         yield* electronApp.exit(0);
-      });
+      },
+    );
 
     // While the server is down the window can't show anything, so a crash loop
     // is reported natively, once per loop.

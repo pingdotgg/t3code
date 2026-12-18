@@ -69,7 +69,7 @@ import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 import { errorToastDescription } from "~/components/errors/ErrorDetails";
 
-function failureToast(title: string, error: unknown, m: M) {
+function failureToast(title: string, error: unknown, _m: M) {
   toastManager.add(
     stackedThreadToast({
       type: "error",

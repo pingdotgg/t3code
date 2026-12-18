@@ -46,10 +46,7 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
-import {
-  CLAUDE_PROVIDER,
-  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./Adapters/ClaudeAdapterSupport.ts";
+import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "./Adapters/ClaudeAdapterSupport.ts";
 import {
   makeWorkspaceWriters,
   type WorkspaceWriter,
@@ -3139,12 +3136,19 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
+      // The marker was looked up for the native conversation before loading; a resume
+      // fallback to a fresh native session needs the full context again.
+      const turnContextText = commandMessageIds.has(run.userMessageId)
+        ? ""
+        : sameNativeThread && turnContext.update !== undefined
+          ? turnContext.update
+          : turnContext.text;
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
-        turnContext !== "" ||
+        turnContextText !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3183,13 +3187,6 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
-      // The marker was looked up for the native conversation before loading; a resume
-      // fallback to a fresh native session needs the full context again.
-      const turnContextText = commandMessageIds.has(run.userMessageId)
-        ? ""
-        : sameNativeThread && turnContext.update !== undefined
-          ? turnContext.update
-          : turnContext.text;
       const turnContextMarker = commandMessageIds.has(run.userMessageId)
         ? undefined
         : turnContext.marker;
@@ -3778,7 +3775,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          let admission;
+          let admission: Effect.Success<ReturnType<typeof launches.acquire>> | undefined;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,

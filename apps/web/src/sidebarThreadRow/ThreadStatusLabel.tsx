@@ -28,6 +28,7 @@ export const THREAD_STATUS_LABELS: {
   working: { label: msg("Working"), className: "text-info-foreground" },
   approval: { label: msg("Pending Approval"), className: "text-warning-foreground" },
   input: { label: msg("Awaiting Input"), className: "text-indigo-600 dark:text-indigo-300" },
+  action: { label: msg("Needs you"), className: "text-indigo-600 dark:text-indigo-300" },
   request: { label: msg("Guest Request"), className: "text-guest-foreground" },
   done: { label: msg("Completed"), className: "text-success-foreground" },
   failed: { label: msg("Failed"), className: "text-error-foreground" },

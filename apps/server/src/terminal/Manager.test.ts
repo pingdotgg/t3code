@@ -2204,7 +2204,7 @@ it.layer(
     }),
   );
 
-  it.effect("opens pages in T3's browser unless BROWSER is already set", () =>
+  it.effect("opens pages in Cue's browser unless BROWSER is already set", () =>
     Effect.gen(function* () {
       const browserCommand = "/home/me/.t3/userdata/bin/t3-browser";
       const parentEnv = { BROWSER: "firefox" };

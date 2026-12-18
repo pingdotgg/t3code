@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -8,12 +9,15 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { FolderIcon } from "lucide-react";
 import { type Ref, memo, useImperativeHandle, useRef } from "react";
 
-import type { BranchToolbarHandle } from "../components/BranchToolbar";
+import {
+  type BranchToolbarHandle,
+  EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
+  previousWorktreeSeedAtomFamily,
+} from "../components/BranchToolbar";
 import {
   type EnvMode,
   type EnvironmentOption,
   resolvePreviousWorktreeLabel,
-  resolvePreviousWorktreeSeed,
   shouldShowEnvironmentIndicator,
 } from "../components/BranchToolbar.logic";
 import {
@@ -26,7 +30,7 @@ import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useIsCompactComposerChat } from "../composerFooter/compactComposer";
 import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useProject, useThreadShell, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject, useThreadShell } from "../state/entities";
 import { hasContextRowControls, resolveContextRowControls } from "./contextRowControls";
 import { CONTEXT_ROW_QUIET_CONTROLS_CLASS, CONTEXT_ROW_SEPARATOR_CLASS } from "./contextRowStyles";
 
@@ -120,15 +124,17 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
   const envModeLocked = envLocked || (serverThread !== null && activeWorktreePath !== null);
   const canUsePreviousWorktree =
     draftThread !== null && serverThread === null && !envModeLocked && !forceNewWorktree;
-  const projectRefsForWorktreeLookup =
-    canUsePreviousWorktree && activeProjectRef ? [activeProjectRef] : [];
-  const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
-  const previousWorktreeSeed = canUsePreviousWorktree
-    ? resolvePreviousWorktreeSeed({
-        threads: projectThreads,
-        currentWorktreePath: activeWorktreePath,
-      })
-    : null;
+  const previousWorktreeSeed = useAtomValue(
+    canUsePreviousWorktree && activeProjectRef
+      ? previousWorktreeSeedAtomFamily(
+          JSON.stringify([
+            activeProjectRef.environmentId,
+            activeProjectRef.projectId,
+            activeWorktreePath,
+          ]),
+        )
+      : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
+  );
   const previousWorktreeLabel = previousWorktreeSeed
     ? resolvePreviousWorktreeLabel(previousWorktreeSeed)
     : null;

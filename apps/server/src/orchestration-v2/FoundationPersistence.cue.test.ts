@@ -12,7 +12,7 @@ import {
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
+} from "../../testkit/PersistenceFixtures.ts";
 
 const { layerAll } = makePersistenceLayers();
 

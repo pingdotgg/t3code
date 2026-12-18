@@ -32,6 +32,7 @@ const makeBackgroundPolicy = (shouldRunOpportunisticWork: Effect.Effect<boolean>
       shouldRunScopeWork: () => shouldRunOpportunisticWork,
       shouldRunOpportunisticWork,
       shouldRunHostWork: shouldRunOpportunisticWork,
+      hostPowerChanged: Effect.never,
     }),
   );
 

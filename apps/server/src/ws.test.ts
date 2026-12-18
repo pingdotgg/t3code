@@ -64,7 +64,6 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
-  type AppView,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
@@ -82,7 +81,6 @@ import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -1388,6 +1386,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             Effect.sync(() =>
               rows().map((row) => ({
                 ...row,
+                sidebarHidden: row.sidebarHidden ?? false,
                 mayBeLive: row.activityRunStatus !== null,
                 hasRemoteTasks: false,
               })),

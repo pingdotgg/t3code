@@ -232,6 +232,7 @@ function ThreadSidebarUnderTest() {
             searchQuery=""
             onSearchQueryChange={noop}
             onSearchKeyDown={noop}
+            onSearchFocus={noop}
             isSearching={false}
             searchResultCount={0}
             activeSearchResultIndex={0}
@@ -292,6 +293,7 @@ function SearchRowUnderTest() {
         searchQuery=""
         onSearchQueryChange={noop}
         onSearchKeyDown={noop}
+        onSearchFocus={noop}
         isSearching={false}
         searchResultCount={0}
         activeSearchResultIndex={0}

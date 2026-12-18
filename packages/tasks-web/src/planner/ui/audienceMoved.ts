@@ -1,5 +1,5 @@
 import type { TaskAudience } from "@t3tools/tasks-contracts/v1";
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
 
@@ -13,7 +13,7 @@ export function toastAudienceMoved(
   audience: TaskAudience,
   title: string,
   open: () => void,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const id = toastManager.add({
     type: "info",

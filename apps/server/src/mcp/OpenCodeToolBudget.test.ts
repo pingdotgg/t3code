@@ -113,7 +113,7 @@ describe("OpenCode session tools", () => {
       [MCP_TOOL_EXPOSURE_HEADER]: "core",
     });
     const rules = openCodePermissionRules(
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: null,

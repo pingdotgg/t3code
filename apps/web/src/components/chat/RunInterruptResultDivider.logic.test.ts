@@ -1,4 +1,4 @@
-import { mFallback, msg, type GT, type GTOptions, type Placeholder } from "gt-react";
+import { mSource, msg, type GT, type GTOptions, type Placeholder } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { runInterruptResultPresentation as presentWith } from "./RunInterruptResultDivider.logic";
@@ -8,9 +8,9 @@ const gtFallback = ((
   ...values: ReadonlyArray<Placeholder>
 ) =>
   Array.isArray(first)
-    ? mFallback(msg(first as TemplateStringsArray, ...values))
+    ? mSource(msg(first as TemplateStringsArray, ...values))
     : (strings: TemplateStringsArray, ...rest: ReadonlyArray<Placeholder>) =>
-        mFallback(msg(first as GTOptions)(strings, ...rest))) as GT;
+        mSource(msg(first as GTOptions)(strings, ...rest))) as GT;
 
 const runInterruptResultPresentation = (input: Parameters<typeof presentWith>[0]) =>
   presentWith(input, gtFallback);

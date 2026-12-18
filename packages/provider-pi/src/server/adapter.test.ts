@@ -363,7 +363,7 @@ describe("PiAdapter", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const openSession = Effect.fnUntraced(function* (suffix: string) {
         const fake = yield* makeFakePi();
-        const harness = yield* AdapterHarness.open(yield* makePiAdapter(fake), {
+        const harness = yield* AdapterHarness.open(yield* makeFakePiAdapter(fake), {
           threadId: ThreadId.make(`thread-pi-${suffix}`),
           providerSessionId: ProviderSessionId.make(`provider-session-pi-${suffix}`),
           modelSelection: sel("default"),

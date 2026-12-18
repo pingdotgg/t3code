@@ -40,8 +40,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfigModule from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
@@ -132,103 +132,90 @@ function memorySecrets(initial: ReadonlyArray<readonly [string, string]>) {
 
 const provideCloudLink =
   (input: {
+    readonly skewMinutes: number;
     readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
     readonly relay?: (request: { readonly body: string }) => Effect.Effect<Response>;
     readonly environmentAuth?: Partial<EnvironmentAuth.EnvironmentAuth["Service"]>;
   }) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provide(CloudLink.layer.pipe(Layer.provideMerge(EnvironmentKeys.layer))),
-      Effect.provideService(RelayClock, makeRelayClock()),
-      Effect.provideService(
-        HttpServer.HttpServer,
-        HttpServer.HttpServer.of({
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-          serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
-        }),
-      ),
-      Effect.provideService(ServerSecretStore.ServerSecretStore, input.secrets),
-      Effect.provideService(
-        AgentAwarenessRelay.AgentAwarenessRelay,
-        AgentAwarenessRelay.AgentAwarenessRelay.of({
-          publishThread: () => Effect.void,
-          drain: Effect.void,
-          requestCatchUp: () => Effect.void,
-          start: () => Effect.void,
-        }),
-      ),
-      Effect.provideService(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: Effect.succeed(ENVIRONMENT_ID),
-          getDescriptor: Effect.succeed({
-            environmentId: ENVIRONMENT_ID,
-            label: "Skewed Clock Environment",
-            platform: { os: "windows", arch: "x64" },
-            serverVersion: "0.0.0-test",
-            capabilities: { repositoryIdentity: true },
-          }),
-        }),
-      ),
-      Effect.provideService(
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-          applyConfig: () =>
-            Effect.succeed({ status: "running", providerKind: "cloudflare_tunnel", pid: 1 }),
-          recoveryRequests: Stream.empty,
-          requestRecovery: () => Effect.void,
-          tunnelConnected: Stream.empty,
-          inspectConnector: Effect.succeed(null),
-          restartConnector: unused,
-          readinessChanged: Stream.empty,
-          withLinkStateLock: (effect) => effect,
-        }),
-      ),
-      Effect.provideService(
-        ConnectReachability.ConnectReachability,
-        ConnectReachability.ConnectReachability.of({
-          check: Effect.die("unused"),
-          latest: () => Effect.succeedNone,
-        }),
-      ),
-      Effect.provideService(
-        EnvironmentAuth.EnvironmentAuth,
-        EnvironmentAuth.EnvironmentAuth.of(
-          (input.environmentAuth ?? {}) as EnvironmentAuth.EnvironmentAuth["Service"],
-        ),
-      ),
-      Effect.provideService(
-        CliTokenManager.CloudCliTokenManager,
-        CliTokenManager.CloudCliTokenManager.of({
-          get: unused(),
-          getExisting: Effect.succeedNone,
-          hasCredential: unused(),
-          store: unused,
-          clear: unused(),
-        }),
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          (input.relay ?? (() => Effect.succeed(Response.json({}))))({
-            body:
-              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
-          }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
-        ),
-      ),
-      Effect.provide(
-        ServerConfigModule.layerTest("/", { prefix: "t3-cloud-clock-skew-test-" }).pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(
-              NodeServices.layer,
-              NodeCryptoLayer.layer,
-              ManagedPolicy.layerTest(),
-              ServerSettings.ServerSettingsService.layerTest(),
+    setLocalClock(input.skewMinutes).pipe(
+      Effect.andThen(
+        effect.pipe(
+          Effect.provide(
+            CloudLink.layerWithAwarenessCatchUp().pipe(
+              Layer.provideMerge(EnvironmentKeys.layer),
+              Layer.provideMerge(ConnectReachability.layer),
+              Layer.provideMerge(CliTokenManager.layer.pipe(Layer.provide(ExternalLauncher.layer))),
+              Layer.provideMerge(
+                ServerConfigModule.layerTest("/", { prefix: "t3-cloud-clock-skew-test-" }).pipe(
+                  Layer.provideMerge(
+                    Layer.mergeAll(
+                      NodeServices.layer,
+                      NodeCryptoLayer.layer,
+                      ManagedPolicy.layerTest(),
+                      ServerSettings.ServerSettingsService.layerTest(),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
+          Effect.provideService(RelayClock, makeRelayClock()),
+          Effect.provideService(
+            HttpServer.HttpServer,
+            HttpServer.HttpServer.of({
+              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+              serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+            }),
+          ),
+          Effect.provideService(ServerSecretStore.ServerSecretStore, input.secrets),
+          Effect.provideService(
+            ServerEnvironment.ServerEnvironment,
+            ServerEnvironment.ServerEnvironment.of({
+              getEnvironmentId: Effect.succeed(ENVIRONMENT_ID),
+              getDescriptor: Effect.succeed({
+                environmentId: ENVIRONMENT_ID,
+                label: "Skewed Clock Environment",
+                platform: { os: "windows", arch: "x64" },
+                serverVersion: "0.0.0-test",
+                capabilities: { repositoryIdentity: true },
+              }),
+            }),
+          ),
+          Effect.provideService(
+            ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+            ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+              applyConfig: () =>
+                Effect.succeed({ status: "running", providerKind: "cloudflare_tunnel", pid: 1 }),
+              recoveryRequests: Stream.never,
+              requestRecovery: () => Effect.void,
+              tunnelConnected: Stream.never,
+              inspectConnector: Effect.succeed(null),
+              restartConnector: unused,
+              readinessChanged: Stream.never,
+              withLinkStateLock: (effect) => effect,
+            }),
+          ),
+          Effect.provideService(
+            EnvironmentAuth.EnvironmentAuth,
+            EnvironmentAuth.EnvironmentAuth.of(
+              (input.environmentAuth ?? {}) as EnvironmentAuth.EnvironmentAuth["Service"],
+            ),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              (input.relay ?? (() => Effect.succeed(Response.json({}))))({
+                body:
+                  request.body._tag === "Uint8Array"
+                    ? new TextDecoder().decode(request.body.body)
+                    : "",
+              }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+            ),
+          ),
+          Effect.scoped,
         ),
       ),
-      Effect.scoped,
     );
 
 const setLocalClock = (skewMinutes: number) =>
@@ -238,7 +225,6 @@ describe("relay proofs on a computer with a skewed clock", () => {
   it.effect.each(SKEWS)("signs a link proof the relay accepts when the clock is $name", (skew) => {
     const { store } = memorySecrets([]);
     return Effect.gen(function* () {
-      yield* setLocalClock(skew.minutes);
       // The relay issued this challenge in its own time, moments ago.
       const challenge = yield* signRelayJwt({
         privateKey: relayKeys.privateKey,
@@ -283,7 +269,7 @@ describe("relay proofs on a computer with a skewed clock", () => {
           schema: RelayEnvironmentLinkProofPayload,
         }),
       ).toBe(true);
-    }).pipe(provideCloudLink({ secrets: store }));
+    }).pipe(provideCloudLink({ skewMinutes: skew.minutes, secrets: store }));
   });
 
   it.effect.each(SKEWS)(
@@ -301,7 +287,6 @@ describe("relay proofs on a computer with a skewed clock", () => {
       let environmentPublicKey = "";
       const verdicts: Array<boolean> = [];
       return Effect.gen(function* () {
-        yield* setLocalClock(skew.minutes);
         const link = yield* CloudLink.CloudLink;
         environmentPublicKey = (yield* getOrCreateEnvironmentKeyPairFromSecretStore(store))
           .publicKey;
@@ -312,6 +297,7 @@ describe("relay proofs on a computer with a skewed clock", () => {
         expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
       }).pipe(
         provideCloudLink({
+          skewMinutes: skew.minutes,
           secrets: store,
           relay: ({ body }) =>
             Effect.gen(function* () {
@@ -350,7 +336,6 @@ describe("relay proofs on a computer with a skewed clock", () => {
         [CLOUD_LINKED_USER_ID, "user-123"],
       ]);
       return Effect.gen(function* () {
-        yield* setLocalClock(skew.minutes);
         // Any earlier relay response has told this server the relay's time.
         yield* (yield* RelayClock).observe(RELAY_NOW);
         const requestProof = yield* signRelayJwt({
@@ -385,6 +370,7 @@ describe("relay proofs on a computer with a skewed clock", () => {
         ).toBe(true);
       }).pipe(
         provideCloudLink({
+          skewMinutes: skew.minutes,
           secrets: store,
           environmentAuth: {
             createPairingLink: (options) =>

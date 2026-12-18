@@ -1182,7 +1182,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         );
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
-          ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          // Task views here read an omitted task-agent thread through its family.
+          ...(omitOlderSettled
+            ? { omitOlderSettled: true as const, omitIdleHidden: true as const }
+            : {}),
           compactShell: true as const,
           compactIds: true as const,
           acceptShellDeltas: true as const,

@@ -129,6 +129,7 @@ const TOP_MENU_STATES: ReadonlyArray<UiState> = [
         searchQuery=""
         onSearchQueryChange={noop}
         onSearchKeyDown={noop}
+        onSearchFocus={noop}
         isSearching={false}
         searchResultCount={0}
         activeSearchResultIndex={0}

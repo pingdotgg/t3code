@@ -5,6 +5,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { mSource } from "gt-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
@@ -156,13 +157,16 @@ it("requires an explicit pick for persistent reasoning and lets the user leave i
     ],
   };
   expect(
-    getReasoningTraitStep({
-      ...astra,
-      modelOptions: [{ id: "reasoningEffort", value: "ultra" }],
-      prompt: "",
-      reportedModelSelection: null,
-      direction: 1,
-    })?.modelOptions,
+    getReasoningTraitStep(
+      {
+        ...astra,
+        modelOptions: [{ id: "reasoningEffort", value: "ultra" }],
+        prompt: "",
+        reportedModelSelection: null,
+        direction: 1,
+      },
+      mSource,
+    )?.modelOptions,
   ).toContainEqual({ id: "reasoningEffort", value: "low" });
   function AstraColumn() {
     const [modelOptions, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);

@@ -19,10 +19,8 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../../config.ts";
-import {
-  createClaudeAdapterV2,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { createClaudeAdapter } from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { type ClaudeAdapterDriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import type { ClaudeModelCatalog } from "../ClaudeModelCatalog.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -43,7 +41,7 @@ const OLLAMA_DRIVER_KIND = ProviderDriverKind.make("ollama");
 const EMPTY_CLAUDE_CATALOG: ClaudeModelCatalog = { models: [] };
 
 export type OllamaDriverEnv =
-  | ClaudeAdapterV2DriverEnv
+  | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
@@ -117,7 +115,7 @@ export const OllamaDriver: ProviderDriver<OllamaSettings, OllamaDriverEnv> = {
     const claudeHarnessConfig = ollamaHarnessClaudeSettings(effectiveConfig, isolatedConfigDir);
     const emptyCatalog = Effect.succeed(EMPTY_CLAUDE_CATALOG);
 
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
+    const orchestrationAdapter = yield* createClaudeAdapter(
       {
         instanceId,
         displayName,
