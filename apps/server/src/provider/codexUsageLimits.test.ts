@@ -47,6 +47,40 @@ describe("codexRateLimitsToLimits", () => {
     ).toBeUndefined();
   });
 
+  it("keeps an account that can spend credits usable after its weekly allowance runs out", () => {
+    // Shape of Codex's account/rateLimits/read response once the included allowance is used up.
+    const snapshot = {
+      limitId: "codex",
+      planType: "plus",
+      rateLimitReachedType: null,
+      primary: { usedPercent: 0, resetsAt: 1_784_000_000, windowDurationMins: 300 },
+      secondary: { usedPercent: 100, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
+      credits: { hasCredits: true, unlimited: false, balance: "42" },
+      spendControlReached: false,
+    };
+    const usageLimits = codexRateLimitsToLimits({ checkedAt, snapshot });
+    expect(
+      exhaustedUsageWindow(
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits,
+        },
+        Date.parse(checkedAt),
+        "gpt-6-luna",
+      ),
+    ).toBeUndefined();
+  });
+
   it("maps primary and secondary onto the session and weekly windows", () => {
     expect(
       codexRateLimitsToLimits({
