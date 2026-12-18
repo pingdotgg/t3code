@@ -470,13 +470,14 @@ function IssueKeyLink({
   return (
     <InlineButton
       {...(focusable ? {} : { tabIndex: -1 })}
-      className={cn("shrink-0 font-medium", toneClassName)}
       aria-label={gt`Open ${{ issue: displayKey }} on ${{ provider: providerName }}`}
       render={<a href={url} target="_blank" rel="noopener noreferrer" />}
       onClick={onOpen}
     >
-      {displayKey}
-      <ExternalLinkIcon aria-hidden className="size-2.5" />
+      <span className={cn("inline-flex items-center gap-0.5", toneClassName)}>
+        {displayKey}
+        <ExternalLinkIcon aria-hidden className="size-2.5" />
+      </span>
     </InlineButton>
   );
 }
@@ -587,12 +588,39 @@ export function IssueDetailPanel({
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (scrollKey === null || scroller === null) return;
-    const scrollTop = issueScrollViews.get(scrollKey)?.scrollTop ?? 0;
-    if (scrollTop === 0) return;
+    const saved = issueScrollViews.get(scrollKey);
+    const scrollTop = saved?.scrollTop ?? 0;
+    const expandIfAtTop = () => {
+      if (scroller.scrollTop >= 4 || !issueScrollViews.get(scrollKey)?.condensed) return;
+      issueScrollViews.set(
+        scrollKey,
+        { scrollTop: scroller.scrollTop, condensed: false },
+        16 + scrollKey.length * 2,
+      );
+      setCondensedState({ scrollKey, condensed: false });
+    };
+    if (scrollTop === 0) {
+      expandIfAtTop();
+      return;
+    }
     restoringScroll.current = true;
-    return holdScrollTop(scroller, scrollTop, () => {
+    const stopHold = holdScrollTop(scroller, scrollTop, () => {
       restoringScroll.current = false;
+      expandIfAtTop();
     });
+    // If the issue already fits with no pending images, the saved offset clamped to the top.
+    const hasPendingImages = Array.from(scroller.querySelectorAll("img")).some(
+      (image) => !image.complete,
+    );
+    if (
+      scroller.scrollTop < 4 &&
+      scroller.scrollHeight <= scroller.clientHeight &&
+      !hasPendingImages
+    ) {
+      stopHold();
+      return;
+    }
+    return stopHold;
   }, [scrollKey]);
 
   if (detail === null) {
@@ -735,6 +763,12 @@ export function IssueDetailPanel({
       className={cn("size-3.5 shrink-0", currentState.toneClassName)}
     />
   );
+  const currentStateLabel = (
+    <SharedTooltipTrigger
+      render={<span className="max-w-24 truncate">{currentState.label}</span>}
+      label={currentState.label}
+    />
+  );
   const stateControl: ReactNode =
     otherStates.length > 0 ? (
       <Menu>
@@ -749,8 +783,8 @@ export function IssueDetailPanel({
           }
         >
           {currentStateIcon}
-          {currentState.label}
-          <ChevronDownIcon aria-hidden className="size-3" />
+          {currentStateLabel}
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
         </MenuTrigger>
         <MenuPopup align="end">
           {otherStates.map((state) => {
@@ -770,7 +804,7 @@ export function IssueDetailPanel({
     ) : (
       <span className="flex shrink-0 items-center gap-1 font-medium">
         {currentStateIcon}
-        {currentState.label}
+        {currentStateLabel}
       </span>
     );
 
@@ -999,12 +1033,21 @@ export function IssueDetailPanel({
           if (restoringScroll.current) return;
           const scroller = event.currentTarget;
           const top = scroller.scrollTop;
-          let nextCondensed = condensed;
+          const pendingCollapse =
+            compensationRef.current !== null && compensationRef.current.scrollKey === scrollKey;
+          const effectiveCondensed = condensed || pendingCollapse;
+          let nextCondensed = effectiveCondensed;
           let savedTop = top;
           if (editing !== "title") {
             const foldHeight = foldRef.current?.scrollHeight ?? 0;
-            if (condensed) {
-              if (top < 4 && foldHeight > 0) nextCondensed = false;
+            if (effectiveCondensed) {
+              if (top < 4 && foldHeight > 0) {
+                compensationRef.current = null;
+                nextCondensed = false;
+              } else if (pendingCollapse) {
+                savedTop = Math.max(0, top - foldHeight);
+                compensationRef.current = { scrollKey, scroller, target: savedTop };
+              }
             } else if (foldHeight > 0 && top > foldHeight + 32) {
               savedTop = Math.max(0, top - foldHeight);
               compensationRef.current = { scrollKey, scroller, target: savedTop };
