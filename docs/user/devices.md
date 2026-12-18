@@ -21,6 +21,8 @@ Devices run on the environment's server machine (or an SSH/Simlock device host):
 
 Restart the environment server after installing SDK tools or changing `PATH` / `SERVE_EMU_FFMPEG`.
 
+On macOS, Android Emulators render with the Mac's GPU (`-gpu host`). To use another mode, set it in `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS` on the device host, such as `-gpu swiftshader_indirect`.
+
 ## Agents and devices
 
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
