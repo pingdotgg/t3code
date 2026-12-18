@@ -154,11 +154,13 @@ function lastMatch(lines: ReadonlyArray<string>, pattern: RegExp): RegExpExecArr
   return lastMatchAt(lines, pattern)?.[0];
 }
 
+/** With `after`, only lines past that match count, so a tool's other format wins only if newer. */
 function lastMatchAt(
   lines: ReadonlyArray<string>,
   pattern: RegExp,
+  after?: readonly [RegExpExecArray, number],
 ): readonly [RegExpExecArray, number] | undefined {
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
+  for (let index = lines.length - 1; index > (after?.[1] ?? -1); index -= 1) {
     const match = pattern.exec(lines[index]!);
     if (match) return [match, index];
   }
@@ -284,16 +286,16 @@ const tqdm: Recognizer = {
   parse: (lines) => {
     const hit = lastMatchAt(
       lines,
-      /(\d{1,3})%\|[^|]*\|\s*([\d.]+[kMGT]?)\/([\d.]+[kMGT]?)\s*\[[^\]]*?(B\/s)?\]/u,
+      /(\d{1,3})%\|[^|]*\|\s*([\d.]+[kMGT]?)\/([\d.]+[kMGT]?)\s*\[[^\]]*?(B\/s|s\/B)?\]/u,
     );
-    if (!hit) {
-      // Without a total, tqdm prints only the count so far: "181it [00:29, 6.50it/s]".
-      // Slow runs print an inverse rate ("10.00s/it"), and the first frame "?it/s".
-      const open = lastMatchAt(
-        lines,
-        /(?<![\d.])(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *(?:(?:[\d.]+[kMGT]?|\?)(?:it|B)\/s|[\d.]+s\/(?:it|B))\]/u,
-      );
-      if (!open) return undefined;
+    // Without a total, tqdm prints only the count so far: "181it [00:29, 6.50it/s]".
+    // Slow runs print an inverse rate ("10.00s/it"), and the first frame "?it/s".
+    const open = lastMatchAt(
+      lines,
+      /(?<![\d.])(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *(?:(?:[\d.]+[kMGT]?|\?)(?:it|B)\/s|[\d.]+s\/(?:it|B))\]/u,
+      hit,
+    );
+    if (open) {
       const [match, at] = open;
       const bytes = match[2] === "B";
       // tqdm's unit_scale suffixes counts too ("1.20kit"), by 1000.
@@ -302,6 +304,7 @@ const tqdm: Recognizer = {
         ? undefined
         : { progress: { current, unit: bytes ? "bytes" : "items" }, at };
     }
+    if (!hit) return undefined;
     const [match, at] = hit;
     const bytes = match[4] !== undefined;
     const current = parseSize(match[2]!, 1000);
@@ -325,6 +328,9 @@ const curl: Recognizer = {
       lines,
       /^\s*(\d{1,3})\s+([\d.]+[kMGT]?)\s+\d{1,3}\s+([\d.]+[kMGT]?)\s+\d{1,3}\s+([\d.]+[kMGT]?)\s+[\d.]+[kMGT]?\s+[\d.]+[kMGT]?\s+[\d:-]+\s+[\d:-]+\s+[\d:-]+\s+[\d.]+[kMGT]?\s*$/u,
     );
+    // curl -#: "################                         38.2%"
+    const bar = lastMatchAt(lines, /^#+\s*(\d{1,3}(?:\.\d)?)%\s*$/u, meter);
+    if (bar) return { progress: { fraction: clampFraction(Number(bar[0][1]) / 100) }, at: bar[1] };
     if (meter) {
       const [match, at] = meter;
       const total = parseSize(match[2]!);
@@ -339,11 +345,7 @@ const curl: Recognizer = {
         at,
       };
     }
-    // curl -#: "################                         38.2%"
-    const bar = lastMatchAt(lines, /^#+\s*(\d{1,3}(?:\.\d)?)%\s*$/u);
-    return bar
-      ? { progress: { fraction: clampFraction(Number(bar[0][1]) / 100) }, at: bar[1] }
-      : undefined;
+    return undefined;
   },
 };
 
@@ -352,9 +354,9 @@ const wget: Recognizer = {
   parse: (lines, remembered) => {
     // "model.gguf   38%[=====>       ]   6.10G  92.0MB/s    eta 2m 3s"
     const hit = lastMatchAt(lines, /\s(\d{1,3})%\[[=> ]*\]\s+([\d.,]+[KMGT]?)\s/u);
-    if (!hit) {
-      // "Length: unspecified" draws a bouncing "<=>" and only the bytes so far.
-      const open = lastMatchAt(lines, /\[\s*<=>\s*\]\s+([\d.,]+[KMGT]?)\s/u);
+    // "Length: unspecified" draws a bouncing "<=>" and only the bytes so far.
+    const open = lastMatchAt(lines, /\[\s*<=>\s*\]\s+([\d.,]+[KMGT]?)\s/u, hit);
+    if (open || !hit) {
       const current = open ? parseSize(open[0][1]!) : undefined;
       return open && current !== undefined
         ? { progress: { current, unit: "bytes" }, at: open[1] }
@@ -449,7 +451,8 @@ const cargo: Recognizer = {
 const pip: Recognizer = {
   id: "pip",
   parse: (lines) => {
-    const raw = lastMatchAt(lines, /^Progress (\d+) of (\d+)$/u);
+    const bar = lastMatchAt(lines, /(?<!━)━+\s+([\d.]+)\/([\d.]+) (kB|MB|GB)\b/u);
+    const raw = lastMatchAt(lines, /^Progress (\d+) of (\d+)$/u, bar);
     if (raw) {
       const [match, at] = raw;
       const current = Number(match[1]);
@@ -462,7 +465,6 @@ const pip: Recognizer = {
         at,
       };
     }
-    const bar = lastMatchAt(lines, /(?<!━)━+\s+([\d.]+)\/([\d.]+) (kB|MB|GB)\b/u);
     if (!bar) return undefined;
     const [match, at] = bar;
     const current = parseSize(`${match[1]}${match[3]}`, 1000);
@@ -550,7 +552,12 @@ const kubectl: Recognizer = {
 const aws: Recognizer = {
   id: "aws",
   parse: (lines) => {
-    const bytes = lastMatchAt(lines, /Completed ([\d.]+ [KMGTP]?i?B)\/~?([\d.]+ [KMGTP]?i?B) \(/u);
+    const files = lastMatchAt(lines, /Completed (\d+) file\(s\) with ~?(\d+) file\(s\) remaining/u);
+    const bytes = lastMatchAt(
+      lines,
+      /Completed ([\d.]+ [KMGTP]?i?B)\/~?([\d.]+ [KMGTP]?i?B) \(/u,
+      files,
+    );
     if (bytes) {
       const [match, at] = bytes;
       const current = parseSize(match[1]!);
@@ -559,7 +566,6 @@ const aws: Recognizer = {
         ? undefined
         : found(counter(current, total, { unit: "bytes" }), at);
     }
-    const files = lastMatchAt(lines, /Completed (\d+) file\(s\) with ~?(\d+) file\(s\) remaining/u);
     if (!files) return undefined;
     const done = Number(files[0][1]);
     return found(
@@ -605,19 +611,23 @@ const restic: Recognizer = {
       lines,
       /^\[[\d:]+\] [\d.]+%\s+\d+ files ([\d.]+ [KMGTP]?i?B), total \d+ files ([\d.]+ [KMGTP]?i?B)/u,
     );
-    if (full) {
-      const current = parseSize(full[0][1]!);
-      const total = parseSize(full[0][2]!);
-      return current === undefined || total === undefined
-        ? undefined
-        : found(counter(current, total, { unit: "bytes" }), full[1]);
-    }
     // Before it has scanned the total: "[0:03] 12 files, 3.000 MiB, 0 errors".
-    const open = lastMatchAt(lines, /^\[[\d:]+\] \d+ files, ([\d.]+ [KMGTP]?i?B), \d+ errors/u);
-    const current = open ? parseSize(open[0][1]!) : undefined;
-    return open && current !== undefined
-      ? { progress: { current, unit: "bytes" }, at: open[1] }
-      : undefined;
+    const open = lastMatchAt(
+      lines,
+      /^\[[\d:]+\] \d+ files, ([\d.]+ [KMGTP]?i?B), \d+ errors/u,
+      full,
+    );
+    if (open || !full) {
+      const current = open ? parseSize(open[0][1]!) : undefined;
+      return open && current !== undefined
+        ? { progress: { current, unit: "bytes" }, at: open[1] }
+        : undefined;
+    }
+    const current = parseSize(full[0][1]!);
+    const total = parseSize(full[0][2]!);
+    return current === undefined || total === undefined
+      ? undefined
+      : found(counter(current, total, { unit: "bytes" }), full[1]);
   },
 };
 

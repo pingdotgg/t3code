@@ -328,25 +328,38 @@ layer("CommandOutputHub", (it) => {
   it.effect("providers that only report output in item snapshots still stream", () =>
     Effect.gen(function* () {
       const threadId = yield* seedThread;
-      yield* writeCommandItem(threadId, { status: "running", output: "step 1\n" });
+      const steps = (count: number) =>
+        Array.from({ length: count }, (_, index) => `[${index + 1}/30] step\n`).join("");
+      yield* writeCommandItem(threadId, { status: "running", output: steps(1) });
       const frames = yield* subscribeFrames(threadId);
-      assert.equal((yield* takeFrame(frames)).text, "step 1\n");
+      assert.equal((yield* takeFrame(frames)).text, steps(1));
       yield* TestClock.adjust("1 second");
-      yield* writeCommandItem(threadId, { status: "running", output: "step 1\nstep 2\n" });
+      yield* writeCommandItem(threadId, { status: "running", output: steps(2) });
       const update = yield* takeFrame(frames);
       assert.deepEqual(update, {
         kind: "replace",
-        text: "step 1\nstep 2\n",
+        text: steps(2),
         truncated: false,
         running: true,
       });
 
-      // A collapsed row's progress reads the same snapshots, which never arrive as appends.
-      const progress = yield* subscribeFrames(threadId, "progress");
-      assert.equal((yield* takeFrame(progress)).progress?.lastLine, "step 2");
-      yield* writeCommandItem(threadId, { status: "running", output: "step 1\nstep 2\nstep 3\n" });
+      // A collapsed row's progress reads the same snapshots, which never arrive as appends; a
+      // generic count still confirms across two of them.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.equal((yield* takeFrame(progress)).progress?.lastLine, "[2/30] step");
+          yield* writeCommandItem(threadId, { status: "running", output: steps(3) });
+          yield* TestClock.adjust("1 second");
+          assert.include((yield* takeFrame(progress)).progress, { current: 3, total: 30 });
+        }),
+      );
+      assert.equal((yield* takeFrame(frames)).text, steps(3));
+
+      // Output keeps following snapshots once no progress viewer feeds them.
+      yield* writeCommandItem(threadId, { status: "running", output: steps(4) });
       yield* TestClock.adjust("1 second");
-      assert.equal((yield* takeFrame(progress)).progress?.lastLine, "step 3");
+      assert.equal((yield* takeFrame(frames)).text, steps(4));
     }),
   );
 

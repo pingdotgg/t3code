@@ -2160,7 +2160,9 @@ const make = Effect.gen(function* () {
       const targetIds = input.awaited ? matchedIds : new Set(input.taskIds);
       const commands = (thread: OrchestrationV2ProviderThread) =>
         (thread.pendingBackgroundTasks ?? []).filter(
-          (task) => targetIds.has(task.taskId) && task.itemId !== undefined,
+          // A Monitor's item is a tool row, which has no command output to read.
+          (task) =>
+            task.kind === "command" && targetIds.has(task.taskId) && task.itemId !== undefined,
         );
       let targets = commands(providerThread);
       if (hint !== undefined && targets.length < targetIds.size) {

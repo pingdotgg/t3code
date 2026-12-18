@@ -171,13 +171,17 @@ export const make = Effect.gen(function* () {
     }
   >();
   const hints = new Map<string, CompiledCommandProgressHint>();
-  /** The snapshot output last fed to a tail, for providers that never append. */
+  /** For providers that never append: the snapshot last fed, and the screen built from it. */
   const snapshotFed = new Map<string, string>();
+  // Only progress reads these; output subscribers follow the snapshots themselves.
+  const snapshotTails = new Map<string, TerminalOutputScreenState>();
+  const progressTail = (key: string) =>
+    tails.get(key) ?? snapshotTails.get(key) ?? finished.get(key);
 
   const progressOf = (key: string, now: number) => {
     const entry = progress.get(key);
     if (entry === undefined) return undefined;
-    const tail = tails.get(key) ?? finished.get(key);
+    const tail = progressTail(key);
     if (tail !== undefined && tail !== entry.parsedTail) {
       // The whole tail, so counts collected across a run (failures, resources, layers) miss no
       // line between two parses; recognizers still read only its end.
@@ -270,6 +274,45 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
+  const noteOutput = (
+    key: string,
+    chunk: string,
+    now: number,
+    restart: boolean,
+    resetParser: boolean,
+  ) => {
+    const entry = progress.get(key);
+    const carry = restart ? "" : (entry?.oscCarry ?? "");
+    const osc94 = scanOsc94Progress(chunk, carry);
+    const osc = {
+      oscCarry:
+        chunk.length >= OSC94_CARRY_CHARS
+          ? chunk.slice(-OSC94_CARRY_CHARS)
+          : (carry + chunk).slice(-OSC94_CARRY_CHARS),
+      ...(osc94 === undefined ? {} : { osc94, osc94At: now }),
+    };
+    setBounded(
+      progress,
+      key,
+      entry === undefined
+        ? { lastOutputAt: now, ...osc }
+        : Object.assign(entry, {
+            lastOutputAt: now,
+            ...osc,
+            ...(resetParser ? { sample: undefined } : {}),
+          }),
+      MAX_LIVE_COMMANDS,
+    );
+  };
+
+  const wakeProgress = (key: string) =>
+    Effect.forEach(
+      subscribers.get(key) ?? [],
+      (subscriber) =>
+        subscriber.progressOnly ? Queue.offer(subscriber.wake, undefined) : Effect.void,
+      { discard: true },
+    );
+
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
       if (chunk.length === 0) return Effect.void;
@@ -284,28 +327,7 @@ export const make = Effect.gen(function* () {
       );
       // The live tail supersedes the settled snapshot; an evicted tail must not fall back to it.
       if (live === undefined) finished.delete(key);
-      const entry = progress.get(key);
-      const carry = replace === true ? "" : (entry?.oscCarry ?? "");
-      const osc94 = scanOsc94Progress(chunk, carry);
-      const osc = {
-        oscCarry:
-          chunk.length >= OSC94_CARRY_CHARS
-            ? chunk.slice(-OSC94_CARRY_CHARS)
-            : (carry + chunk).slice(-OSC94_CARRY_CHARS),
-        ...(osc94 === undefined ? {} : { osc94, osc94At: now }),
-      };
-      setBounded(
-        progress,
-        key,
-        entry === undefined
-          ? { lastOutputAt: now, ...osc }
-          : Object.assign(entry, {
-              lastOutputAt: now,
-              ...osc,
-              ...(replace === true ? { sample: undefined } : {}),
-            }),
-        MAX_LIVE_COMMANDS,
-      );
+      noteOutput(key, chunk, now, replace === true, replace === true);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -340,12 +362,7 @@ export const make = Effect.gen(function* () {
           rate: undefined,
         });
       }
-      return Effect.forEach(
-        subscribers.get(key) ?? [],
-        (subscriber) =>
-          subscriber.progressOnly ? Queue.offer(subscriber.wake, undefined) : Effect.void,
-        { discard: true },
-      );
+      return wakeProgress(key);
     });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
@@ -385,19 +402,42 @@ export const make = Effect.gen(function* () {
         if (subscriber.progressOnly) {
           // Snapshot-only providers (ACP, Pi) never append, so their running item's output feeds
           // the tail instead; a command that streams has a tail of its own and is left alone.
-          const feedSnapshot = (next: OrchestrationV2TurnItem) => {
-            if (
-              next.type !== "command_execution" ||
-              !isOrchestrationV2WorkActive(next.status) ||
-              next.output === undefined
-            ) {
-              return Effect.void;
-            }
-            const fed = snapshotFed.get(key);
-            if (next.output === fed || (fed === undefined && tails.has(key))) return Effect.void;
-            setBounded(snapshotFed, key, next.output, MAX_LIVE_COMMANDS);
-            return append({ ...target, chunk: next.output, replace: true });
-          };
+          const feedSnapshot = (next: OrchestrationV2TurnItem) =>
+            Effect.flatMap(Clock.currentTimeMillis, (now) => {
+              if (
+                next.type !== "command_execution" ||
+                !isOrchestrationV2WorkActive(next.status) ||
+                tails.has(key)
+              ) {
+                return Effect.void;
+              }
+              const { output } = next;
+              const fed = snapshotFed.get(key);
+              if (output === undefined || output === fed) return Effect.void;
+              // A snapshot that grows the last one adds only its new lines, so the parser keeps
+              // what it confirmed and remembered; any other snapshot rebuilds the screen.
+              const screen = snapshotTails.get(key);
+              const grows = screen !== undefined && fed !== undefined && output.startsWith(fed);
+              const chunk = grows ? output.slice(fed.length) : output;
+              setBounded(snapshotFed, key, output, MAX_LIVE_COMMANDS);
+              setBounded(
+                snapshotTails,
+                key,
+                appendTerminalOutputScreen(grows ? screen : EMPTY_TERMINAL_OUTPUT_SCREEN, chunk),
+                MAX_LIVE_COMMANDS,
+              );
+              noteOutput(key, chunk, now, !grows, false);
+              return wakeProgress(key);
+            });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const other of subscribers.get(key) ?? []) {
+                if (other !== subscriber && other.progressOnly) return;
+              }
+              snapshotTails.delete(key);
+              snapshotFed.delete(key);
+            }),
+          );
           const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
           yield* eventSink
             .stream({
@@ -431,10 +471,7 @@ export const make = Effect.gen(function* () {
           const nextProgress = Effect.gen(function* () {
             if (sentAt !== undefined) {
               yield* Queue.take(wake);
-              if (
-                (tails.get(key) ?? finished.get(key)) === sentTail &&
-                hints.get(key) === sentHint
-              ) {
+              if (progressTail(key) === sentTail && hints.get(key) === sentHint) {
                 return undefined;
               }
               const waited = (yield* Clock.currentTimeMillis) - sentAt;
@@ -443,7 +480,7 @@ export const make = Effect.gen(function* () {
               }
             }
             sentAt = yield* Clock.currentTimeMillis;
-            sentTail = tails.get(key) ?? finished.get(key);
+            sentTail = progressTail(key);
             sentHint = hints.get(key);
             const frame: OrchestrationV2CommandOutputFrame = {
               kind: "progress",

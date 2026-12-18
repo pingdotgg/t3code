@@ -275,6 +275,11 @@ describe("parseCommandProgress", () => {
       { current: 12, unit: "items", recognizer: "tqdm" },
     ],
     [
+      "a later tqdm loop without a total over a finished bar",
+      "100%|██████████| 600/600 [01:00<00:00, 10.00it/s]\nembedding docs: 181it [00:29,  6.50it/s]",
+      { current: 181, unit: "items", recognizer: "tqdm" },
+    ],
+    [
       "a later Jest summary over an earlier vitest one",
       "      Tests  5 passed (5)\nTests:       1 failed, 2 passed, 3 total",
       { current: 3, total: 3, counts: { failed: 1 }, recognizer: "tests" },
