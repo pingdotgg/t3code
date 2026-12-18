@@ -12,9 +12,9 @@ answer within 10 minutes, the agent carries on in text and the card closes.
 
 Change your mind at any time:
 
-- **Web and desktop:** the **Voice updates** switch in the composer's **More controls** menu, or **Turn
-  voice updates on/off for this chat** in the command palette.
-- **Mobile:** **Turn voice updates on/off** in the thread's title menu.
+- **Web and desktop:** **Turn voice updates on/off for this chat** in the command palette. While voice
+  is on, the composer also shows a voice switch; click it to turn voice off.
+- **Mobile:** **Turn voice updates on/off** in the chat menu, opened from the thread's title.
 
 Turning voice on after **Not now** clears that answer.
 
@@ -29,13 +29,15 @@ A device counts as active when you touch, type in, or focus it. Idle devices sen
 
 ## Settings
 
-**Settings → Read aloud → Speak agent voice updates on this device** is on by default. Turn it off
-on a device that should never speak. Voice updates use your read-aloud voice, or the system voice
+**Settings → Voice → Read aloud → Speak agent voice updates on this device** is on by default, even
+while read aloud itself is off. Turn it off on a device that should never speak. Voice updates use your read-aloud voice, or the system voice
 when read aloud is off.
 
 ## Limits
 
 - Lines are up to 300 characters.
 - Agents working for another agent (delegated tasks) cannot speak; they report to their parent.
+  Subagents an agent starts inside its own session (such as Claude's Agent tool) can still speak in
+  the parent's chat, under that chat's consent.
 - Guest links never speak.
 - Voice updates need a device connected to the environment; a phone with the app closed hears nothing.
