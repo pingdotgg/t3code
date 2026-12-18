@@ -1808,15 +1808,21 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      // Antigravity recognizes commands after inline history. A bare /compact sends no prompt.
-      const deferForCommand =
-        isSlashCommandMessage(providerMessage) &&
-        (session.driver !== "antigravity" || isCompactionCommandMessage(providerMessage));
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const isNativeGoal = (candidate: typeof providerMessage) =>
+        goalDriver && parseGoalCommand(candidate) !== null;
+      const goalCommand = isNativeGoal(providerMessage);
+      // Antigravity finds skills after inline history. Native goals need the leading
+      // command for ACP goal tracking, and a bare /compact sends no prompt.
+      const defersInlineContext = (candidate: typeof providerMessage) =>
+        isSlashCommandMessage(candidate) &&
+        (session.driver !== "antigravity" ||
+          isCompactionCommandMessage(candidate) ||
+          isNativeGoal(candidate));
+      const deferForCommand = defersInlineContext(providerMessage);
       const followUp = resumeSource ?? run;
       const opensThread =
         followUp.ordinal === 1 &&
@@ -2171,7 +2177,7 @@ export const layer: Layer.Layer<
                   }),
                 ];
           // History delivery (inline or injected) is text only, so missed images ride on prompts
-          // until a later run's is accepted. Slash command starts carry none. A missed run's
+          // until a later prompt that can carry them is accepted. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
           const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
@@ -2181,7 +2187,7 @@ export const layer: Layer.Layer<
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
             const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (message !== undefined && defersInlineContext(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
