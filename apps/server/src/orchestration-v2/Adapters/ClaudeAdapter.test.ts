@@ -8785,6 +8785,23 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             e.turnItem.message.includes("This turn is paused until the 5-hour limit"),
         );
         assert.equal(pause.turnItem.type, "system_notice");
+
+        // Later child notifications may drain without a root response.
+        for (const ordinal of [3, 4]) {
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+          const wake = yield* h.awaitTerminal(ordinal);
+          assert.equal(wake.status, "failed");
+          if (wake.status === "failed")
+            assert.deepEqual(wake.failure, {
+              ...terminal.failure,
+              code: "claude_empty_wake_limit",
+            });
+        }
+        yield* h.startTurn("Retry", { providerTurnOrdinal: 5 });
+        yield* h.claude.emit(turnOneResult);
+        assert.equal((yield* h.awaitTerminal(5)).status, "completed");
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 6 });
+        assert.equal((yield* h.awaitTerminal(6)).status, "completed");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

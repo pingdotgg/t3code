@@ -195,6 +195,31 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
 };
 
 describe("limitRecoveryCommand arming", () => {
+  it.each([true, false])("keeps auto-resume %s across empty Claude wakes", (autoResume) => {
+    const thread = failedThread(2 * HOUR_MS, -HOUR_MS);
+    const resetAt = thread.usageLimitResetAt!;
+    const candidate = {
+      ...thread,
+      lastErrorCode: "claude_empty_wake_limit",
+      limitRecovery: { runId: RunId.make("run:original"), resetAt, autoResume },
+    };
+    const arm = limitRecoveryCommand(candidate, !autoResume, nowMs);
+    assert.equal(arm?.type, "thread.metadata.update");
+    if (arm?.type !== "thread.metadata.update") return;
+    assert.equal(arm.limitRecovery?.autoResume, autoResume);
+    assert.equal(arm.limitRecovery?.runId, thread.latestRunId);
+    const resume = limitRecoveryCommand(
+      { ...candidate, limitRecovery: { ...candidate.limitRecovery, runId: thread.latestRunId! } },
+      !autoResume,
+      nowMs + HOUR_MS,
+    );
+    if (!autoResume) assert.isNull(resume);
+    else {
+      assert.equal(resume?.type, "message.dispatch");
+      if (resume?.type === "message.dispatch") assert.include(resume.text, "unfinished subagents");
+    }
+  });
+
   it("does not freshly arm a failure whose reset passed days ago", () => {
     const thread = failedThread(5 * 24 * HOUR_MS, 4 * 24 * HOUR_MS);
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));

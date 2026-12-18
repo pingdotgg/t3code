@@ -222,6 +222,7 @@ import {
   compileClaudeModelSelection,
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
+import { CLAUDE_EMPTY_WAKE_LIMIT } from "../usageLimitRecovery.ts";
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -11127,6 +11128,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        const blockedThreads = new Map<ProviderThreadId, OrchestrationV2ProviderFailure>();
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
           readonly context: ActiveClaudeTurnContext;
           readonly status: Extract<
@@ -11144,12 +11146,37 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           };
           readonly promptDropped?: boolean;
         }) {
-          // A turn stopped by the retry budget settles as failed with the retry's error.
-          const retryBudgetFailure = requested.context.retryBudgetFailure;
-          const input =
-            requested.status === "interrupted" && retryBudgetFailure !== undefined
-              ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
-              : requested;
+          // A child notification can drain without Claude answering. It must not
+          // supersede the root limit that the recovery worker is waiting on.
+          const context = requested.context;
+          const threadId = context.input.providerThread.id;
+          const blocked = blockedThreads.get(threadId);
+          const emptyWake =
+            requested.status === "completed" &&
+            isClaudeProviderContinuationTurn(context.input) &&
+            context.nativeMessageCursor === null &&
+            context.assistant.emittedNativeItemIds.size === 0 &&
+            (requested.result === undefined ||
+              isClaudeEmptyTaskNotificationSuccess(requested.result));
+          let input = requested;
+          if (requested.status === "interrupted" && context.retryBudgetFailure !== undefined) {
+            input = { ...requested, status: "failed", failure: context.retryBudgetFailure };
+          } else if (
+            emptyWake &&
+            blocked?.resetAt != null &&
+            Date.parse(blocked.resetAt) > DateTime.toEpochMillis(requested.completedAt)
+          ) {
+            input = {
+              ...requested,
+              status: "failed",
+              failure: { ...blocked, code: CLAUDE_EMPTY_WAKE_LIMIT },
+            };
+          }
+          if (input.status === "failed" && input.failure?.class === "usage_limit") {
+            blockedThreads.set(threadId, input.failure);
+          } else {
+            blockedThreads.delete(threadId);
+          }
           input.context.steersClosed = true;
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);

@@ -2,6 +2,7 @@ import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/cont
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
+export const CLAUDE_EMPTY_WAKE_LIMIT = "claude_empty_wake_limit";
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
 export function limitRecoveryCommand(
@@ -29,9 +30,12 @@ export function limitRecoveryCommand(
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
+  const emptyWake = thread.lastErrorCode === CLAUDE_EMPTY_WAKE_LIMIT;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-    if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
+    // A notification did not start a new limit window. Keep the user's choice.
+    const previous = emptyWake && recovery?.resetAt === thread.usageLimitResetAt ? recovery : null;
+    if (!previous && !autoResume && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`limit-arm:${identity}`),
@@ -39,8 +43,8 @@ export function limitRecoveryCommand(
       limitRecovery: {
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
-        autoResume,
-        snooze: snooze && resetMs > nowMs,
+        autoResume: previous?.autoResume ?? autoResume,
+        snooze: (previous ? previous.snooze === true : snooze) && resetMs > nowMs,
       },
     };
   }
@@ -60,7 +64,9 @@ export function limitRecoveryCommand(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
-    text: "Continue where you left off.",
+    text: emptyWake
+      ? "Continue where you left off. Check the background tasks and resume any unfinished subagents stopped by the usage limit. Skip completed, cancelled or still-running work."
+      : "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",

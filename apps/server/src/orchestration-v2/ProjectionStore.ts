@@ -1,4 +1,5 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import { CLAUDE_EMPTY_WAKE_LIMIT } from "./usageLimitRecovery.ts";
 import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
@@ -244,6 +245,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "providerInstanceId"
   | "status"
   | "lastErrorClass"
+  | "lastErrorCode"
   | "latestRunId"
   | "usageLimitResetAt"
   | "archivedAt"
@@ -6753,6 +6755,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
+                  OR (
+                    json_extract(item.payload_json, '$.failure.code') = ${CLAUDE_EMPTY_WAKE_LIMIT}
+                    AND json_extract(t.payload_json, '$.limitRecovery.resetAt') = json_extract(item.payload_json, '$.failure.resetAt')
+                  )
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
@@ -6789,6 +6795,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
+            lastErrorCode: summary.lastErrorCode,
             usageLimitResetAt: summary.usageLimitResetAt,
             latestRunId: RunId.make(row.run_id),
             latestRunModel: row.run_model,
