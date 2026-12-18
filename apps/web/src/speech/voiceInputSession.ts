@@ -312,6 +312,9 @@ export class VoiceInputSession {
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();
+        if (target && draft && this.controller.currentState.phase === "preparing") {
+          this.capturedDraft = draft;
+        }
         return target && draft ? { ownerKey: target.ownerKey, ...draft } : null;
       },
       commitDraft: (text, selection) => {
@@ -334,8 +337,10 @@ export class VoiceInputSession {
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
-        if (state.phase !== "recording" && state.phase !== "transcribing") {
+        if (!voiceInputBlocksSubmission(state)) {
           this.capturedDraft = null;
+        }
+        if (state.phase !== "recording" && state.phase !== "transcribing") {
           this.publishPreview(null);
           this.publishActivity(SILENT_ACTIVITY);
         }
@@ -383,6 +388,12 @@ export class VoiceInputSession {
   readonly getPreview = (): SpeechStreamText | null => this.preview;
 
   readonly getCapturedDraft = (): DraftInput | null => this.capturedDraft;
+
+  readonly getPreviewLocale = (): string => {
+    const settings = this.target?.readContext().clientSettings;
+    if (!settings) return DEFAULT_CLIENT_SETTINGS.speechLanguage;
+    return settings.speechTranslateToEnglish ? "auto" : settings.speechLanguage;
+  };
 
   /** The recording's levels so far, mutated in place as each one arrives. */
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
@@ -526,6 +537,7 @@ export function subscribeVoicePreview(ownerKey: string, listener: () => void): (
 export function readVoicePreview(ownerKey: string): {
   readonly preview: SpeechStreamText | null;
   readonly capturedDraft: DraftInput | null;
+  readonly locale: string;
 } {
   for (const session of sessions.keys()) {
     const { phase } = session.state;
@@ -533,10 +545,11 @@ export function readVoicePreview(ownerKey: string): {
       return {
         preview: session.getPreview(),
         capturedDraft: session.getCapturedDraft(),
+        locale: session.getPreviewLocale(),
       };
     }
   }
-  return { preview: null, capturedDraft: null };
+  return { preview: null, capturedDraft: null, locale: "auto" };
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {

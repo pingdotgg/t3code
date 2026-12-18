@@ -1,3 +1,4 @@
+import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -29,8 +30,9 @@ type VoicePreviewWordToken = {
 };
 
 export type VoicePreviewBoundary = {
-  readonly leadingSpace: boolean;
-  readonly trailingSpace: boolean;
+  readonly before: string;
+  readonly after: string;
+  readonly locale?: string | undefined;
 };
 
 // Matches one CJK character or one non-whitespace word run separately from its trailing spaces
@@ -38,65 +40,67 @@ export type VoicePreviewBoundary = {
 const WORD_TOKEN_RE =
   /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
 
-const CLOSING_PUNCTUATION_RE = /^[\s.,!?;:)\]}"'’”»›。、！？，；：]/u;
-const SPACELESS_START_RE =
-  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-const SPACELESS_END_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]$/u;
-
 const BURST_STAGGER_MS = 28;
 const MAX_BURST_STAGGER_MS = 112;
 
-function tokenizeVoicePreview(
-  preview: SpeechStreamText | null,
-): ReadonlyArray<VoicePreviewWordToken> {
-  if (!preview) return [];
-  const rawCommitted = preview.committed;
-  const rawTentative = preview.tentative;
-  const committed = rawCommitted.trimStart();
-  const tentative = committed.length > 0 ? rawTentative.trimEnd() : rawTentative.trim();
+function tokenizeVoicePreview(preview: SpeechStreamText | null): {
+  readonly trimmed: string;
+  readonly tokens: ReadonlyArray<VoicePreviewWordToken>;
+} {
+  if (!preview) return { trimmed: "", tokens: [] };
+  const combined = `${preview.committed}${preview.tentative}`;
+  const trimmedStart = combined.length - combined.trimStart().length;
+  const trimmed = combined.slice(trimmedStart).trimEnd();
+  if (trimmed.length === 0) return { trimmed: "", tokens: [] };
 
-  if (committed.length === 0 && tentative.length === 0) return [];
-
+  const committedEnd = Math.max(
+    0,
+    Math.min(trimmed.length, preview.committed.length - trimmedStart),
+  );
   const tokens: VoicePreviewWordToken[] = [];
-  const committedPart = tentative.length > 0 ? committed : committed.trimEnd();
-  const needsJoinSpace =
-    committedPart.length > 0 &&
-    tentative.length > 0 &&
-    !/\s$/.test(committedPart) &&
-    !CLOSING_PUNCTUATION_RE.test(tentative) &&
-    !(SPACELESS_END_RE.test(committedPart) && SPACELESS_START_RE.test(tentative));
 
-  if (committedPart.length > 0) {
-    const joined = needsJoinSpace ? `${committedPart} ` : committedPart;
-    for (const match of joined.matchAll(WORD_TOKEN_RE)) {
-      tokens.push({ word: match[1]!, space: match[2] ?? "", kind: "committed" });
+  for (const match of trimmed.matchAll(WORD_TOKEN_RE)) {
+    const word = match[1]!;
+    const space = match[2] ?? "";
+    const start = match.index;
+    const wordEnd = start + word.length;
+    if (start < committedEnd && committedEnd < wordEnd) {
+      const split = committedEnd - start;
+      tokens.push({ word: word.slice(0, split), space: "", kind: "committed" });
+      tokens.push({ word: word.slice(split), space, kind: "tentative" });
+    } else {
+      tokens.push({
+        word,
+        space,
+        kind: wordEnd <= committedEnd ? "committed" : "tentative",
+      });
     }
   }
-  if (tentative.length > 0) {
-    const part = needsJoinSpace ? tentative.trimStart() : tentative;
-    for (const match of part.matchAll(WORD_TOKEN_RE)) {
-      tokens.push({ word: match[1]!, space: match[2] ?? "", kind: "tentative" });
-    }
+  return { trimmed, tokens };
+}
+
+function previewBoundarySpaces(
+  trimmed: string,
+  boundary: VoicePreviewBoundary,
+): { readonly leading: string; readonly trailing: string } {
+  const { before, after } = boundary;
+  if (before.length === 0 && after.length === 0) {
+    return { leading: "", trailing: "" };
   }
-  return tokens;
-}
-
-function previewNeedsLeadingSpace(
-  tokens: ReadonlyArray<VoicePreviewWordToken>,
-  boundary: VoicePreviewBoundary,
-): boolean {
-  if (!boundary.leadingSpace || tokens.length === 0) return false;
-  const first = tokens[0]!.word;
-  return !CLOSING_PUNCTUATION_RE.test(first) && !SPACELESS_START_RE.test(first);
-}
-
-function previewNeedsTrailingSpace(
-  tokens: ReadonlyArray<VoicePreviewWordToken>,
-  boundary: VoicePreviewBoundary,
-): boolean {
-  if (!boundary.trailingSpace || tokens.length === 0) return false;
-  const last = tokens.at(-1)!.word;
-  return last.length > 0 && !SPACELESS_END_RE.test(last);
+  const snapshot = {
+    ownerKey: "voice-live-preview",
+    text: `${before}${after}`,
+    selection: { start: before.length, end: before.length },
+  };
+  const committed = resolveTranscriptCommit(snapshot, snapshot, trimmed, boundary.locale ?? "auto");
+  if (committed.kind !== "commit") {
+    return { leading: "", trailing: "" };
+  }
+  const inserted = committed.text.slice(before.length, committed.text.length - after.length);
+  return {
+    leading: inserted.startsWith(" ") ? " " : "",
+    trailing: inserted.endsWith(" ") ? " " : "",
+  };
 }
 
 interface RenderedWordNode {
@@ -132,19 +136,18 @@ export class VoicePreviewDomController {
     boundary: VoicePreviewBoundary,
     animate: boolean,
   ): boolean {
-    const nextTokens = tokenizeVoicePreview(preview);
+    const { trimmed, tokens: nextTokens } = tokenizeVoicePreview(preview);
     if (nextTokens.length === 0) {
       this.clear();
       return false;
     }
 
-    const nextLeading = previewNeedsLeadingSpace(nextTokens, boundary) ? " " : "";
-    if (this.leadingSpaceNode.data !== nextLeading) {
-      this.leadingSpaceNode.data = nextLeading;
+    const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
+    if (this.leadingSpaceNode.data !== leading) {
+      this.leadingSpaceNode.data = leading;
     }
-    const nextTrailing = previewNeedsTrailingSpace(nextTokens, boundary) ? " " : "";
-    if (this.trailingSpaceNode.data !== nextTrailing) {
-      this.trailingSpaceNode.data = nextTrailing;
+    if (this.trailingSpaceNode.data !== trailing) {
+      this.trailingSpaceNode.data = trailing;
     }
 
     let prefix = 0;
