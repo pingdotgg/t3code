@@ -1069,6 +1069,12 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       ThreadSearch.buildSearchSnippet("```py\nf(**kwargs)\n```\n\n**/a and **b**", 0),
       "py f(**kwargs) **/a and b",
     );
+    // An unpaired backtick is literal text; an unclosed fence opening a line still goes.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Press ` then ``` to open the console", 0),
+      "Press ` then ``` to open the console",
+    );
+    assert.equal(ThreadSearch.buildSearchSnippet("Run:\n   ```sh\nls -la", 0), "Run: sh ls -la");
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);
