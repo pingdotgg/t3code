@@ -7,6 +7,7 @@ import { CircleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerVoiceUpdatesControl } from "./ComposerVoiceUpdatesControl";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -281,6 +282,10 @@ export function ComposerControlsBar(props: {
     <>
       {composerModelPicker}
       {pipelinePicker}
+      <ComposerVoiceUpdatesControl
+        threadRef={routeKind === "server" ? routeThreadRef : null}
+        size={controlSize}
+      />
 
       <>
         {restingBlockDefs.map((def, index) => {

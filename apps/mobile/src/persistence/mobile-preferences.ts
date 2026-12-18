@@ -263,7 +263,7 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
-const isReadAloudSettings = Schema.is(ReadAloudSettings);
+const decodeReadAloudSettings = Schema.decodeUnknownOption(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
@@ -345,7 +345,9 @@ function sanitizePreferences(parsed: Preferences & LegacyPreferences): Preferenc
     issueLaunchProjects?: Readonly<Record<string, string>>;
   } = {};
 
-  if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
+  // Decoding fills settings added after they were saved, such as `speakAgentUpdates`.
+  const readAloud = decodeReadAloudSettings(parsed.readAloud);
+  if (Option.isSome(readAloud)) preferences.readAloud = readAloud.value;
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(

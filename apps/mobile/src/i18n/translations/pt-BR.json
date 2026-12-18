@@ -15134,5 +15134,55 @@
   "40fe736eccbb61b4": "Novos chats vão para a máquina com menos sessões ativas do Linear. Pipelines e chats já em execução continuam onde estão.",
   "26ae99e654c28a70": "Esta máquina",
   "d1c9c39c19f492cc": "Precisa de um vínculo com acesso total",
-  "f5597a1137d32a3f": "Vínculo expirado"
+  "f5597a1137d32a3f": "Vínculo expirado",
+  "02e4d73e7835d2a1": "Avisos de voz permitidos",
+  "4e140fa96c902798": "Avisos de voz desativados neste chat",
+  "79c76abeed1d8415": "Aguardando…",
+  "e28e89af443a9896": ["Reproduzido em ", ["device"]],
+  "3c5aaa3bed593e41": "Não reproduzido",
+  "b16d92729ae8f775": "Avisos de voz",
+  "d02b7a846fcf843b": "Reproduzir avisos de voz dos agentes neste dispositivo",
+  "d2fab71abc33a305": "Desativar avisos de voz",
+  "03885126447a7174": "Ativar avisos de voz",
+  "2f5746b886ebb347": "Deixar o agente falar com você em voz alta neste chat?",
+  "0215c586c453ee8e": "Ele fala frases curtas no último dispositivo que você usou e sempre as mostra também como texto. Você pode desativar isso de novo pelo menu do chat.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reproduziu ", ["count"], " aviso de voz"],
+        "other": ["Reproduziu ", ["count"], " avisos de voz"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou reproduzir ", ["count"], " aviso de voz"],
+        "other": ["Tentou reproduzir ", ["count"], " avisos de voz"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Solicitação de voz fechada sem resposta",
+  "7e8d6b35f4e28fac": "Esta solicitação de voz já foi respondida.",
+  "1172bab994ef188b": "Esta solicitação de voz não existe mais.",
+  "ddef7ead5e0ffb85": "Não foi possível salvar a resposta. Tente novamente.",
+  "2368638ff2814002": "Não reproduzido: os avisos de voz estão desativados neste chat",
+  "43d5893c3d5a00ac": "Não reproduzido: sem resposta à solicitação de voz",
+  "92d0cd0dc8ea02ea": "Não reproduzido: ninguém está ouvindo nesta thread",
+  "77b5814995d8e5ac": "Não reproduzido: nenhum dispositivo esteve ativo recentemente",
+  "3f1323f4558b3311": ["Não reproduzido: ", ["device"], " não está mais conectado"],
+  "3d89e06d5fa0865c": ["Não reproduzido: ", ["device"], " não respondeu"],
+  "29e39a887fd99957": ["Não reproduzido: ", ["device"], " está em segundo plano"],
+  "6711d39d811e8323": ["Não reproduzido: os avisos de voz estão desativados em ", ["device"]],
+  "9ad454548e01a190": [
+    "Não reproduzido: ",
+    ["device"],
+    " bloqueou o áudio até você interagir com a página"
+  ],
+  "dfbb83681f23e0da": ["Não reproduzido: ", ["device"], " não conseguiu reproduzir o áudio"],
+  "3c4c1cc52031f91f": "Somente quem pode executar agentes nesta máquina pode respondê-la."
 }

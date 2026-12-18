@@ -833,6 +833,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
+    case "voice_consent_request.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -7295,14 +7296,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }) {
       const pending = yield* projectionStore
         .getThreadRecords(input.command.threadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
+          turnItemTypes: ["secret_request", "voice_consent_request"],
           turnItemRunId: input.run.id,
           turnItemStatuses: ["waiting"],
         })
         .pipe(mapDispatchError(input.command));
       const emitEvent = emit(input.events, input.command);
       for (const item of pending.turnItems) {
-        if (item.type !== "secret_request" || item.secretStatus !== "pending") continue;
+        const card =
+          item.type === "secret_request" && item.secretStatus === "pending"
+            ? { ...item, secretStatus: "cancelled" as const }
+            : item.type === "voice_consent_request" && item.voiceStatus === "pending"
+              ? { ...item, voiceStatus: "cancelled" as const }
+              : undefined;
+        if (card === undefined) continue;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: input.command.threadId,
@@ -7311,9 +7318,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.run.providerInstanceId,
           occurredAt: input.now,
           payload: {
-            ...item,
+            ...card,
             status: "cancelled",
-            secretStatus: "cancelled",
             completedAt: input.now,
             updatedAt: input.now,
           },
@@ -12687,6 +12693,92 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { conversationTrace: command.conversationTrace }),
           feedbackStatus: command.feedbackStatus,
         },
+      });
+    },
+  );
+
+  /** Records or updates the card asking whether an agent may speak out loud in this chat. */
+  const dispatchVoiceConsentRecord = Effect.fn("orchestrationV2.dispatch.voiceConsentRecord")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "voice_consent_request.record" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const projection = yield* projectionStore
+        .getRunCardRecords(command.threadId, command.runId, command.nodeId, "voice_consent_request")
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const fail = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const run = projection.runs.find((candidate) => candidate.id === command.runId);
+      const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
+      if (
+        existing !== undefined &&
+        (existing.type !== "voice_consent_request" || existing.runId !== command.runId)
+      ) {
+        return yield* fail(
+          `Turn item ${command.turnItemId} is not a voice request of run ${command.runId}.`,
+        );
+      }
+      if (run === undefined) return yield* fail(`Run ${command.runId} does not exist.`);
+      // A decided card stays decided, so a late close cannot reopen or relabel it. It is still
+      // emitted unchanged: a command that produces no events fails.
+      const unchanged =
+        existing !== undefined &&
+        (existing.voiceStatus !== "pending" || command.voiceStatus === "pending");
+      // Only a new card must sit on the run's current root; a steer can replace it before the answer.
+      if (existing === undefined && run.rootNodeId !== command.nodeId) {
+        return yield* fail(`Node ${command.nodeId} is not the root of run ${command.runId}.`);
+      }
+      const nodeId = existing?.nodeId ?? command.nodeId;
+      const now = yield* DateTime.now;
+      const pending = command.voiceStatus === "pending";
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: command.runId,
+        nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: unchanged
+          ? existing
+          : {
+              id: command.turnItemId,
+              threadId: command.threadId,
+              runId: command.runId,
+              nodeId,
+              providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
+              providerTurnId:
+                existing === undefined
+                  ? (providerTurnForRun(projection, run)?.id ?? null)
+                  : existing.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+              status: pending
+                ? "waiting"
+                : command.voiceStatus === "allowed"
+                  ? "completed"
+                  : "cancelled",
+              title: "Voice updates",
+              startedAt: existing?.startedAt ?? now,
+              completedAt: pending ? null : now,
+              updatedAt: now,
+              type: "voice_consent_request",
+              voiceStatus: command.voiceStatus,
+            },
       });
     },
   );
@@ -18711,6 +18803,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
+        break;
+      case "voice_consent_request.record":
+        yield* dispatchVoiceConsentRecord(command, events);
         break;
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);

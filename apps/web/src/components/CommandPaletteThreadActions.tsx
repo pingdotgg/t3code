@@ -28,6 +28,7 @@ import {
 
 import { useLinearMirrorTargets } from "../state/linearAgent";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
+import { useVoiceUpdatesPaletteItems } from "./useVoiceUpdatesPaletteItems";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -83,6 +84,7 @@ export function useCommandPaletteThreadActions(input: {
     canShareWithGuest: false,
     linearMirrorTargets,
   });
+  const voiceItems = useVoiceUpdatesPaletteItems(input.threadRef);
   const menu = readMenu();
   if (!menu) return [];
 
@@ -129,5 +131,5 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return [...voiceItems, ...menu.items.flatMap((item) => toPaletteItem(item) ?? [])];
 }

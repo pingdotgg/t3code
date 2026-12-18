@@ -594,6 +594,8 @@ export function createReadAloudController(
       };
     },
     stop,
+    /** Makes speech outside any reading: the controller neither tracks nor stops what it returns. */
+    prepare,
     pause() {
       if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
         return;

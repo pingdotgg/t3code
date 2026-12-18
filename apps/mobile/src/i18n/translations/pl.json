@@ -16247,5 +16247,62 @@
   "40fe736eccbb61b4": "Nowe czaty trafiają na komputer z najmniejszą liczbą aktywnych sesji Linear. Potoki i już działające czaty zostają tam, gdzie są.",
   "26ae99e654c28a70": "Ten komputer",
   "d1c9c39c19f492cc": "Wymaga powiązania z pełnym dostępem",
-  "f5597a1137d32a3f": "Powiązanie wygasło"
+  "f5597a1137d32a3f": "Powiązanie wygasło",
+  "02e4d73e7835d2a1": "Komunikaty głosowe dozwolone",
+  "4e140fa96c902798": "Komunikaty głosowe wyłączone w tym czacie",
+  "79c76abeed1d8415": "Oczekiwanie…",
+  "e28e89af443a9896": ["Odtworzono na urządzeniu ", ["device"]],
+  "3c5aaa3bed593e41": "Nie odtworzono",
+  "b16d92729ae8f775": "Komunikaty głosowe",
+  "d02b7a846fcf843b": "Odtwarzaj komunikaty głosowe agentów na tym urządzeniu",
+  "d2fab71abc33a305": "Wyłącz komunikaty głosowe",
+  "03885126447a7174": "Włącz komunikaty głosowe",
+  "2f5746b886ebb347": "Pozwolić agentowi mówić do Ciebie na głos w tym czacie?",
+  "0215c586c453ee8e": "Wypowiada krótkie zdania na ostatnio używanym urządzeniu i zawsze pokazuje je też jako tekst. Możesz to ponownie wyłączyć w menu czatu.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odtworzono ", ["count"], " komunikaty głosowe"],
+        "many": ["Odtworzono ", ["count"], " komunikatów głosowych"],
+        "one": ["Odtworzono ", ["count"], " komunikat głosowy"],
+        "other": ["Odtworzono ", ["count"], " komunikatów głosowych"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano odtworzyć ", ["count"], " komunikaty głosowe"],
+        "many": ["Próbowano odtworzyć ", ["count"], " komunikatów głosowych"],
+        "one": ["Próbowano odtworzyć ", ["count"], " komunikat głosowy"],
+        "other": ["Próbowano odtworzyć ", ["count"], " komunikatów głosowych"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Prośba o komunikaty głosowe zamknięta bez odpowiedzi",
+  "7e8d6b35f4e28fac": "Na tę prośbę o komunikaty głosowe już odpowiedziano.",
+  "1172bab994ef188b": "Ta prośba o komunikaty głosowe już nie istnieje.",
+  "ddef7ead5e0ffb85": "Nie udało się zapisać odpowiedzi. Spróbuj ponownie.",
+  "2368638ff2814002": "Nie odtworzono: komunikaty głosowe są wyłączone w tym czacie",
+  "43d5893c3d5a00ac": "Nie odtworzono: brak odpowiedzi na prośbę o komunikaty głosowe",
+  "92d0cd0dc8ea02ea": "Nie odtworzono: nikt nie słucha w tym wątku",
+  "77b5814995d8e5ac": "Nie odtworzono: żadne urządzenie nie było ostatnio aktywne",
+  "3f1323f4558b3311": ["Nie odtworzono: urządzenie ", ["device"], " nie jest już połączone"],
+  "3d89e06d5fa0865c": ["Nie odtworzono: urządzenie ", ["device"], " nie odpowiedziało"],
+  "29e39a887fd99957": ["Nie odtworzono: urządzenie ", ["device"], " działa w tle"],
+  "6711d39d811e8323": [
+    "Nie odtworzono: komunikaty głosowe są wyłączone na urządzeniu ",
+    ["device"]
+  ],
+  "9ad454548e01a190": [
+    "Nie odtworzono: urządzenie ",
+    ["device"],
+    " blokuje dźwięk do czasu interakcji ze stroną"
+  ],
+  "dfbb83681f23e0da": ["Nie odtworzono: urządzenie ", ["device"], " nie mogło odtworzyć dźwięku"],
+  "3c4c1cc52031f91f": "Tylko ktoś, kto może uruchamiać agentów na tym komputerze, może na nią odpowiedzieć."
 }

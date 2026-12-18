@@ -974,6 +974,19 @@ export function ReadAloudSettingsSection() {
           />
         </>
       )}
+      <SettingsRow
+        title={gt`Speak agent voice updates on this device`}
+        description={gt`When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off.`}
+        control={
+          <Switch
+            aria-label={gt`Speak agent voice updates on this device`}
+            checked={settings.speakAgentUpdates}
+            onCheckedChange={(speakAgentUpdates) =>
+              void updateClientSettings({ readAloud: { ...settings, speakAgentUpdates } })
+            }
+          />
+        }
+      />
     </SettingsSection>
   );
 }

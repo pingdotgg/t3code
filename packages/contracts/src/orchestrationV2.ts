@@ -2078,6 +2078,21 @@ const OrchestrationV2SecretRequestFields = {
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
+export const OrchestrationV2VoiceConsentStatus = Schema.Literals([
+  "pending",
+  "allowed",
+  "declined",
+  "cancelled",
+  "timed_out",
+]);
+export type OrchestrationV2VoiceConsentStatus = typeof OrchestrationV2VoiceConsentStatus.Type;
+
+/** An agent asked to talk out loud in this chat. The answer sets the chat's voice state. */
+const OrchestrationV2VoiceConsentFields = {
+  type: Schema.Literal("voice_consent_request"),
+  voiceStatus: OrchestrationV2VoiceConsentStatus,
+} as const;
+
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
   "pending",
   "linked",
@@ -2377,6 +2392,10 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       ...OrchestrationV2LinkRequestFields,
+    }),
+    Schema.Struct({
+      ...base,
+      ...OrchestrationV2VoiceConsentFields,
     }),
     Schema.Struct({
       ...base,
@@ -4323,6 +4342,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+  }),
+  /** Internal so no client can allow voice without the chat's voice state changing. */
+  Schema.Struct({
+    type: Schema.Literal("voice_consent_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    voiceStatus: OrchestrationV2VoiceConsentStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({

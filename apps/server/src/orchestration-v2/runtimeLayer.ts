@@ -72,6 +72,7 @@ import * as PipelineService from "../pipelines/PipelineService.ts";
 import * as PipelineStore from "../pipelines/PipelineStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as VoiceUpdates from "../voiceUpdates/VoiceUpdates.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -325,6 +326,10 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+// The agent's tool speaks through it and the socket answers for devices: one instance serves both.
+const layerVoiceUpdatesProvided = VoiceUpdates.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -459,6 +464,7 @@ export const layerProduction = Layer.mergeAll(
   layerPipelineProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
+  layerVoiceUpdatesProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),

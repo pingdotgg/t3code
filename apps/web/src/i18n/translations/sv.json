@@ -24529,5 +24529,57 @@
   "f5597a1137d32a3f": "Länken har gått ut",
   "4155ae235c0f260c": "Det gick inte att spara datorerna.",
   "fb011cfbc70f709e": "Datorer som tar Linear-arbete",
-  "f5f19f8f99232c2d": "Nya chattar går till den dator som har minst antal aktiva Linear-sessioner. Pipelines och chattar som redan körs stannar där de är."
+  "f5f19f8f99232c2d": "Nya chattar går till den dator som har minst antal aktiva Linear-sessioner. Pipelines och chattar som redan körs stannar där de är.",
+  "02e4d73e7835d2a1": "Röstuppdateringar tillåtna",
+  "4e140fa96c902798": "Röstuppdateringar av i den här chatten",
+  "79c76abeed1d8415": "Väntar…",
+  "e28e89af443a9896": ["Uppläst på ", ["device"]],
+  "3c5aaa3bed593e41": "Inte uppläst",
+  "b16d92729ae8f775": "Röstuppdateringar",
+  "6a9680efb98fd345": "Stäng av röstuppdateringar för den här chatten",
+  "0e12dd03ea5d112a": "Slå på röstuppdateringar för den här chatten",
+  "2f5746b886ebb347": "Låta agenten prata högt med dig i den här chatten?",
+  "97666b425c38c7a0": "Den säger korta meningar på enheten du använde senast och visar dem alltid även som text. Du kan stänga av det igen i kommandopaletten.",
+  "d02b7a846fcf843b": "Spela upp agenters röstuppdateringar på den här enheten",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste upp ", ["count"], " röstuppdatering"],
+        "other": ["Läste upp ", ["count"], " röstuppdateringar"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa upp ", ["count"], " röstuppdatering"],
+        "other": ["Försökte läsa upp ", ["count"], " röstuppdateringar"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Röstförfrågan stängdes utan svar",
+  "7e8d6b35f4e28fac": "Den här röstförfrågan har redan besvarats.",
+  "1172bab994ef188b": "Den här röstförfrågan finns inte längre.",
+  "ddef7ead5e0ffb85": "Det gick inte att spara svaret. Försök igen.",
+  "2368638ff2814002": "Inte uppläst: röstuppdateringar är av i den här chatten",
+  "43d5893c3d5a00ac": "Inte uppläst: inget svar på röstförfrågan",
+  "92d0cd0dc8ea02ea": "Inte uppläst: ingen lyssnar i den här tråden",
+  "77b5814995d8e5ac": "Inte uppläst: ingen enhet var aktiv nyligen",
+  "3f1323f4558b3311": ["Inte uppläst: ", ["device"], " är inte längre ansluten"],
+  "3d89e06d5fa0865c": ["Inte uppläst: ", ["device"], " svarade inte"],
+  "29e39a887fd99957": ["Inte uppläst: ", ["device"], " är i bakgrunden"],
+  "6711d39d811e8323": ["Inte uppläst: röstuppdateringar är av på ", ["device"]],
+  "9ad454548e01a190": [
+    "Inte uppläst: ",
+    ["device"],
+    " blockerade ljud tills du interagerar med sidan"
+  ],
+  "dfbb83681f23e0da": ["Inte uppläst: ", ["device"], " kunde inte spela upp ljudet"],
+  "ab82fb09718126e5": "Röstuppdateringar är på. Klicka för att stänga av dem.",
+  "3c4c1cc52031f91f": "Bara den som kan köra agenter på den här datorn kan svara på den.",
+  "23774e172638f742": "När en agent säger en kort mening högt spelas den upp här om det här är enheten du använde senast. Din uppläsningsröst används, eller systemrösten när uppläsning är av."
 }

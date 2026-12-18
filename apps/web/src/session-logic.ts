@@ -27,6 +27,8 @@ import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
+  spokenFromToolItem,
+  type SpokenOutcome,
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -132,6 +134,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
+      readonly spoken?: SpokenOutcome;
     }
   | {
       readonly id: string;
@@ -293,6 +296,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "feedback_request",
   "handoff_request",
   "link_request",
+  "voice_consent_request",
   "subagent",
 ]);
 
@@ -768,10 +772,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
+    // A spoken line shows whatever became of the audio, so it shows while the call still runs.
+    const spoken = item.type === "dynamic_tool" ? spokenFromToolItem(item) : undefined;
     const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
+      spoken !== undefined
+        ? spoken.message
+        : item.type === "dynamic_tool" && item.status === "completed"
+          ? sentMessageFromToolItem(item)
+          : undefined;
     if (sentMessage !== undefined) {
       entries.push({
         id: item.id,
@@ -780,6 +788,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         text: sentMessage,
+        ...(spoken === undefined ? {} : { spoken: spoken.outcome }),
         ...attemptMetadata,
       });
       continue;

@@ -175,6 +175,7 @@ import * as LinearAgentService from "./linearAgent/LinearAgentService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
+import * as VoiceUpdates from "./voiceUpdates/VoiceUpdates.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -2157,6 +2158,7 @@ export const layerWsRpc = (
       const pipelines = yield* PipelineService.PipelineService;
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const voiceUpdates = yield* VoiceUpdates.VoiceUpdates;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -2171,6 +2173,10 @@ export const layerWsRpc = (
       const random = yield* SecureRandom.SecureRandom;
       // RPC client ids are only unique within one socket; terminals share viewers across sockets.
       const terminalViewerPrefix = yield* random.uuidV4();
+      // One id per socket: the device that answers for this connection when an agent speaks.
+      const voiceConnectionId = yield* random.uuidV4();
+      // Only a session that may steer threads can be spoken to, so guest links never are.
+      const canHearVoiceUpdates = currentSession.scopes.includes(AuthOrchestrationOperateScope);
       const terminalViewerId = (metadata: { readonly client: { readonly id: number } }) =>
         `${terminalViewerPrefix}:${metadata.client.id}`;
       const serverCommandId = (tag: string) =>
@@ -3429,6 +3435,15 @@ export const layerWsRpc = (
             Effect.andThen(secretRequests.answer(input)),
           ),
         [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
+        [WS_METHODS.voiceUpdatesReportActive]: (input) =>
+          canHearVoiceUpdates ? voiceUpdates.reportActive(voiceConnectionId, input) : Effect.void,
+        [WS_METHODS.voiceUpdatesSubscribe]: (_input) => voiceUpdates.subscribe(voiceConnectionId),
+        [WS_METHODS.voiceUpdatesGetThreadState]: (input) =>
+          Effect.map(voiceUpdates.getThreadState(input.threadId), (state) => ({ state })),
+        [WS_METHODS.voiceUpdatesSetThreadState]: (input) =>
+          voiceUpdates.setThreadState(input.threadId, input.state),
+        [WS_METHODS.voiceUpdatesAnswerConsent]: (input) => voiceUpdates.answerConsent(input),
+        [WS_METHODS.voiceUpdatesAck]: (input) => voiceUpdates.ack(voiceConnectionId, input),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),

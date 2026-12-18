@@ -236,6 +236,43 @@ only commits. `main` stays as it was.
   links. On a conflict keep the fork's file whole. Take nothing from upstream's version, except to
   add a newly supported agent to the list. Leave `.github/readme/` as upstream has it.
 
+- **Voice updates.** The `speak_to_user` MCP tool, per-chat consent and device routing live in
+  `apps/server/src/voiceUpdates/`, with `VoiceUpdatesSchema.ts` for `ensureForkSchema`, wire types
+  in `packages/contracts/src/voiceUpdates.ts`, failure texts in `packages/shared/src/voiceUpdatesText.ts`
+  (the server writes them, clients parse them back), the client side in
+  `packages/client-runtime/src/voiceUpdates/`, and `apps/{web,mobile}/src/voice/`. The feature skips
+  `apps/mobile-nitro` on purpose, so the rule above has this one exception. Claude's own Agent-tool
+  subagents reach MCP under the parent thread and can speak; only `delegate_task` children are refused.
+  On a conflict keep both sides; the fork lines are small and self-contained:
+  - **Turn item `voice_consent_request`:** `orchestrationV2.ts` (item, status, record command),
+    `Orchestrator.ts` (`dispatchVoiceConsentRecord`, and `dismissPendingSecretRequests` also cancels
+    voice cards), `ProjectionStore.ts` (`getRunCardRecords` card type, `secretRequestAsPendingInput`,
+    `waitsOnUser`, the shell SQL `secret.type IN (...)`, `INLINE_TOOL_NAME` keeps `speak_to_user`
+    inline), `ProviderRuntimeRecoveryService.ts`, `turnFoldReplies.ts`, `agentAwareness.ts`,
+    `threadFeed.ts`, web `TimelineV2EventRow.tsx`, mobile `ThreadFeed.tsx`, and
+    `SecretRequestRecord.test.ts`.
+  - **Tool and rows:** message toolkit `tools.ts`/`handlers.ts`, `OrchestratorMcpService.ts`,
+    `ClaudeAdapterV2.ts` (read-only tool list), `orchestrationInstructions.ts`,
+    `agentContextBudget.json` with `AgentContextBudget.test.ts` (one more always-loaded tool),
+    `toolOutput.ts` (`spokenFromToolItem`), `t3McpToolPresentation.ts`, `t3ToolSummary.ts`, web
+    `session-logic.ts`, `MessagesTimeline.logic.ts`, `TimelineAssistantRows.tsx`, and OpenCode v2
+    Code Mode (`toolItems.ts` `openCodeCodeModeSpokenMessages`, a loop in `v2/adapter.ts`, and its
+    case in `OpenCode2AdapterV2.test.ts`) so a nested call still shows its spoken row.
+  - **RPC:** `rpc.ts`, `ws.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`,
+    `clientRpcPermissions.ts`, client-runtime `rpc/client.ts` and `package.json` exports, shared
+    `package.json` exports, contracts `index.ts`, `runtimeLayer.ts`, `Migrations.ts` (schema hook),
+    and the layer mocks in `ws.test.ts`, `core.test.ts` and the wire benchmark.
+  - **Clients:** web and mobile `connection/runtime.ts` (mount the voice layer), mobile `App.tsx`
+    (touch presence), `ThreadHeader.tsx` (menu toggle), `AppSymbol.android.tsx`, web
+    `ComposerControlsBar.tsx` (switch shown only while voice is on) and
+    `CommandPaletteThreadActions.tsx` (a spread of `useVoiceUpdatesPaletteItems`).
+  - **Read aloud:** `ReadAloudSettings.speakAgentUpdates` in contracts `readAloud.ts`, the settings
+    rows in web `ReadAloudSettingsSection.tsx` and mobile `ReadAloudSection.tsx`, mobile
+    `mobile-preferences.ts` (decodes saved settings), client-runtime `readAloud.ts` exposes `prepare`
+    on the controller (web plays through it), and mobile `features/read-aloud/playback.ts` wraps its
+    playback in `readAloudPlayback(owner)` so a voice line never drives the read-aloud controller.
+  - **i18n:** new keys are appended at the end of each catalog; keep both sides' keys.
+
 ### Schema rule
 
 Fork tables and columns are never created by a numbered migration. The migrator would later treat an

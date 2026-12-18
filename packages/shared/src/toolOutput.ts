@@ -21,6 +21,12 @@ export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
+export const SPEAK_TO_USER_TOOL_NAME = "speak_to_user";
+/** One or two sentences: a spoken line, not a document. */
+export const SPEAK_TO_USER_MAX_LENGTH = 300;
+const SPOKEN_ERROR_MAX_LENGTH = 400;
+const SPOKEN_DEVICE_MAX_LENGTH = 64;
+
 const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
@@ -42,6 +48,8 @@ interface ResultReadBudget {
 interface ResultEnvelope {
   data?: Record<PropertyKey, unknown>;
   failed: boolean;
+  /** The first plain-text block, which is all a failed tool call says. */
+  text?: string;
 }
 
 interface CompactToolOutput {
@@ -62,6 +70,10 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  /** `speak_to_user` only: the device that played the line. */
+  spokenOn?: string;
+  /** `speak_to_user` only: why nothing was spoken. */
+  spokenError?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -83,7 +95,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     try {
       return readResult(JSON.parse(value), budget, depth + 1);
     } catch {
-      return { failed: false };
+      return { failed: false, text: value };
     }
   }
   if (Array.isArray(value)) {
@@ -93,6 +105,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     }
     let data: ResultEnvelope["data"];
     let failed = false;
+    let firstText: string | undefined;
     for (const block of value) {
       const text = Predicate.isObject(block) ? block.text : undefined;
       const result = readResult(
@@ -102,9 +115,14 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
       );
       data ??= result.data;
       failed ||= result.failed;
+      firstText ??= result.text;
       if (budget.exceeded) break;
     }
-    return { ...(data === undefined ? {} : { data }), failed };
+    return {
+      ...(data === undefined ? {} : { data }),
+      failed,
+      ...(firstText === undefined ? {} : { text: firstText }),
+    };
   }
   if (!Predicate.isObject(value)) return { failed: false };
   const failed =
@@ -123,6 +141,26 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     return { ...nested, failed: failed || nested.failed };
   }
   return { data: value, failed };
+}
+
+const ERROR_TEXT_PREFIX = "Error: ";
+
+// A stored compact result keeps its reason under `spokenError`; a raw failure carries `message`,
+// as an object or as JSON text.
+function spokenReason(
+  data: { readonly [key: string]: unknown } | undefined,
+  text: string | undefined,
+): string | undefined {
+  let message: unknown = data?.spokenError ?? data?.message;
+  if (message === undefined && text !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      message = Predicate.isObject(parsed) ? parsed.message : undefined;
+    } catch {
+      message = text;
+    }
+  }
+  return typeof message === "string" && message.trim() !== "" ? message.trim() : undefined;
 }
 
 function boundedId(value: unknown): string | undefined {
@@ -161,6 +199,26 @@ export function compactDynamicToolOutput(
   const result = readResult(value, budget);
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
+  if (resolveT3McpToolId(toolName) === SPEAK_TO_USER_TOOL_NAME && !budget.exceeded) {
+    const spokenOn = result.failed ? undefined : data?.spokenOn;
+    if (
+      typeof spokenOn === "string" &&
+      spokenOn.trim() !== "" &&
+      spokenOn.length <= SPOKEN_DEVICE_MAX_LENGTH
+    ) {
+      output.spokenOn = spokenOn;
+    }
+    // Claude stores a tool failure as the plain string `Error: {"message": …}`, so it never reads as failed.
+    const errorText = result.text?.startsWith(ERROR_TEXT_PREFIX)
+      ? result.text.slice(ERROR_TEXT_PREFIX.length)
+      : undefined;
+    if (errorText !== undefined) output.isError = true;
+    const reason =
+      result.failed || errorText !== undefined
+        ? spokenReason(data, errorText ?? result.text)
+        : undefined;
+    if (reason !== undefined) output.spokenError = reason.slice(0, SPOKEN_ERROR_MAX_LENGTH);
+  }
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
@@ -288,6 +346,60 @@ export function sentMessageFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.sentMessage;
+}
+
+export type SpokenOutcome =
+  | { readonly state: "waiting" }
+  | { readonly state: "spoken"; readonly device: string }
+  | { readonly state: "not_spoken"; readonly reason: string | undefined }
+  | { readonly state: "unknown" };
+
+export function spokenOutcomesEqual(
+  a: SpokenOutcome | undefined,
+  b: SpokenOutcome | undefined,
+): boolean {
+  if (a?.state === "spoken" && b?.state === "spoken") return a.device === b.device;
+  if (a?.state === "not_spoken" && b?.state === "not_spoken") return a.reason === b.reason;
+  return a?.state === b?.state;
+}
+
+/**
+ * A `speak_to_user` call as clients show it: the line, and what became of the audio. The line comes
+ * from the call's input, so a call that failed still shows what the agent tried to say.
+ */
+export function spokenFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly status?: string | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): { readonly message: string; readonly outcome: SpokenOutcome } | undefined {
+  if (resolveT3McpToolId(item.toolName) !== SPEAK_TO_USER_TOOL_NAME) return undefined;
+  let input = item.input;
+  if (typeof input === "string") {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return undefined;
+    }
+  }
+  const message = Predicate.isObject(input) ? input.message : undefined;
+  if (typeof message !== "string" || message.trim() === "") return undefined;
+  if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
+    return { message, outcome: { state: "waiting" } };
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.spokenOn !== undefined) {
+    return { message, outcome: { state: "spoken", device: output.spokenOn } };
+  }
+  if (
+    output?.isError === true ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted"
+  ) {
+    return { message, outcome: { state: "not_spoken", reason: output?.spokenError } };
+  }
+  return { message, outcome: { state: "unknown" } };
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

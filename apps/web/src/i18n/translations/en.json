@@ -24382,5 +24382,57 @@
   "f5597a1137d32a3f": "Link expired",
   "4155ae235c0f260c": "Could not save the machines.",
   "fb011cfbc70f709e": "Machines that take Linear work",
-  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are."
+  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
+  "02e4d73e7835d2a1": "Voice updates allowed",
+  "4e140fa96c902798": "Voice updates off in this chat",
+  "79c76abeed1d8415": "Waiting…",
+  "e28e89af443a9896": ["Spoken on ", ["device"]],
+  "3c5aaa3bed593e41": "Not spoken",
+  "b16d92729ae8f775": "Voice updates",
+  "6a9680efb98fd345": "Turn voice updates off for this chat",
+  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
+  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
+  "97666b425c38c7a0": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the command palette.",
+  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Spoke ", ["count"], " voice update"],
+        "other": ["Spoke ", ["count"], " voice updates"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to speak ", ["count"], " voice update"],
+        "other": ["Tried to speak ", ["count"], " voice updates"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
+  "7e8d6b35f4e28fac": "This voice request was already answered.",
+  "1172bab994ef188b": "This voice request no longer exists.",
+  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
+  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
+  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
+  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
+  "77b5814995d8e5ac": "Not spoken: no device was active recently",
+  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
+  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
+  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
+  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "9ad454548e01a190": [
+    "Not spoken: ",
+    ["device"],
+    " blocked audio until you interact with the page"
+  ],
+  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
+  "ab82fb09718126e5": "Voice updates are on. Click to turn them off.",
+  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it.",
+  "23774e172638f742": "When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off."
 }

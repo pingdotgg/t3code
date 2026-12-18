@@ -23,20 +23,30 @@ import { createAudioPlaybackSession, disposeAudioPlayer } from "../../lib/audioS
 import { uuidv4 } from "../../lib/uuid";
 import { runSpeech } from "../voice-input/voiceDestination";
 
-function pauseInBackground(settings: ReadAloudSettings) {
+/** Hears when the platform pauses or resumes playback: read aloud, or a voice update. */
+export type ReadAloudOwner = Pick<
+  ReturnType<typeof createReadAloudController>,
+  "pause" | "resume" | "getSnapshot"
+>;
+
+function pauseInBackground(settings: ReadAloudSettings, owner: ReadAloudOwner) {
   const shouldPause = !settings.backgroundPlayback && AppState.currentState !== "active";
-  if (shouldPause) readAloudController.pause();
+  if (shouldPause) owner.pause();
   return shouldPause;
 }
 
-function watchForeground(settings: ReadAloudSettings) {
+function watchForeground(settings: ReadAloudSettings, owner: ReadAloudOwner) {
   const subscription = AppState.addEventListener("change", (state) => {
-    if (!settings.backgroundPlayback && state !== "active") readAloudController.pause();
+    if (!settings.backgroundPlayback && state !== "active") owner.pause();
   });
   return () => subscription.remove();
 }
 
-function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayback {
+function systemPlayback(
+  text: string,
+  settings: ReadAloudSettings,
+  owner: ReadAloudOwner,
+): SpeechPlayback {
   let done: () => void = () => {};
   let fail: (error: Error) => void = () => {};
   const finished = new Promise<void>((resolve, reject) => {
@@ -49,7 +59,7 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
   const listeners = new Set<(word: SpokenWord | null) => void>();
   const player = {
     play() {
-      if (pauseInBackground(settings)) return;
+      if (pauseInBackground(settings, owner)) return;
       if (started && Platform.OS === "ios") {
         void Speech.resume().catch(fail);
         return;
@@ -84,18 +94,18 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
       }
     },
   };
-  const stopWatching = watchForeground(settings);
+  const stopWatching = watchForeground(settings, owner);
   const session = createAudioPlaybackSession(
     player,
     false,
     (requested) => {
-      if (!requested) readAloudController.pause();
+      if (!requested) owner.pause();
     },
     settings.backgroundPlayback,
   );
   return {
     play: async () => {
-      if (pauseInBackground(settings)) return;
+      if (pauseInBackground(settings, owner)) return;
       if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
     },
     pause: () => session.pause(),
@@ -164,16 +174,23 @@ function prepareReadAloudMath(markdown: string): Promise<SpeakMath> | undefined 
   );
 }
 
-export const readAloudController = createReadAloudController(
-  async (text, settings, signal, from) => {
+/** Plays speech in the read-aloud engine; voice updates play through it with their own owner. */
+export function readAloudPlayback(
+  owner: ReadAloudOwner,
+): Parameters<typeof createReadAloudController>[0] {
+  return async (text, settings, signal, from) => {
     if (settings.provider === "system") {
       const voices =
         settings.voice || Platform.OS === "android" ? await Speech.getAvailableVoicesAsync() : [];
       signal.throwIfAborted();
-      return systemPlayback(text, {
-        ...settings,
-        voice: voices.some((voice) => voice.identifier === settings.voice) ? settings.voice : "",
-      });
+      return systemPlayback(
+        text,
+        {
+          ...settings,
+          voice: voices.some((voice) => voice.identifier === settings.voice) ? settings.voice : "",
+        },
+        owner,
+      );
     }
     const speech = await environmentReadAloud.start(text, settings, signal, from);
     const rate = speech.rate(settings.speed);
@@ -187,11 +204,11 @@ export const readAloudController = createReadAloudController(
     if (rate !== 1) player.setPlaybackRate(rate);
     // Where in the speech the player's audio starts: Android opens it again to seek.
     let opensAt = 0;
-    const stopWatching = watchForeground(settings);
+    const stopWatching = watchForeground(settings, owner);
     const session = createAudioPlaybackSession(
       {
         play() {
-          if (!pauseInBackground(settings)) player.play();
+          if (!pauseInBackground(settings, owner)) player.play();
         },
         pause: (deactivateSession) => player.pause(deactivateSession),
       },
@@ -199,7 +216,7 @@ export const readAloudController = createReadAloudController(
       (requested, reason) => {
         if (!requested) {
           if (reason !== "pause") player.setActiveForLockScreen(false);
-          readAloudController.pause();
+          owner.pause();
         }
       },
       settings.backgroundPlayback,
@@ -225,12 +242,8 @@ export const readAloudController = createReadAloudController(
         timed?.refresh();
         if (status.didJustFinish) resolve();
         else if (status.error) reject(new Error("Could not play the generated speech."));
-        else if (
-          status.playing &&
-          session.requested &&
-          readAloudController.getSnapshot().status === "paused"
-        )
-          void readAloudController.resume();
+        else if (status.playing && session.requested && owner.getSnapshot().status === "paused")
+          void owner.resume();
         else if (
           session.requested &&
           status.isLoaded &&
@@ -241,14 +254,14 @@ export const readAloudController = createReadAloudController(
           !status.playing &&
           !status.isBuffering &&
           status.timeControlStatus === "paused" &&
-          readAloudController.getSnapshot().status === "playing"
+          owner.getSnapshot().status === "playing"
         )
-          readAloudController.pause();
+          owner.pause();
       });
     });
     return {
       play: async () => {
-        if (pauseInBackground(settings)) return;
+        if (pauseInBackground(settings, owner)) return;
         if (settings.backgroundPlayback)
           player.setActiveForLockScreen(true, { title: "T3 Code", artist: "Read aloud" });
         if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
@@ -290,7 +303,15 @@ export const readAloudController = createReadAloudController(
           }),
       levels: (listener) => timedWords().followLevels(listener),
     };
-  },
+  };
+}
+
+export const readAloudController = createReadAloudController(
+  readAloudPlayback({
+    pause: () => readAloudController.pause(),
+    resume: () => readAloudController.resume(),
+    getSnapshot: () => readAloudController.getSnapshot(),
+  }),
   m,
   prepareReadAloudMath,
 );
