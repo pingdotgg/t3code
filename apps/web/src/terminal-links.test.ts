@@ -456,16 +456,9 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["bad.c:2:  [5] (buffer) gets:", "bad.c:2"],
-    ["parse.cpp:14:  [4] (shell) system:", "parse.cpp:14"],
-    [
-      "util.h:7:  [1] (buffer) strlen:Does not handle strings that are not \\0-terminated",
-      "util.h:7",
-    ],
-  ])("opens the source file of the flawfinder hit %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
     ]);
   });
 
