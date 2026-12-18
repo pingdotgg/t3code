@@ -5,8 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
+import { OtlpExporter } from "effect/observability";
+import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import {
@@ -95,6 +98,13 @@ describe("nonInterferingTracer", () => {
   );
 });
 
+const testRelay = (isEnabled: () => boolean) =>
+  layer(
+    { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
+    { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
+    { isEnabled },
+  );
+
 it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtFlush) => {
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   let enabled = true;
@@ -111,13 +121,7 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     withRelayClientTracing,
     Effect.andThen(Effect.sync(() => (enabled = enabledAtFlush))),
     Layer.effectDiscard,
-    Layer.provide(
-      layer(
-        { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
-        { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
-        { isEnabled: () => enabled },
-      ),
-    ),
+    Layer.provide(testRelay(() => enabled)),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn)),
     Layer.provide(
@@ -140,6 +144,60 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     ),
   );
 });
+
+it.effect("repairs untimed relay spans and preserves durations on a skewed host", () =>
+  Effect.gen(function* () {
+    const date = "Fri, 18 Dec 2026 12:00:00 GMT";
+    const serverMs = Date.parse(date);
+    const localMs = serverMs + 3_600_000;
+    const batches: Array<unknown> = [];
+    const capture: typeof fetch = async (_, init) => {
+      batches.push(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)));
+      return new Response(null, { status: 202, headers: batches.length === 1 ? { date } : {} });
+    };
+    yield* TestClock.setTime(localMs);
+    yield* Effect.gen(function* () {
+      const flusher = yield* OtlpExporter.Flusher;
+      yield* Effect.void.pipe(
+        Effect.withSpan("untimed"),
+        Effect.provideService(References.TracerTimingEnabled, false),
+        withRelayClientTracing,
+      );
+      yield* flusher.flush.pipe(
+        Effect.andThen(TestClock.adjust("50 millis")),
+        Effect.withSpan("during-sync"),
+        withRelayClientTracing,
+      );
+      yield* TestClock.adjust("6 minutes");
+      yield* TestClock.adjust("50 millis").pipe(Effect.withSpan("timed"), withRelayClientTracing);
+    }).pipe(
+      Layer.effectDiscard,
+      Layer.provide(
+        Layer.merge(
+          OtlpExporter.layerFlusher,
+          testRelay(() => true),
+        ),
+      ),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, capture)),
+      Layer.build,
+      Effect.scoped,
+    );
+    const span = (name: string, start: number, end: number) => ({
+      name,
+      startTimeUnixNano: String(BigInt(start) * 1_000_000n),
+      endTimeUnixNano: String(BigInt(end) * 1_000_000n),
+    });
+    const batch = (...spans: Array<ReturnType<typeof span>>) => ({
+      resourceSpans: [{ scopeSpans: [{ spans }] }],
+    });
+    expect(batches).toMatchObject([
+      batch(span("untimed", localMs, localMs)),
+      batch(span("during-sync", localMs, localMs + 50)),
+      batch(span("timed", serverMs + 360_050, serverMs + 360_100)),
+    ]);
+  }),
+);
 
 describe("withLocalTracing", () => {
   it.effect("keeps local work inside a relay span off the product tracer", () =>
