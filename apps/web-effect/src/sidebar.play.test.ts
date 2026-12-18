@@ -424,12 +424,12 @@ it.effect("archiving the open thread opens a draft in its own project", () => {
   );
 });
 
-it.effect("remembers recent thread searches and fills the field from them", () =>
+it.effect("lists recent thread searches in place of threads while search is focused (#58774)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const search = HtmlLocator.label("Search threads");
-    const recent = HtmlLocator.role("button", { name: "Recent searches" });
-    yield* play.expect(recent).toBeAbsent();
+    const recent = HtmlLocator.role("listbox", { name: "Recent searches" });
+    const option = (name: string) => HtmlLocator.role("option", { name });
 
     // A search that finds nothing is kept once it is left, as is one that is used.
     yield* play.type(search, "no matching thread");
@@ -439,17 +439,32 @@ it.effect("remembers recent thread searches and fills the field from them", () =
     yield* play.keydown(search, "Enter");
     yield* play.click(HtmlLocator.role("button", { name: "Clear thread search" }));
 
-    yield* play.click(recent);
-    yield* play.expect(HtmlLocator.role("menuitem", { name: "no matching thread" })).toExist();
-    yield* play.click(HtmlLocator.role("menuitem", { name: "keybind" }));
-    yield* play.expect(search).toHaveValue("keybind");
+    yield* play.fire(search, "focus");
+    yield* play.expect(recent).toExist();
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
-    yield* play.keydown(search, "Escape");
-
-    yield* play.click(recent);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Clear search history" }));
-    yield* play.expect(search).toHaveValue("");
+    yield* play.expect(option("no matching thread")).toExist();
+    // The arrows move through the recent searches; Enter fills the field.
+    yield* play.keydown(search, "ArrowDown");
+    yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
+    yield* play.keydown(search, "Enter");
+    yield* play.expect(search).toHaveValue("keybind");
     yield* play.expect(recent).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Clear thread search" }));
+
+    yield* play.fire(search, "focus");
+    yield* play.click(option("no matching thread"));
+    yield* play.expect(search).toHaveValue("no matching thread");
+    yield* play.click(HtmlLocator.role("button", { name: "Clear thread search" }));
+
+    // Leaving the field brings the threads back.
+    yield* play.fire(search, "blur");
+    yield* play.expect(recent).toBeAbsent();
+    yield* play.expect(row("Try Effect UI")).toExist();
+
+    yield* play.fire(search, "focus");
+    yield* play.click(HtmlLocator.role("button", { name: "Clear search history" }));
+    yield* play.expect(recent).toBeAbsent();
+    yield* play.expect(row("Try Effect UI")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
