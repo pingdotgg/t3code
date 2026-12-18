@@ -21,6 +21,15 @@ final class KeyPanel: NSPanel {
 
 enum Rim { case plain, focused, listening, error }
 
+/// The pill with the agent's answer under it. Empty space between them lets clicks through.
+final class PillStack: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
+
 /// Frosted dark glass with a thin rim, after Skydive's composer. Drawn once per state change.
 final class PillBackground: NSView {
   private let glass = NSVisualEffectView()
@@ -49,7 +58,7 @@ final class PillBackground: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     if let field = hit as? NSTextField, field.isEditable { return field }
-    if hit is PillButton || hit is NSTextView { return hit }
+    if hit is PillButton || hit is NSTextView || hit is NSScroller { return hit }
     return hit == nil ? nil : self
   }
 
@@ -256,10 +265,18 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = true
     panel.becomesKeyOnlyIfNeeded = false
-    panel.contentView = background
+    panel.contentView = stack
     return panel
   }()
+  private let stack = PillStack()
   private let background = PillBackground()
+  /// The agent's answer, typed out under the pill as it arrives, as Skydive's are.
+  private let card = PillBackground()
+  private let answerScroll = NSScrollView()
+  private let answerView = NSTextView()
+  private var answer: [Character] = []
+  private var answerShown = 0
+  private var typing: Timer?
   private let mark = NSImageView(image: NSImage(data: Data(markSVG.utf8)) ?? NSImage())
   private let badge = NSImageView()
   private let label = NSTextField(labelWithString: "")
@@ -288,6 +305,11 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   private var heard: [String] = []
   private var heardPartial = ""
   private var sendHeard: DispatchWorkItem?
+  /// Words that leave a sentence hanging: after one, the pill waits longer before sending.
+  private static let unfinished: Set<String> = [
+    "a", "an", "the", "and", "or", "but", "so", "because", "for", "to", "of", "with", "in", "on", "at",
+    "from", "about", "like", "is", "was", "are", "if", "that", "which", "my", "your", "um", "uh",
+  ]
   private var heardText = ""
   /// The app that had the keyboard before the pill took it; it gets it back after a send.
   private var previousApp: NSRunningApplication?
@@ -321,6 +343,25 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       background.addSubview(view)
     }
     background.onReset = { [weak self] in self?.place(at: nil) }
+    card.onReset = { [weak self] in self?.place(at: nil) }
+    answerView.isEditable = false
+    answerView.isSelectable = true
+    answerView.drawsBackground = false
+    answerView.font = NSFont.systemFont(ofSize: 13.5)
+    answerView.textColor = srgb(0xF5F7FA)
+    answerView.textContainerInset = .zero
+    answerView.textContainer?.lineFragmentPadding = 0
+    answerView.isVerticallyResizable = true
+    answerView.isHorizontallyResizable = false
+    answerView.textContainer?.widthTracksTextView = true
+    answerScroll.documentView = answerView
+    answerScroll.drawsBackground = false
+    answerScroll.hasVerticalScroller = true
+    answerScroll.autohidesScrollers = true
+    answerScroll.scrollerStyle = .overlay
+    card.addSubview(answerScroll)
+    stack.addSubview(background)
+    stack.addSubview(card)
     NotificationCenter.default.addObserver(
       forName: NSWindow.didMoveNotification, object: panel, queue: .main
     ) { [weak self] _ in self?.userMoved() }
@@ -351,6 +392,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   /// It stays as a status line while the agent works or listens.
   func dismiss() {
     reply(["event": "closed"])
+    clearAnswer()
     composing = false
     field.stringValue = ""
     giveBackKeyboard()
@@ -377,7 +419,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     status = word
     guard panel.isVisible else { return }
     layout()
-    if !composing && !listening { fadeOut(after: 2.5) }
+    if !composing && !listening && answer.isEmpty { fadeOut(after: 2.5) }
   }
 
   func problem(_ text: String) {
@@ -408,7 +450,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     generation += 1
     let mine = generation
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-      guard generation == mine, !composing, !listening, !working else { return }
+      guard generation == mine, !composing, !listening, !working, answer.isEmpty else { return }
       NSAnimationContext.runAnimationGroup({ context in
         context.duration = delay == 0 ? 0.14 : 0.3
         context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
@@ -450,6 +492,8 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       right = listening ? [stop, mic] : [stop]
     } else if listening {
       right = [mic]
+    } else if !answer.isEmpty {
+      right = [close]
     }
     let inset: CGFloat = big ? 7 : 4
     let gap: CGFloat = big ? 6 : 6
@@ -533,18 +577,41 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: max(0, textRight - cursor), height: labelHeight)
     }
 
+    // The answer card hangs under the pill, as wide as the composer, up to a scrolling height.
+    let answering = answerShown > 0
+    let cardWidth = Self.composerWidth
+    let pad: CGFloat = 14
+    var cardHeight: CGFloat = 0
+    if answering, let container = answerView.textContainer, let manager = answerView.layoutManager {
+      container.containerSize = NSSize(width: cardWidth - pad * 2, height: .greatestFiniteMagnitude)
+      manager.ensureLayout(for: container)
+      cardHeight = min(260, ceil(manager.usedRect(for: container).height) + pad * 2 - 4)
+    }
+    card.isHidden = !answering
+    let fullWidth = answering ? max(w, cardWidth) : w
+    let fullHeight = answering ? h + 8 + cardHeight : h
+
     let anchor = top ?? workingWindowTop(on: screenUnderPointer())
-    var frame = NSRect(origin: cocoaPoint(CGPoint(x: anchor.x - w / 2, y: anchor.y + h)), size: NSSize(width: w, height: h))
+    var frame = NSRect(
+      origin: cocoaPoint(CGPoint(x: anchor.x - fullWidth / 2, y: anchor.y + fullHeight)),
+      size: NSSize(width: fullWidth, height: fullHeight))
     if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? panel.screen {
       let room = screen.visibleFrame.insetBy(dx: 4, dy: 4)
-      frame.origin.x = min(max(frame.minX, room.minX), room.maxX - w)
-      frame.origin.y = min(max(frame.minY, room.minY), room.maxY - h)
+      frame.origin.x = min(max(frame.minX, room.minX), room.maxX - fullWidth)
+      frame.origin.y = min(max(frame.minY, room.minY), room.maxY - fullHeight)
     }
     placing = true
     panel.setFrame(frame, display: true)
     placing = false
-    background.frame = NSRect(x: 0, y: 0, width: w, height: h)
+    stack.frame = NSRect(x: 0, y: 0, width: fullWidth, height: fullHeight)
+    background.frame = NSRect(x: (fullWidth - w) / 2, y: 0, width: w, height: h)
     background.needsLayout = true
+    if answering {
+      card.frame = NSRect(x: (fullWidth - cardWidth) / 2, y: h + 8, width: cardWidth, height: cardHeight)
+      answerScroll.frame = card.bounds.insetBy(dx: pad, dy: pad - 2)
+      answerView.frame.size.width = answerScroll.contentSize.width
+      card.needsLayout = true
+    }
     panel.invalidateShadow()
   }
 
@@ -579,10 +646,50 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   private func send(_ text: String) {
     failed = false
     if session.busy { stopSignal.set("steer") }
+    clearAnswer()
     reply(["event": "prompt", "text": text])
     working = true
     status = "Sending"
     present(anchorAgain: false)
+  }
+
+  // MARK: Answering
+
+  /// The agent's answer so far. It types out from where the last one left off, faster the further
+  /// behind it is, so it never trails the agent by more than a moment.
+  func agentAnswered(_ text: String) {
+    let next = Array(text)
+    if answerShown > next.count || Array(next.prefix(answerShown)) != Array(answer.prefix(answerShown)) {
+      answerShown = 0
+    }
+    answer = next
+    if answer.isEmpty { return clearAnswer() }
+    present(anchorAgain: !panel.isVisible)
+    guard typing == nil else { return }
+    typing = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.typeMore() }
+  }
+
+  private func typeMore() {
+    let left = answer.count - answerShown
+    guard left > 0 else {
+      typing?.invalidate()
+      typing = nil
+      return
+    }
+    answerShown += max(2, left / 18)
+    answerShown = min(answerShown, answer.count)
+    answerView.string = String(answer.prefix(answerShown))
+    layout()
+    answerView.scrollToEndOfDocument(nil)
+  }
+
+  private func clearAnswer() {
+    typing?.invalidate()
+    typing = nil
+    answer = []
+    answerShown = 0
+    answerView.string = ""
+    if panel.isVisible { layout() }
   }
 
   // MARK: Listening
@@ -634,7 +741,18 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     sendHeard?.cancel()
     let item = DispatchWorkItem { [weak self] in self?.flushHeard() }
     sendHeard = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+    DispatchQueue.main.asyncAfter(deadline: .now() + pause(after: shown), execute: item)
+  }
+
+  /// How long a silence ends the request. Mid-phrase, or on a word that leaves the sentence
+  /// hanging ("the question was for…"), the user is still thinking, so the pill waits longer.
+  private func pause(after words: String) -> TimeInterval {
+    let last = words.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map(String.init) ?? ""
+    let ended = words.last.map { ".?!".contains($0) } ?? false
+    if !heardPartial.isEmpty || Self.unfinished.contains(last) || words.hasSuffix(",") || words.hasSuffix("…") {
+      return 4
+    }
+    return ended ? 2 : 2.8
   }
 
   private func flushHeard() {

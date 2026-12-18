@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -36,6 +37,7 @@ const setup = (options: {
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
   }>;
+  readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
 }) => {
@@ -60,6 +62,7 @@ const setup = (options: {
   const sentTo: Array<{ threadId: string; text: string }> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
+  const replies: Array<string> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: (_display, _size, captureOptions) =>
@@ -73,6 +76,7 @@ const setup = (options: {
     exits: Stream.never,
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
+    reply: (text) => Effect.sync(() => void replies.push(text)),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
@@ -89,6 +93,7 @@ const setup = (options: {
         return ThreadId.make("thread-new");
       }),
     runs: options.runs === undefined ? Stream.never : Stream.fromQueue(options.runs),
+    answers: options.answers === undefined ? Stream.never : Stream.fromQueue(options.answers),
   });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
@@ -104,7 +109,7 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, interrupted, shell, captures, asked, sentTo, launched, statuses, layer };
+  return { sent, interrupted, shell, captures, asked, sentTo, launched, statuses, replies, layer };
 };
 
 describe("DesktopControl", () => {
@@ -242,9 +247,14 @@ describe("DesktopControl", () => {
           readonly threadId: ThreadId;
           readonly status: OrchestrationV2RunStatus;
         }>();
-        const { shell, sentTo, launched, statuses, layer } = setup({
+        const answers = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        const { shell, sentTo, launched, statuses, replies, layer } = setup({
           prompts,
           runs,
+          answers,
           act: { results: [{ status: "done" }], stopped: "steer" },
         });
         const ask = (text: string) => Queue.offer(prompts, { kind: "prompt", text });
@@ -279,6 +289,15 @@ describe("DesktopControl", () => {
             threadId: "thread-new",
             text: "and add lunch on Friday",
           });
+
+          // The session's answer shows under the pill as it streams; other threads' don't.
+          const answer = (threadId: string, text: string) =>
+            Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
+          yield* answer("thread-a", "Not the pill's thread.");
+          yield* answer("thread-new", "Lunch is");
+          yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");
+          yield* TestClock.adjust("200 millis");
+          expect(replies).toEqual(["Lunch is on Friday at 12:00."]);
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });

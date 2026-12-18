@@ -171,6 +171,8 @@ export class MacHelper extends Context.Service<
       working: boolean,
       text: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The agent's answer so far, shown on screen under the pill; empty clears it. */
+    readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
@@ -198,6 +200,8 @@ export class Turns extends Context.Service<
       readonly threadId: ThreadId;
       readonly status: OrchestrationV2RunStatus;
     }>;
+    /** Every assistant message as it streams: the whole text so far. */
+    readonly answers: Stream.Stream<{ readonly threadId: ThreadId; readonly text: string }>;
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
@@ -280,6 +284,13 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     runs: orchestrator.streamDomainEvents.pipe(
       Stream.filter((event) => event.type === "run.created" || event.type === "run.updated"),
       Stream.map((event) => ({ threadId: event.payload.threadId, status: event.payload.status })),
+      Stream.catchCause(() => Stream.empty),
+    ),
+    answers: orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "message.updated"),
+      Stream.map((event) => event.payload),
+      Stream.filter((message) => message.role === "assistant"),
+      Stream.map((message) => ({ threadId: message.threadId, text: message.text })),
       Stream.catchCause(() => Stream.empty),
     ),
     interrupt: Effect.fn("Turns.interrupt")(function* (threadId, reason) {
@@ -376,6 +387,19 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 };
 /** Restart a helper that ended on its own after this long. */
 const HELPER_RESTART = Duration.seconds(1);
+const ANSWER_BATCH = Duration.millis(120);
+
+/** An answer as the pill shows it: plain text, without Markdown's marks. */
+const plainAnswer = (markdown: string) =>
+  markdown
+    .replace(/^ {0,3}(```|~~~).*$/gm, "")
+    .replace(/^ {0,3}#{1,6}\s+/gm, "")
+    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
@@ -448,7 +472,25 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // While the pill is open, its requests go to one thread: the one using the desktop if it is
   // running, else the session's. Closing the pill ends the session; the next request starts a thread.
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
+  // The session's answers show on screen under the pill, as they stream. Updates come in bursts;
+  // only the latest of each short window reaches the helper, which waits behind a running batch.
+  const answered = yield* Ref.make("");
+  yield* turns.answers.pipe(
+    Stream.filterEffect(({ threadId }) =>
+      Ref.get(session).pipe(Effect.map((current) => current === threadId)),
+    ),
+    Stream.groupedWithin(256, ANSWER_BATCH),
+    Stream.runForEach((batch) =>
+      Effect.gen(function* () {
+        const text = plainAnswer(batch.at(-1)?.text ?? "");
+        if (text === "" || (yield* Ref.getAndSet(answered, text)) === text) return;
+        yield* helper.reply(text).pipe(Effect.ignore);
+      }),
+    ),
+    Effect.forkScoped,
+  );
   const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string) {
+    yield* Ref.set(answered, "");
     const using = yield* Ref.get(owner);
     const running = using !== undefined && (yield* turns.current(using))?.running === true;
     const target = running ? using : yield* Ref.get(session);
@@ -466,7 +508,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
   yield* helper.prompts.pipe(
     Stream.runForEach((event) =>
-      (event.kind === "closed" ? Ref.set(session, undefined) : onPrompt(event.text)).pipe(
+      (event.kind === "closed"
+        ? Ref.set(session, undefined).pipe(Effect.andThen(Ref.set(answered, "")))
+        : onPrompt(event.text)
+      ).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Desktop control could not take the pill's request", {
             reason: error.reason,
@@ -1064,6 +1109,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const openLauncher = request({ op: "launcher" }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const status = (working: boolean, text: string) =>
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
+  const reply = (text: string) =>
+    request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
 
   return MacHelper.of({
     info,
@@ -1075,6 +1122,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     exits: Stream.fromPubSub(exits),
     openLauncher,
     status,
+    reply,
   });
 });
 

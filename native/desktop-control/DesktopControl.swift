@@ -8,6 +8,7 @@
 //   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?,"ms"}],"stopped"?:REASON}
 //   {"id":4,"op":"launcher"}                      -> opens the pill's composer (Launcher.swift)
 //   {"id":5,"op":"status","working":B,"text":T}   -> the agent's turn: working, or over with a last word
+//   {"id":6,"op":"reply","text":T}               -> the agent's answer so far, typed out under the pill
 //
 // Lines without an "id" are events. {"event":"stop","reason":"escape"|"button"|"shortcut"} means the
 // user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Escape. A running
@@ -1332,6 +1333,10 @@ func handle(_ line: String) async {
     let working = request["working"] as? Bool ?? false
     let text = request["text"] as? String ?? (working ? "Thinking" : "Done")
     onMain { session.track(working: working, text: text) }
+    answer([:])
+  case "reply":
+    let text = request["text"] as? String ?? ""
+    onMain { launcher.agentAnswered(text) }
     answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
