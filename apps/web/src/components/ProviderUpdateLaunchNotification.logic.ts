@@ -1,3 +1,4 @@
+import { providerUpdateWaitMessage } from "@t3tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import {
@@ -427,7 +428,7 @@ export function getProviderUpdateSidebarPillView(
       PROVIDER_DISPLAY_NAMES[activeProvider.driver] ?? activeProvider.driver;
     const waitingProviders = activeProviders.filter(isProviderUpdateWaiting);
     const waitingMessages = waitingProviders.flatMap((provider) => {
-      const message = provider.updateState?.message;
+      const message = providerUpdateWaitMessage(provider.updateState, resolve);
       if (!message) return [];
       const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
       return [

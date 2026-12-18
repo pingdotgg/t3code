@@ -18,7 +18,10 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedUpdatesDenial,
+  providerUpdateWaitMessage,
+} from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
@@ -492,7 +495,8 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                     : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
                   update === undefined || update.status === "idle"
                     ? undefined
-                    : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
+                    : (providerUpdateWaitMessage(update, m) ??
+                      m(PROVIDER_UPDATE_LABELS[update.status])),
                   provider.compatibilityAdvisory?.message,
                   provider.unavailableReason ?? provider.message,
                   provider.versionAdvisory?.status === "behind_latest" &&

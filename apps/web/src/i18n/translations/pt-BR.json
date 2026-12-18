@@ -144,6 +144,10 @@
     ["variable"],
     " no servidor."
   ],
+  "1efcd1efd8cfe636": "Aguardando a conclusão dos turnos ativos.",
+  "2512a3137aa53992": "Aguardando a parada de um servidor em segundo plano.",
+  "3e1ddf6ebe297fe8": "Aguardando a conclusão do trabalho em segundo plano do provedor.",
+  "c3e801444a42bd15": "Aguardando a conclusão do trabalho em andamento do provedor.",
   "a279312cbf1d834e": "Aguardando na thread original",
   "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "Não enviada",
@@ -7953,6 +7957,16 @@
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
+  "46289a87001ddc52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Cancelar atualização de provedor em espera",
+        "other": "Cancelar atualizações de provedores em espera"
+      }
+    ]
+  ],
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
@@ -8434,11 +8448,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "solicitação de alteração",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -8447,11 +8457,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "solicitações de alteração",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
+            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
           ]
         ]
       }
@@ -13676,17 +13682,7 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " quer mesclar em ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15345,14 +15341,7 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": [
-    "vinculado",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15385,24 +15374,10 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " vinculado"],
-        "other": [["count"], " vinculados"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aberto"],
-        "other": [["count"], " abertos"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16095,16 +16070,7 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "segundo",
-        "other": "segundos"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -18460,7 +18426,7 @@
   "0fcc8a418b02afa2": "A solicitação de autenticação expirou.",
   "e466d65f3252de93": ["Não foi possível atualizar o ", ["provider"]],
   "f3d22b20bb1626fd": "Não foi possível iniciar o comando de atualização do provedor.",
-  "6a6ac0ce1e363ed5": ["Não foi possível cancelar a atualização de ", ["provider"]],
+  "6a6ac0ce1e363ed5": ["Não foi possível cancelar a atualização do ", ["provider"]],
   "a4d7c2ce2b684752": "Não foi possível cancelar a atualização do provedor.",
   "bf8dc75bfb03ff52": "Não foi possível atualizar a instância do provedor",
   "16cd2351d95d9dbc": "Esta configuração não existe mais na versão do T3 Code que este ambiente executa.",
@@ -21617,7 +21583,6 @@
   "d65c42826207b5ea": ", pronto",
   "ed6d7d499e49f776": ", trabalhando",
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
-  "49c7ab7f952283bc": "Cancelar atualização do provedor em espera",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
   "e63f39d2dec63ede": "Desafixar grupo",
@@ -21770,10 +21735,9 @@
   "2aed9f73e41e16ca": ["baixando ", ["percent"], "%"],
   "fe1fbe68bd6d5208": "reinicia depois dos servidores",
   "e821adbeb7085e2f": "Depois",
-  "8244e57485171dc3": ["Pular atualização de ", ["provider"]],
+  "825f47bfebf80aae": ["Cancelar atualização do ", ["provider"]],
   "d6a3ce01f1a7330f": "Este app",
   "013b586a2034d312": "Reiniciar para atualizar",
-  "025538a612b475ea": "Pular",
   "bf51e139bf7b5f36": "Não foi possível baixar a atualização",
   "f2b9f0ec0a0cdd88": "Não foi possível iniciar o download da atualização",
   "090e7070ddac5217": "Verificando atualizações…",
@@ -23790,21 +23754,8 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " via ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
@@ -23828,21 +23779,11 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Padrão (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",

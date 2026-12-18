@@ -173,7 +173,7 @@ describe("SidebarProviderUpdatePill exit", () => {
     await expect.element(screen.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   });
 
-  it("shows waiting provider reason and Skip action in SidebarUpdateCapsule popover", async () => {
+  it("shows waiting provider reason and Cancel action in SidebarUpdateCapsule popover", async () => {
     const fixedNow = Date.parse(checkedAt);
     using _now = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
     setup([
@@ -208,9 +208,9 @@ describe("SidebarProviderUpdatePill exit", () => {
     await expect
       .element(page.getByText("Claude: Waiting for active turns to finish."))
       .toBeVisible();
-    const skipButton = page.getByRole("button", { name: "Skip Claude update" });
-    await expect.element(skipButton).toBeVisible();
-    await userEvent.click(skipButton);
+    const cancelButton = page.getByRole("button", { name: "Cancel Claude update" });
+    await expect.element(cancelButton).toBeVisible();
+    await userEvent.click(cancelButton);
     expect(state.cancelCalls).toEqual([
       {
         environmentId: ENV_ID,

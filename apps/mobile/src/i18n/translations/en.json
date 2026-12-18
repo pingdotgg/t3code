@@ -4569,6 +4569,10 @@
     ["variable"],
     " on the server."
   ],
+  "1efcd1efd8cfe636": "Waiting for active turns to finish.",
+  "2512a3137aa53992": "Waiting for a background server to stop.",
+  "3e1ddf6ebe297fe8": "Waiting for background provider work to finish.",
+  "c3e801444a42bd15": "Waiting for running provider work to finish.",
   "a279312cbf1d834e": "Waiting in the original thread",
   "ba8d5d38bac36bdf": "Sent",
   "d9fb5f81e4193e31": "Not sent",

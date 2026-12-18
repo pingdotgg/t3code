@@ -1321,6 +1321,82 @@ it.effect(
     }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
+it.effect(
+  "cancelling a waiting update revokes its idle release so the viewed session stays warm",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-cancelled-update-stays-warm");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+
+        // Start an update while a turn is busy, then cancel the update before the turn ends.
+        const waitingReason =
+          yield* Deferred.make<ProviderInstallationGate.ProviderSessionWaitReason>();
+        yield* manager.holdForTurnStart(
+          {
+            providerSessionId,
+            providerThreadId: providerThread.id,
+            runOrdinal: 1,
+          },
+          Effect.gen(function* () {
+            const cancelledUpdate = yield* gate
+              .update([modelSelection.instanceId], Effect.void, null, {
+                onWaiting: (reason) => Deferred.succeed(waitingReason, reason).pipe(Effect.asVoid),
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            assert.strictEqual(yield* Deferred.await(waitingReason), "active_turns");
+            yield* Fiber.interrupt(cancelledUpdate);
+          }),
+        );
+
+        // Once the turn ends, the revoked drain must NOT tear down the warm viewed session.
+        yield* TestClock.adjust("2 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.strictEqual((yield* Ref.get(state)).closeCount, 0);
+
+        // A subsequent (non-cancelled) update still drains the session immediately.
+        yield* gate.update([modelSelection.instanceId], Effect.void);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.strictEqual((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            installationGateLayer: Layer.succeed(
+              ProviderInstallationGate.ProviderInstallationGate,
+              gate,
+            ),
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
 it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

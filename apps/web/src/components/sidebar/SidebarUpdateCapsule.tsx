@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { providerUpdateWaitMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthProvidersManageScope,
   isProviderUpdateCancellable,
@@ -270,28 +271,27 @@ export function SidebarUpdateCapsule({
                       isProviderUpdateCancellable(provider.updateState) &&
                       manageableIds.has(machine.environmentId);
                     const cancelKey = `${machine.environmentId}:${provider.instanceId}`;
+                    const waitMessage = providerUpdateWaitMessage(provider.updateState, m);
                     return (
                       <div
                         key={provider.instanceId}
                         className="flex items-start justify-between gap-2 text-muted-foreground"
                       >
                         <span className="min-w-0 break-words">
-                          {provider.updateState?.message
-                            ? `${providerName}: ${provider.updateState.message}`
-                            : providerName}
+                          {waitMessage ? `${providerName}: ${waitMessage}` : providerName}
                         </span>
                         {canCancel ? (
                           <Button
                             type="button"
                             size="micro"
                             variant="outline"
-                            aria-label={gt`Skip ${{ provider: providerName }} update`}
+                            aria-label={gt`Cancel ${{ provider: providerName }} update`}
                             disabled={cancellingKeys.has(cancelKey)}
                             onClick={() =>
                               void handleCancelProviderUpdate(machine.environmentId, provider)
                             }
                           >
-                            <T>Skip</T>
+                            <T>Cancel</T>
                           </Button>
                         ) : null}
                       </div>

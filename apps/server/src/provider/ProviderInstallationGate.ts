@@ -3,11 +3,12 @@ import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/ser
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
-import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
@@ -28,7 +29,11 @@ export interface ProviderInstallationGateTryUpdateOptions extends ProviderInstal
 
 interface RunningSession {
   readonly scope: Scope.Scope;
-  readonly requestIdleRelease: Deferred.Deferred<void>;
+  /**
+   * Requests idle release for the duration of the drain scope. Finalizers revoke the request if
+   * the drain is cancelled or times out before the session closes.
+   */
+  readonly requestIdleRelease: Effect.Effect<unknown, never, Scope.Scope>;
   readonly closed: Deferred.Deferred<void>;
   readonly getWaitReason?: () => Effect.Effect<ProviderSessionWaitReason | null>;
 }
@@ -99,6 +104,7 @@ export class ProviderInstallationGate extends Context.Service<
     /** Inspects why an update for these instances would currently wait, or `null` if idle. */
     readonly describeWaitReason: (
       instanceIds: ReadonlyArray<ProviderInstanceId>,
+      options?: { readonly ignoreIdleSessions?: boolean },
     ) => Effect.Effect<ProviderSessionWaitReason | null>;
     /** Names the installation an instance runs, so `execute` can wait for another server's update. */
     readonly setInstallationResolver: (
@@ -184,6 +190,7 @@ export const make = (marker: InstallingMarker) => {
 
   const describeWaitReason = Effect.fn("ProviderInstallationGate.describeWaitReason")(function* (
     instanceIds: ReadonlyArray<ProviderInstanceId>,
+    options?: { readonly ignoreIdleSessions?: boolean },
   ): Effect.fn.Return<ProviderSessionWaitReason | null> {
     const existingGates: Array<InstanceGate> = [];
     for (const instanceId of new Set(instanceIds)) {
@@ -194,7 +201,10 @@ export const make = (marker: InstallingMarker) => {
     const sessionReason = yield* inspectSessionWaitReason(existingGates);
     if (sessionReason !== null) return sessionReason;
     return existingGates.some(
-      (gate) => gate.activeUpdates > 0 || gate.activeExecutions > 0 || gate.sessions.size > 0,
+      (gate) =>
+        gate.activeUpdates > 0 ||
+        gate.activeExecutions > 0 ||
+        (options?.ignoreIdleSessions !== true && gate.sessions.size > 0),
     )
       ? "in_flight_work"
       : null;
@@ -245,15 +255,15 @@ export const make = (marker: InstallingMarker) => {
     if (sessions.length > 0) {
       const reason = (yield* inspectSessionWaitReason(instanceGates)) ?? "in_flight_work";
       yield* reportWaitReason(reason);
-      for (const session of sessions) {
-        yield* Deferred.succeed(session.requestIdleRelease, undefined);
-      }
       yield* Effect.scoped(
         Effect.gen(function* () {
+          for (const session of sessions) {
+            yield* session.requestIdleRelease;
+          }
           if (onWaiting) {
             yield* Effect.sleep(WAIT_REASON_REFRESH_INTERVAL).pipe(
               Effect.andThen(inspectSessionWaitReason(instanceGates)),
-              Effect.flatMap((next) => (next === null ? Effect.void : reportWaitReason(next))),
+              Effect.flatMap((next) => reportWaitReason(next ?? "in_flight_work")),
               Effect.forever,
               Effect.forkScoped,
             );
@@ -352,14 +362,22 @@ export const make = (marker: InstallingMarker) => {
         if (busyReason !== null) {
           return Option.none<A>();
         }
-        const drained = yield* acquireDrainedGate(instanceGates, options.onWaiting).pipe(
-          Effect.timeoutOption(options.drainTimeout),
+        const drainFiber = yield* acquireDrainedGate(instanceGates, options.onWaiting).pipe(
+          Effect.forkChild,
         );
-        if (Option.isNone(drained)) {
+        const exit = yield* Fiber.await(drainFiber).pipe(
+          Effect.timeoutOrElse({
+            duration: options.drainTimeout,
+            // Wait synchronously so all drain-release finalizers complete before returning.
+            orElse: () => Fiber.interrupt(drainFiber).pipe(Effect.as(null)),
+          }),
+        );
+        if (exit === null) {
           return Option.none<A>();
         }
+        const drained = yield* Fiber.join(drainFiber);
         if (options.onDrained) {
-          yield* options.onDrained(drained.value);
+          yield* options.onDrained(drained);
         }
         if (installation) {
           yield* marker.hold(installation);

@@ -4676,6 +4676,10 @@
     ["variable"],
     " sur le serveur."
   ],
+  "1efcd1efd8cfe636": "En attente de la fin des tours actifs.",
+  "2512a3137aa53992": "En attente de l’arrêt d’un serveur en arrière-plan.",
+  "3e1ddf6ebe297fe8": "En attente de la fin des tâches en arrière-plan du fournisseur.",
+  "c3e801444a42bd15": "En attente de la fin des tâches en cours du fournisseur.",
   "a279312cbf1d834e": "En attente dans le fil d'origine",
   "ba8d5d38bac36bdf": "Envoyé",
   "d9fb5f81e4193e31": "Non envoyé",

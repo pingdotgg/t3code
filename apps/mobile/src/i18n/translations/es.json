@@ -4649,6 +4649,10 @@
     ["variable"],
     " en el servidor."
   ],
+  "1efcd1efd8cfe636": "Esperando a que terminen los turnos activos.",
+  "2512a3137aa53992": "Esperando a que se detenga un servidor en segundo plano.",
+  "3e1ddf6ebe297fe8": "Esperando a que termine el trabajo en segundo plano del proveedor.",
+  "c3e801444a42bd15": "Esperando a que termine el trabajo en curso del proveedor.",
   "a279312cbf1d834e": "En espera en el hilo original",
   "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "No enviado",

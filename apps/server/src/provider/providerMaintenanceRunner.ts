@@ -484,13 +484,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     readonly cancel: () => Effect.Effect<boolean>;
   }
   const activeWaitingCancelsRef = yield* Ref.make<
-    ReadonlyMap<ProviderInstanceId, ActiveWaitingCancel>
+    ReadonlyMap<ProviderInstanceId, ReadonlySet<ActiveWaitingCancel>>
   >(new Map());
   const registerWaitingCancel = (handle: ActiveWaitingCancel) =>
     Ref.update(activeWaitingCancelsRef, (current) => {
       const next = new Map(current);
       for (const key of handle.keys) {
-        next.set(key, handle);
+        const updated = new Set(next.get(key));
+        updated.add(handle);
+        next.set(key, updated);
       }
       return next;
     });
@@ -499,9 +501,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       let changed = false;
       const next = new Map(current);
       for (const key of handle.keys) {
-        if (next.get(key) === handle) {
+        const existing = next.get(key);
+        if (!existing?.has(handle)) continue;
+        changed = true;
+        if (existing.size === 1) {
           next.delete(key);
-          changed = true;
+        } else {
+          const updated = new Set(existing);
+          updated.delete(handle);
+          next.set(key, updated);
         }
       }
       return changed ? next : current;
@@ -587,6 +595,22 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         reason: "This provider does not support one-click updates.",
       });
     }
+    // Bounded background auto-updates bail silently before touching updateState or probing if
+    // any sharing instance already has active/pinned work.
+    if (drainTimeout !== undefined && capabilities.update !== null) {
+      const initialSharingInstances = yield* instancesSharingInstallation(
+        instanceId,
+        provider,
+        lockKey,
+        capabilities.installPath,
+      );
+      const busyReason = yield* installationGate.describeWaitReason(initialSharingInstances, {
+        ignoreIdleSessions: true,
+      });
+      if (busyReason !== null) {
+        return { providers: yield* providerRegistry.getProviders };
+      }
+    }
     // Enabled siblings on the same installation show this update's progress; disabled ones are
     // not refreshed afterwards, so a mirrored state there would never clear.
     const siblingsOnInstallation = (key: string) =>
@@ -609,6 +633,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const cancelSettled = yield* Deferred.make<void>();
+    const installStatePublished = yield* Deferred.make<void>();
+    const activeCancelHandleRef = yield* Ref.make<ActiveWaitingCancel | null>(null);
+    const cleanupActiveCancelHandle = Ref.getAndSet(activeCancelHandleRef, null).pipe(
+      Effect.flatMap((handle) => (handle ? unregisterWaitingCancel(handle) : Effect.void)),
+    );
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
       Ref.get(stateRecipientsRef).pipe(
         Effect.flatMap((instanceIds) =>
@@ -806,9 +835,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     lockKey,
                     fresh.installPath,
                   );
-                  const phaseRef = yield* Ref.make<"waiting" | "cancelled" | "installing">(
-                    "waiting",
-                  );
+                  const phaseRef = yield* Ref.make<
+                    "waiting" | "cancelled" | "installing" | "settled"
+                  >("waiting");
                   const cancelSignal = yield* Deferred.make<void>();
                   const cancelKeys = Array.from(
                     new Set([...(yield* Ref.get(stateRecipientsRef)), ...sharingInstances]),
@@ -816,17 +845,31 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   const cancelHandle: ActiveWaitingCancel = {
                     keys: cancelKeys,
                     cancel: Effect.fn("ProviderMaintenanceRunner.cancelWaiting")(function* () {
-                      const transitioned = yield* Ref.modify(phaseRef, (phase) =>
+                      const decision = yield* Ref.modify(phaseRef, (phase) =>
                         phase === "waiting"
-                          ? ([true, "cancelled"] as const)
-                          : ([false, phase] as const),
+                          ? (["cancelled_now", "cancelled"] as const)
+                          : ([phase, phase] as const),
                       );
-                      if (!transitioned) return false;
-                      yield* Deferred.succeed(cancelSignal, undefined);
+                      if (decision === "cancelled_now") {
+                        yield* Deferred.succeed(cancelSignal, undefined);
+                        yield* Deferred.await(cancelSettled);
+                        return true;
+                      }
+                      if (decision === "installing") {
+                        yield* Deferred.await(installStatePublished);
+                        return false;
+                      }
+                      // Already settled or cancelled by another caller; wait for final state write.
                       yield* Deferred.await(cancelSettled);
-                      return true;
+                      return false;
                     }),
                   };
+                  const settleBeforeInstall = () =>
+                    Ref.modify(phaseRef, (phase) =>
+                      phase === "waiting"
+                        ? ([true, "settled"] as const)
+                        : ([false, phase] as const),
+                    );
                   let lastWaitReason: ServerProviderUpdateWaitReason | null = null;
                   const reportWaiting = (reason: ServerProviderUpdateWaitReason) => {
                     if (reason === lastWaitReason) return Effect.void;
@@ -844,13 +887,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   };
 
                   yield* registerWaitingCancel(cancelHandle);
+                  yield* Ref.set(activeCancelHandleRef, cancelHandle);
                   if (drainTimeout === undefined) {
                     const detectedReason =
                       yield* installationGate.describeWaitReason(sharingInstances);
                     if (detectedReason !== null) {
                       waitedForDrain = true;
+                      yield* reportWaiting(detectedReason);
                     }
-                    yield* reportWaiting(detectedReason ?? "in_flight_work");
                   }
 
                   const runInsideGate = Effect.gen(function* () {
@@ -866,12 +910,34 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       installationTargetKey(provider, current) !==
                         installationTargetKey(provider, fresh)
                     ) {
+                      if (!(yield* settleBeforeInstall())) {
+                        cancelledByUser = true;
+                        return MANAGED_UPDATE_SUCCEEDED;
+                      }
                       postDrainFailure = "Provider installation changed. Refresh and try again.";
                       return MANAGED_UPDATE_SUCCEEDED;
                     }
                     if (waitedForDrain && targetVersion === undefined) {
+                      yield* invalidateLatestProviderVersion(current).pipe(
+                        Effect.provideService(
+                          ProviderLatestVersions.ProviderLatestVersions,
+                          latestVersions,
+                        ),
+                      );
                       const alreadyCurrentMessage = yield* checkAlreadyCurrent(current);
                       if (alreadyCurrentMessage !== null) {
+                        if (!(yield* settleBeforeInstall())) {
+                          cancelledByUser = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
+                        // Refresh enabled siblings on the same installation so their versions stay in sync.
+                        const recipients = yield* Ref.get(stateRecipientsRef);
+                        yield* Effect.forEach(
+                          recipients.filter((id) => id !== instanceId),
+                          (siblingId) =>
+                            providerRegistry.refreshInstance(siblingId).pipe(Effect.ignore),
+                          { concurrency: "unbounded", discard: true },
+                        );
                         postDrainAlreadyCurrent = alreadyCurrentMessage;
                         return MANAGED_UPDATE_SUCCEEDED;
                       }
@@ -883,6 +949,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       yield* setRunningMessage("Checking for the latest version");
                       const rechecked = yield* resolveCandidate;
                       if (rechecked.unverifiedLatest) {
+                        if (!(yield* settleBeforeInstall())) {
+                          cancelledByUser = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         postDrainFailure =
                           "Could not verify the latest provider version. Check the network connection and try again.";
                         return MANAGED_UPDATE_SUCCEEDED;
@@ -891,6 +961,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         rechecked.advisory?.status === "broken" ||
                         rechecked.advisory?.status === "unsupported"
                       ) {
+                        if (!(yield* settleBeforeInstall())) {
+                          cancelledByUser = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         postDrainFailure =
                           "The latest provider version is incompatible with this T3 Code release. Review provider settings.";
                         return MANAGED_UPDATE_SUCCEEDED;
@@ -901,6 +975,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       canStart &&
                       !(yield* canStart((yield* resolveCandidate).candidateVersion))
                     ) {
+                      if (!(yield* settleBeforeInstall())) {
+                        cancelledByUser = true;
+                        return MANAGED_UPDATE_SUCCEEDED;
+                      }
                       drainedOut = true;
                       return MANAGED_UPDATE_SUCCEEDED;
                     }
@@ -914,14 +992,16 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       cancelledByUser = true;
                       return MANAGED_UPDATE_SUCCEEDED;
                     }
-                    yield* unregisterWaitingCancel(cancelHandle);
+                    yield* setRunningMessage("Preparing update");
+                    yield* Deferred.succeed(installStatePublished, undefined);
+                    yield* cleanupActiveCancelHandle;
                     yield* providerRegistry.prepareUpdate(sharingInstances);
                     yield* setRunningMessage(`Running ${describeCommand(command)}`);
                     return yield* runMaintenanceCommand(command, setRunningMessage);
                   });
 
                   const gateOptions = {
-                    onWaiting: reportWaiting,
+                    ...(drainTimeout === undefined ? { onWaiting: reportWaiting } : {}),
                     onDrained: ({ waited }: { readonly waited: boolean }) =>
                       Effect.sync(() => {
                         if (waited) waitedForDrain = true;
@@ -937,12 +1017,20 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             { ...gateOptions, drainTimeout },
                           )
                           .pipe(
-                            Effect.map((outcome) => {
+                            Effect.flatMap((outcome) => {
                               if (Option.isNone(outcome)) {
-                                drainedOut = true;
-                                return MANAGED_UPDATE_SUCCEEDED;
+                                return settleBeforeInstall().pipe(
+                                  Effect.map((didSettle) => {
+                                    if (didSettle) {
+                                      drainedOut = true;
+                                    } else {
+                                      cancelledByUser = true;
+                                    }
+                                    return MANAGED_UPDATE_SUCCEEDED;
+                                  }),
+                                );
                               }
-                              return outcome.value;
+                              return Effect.succeed(outcome.value);
                             }),
                           )
                       : installationGate.update(
@@ -952,16 +1040,23 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                           gateOptions,
                         );
 
+                  const gateFiber = yield* gateEffect.pipe(Effect.forkChild);
                   const raced = yield* Effect.raceFirst(
-                    gateEffect.pipe(Effect.map((value) => ({ _tag: "completed" as const, value }))),
+                    Fiber.await(gateFiber).pipe(Effect.as({ _tag: "completed" as const })),
                     Deferred.await(cancelSignal).pipe(Effect.as({ _tag: "cancelled" as const })),
-                  ).pipe(Effect.ensuring(unregisterWaitingCancel(cancelHandle)));
+                  ).pipe(Effect.ensuring(settleBeforeInstall().pipe(Effect.asVoid)));
 
                   if (raced._tag === "cancelled") {
+                    // Wait synchronously so all gate permits, markers, and drain revocations finish.
+                    yield* Fiber.interrupt(gateFiber);
                     cancelledByUser = true;
                     return MANAGED_UPDATE_SUCCEEDED;
                   }
-                  return raced.value;
+                  if ((yield* Ref.get(phaseRef)) === "cancelled") {
+                    cancelledByUser = true;
+                    return MANAGED_UPDATE_SUCCEEDED;
+                  }
+                  return yield* Fiber.join(gateFiber);
                 })
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
                 setRunningMessage("Installing the latest version").pipe(
@@ -969,16 +1064,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
             if (cancelledByUser) {
-              const payload = yield* finish(restoredUpdateState);
-              yield* Deferred.succeed(cancelSettled, undefined);
+              const payload = yield* finish(null);
               return { ...payload, cancelled: true };
             }
             if (drainedOut) {
-              const payload = yield* finish(restoredUpdateState);
-              yield* Deferred.succeed(cancelSettled, undefined);
-              return payload;
+              return yield* finish(restoredUpdateState);
             }
-            yield* Deferred.succeed(cancelSettled, undefined);
             const finishedAt = yield* nowIso;
             if (postDrainAlreadyCurrent !== null) {
               return yield* finish(
@@ -1096,7 +1187,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
         return yield* runCommandAndVerify().pipe(
           Effect.catchCause(recordFailedUpdate),
-          Effect.ensuring(Deferred.succeed(cancelSettled, undefined)),
+          Effect.ensuring(
+            cleanupActiveCancelHandle.pipe(
+              Effect.andThen(Deferred.succeed(installStatePublished, undefined)),
+              Effect.andThen(Deferred.succeed(cancelSettled, undefined)),
+            ),
+          ),
         );
       },
     );
@@ -1123,7 +1219,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 message: "Update stopped before it finished.",
               }),
             );
-          }).pipe(Effect.ensuring(Deferred.succeed(cancelSettled, undefined)), Effect.ignore),
+          }).pipe(
+            Effect.ensuring(
+              cleanupActiveCancelHandle.pipe(
+                Effect.andThen(Deferred.succeed(installStatePublished, undefined)),
+                Effect.andThen(Deferred.succeed(cancelSettled, undefined)),
+              ),
+            ),
+            Effect.ignore,
+          ),
         ),
         Effect.forkIn(serviceScope),
       );
@@ -1143,8 +1247,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     "ProviderMaintenanceRunner.cancelProviderUpdate",
   )(function* (input) {
     const instanceId = input.instanceId ?? defaultInstanceIdForDriver(input.provider);
-    const handle = (yield* Ref.get(activeWaitingCancelsRef)).get(instanceId);
-    const cancelled = handle ? yield* handle.cancel() : false;
+    const handles = Array.from((yield* Ref.get(activeWaitingCancelsRef)).get(instanceId) ?? []);
+    let cancelled = false;
+    for (const handle of handles) {
+      if (yield* handle.cancel()) {
+        cancelled = true;
+      }
+    }
     return {
       cancelled,
       providers: yield* providerRegistry.getProviders,

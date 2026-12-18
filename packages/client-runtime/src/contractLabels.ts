@@ -14,6 +14,8 @@ import {
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
   type RuntimeMode,
+  type ServerProviderUpdateState,
+  type ServerProviderUpdateWaitReason,
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@t3tools/contracts";
@@ -263,4 +265,22 @@ const INSTALL_HINTS = [
 export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
+}
+
+const PROVIDER_UPDATE_WAIT_REASON_MESSAGES: Record<ServerProviderUpdateWaitReason, string> = {
+  active_turns: msg("Waiting for active turns to finish."),
+  listening_server: msg("Waiting for a background server to stop."),
+  background_work: msg("Waiting for background provider work to finish."),
+  in_flight_work: msg("Waiting for running provider work to finish."),
+};
+
+/** @public Localized description of why a provider update is waiting, falling back to `message`. */
+export function providerUpdateWaitMessage(
+  state: Pick<ServerProviderUpdateState, "waitReason" | "message"> | undefined,
+  resolve: M = mSource,
+): string | null {
+  if (state?.waitReason !== undefined) {
+    return resolve(PROVIDER_UPDATE_WAIT_REASON_MESSAGES[state.waitReason]);
+  }
+  return state?.message ?? null;
 }

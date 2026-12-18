@@ -168,7 +168,7 @@ it.effect("reports changing session wait reasons during drain and drops timed-ou
 
     yield* gate.execute(INSTANCE_ID, Effect.void, {
       scope: sessionScope,
-      requestIdleRelease,
+      requestIdleRelease: Deferred.succeed(requestIdleRelease, undefined),
       closed,
       getWaitReason: () => Effect.sync(() => reason),
     });
@@ -179,7 +179,8 @@ it.effect("reports changing session wait reasons during drain and drops timed-ou
     });
     assert.isTrue(Option.isNone(droppedBusy));
 
-    // A blocking update reports initial active_turns, then transitions to listening_server.
+    // A blocking update reports initial active_turns, transitions to listening_server, and
+    // falls back to in_flight_work if the specific reason clears while the session is still open.
     const update = yield* gate
       .update([INSTANCE_ID], Effect.succeed("updated"), null, {
         onWaiting: (next) => Effect.sync(() => observedReasons.push(next)),
@@ -192,17 +193,31 @@ it.effect("reports changing session wait reasons during drain and drops timed-ou
     yield* TestClock.adjust("2 seconds");
     assert.deepStrictEqual(observedReasons, ["active_turns", "listening_server"]);
 
+    reason = null;
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(observedReasons, ["active_turns", "listening_server", "in_flight_work"]);
+
     yield* Scope.close(sessionScope, Exit.void);
     yield* Deferred.succeed(closed, undefined);
     assert.strictEqual(yield* Fiber.join(update), "updated");
 
-    // When a session without a wait reason refuses to close, tryUpdate times out and releases permits.
+    // When a session without a wait reason refuses to close, tryUpdate times out, revokes its
+    // idle-release request, and releases permits synchronously.
     const stuckScope = yield* Scope.make();
     const stuckIdle = yield* Deferred.make<void>();
     const stuckClosed = yield* Deferred.make<void>();
+    let drainActive = false;
     yield* gate.execute(INSTANCE_ID, Effect.void, {
       scope: stuckScope,
-      requestIdleRelease: stuckIdle,
+      requestIdleRelease: Effect.acquireRelease(
+        Effect.sync(() => {
+          drainActive = true;
+        }).pipe(Effect.andThen(Deferred.succeed(stuckIdle, undefined))),
+        () =>
+          Effect.sync(() => {
+            drainActive = false;
+          }),
+      ),
       closed: stuckClosed,
     });
     const timedOutAttempt = yield* gate
@@ -211,11 +226,13 @@ it.effect("reports changing session wait reasons during drain and drops timed-ou
       })
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.await(stuckIdle);
+    assert.isTrue(drainActive);
     const queuedWork = yield* gate
       .execute(INSTANCE_ID, Effect.succeed("unblocked"))
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* TestClock.adjust("5 seconds");
     assert.isTrue(Option.isNone(yield* Fiber.join(timedOutAttempt)));
+    assert.isFalse(drainActive);
     assert.strictEqual(yield* Fiber.join(queuedWork), "unblocked");
     yield* Scope.close(stuckScope, Exit.void);
     yield* Deferred.succeed(stuckClosed, undefined);

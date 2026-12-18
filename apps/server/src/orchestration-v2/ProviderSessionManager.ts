@@ -120,6 +120,7 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const LISTENING_SERVER_PROBE_CACHE_MS = 10 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -360,6 +361,61 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+interface RevocableDrainSignal {
+  readonly acquire: Effect.Effect<void, never, Scope.Scope>;
+  readonly isActive: Effect.Effect<boolean>;
+  readonly awaitEpochAfter: (afterEpoch: number) => Effect.Effect<number>;
+}
+
+interface ListeningServerCacheEntry {
+  readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly listening: boolean;
+  readonly checkedAtMs: number;
+}
+
+// Low-level session wake primitive; kept untraced to avoid noisy spans on every open/wake.
+const makeRevocableDrainSignal = Effect.fnUntraced(
+  function* (): Effect.fn.Return<RevocableDrainSignal> {
+    let activeCount = 0;
+    let epoch = 0;
+    let nextWake = yield* Deferred.make<number>();
+
+    const acquire = Effect.acquireRelease(
+      Effect.gen(function* () {
+        activeCount += 1;
+        if (activeCount === 1) {
+          epoch += 1;
+          const currentWake = nextWake;
+          nextWake = yield* Deferred.make<number>();
+          yield* Deferred.succeed(currentWake, epoch);
+        }
+      }),
+      () =>
+        Effect.sync(() => {
+          activeCount = Math.max(0, activeCount - 1);
+        }),
+    );
+
+    const isActive = Effect.sync(() => activeCount > 0);
+
+    const awaitEpochAfter = Effect.fnUntraced(function* (
+      afterEpoch: number,
+    ): Effect.fn.Return<number> {
+      while (true) {
+        if (activeCount > 0 && epoch > afterEpoch) {
+          return epoch;
+        }
+        const wokeEpoch = yield* Deferred.await(nextWake);
+        if (activeCount > 0 && wokeEpoch > afterEpoch) {
+          return wokeEpoch;
+        }
+      }
+    });
+
+    return { acquire, isActive, awaitEpochAfter };
+  },
+);
+
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -373,11 +429,12 @@ interface LiveSessionEntry {
   readonly preparingCompactions: Ref.Ref<number>;
   /** Native ids of prepared copies not yet applied or discarded. */
   readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
+  readonly listeningServerCache: Ref.Ref<ListeningServerCacheEntry | null>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
-  readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
+  readonly drainRelease: RevocableDrainSignal | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
@@ -732,7 +789,8 @@ export const layerWithOptions = (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
-        requestIdleRelease?: Deferred.Deferred<void>,
+        superseded?: Deferred.Deferred<void>,
+        drainRelease?: RevocableDrainSignal,
       ) {
         const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
         const canResume =
@@ -751,8 +809,13 @@ export const layerWithOptions = (
             if (entry?.runtime !== runtime) return false;
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
-            // A requested update closes this process anyway, so a viewer no longer keeps it warm.
-            if (requestIdleRelease && (yield* Deferred.isDone(requestIdleRelease))) break;
+            // A superseded session or active update drain closes this process anyway.
+            if (
+              (superseded && (yield* Deferred.isDone(superseded))) ||
+              (drainRelease && (yield* drainRelease.isActive))
+            ) {
+              break;
+            }
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
             if (remaining <= 0) break;
             const invalidated = yield* policy.invalidated.pipe(
@@ -762,19 +825,38 @@ export const layerWithOptions = (
           }
           return true;
         });
-        let update = requestIdleRelease;
-        do {
-          const ready =
-            update === undefined
-              ? yield* wait
-              : yield* Effect.raceFirst(
-                  wait,
-                  Deferred.await(update).pipe(Effect.as("update" as const)),
-                );
-          if (!ready) return;
-          // Keep listening across timer retries, but consume the update only once while pinned.
-          if (ready === "update") update = undefined;
-        } while ((yield* check) === "retry");
+        let supersededSignal = superseded;
+        let consumedDrainEpoch = 0;
+        while (true) {
+          const wake:
+            | Effect.Effect<"superseded" | { readonly _tag: "drain"; readonly epoch: number }>
+            | undefined =
+            supersededSignal !== undefined && drainRelease !== undefined
+              ? Effect.raceFirst(
+                  Deferred.await(supersededSignal).pipe(Effect.as("superseded" as const)),
+                  drainRelease
+                    .awaitEpochAfter(consumedDrainEpoch)
+                    .pipe(Effect.map((epoch) => ({ _tag: "drain" as const, epoch }))),
+                )
+              : supersededSignal !== undefined
+                ? Deferred.await(supersededSignal).pipe(Effect.as("superseded" as const))
+                : drainRelease !== undefined
+                  ? drainRelease
+                      .awaitEpochAfter(consumedDrainEpoch)
+                      .pipe(Effect.map((epoch) => ({ _tag: "drain" as const, epoch })))
+                  : undefined;
+          const ready = wake === undefined ? yield* wait : yield* Effect.raceFirst(wait, wake);
+          if (ready === false) return;
+          if (ready === "superseded") {
+            supersededSignal = undefined;
+          } else if (typeof ready === "object") {
+            consumedDrainEpoch = ready.epoch;
+            if (drainRelease && !(yield* drainRelease.isActive)) {
+              continue;
+            }
+          }
+          if ((yield* check) !== "retry") return;
+        }
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -1972,6 +2054,79 @@ export const layerWithOptions = (
           ),
         );
 
+      // Shared between idle release and drain wait-reason probes; untraced to avoid noisy polls.
+      const inspectSessionPendingWork = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+        probeOptions?: { readonly forcePortScan?: boolean },
+      ): Effect.fn.Return<{
+        readonly hasPendingWork: boolean;
+        readonly runtimeProcessBound: boolean;
+        readonly hasListeningAgentServer: boolean;
+        readonly waitReason: ProviderInstallationGate.ProviderSessionWaitReason | null;
+      }> {
+        if (entry.busyTurns.size > 0) {
+          return {
+            hasPendingWork: true,
+            runtimeProcessBound: false,
+            hasListeningAgentServer: false,
+            waitReason: "active_turns" as const,
+          };
+        }
+        const probedRuntime = entry.runtime;
+        const hasPendingRuntimeWork =
+          probedRuntime.hasPendingBackgroundWork === undefined
+            ? false
+            : yield* probedRuntime.hasPendingBackgroundWork.pipe(
+                Effect.catchCause(() => Effect.succeed(false)),
+              );
+        const runtimeProcessBound =
+          hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+        // Closing a session stops its agent scope and descendant tracker, which would kill a
+        // dev server the agent started while its thread is still active.
+        let hasListeningAgentServer = false;
+        if (!runtimeProcessBound) {
+          const now = yield* Clock.currentTimeMillis;
+          const cached = yield* Ref.get(entry.listeningServerCache);
+          if (
+            probeOptions?.forcePortScan === true ||
+            cached === null ||
+            cached.attachedThreadIds !== entry.attachedThreadIds ||
+            now - cached.checkedAtMs >= LISTENING_SERVER_PROBE_CACHE_MS
+          ) {
+            hasListeningAgentServer = yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            yield* Ref.set(entry.listeningServerCache, {
+              attachedThreadIds: entry.attachedThreadIds,
+              listening: hasListeningAgentServer,
+              checkedAtMs: now,
+            });
+          } else {
+            hasListeningAgentServer = cached.listening;
+          }
+        }
+        const hasPendingWork =
+          hasPendingRuntimeWork ||
+          hasListeningAgentServer ||
+          // Releasing the session drops its background copies, while preparing and once ready.
+          (yield* Ref.get(entry.preparingCompactions)) > 0 ||
+          (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          Option.isSome(
+            yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+              delegatedChildArchive(threadId).pipe(
+                Effect.map((child) => child === "awaiting_delivery"),
+              ),
+            ),
+          );
+        const waitReason: ProviderInstallationGate.ProviderSessionWaitReason | null =
+          hasListeningAgentServer ? "listening_server" : hasPendingWork ? "background_work" : null;
+        return {
+          hasPendingWork,
+          runtimeProcessBound,
+          hasListeningAgentServer,
+          waitReason,
+        };
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1989,33 +2144,8 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
-          const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
-          // Closing a session stops its agent scope and descendant tracker, which would kill a
-          // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
-          const hasPendingWork =
-            hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            // Releasing the session drops its background copies, while preparing and once ready.
-            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
+          const { hasPendingWork, runtimeProcessBound, hasListeningAgentServer } =
+            yield* inspectSessionPendingWork(entry, { forcePortScan: true });
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -2133,7 +2263,8 @@ export const layerWithOptions = (
             entry.runtime,
             releaseIfStillIdle({ providerSessionId, idleFiber }),
             undefined,
-            entry.requestIdleRelease,
+            entry.superseded,
+            entry.drainRelease,
           );
         }).pipe(Effect.forkIn(layerScope, { startImmediately: true }));
       });
@@ -3752,17 +3883,15 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-              const requestIdleRelease =
-                adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
-                  ? yield* Deferred.make<void>()
-                  : undefined;
+              const drainRelease = adapter.requiresInstallationWhileRunning
+                ? yield* makeRevocableDrainSignal()
+                : undefined;
               const superseded =
                 adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
-              if (requestIdleRelease && adapter.superseded && superseded) {
+              if (adapter.superseded && superseded) {
                 // A model-list edit lets the running turn finish, then reopens on the new catalog.
                 yield* adapter.superseded.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
-                  Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
                   Effect.forkIn(sessionScope),
                 );
               }
@@ -3789,33 +3918,18 @@ export const layerWithOptions = (
                             input.initialProviderItemIdentityVersion,
                         }),
                   }),
-                  requestIdleRelease && adapter.requiresInstallationWhileRunning
+                  drainRelease !== undefined
                     ? {
                         scope: sessionScope,
-                        requestIdleRelease,
+                        requestIdleRelease: drainRelease.acquire,
                         closed: sessionClosed,
                         // Read-only drain wait probe called inside ProviderInstallationGate's span.
                         getWaitReason: Effect.fnUntraced(function* () {
                           const currentEntry = (yield* Ref.get(sessions)).get(key);
-                          if (currentEntry === undefined) return null;
-                          if (currentEntry.busyTurns.size > 0) return "active_turns" as const;
-                          if (yield* hasListeningAgentServerFor(currentEntry.attachedThreadIds)) {
-                            return "listening_server" as const;
+                          if (currentEntry === undefined || currentEntry.scope !== sessionScope) {
+                            return null;
                           }
-                          const hasPendingRuntimeWork =
-                            currentEntry.runtime.hasPendingBackgroundWork === undefined
-                              ? false
-                              : yield* currentEntry.runtime.hasPendingBackgroundWork.pipe(
-                                  Effect.catchCause(() => Effect.succeed(false)),
-                                );
-                          if (
-                            hasPendingRuntimeWork ||
-                            (yield* Ref.get(currentEntry.preparingCompactions)) > 0 ||
-                            (yield* Ref.get(currentEntry.readyCompactions)).size > 0
-                          ) {
-                            return "background_work" as const;
-                          }
-                          return null;
+                          return (yield* inspectSessionPendingWork(currentEntry)).waitReason;
                         }),
                       }
                     : undefined,
@@ -3879,10 +3993,11 @@ export const layerWithOptions = (
                 eventSubscribers,
                 preparingCompactions,
                 readyCompactions,
+                listeningServerCache: yield* Ref.make<ListeningServerCacheEntry | null>(null),
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
-                requestIdleRelease,
+                drainRelease,
                 superseded,
                 busyTurns: new Set(),
                 idleFiber: null,

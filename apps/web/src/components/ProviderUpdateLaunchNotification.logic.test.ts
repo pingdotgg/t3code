@@ -1,4 +1,6 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
+import type { MessageResolver } from "../i18n/messages";
 import { AsyncResult } from "effect/reactivity";
 import {
   EnvironmentId,
@@ -204,6 +206,17 @@ it("surfaces waiting drain reason and cancel targets in sidebar pill only while 
     description: "Codex: Waiting for a background server to stop.",
     cancelTargets: [{ driver: "codex", instanceId: "codex", providerName: "Codex" }],
   });
+
+  // Translates waitReason through the caller's message resolver instead of raw English message.
+  const customResolve = ((message: Parameters<MessageResolver>[0]) =>
+    message == null
+      ? message
+      : message === "Waiting for a background server to stop."
+        ? "[localized] background server"
+        : mSource(message)) as MessageResolver;
+  const translatedView = getProviderUpdateSidebarPillView([waiting], undefined, customResolve);
+  expect(translatedView?.detail).toBe("[localized] background server");
+  expect(translatedView?.description).toBe("Codex: [localized] background server");
 
   const installing = provider({
     driver: driver("codex"),

@@ -1,3 +1,4 @@
+import { providerUpdateWaitMessage } from "@t3tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
@@ -938,7 +939,7 @@ export function ProviderInstanceCard({
   const updateState = liveProvider?.updateState;
   const updateProgress = isUpdating
     ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
+        ? providerUpdateWaitMessage(updateState, m)
         : null) ?? gt`Starting update`)
     : null;
   const updateProblem =

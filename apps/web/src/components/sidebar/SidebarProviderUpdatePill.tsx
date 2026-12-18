@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, type ServerProvider } from "@t3tools/contracts";
 import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
@@ -253,11 +253,13 @@ export function SidebarProviderUpdatePill() {
               <T>Cancel</T>
             </Button>
           }
-          label={
-            <>
-              <T>Cancel waiting provider update</T>
-            </>
-          }
+          label={gt`${plural(
+            { count: cancelTargets.length },
+            {
+              one: part`Cancel waiting provider update`,
+              other: part`Cancel waiting provider updates`,
+            },
+          )}`}
         />
       ) : null}
       {displayedView.dismissible && (

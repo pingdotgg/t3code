@@ -4788,6 +4788,10 @@
     ["variable"],
     " na serwerze."
   ],
+  "1efcd1efd8cfe636": "Oczekiwanie na zakończenie aktywnych tur.",
+  "2512a3137aa53992": "Oczekiwanie na zatrzymanie serwera w tle.",
+  "3e1ddf6ebe297fe8": "Oczekiwanie na zakończenie zadań dostawcy w tle.",
+  "c3e801444a42bd15": "Oczekiwanie na zakończenie uruchomionych zadań dostawcy.",
   "a279312cbf1d834e": "Oczekiwanie w oryginalnym wątku",
   "ba8d5d38bac36bdf": "Wysłano",
   "d9fb5f81e4193e31": "Niewysłane",
