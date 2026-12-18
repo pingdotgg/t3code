@@ -9,8 +9,6 @@ export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
 export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly updateFrame: (frame: FloatingBotGlassFrame, contentHeight: number) => void;
-  readonly activateNonActivating: () => void;
-  readonly orderOut: () => void;
   readonly dispose: () => void;
 }
 
@@ -209,8 +207,6 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
   return {
     kind,
     updateFrame: () => {},
-    activateNonActivating: () => {},
-    orderOut: () => {},
     dispose: () => {},
   };
 }
@@ -336,15 +332,6 @@ export async function attachFloatingBotNativeGlass(
         if (caTransactionClass) {
           rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
         }
-      },
-      activateNonActivating: () => {
-        if (disposed || window.isDestroyed()) return;
-        rt.msgSendVoid(nsWindow, rt.sel("orderFrontRegardless"));
-        rt.msgSendVoid(nsWindow, rt.sel("makeKeyWindow"));
-      },
-      orderOut: () => {
-        if (disposed || window.isDestroyed()) return;
-        rt.msgSendVoidPtr(nsWindow, rt.sel("orderOut:"), null);
       },
       dispose: () => {
         if (disposed) return;

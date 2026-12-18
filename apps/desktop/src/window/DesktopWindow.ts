@@ -1735,22 +1735,14 @@ export const make = Effect.gen(function* () {
           panel.setBounds(targetBounds, false);
         }
         panel.setIgnoreMouseEvents(false);
-        if (environment.platform === "darwin" && glass !== null && glass.kind !== "none") {
-          panel.showInactive();
-          glass.activateNonActivating();
-        } else {
-          panel.show();
-          panel.focus();
-        }
+        panel.show();
+        panel.focus();
       });
       return glass?.kind ?? "none";
     }).pipe(Effect.withSpan("desktop.window.showFloatingBot")),
     hideFloatingBot: Effect.sync(() => {
       const panel = floatingBotWindow;
       if (!panel || panel.isDestroyed()) return;
-      if (environment.platform === "darwin") {
-        floatingBotGlass?.orderOut();
-      }
       panel.hide();
     }).pipe(Effect.withSpan("desktop.window.hideFloatingBot")),
     setFloatingBotShortcut: Effect.fn("desktop.window.setFloatingBotShortcut")(

@@ -95,7 +95,7 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
   Effect.gen(function* () {
     const subagentContext = yield* Effect.promise(() => t3SubagentContext(model));
     const native = {
-      ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
+      ...buildBase(capture, { model, keepUserInstructions: false, role: "native-subagent" }),
       subagentContext,
     };
     const system = (blocks: typeof base.system) =>
