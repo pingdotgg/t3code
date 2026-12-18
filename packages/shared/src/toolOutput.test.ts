@@ -7,6 +7,7 @@ import {
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
+  spokenFromToolItem,
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "./toolOutput.ts";
@@ -168,5 +169,28 @@ describe("toolOutputImages", () => {
         { type: "image", source: { type: "url", url: "https://example.com/a.png" } },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("spokenFromToolItem", () => {
+  const input = { message: "The deploy needs you to approve a login." };
+
+  it("reads the line from the input, so a failed call still shows what it tried to say", () => {
+    expect(
+      spokenFromToolItem({
+        toolName: "speak_to_user",
+        status: "failed",
+        input,
+        output: { isError: true },
+      })?.message,
+    ).toBe(input.message);
+  });
+
+  it("is waiting while the call runs and ignores other tools", () => {
+    expect(spokenFromToolItem({ toolName: "speak_to_user", status: "running", input })).toEqual({
+      message: input.message,
+      outcome: { state: "waiting" },
+    });
+    expect(spokenFromToolItem({ toolName: "send_to_user", input })).toBeUndefined();
   });
 });
