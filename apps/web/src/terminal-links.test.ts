@@ -1214,6 +1214,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
+    ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
+  ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");
