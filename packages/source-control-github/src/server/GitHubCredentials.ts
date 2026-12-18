@@ -262,24 +262,20 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ""),
       );
 
-  const unnamed = (host: string) =>
-    fromGh(host, undefined).pipe(
-      Effect.map((token) => ({ token, account: undefined as string | undefined })),
-    );
-
   /**
-   * The active login, then that login's token by name, so the name in an error is the token's
-   * own. Nothing that is the token or does not read as a login is kept as a name.
+   * The active login's token, asked for without a name: gh reads a named login from the keyring
+   * before its config, and a locked keyring stalls that read. The login from gh's config only
+   * labels the token, and nothing that is the token or does not read as a login is kept as a name.
    */
   const fromActive = (host: string) =>
     activeAccount(host).pipe(
       Effect.flatMap((login) =>
-        LOGIN.test(login)
-          ? fromGh(host, login).pipe(
-              Effect.map((token) => ({ token, account: login === token ? undefined : login })),
-              Effect.catchTags({ GitHubNotSignedInError: () => unnamed(host) }),
-            )
-          : unnamed(host),
+        fromGh(host, undefined).pipe(
+          Effect.map((token) => ({
+            token,
+            account: LOGIN.test(login) && login !== token ? login : undefined,
+          })),
+        ),
       ),
     );
 
