@@ -40,6 +40,7 @@ import {
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
+  resolveServedAppStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -93,10 +94,12 @@ import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { type ServerClientSessionRecord } from "~/environments/primary";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { APP_VERSION } from "~/branding";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -115,6 +118,7 @@ import {
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
+import { servedAppReleaseAtom, servedAppUpdateAtom } from "~/state/npmRelease";
 import {
   type EnvironmentPresentation,
   useEnvironment,
@@ -176,11 +180,11 @@ const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
 function LocalVersionStatusLabel() {
   const m = useMessages();
   const updateState = useDesktopUpdateState();
-  return (
-    <span className="text-xs text-muted-foreground">
-      {resolveLocalVersionStatusLabel(updateState, m)}
-    </span>
-  );
+  const servedAppRelease = useAtomValue(servedAppReleaseAtom);
+  const label = updateState
+    ? resolveLocalVersionStatusLabel(updateState, m)
+    : resolveServedAppStatusLabel(servedAppRelease, m);
+  return label && <span className="text-xs text-muted-foreground">{label}</span>;
 }
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
@@ -435,7 +439,12 @@ function ConnectionsSettingsContent({
     "remoteClients",
     m,
   );
-  const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
+  const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
+  const primaryVersionMismatch = resolveVersionMismatch(
+    primaryServerConfig?.environment.serverVersion,
+    servedAppUpdate ?? APP_VERSION,
+    m,
+  );
   const primaryServerUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );

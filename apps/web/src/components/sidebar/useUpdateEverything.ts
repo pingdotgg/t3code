@@ -10,7 +10,7 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { npmReleaseAtom } from "~/state/npmRelease";
+import { npmReleaseAtom, servedAppUpdateAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -98,8 +98,16 @@ export function useUpdateEverything(
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
+  // A browser's app updates with the primary server, so others follow only when that one can move.
+  const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
+  const primaryCanMove = environments.some(
+    ({ entry }, index) =>
+      entry.target._tag === "PrimaryConnectionTarget" &&
+      machines[index]!.connected &&
+      machines[index]!.updateState.status !== "running",
+  );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch
