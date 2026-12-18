@@ -151,10 +151,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
 }
 
 /**
- * Whether the route's address reaches the same machine on every network: TLS
- * proves who answers, and loopback cannot move. Any other plain http address,
- * a tailnet one too once Tailscale is down, can belong to another machine after
- * a network change, so an answer from it is not kept.
+ * Whether the address stays on the same machine across networks (HTTPS or loopback).
+ * Other plain HTTP answers are not kept across calls, only handed off within one connect attempt.
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
   if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;

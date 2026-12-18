@@ -1,5 +1,7 @@
 import { msg } from "gt-i18n";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -75,6 +77,8 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 );
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
+// A checkRoute answer may be handed directly into the same attempt's prepare while fresh.
+const SAME_ATTEMPT_DESCRIPTOR_MAX_AGE_NANOS = 1_000_000_000n;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
@@ -106,11 +110,34 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+type RouteCheckResult =
+  | {
+      readonly status: "answered";
+      readonly descriptor: ExecutionEnvironmentDescriptor;
+      readonly checkedAtNanos: bigint;
+    }
+  | { readonly status: "silent" | "unchecked" };
+
+const SILENT_ROUTE_CHECK: RouteCheckResult = { status: "silent" };
+const UNCHECKED_ROUTE_CHECK: RouteCheckResult = { status: "unchecked" };
+
+const freshCheckedDescriptor = (check: RouteCheckResult) =>
+  check.status !== "answered"
+    ? Effect.succeed<ExecutionEnvironmentDescriptor | undefined>(undefined)
+    : Clock.monotonicTimeNanos.pipe(
+        Effect.map((now) =>
+          now - check.checkedAtNanos <= SAME_ATTEMPT_DESCRIPTOR_MAX_AGE_NANOS
+            ? check.descriptor
+            : undefined,
+        ),
+      );
+
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
-  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheckResult>,
   connectRoute: (
     route: ConnectionRoute,
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
@@ -125,10 +152,13 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   const refusedRouteIds: Array<string> = [];
   const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (
+    route: ConnectionRoute,
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
+  ) {
     attemptedRouteIds.push(connectionRouteId(route.target));
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
+    const result = yield* connectRoute(route, checkedDescriptor).pipe(
       Scope.provide(routeScope),
       Effect.onError((cause) => Scope.close(routeScope, Exit.failCause(cause))),
       Effect.result,
@@ -154,8 +184,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
     // in the cooled tier.
     let tierHasTransient = false;
-    const attemptInTier = (route: ConnectionRoute) =>
-      attempt(route).pipe(
+    const attemptInTier = (
+      route: ConnectionRoute,
+      checkedDescriptor?: ExecutionEnvironmentDescriptor,
+    ) =>
+      attempt(route, checkedDescriptor).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
@@ -197,11 +230,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         const checked = Fiber.join(checks[start]!);
         const check = yield* headStart === undefined
           ? checked
-          : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
-        if (check === "silent") {
+          : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as(SILENT_ROUTE_CHECK)));
+        if (check.status === "silent") {
           (headStart === undefined ? stillSilent : silent).push({ route, index: start });
         } else {
-          const result = yield* attemptInTier(route);
+          const result = yield* attemptInTier(route, yield* freshCheckedDescriptor(check));
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds, attemptedRouteIds };
           }
@@ -229,11 +262,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             break;
           }
           pending.splice(raced.position, 1);
-          if (raced.check === "silent") {
+          if (raced.check.status === "silent") {
             silent.push(raced.candidate);
             continue;
           }
-          const result = yield* attemptInTier(raced.candidate.route);
+          const result = yield* attemptInTier(
+            raced.candidate.route,
+            yield* freshCheckedDescriptor(raced.check),
+          );
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds, attemptedRouteIds };
           }
@@ -251,11 +287,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         ),
       );
       silent.splice(position, 1);
-      if (check === "silent") {
+      if (check.status === "silent") {
         stillSilent.push(candidate);
         continue;
       }
-      const result = yield* attemptInTier(candidate.route);
+      const result = yield* attemptInTier(candidate.route, yield* freshCheckedDescriptor(check));
       if (result._tag === "Success")
         return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -322,21 +358,24 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
 });
 
 const preflightRoute = (
-  check: Effect.Effect<RouteCheck>,
-  prepare: Effect.Effect<unknown, ConnectionAttemptError>,
+  check: Effect.Effect<RouteCheckResult>,
+  prepare: (
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
+  ) => Effect.Effect<unknown, ConnectionAttemptError>,
 ): Effect.Effect<RoutePreflight> =>
   check.pipe(
-    Effect.filterOrElse(
-      (check): check is Exclude<RouteCheck, "answered"> => check !== "answered",
-      () =>
-        prepare.pipe(
-          Effect.as<RoutePreflight>("ready"),
-          Effect.catch((error) =>
-            Effect.succeed<RoutePreflight>(
-              isHostCredentialRefusal(error) ? "refused" : "unprepared",
+    Effect.flatMap((result) =>
+      result.status !== "answered"
+        ? Effect.succeed<RoutePreflight>(result.status)
+        : freshCheckedDescriptor(result).pipe(
+            Effect.flatMap(prepare),
+            Effect.as<RoutePreflight>("ready"),
+            Effect.catch((error) =>
+              Effect.succeed<RoutePreflight>(
+                isHostCredentialRefusal(error) ? "refused" : "unprepared",
+              ),
             ),
           ),
-        ),
     ),
   );
 
@@ -363,10 +402,16 @@ export const make = Effect.gen(function* () {
       Effect.tap((descriptor) =>
         remote.rememberCheckedDescriptor(httpBaseUrl, descriptor, keepsItsHost),
       ),
-      Effect.map((descriptor): RouteCheck =>
-        Option.exists(descriptor, (value) => value.environmentId === environmentId)
-          ? "answered"
-          : "silent",
+      Effect.flatMap((descriptor): Effect.Effect<RouteCheckResult> =>
+        Option.isSome(descriptor) && descriptor.value.environmentId === environmentId
+          ? Clock.monotonicTimeNanos.pipe(
+              Effect.map((checkedAtNanos): RouteCheckResult => ({
+                status: "answered",
+                descriptor: descriptor.value,
+                checkedAtNanos,
+              })),
+            )
+          : Effect.succeed(SILENT_ROUTE_CHECK),
       ),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
@@ -375,7 +420,7 @@ export const make = Effect.gen(function* () {
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
-    if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
+    if (httpBaseUrl === null) return Effect.succeed(UNCHECKED_ROUTE_CHECK);
     return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
@@ -389,6 +434,7 @@ export const make = Effect.gen(function* () {
       prepared.environmentId,
       prepared.httpBaseUrl.startsWith("https:"),
     ).pipe(
+      Effect.map((result): RouteCheck => result.status),
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
@@ -441,37 +487,81 @@ export const make = Effect.gen(function* () {
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
+      Effect.fnUntraced(function* (route, checkedDescriptor) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const prepared = yield* resolver.prepare(routeEntry(entry, route), {
+          allowDirectWebSocketHeaders: true,
+          ...(checkedDescriptor === undefined ? {} : { checkedDescriptor }),
+        });
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+        const isDirectDpopHeader =
+          prepared.socketHeaders !== undefined &&
+          prepared.httpAuthorization?._tag === "Dpop" &&
+          prepared.httpAuthorization.directConnection !== undefined;
+        const openSession = Effect.fn("ConnectionDriver.openSession")(function* (
+          candidate: PreparedConnection,
+        ) {
+          yield* reportProgress({ stage: "opening", prepared: candidate });
+          const opened = yield* sessions.connect(candidate);
+          yield* reportProgress({ stage: "synchronizing", prepared: candidate, session: opened });
           yield* opened.ready;
-          return opened;
-        }).pipe(
+          return { prepared: candidate, session: opened } satisfies RouteConnection;
+        });
+        const routeScope = yield* Scope.Scope;
+        const initialScope = yield* Scope.fork(routeScope);
+        const connection = yield* openSession(prepared).pipe(
+          Scope.provide(initialScope),
+          Effect.onError((cause) => Scope.close(initialScope, Exit.failCause(cause))),
           Effect.catchIf(
             (error) =>
-              directBearerToken !== undefined &&
+              (directBearerToken !== undefined || isDirectDpopHeader) &&
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            (transportError) => {
+              if (directBearerToken !== undefined) {
+                return probeDirectBearerHandshakeFailure(
+                  prepared,
+                  directBearerToken,
+                  transportError,
+                );
+              }
+              // Header-based DPoP upgrades hide 401/403 rejections behind a generic transport error,
+              // so fall back once through the ticket path to renew expired tokens or surface auth blocks.
+              return reportProgress({ stage: "preparing" }).pipe(
+                Effect.andThen(resolver.prepare(routeEntry(entry, route))),
+                Effect.matchEffect({
+                  onFailure: (fallbackError) =>
+                    Effect.fail(
+                      fallbackError._tag === "ConnectionBlockedError"
+                        ? fallbackError
+                        : transportError,
+                    ),
+                  onSuccess: (fallbackPrepared) =>
+                    openSession(fallbackPrepared).pipe(
+                      Effect.catchIf(
+                        (retryError) =>
+                          retryError._tag === "ConnectionTransientError" &&
+                          retryError.reason === "transport",
+                        () => Effect.fail(transportError),
+                      ),
+                    ),
+                }),
+              );
+            },
           ),
         );
+        const activePrepared = connection.prepared;
         // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
+        if (activePrepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
             .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
+              expectedEnvironmentId: activePrepared.environmentId,
+              expiresAtEpochMs: activePrepared.httpAuthorization.expiresAtEpochMs,
+              ...(activePrepared.httpAuthorization.directConnection
+                ? { directConnection: activePrepared.httpAuthorization.directConnection }
                 : {}),
             })
             .pipe(
@@ -481,7 +571,7 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        return connection;
       }),
       routeOrder,
       options,
@@ -491,9 +581,13 @@ export const make = Effect.gen(function* () {
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
     preflightRoute(
       sendsTokenInClear(connectionRoutes(entry), route)
-        ? Effect.succeed("silent" as const)
+        ? Effect.succeed(SILENT_ROUTE_CHECK)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      (checkedDescriptor) =>
+        resolver.prepare(
+          routeEntry(entry, route),
+          checkedDescriptor === undefined ? undefined : { checkedDescriptor },
+        ),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });

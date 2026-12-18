@@ -256,6 +256,8 @@ export interface HostEndpointBehavior {
   descriptorOverride: ExecutionEnvironmentDescriptor | null;
   /** Fail WebSocket open immediately with a close/error before entering OPEN. */
   failSocketOpen: boolean;
+  /** Fail only WebSocket opens that supply custom upgrade headers. */
+  failHeaderSocketOpen: boolean;
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
   /** Delay before firing `open` on new sockets. */
@@ -275,6 +277,7 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   descriptorStatus: null,
   descriptorOverride: null,
   failSocketOpen: false,
+  failHeaderSocketOpen: false,
   socketOpenSilent: false,
   socketOpenDelay: null,
   socketSilent: false,
@@ -994,7 +997,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     if (behavior.socketOpenSilent) {
       return socket;
     }
-    if (behavior.failSocketOpen) {
+    if (behavior.failSocketOpen || (behavior.failHeaderSocketOpen && headers !== undefined)) {
       Effect.runForkWith(services)(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.sync(() => socket.failHandshake())),

@@ -245,9 +245,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
-      RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
-      ),
+      RemoteEnvironmentAuthorization.layerWithOptions({
+        ...(options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {}),
+        ...(options.dpopWebSocketHeaders === true ? { dpopWebSocketHeaders: true } : {}),
+      }),
     ),
   );
 }

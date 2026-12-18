@@ -154,6 +154,94 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "connects direct DPoP over upgrade headers without tickets and falls back to ticket renewal or auth block on handshake failure",
+    () => {
+      const direct = Story.Host.define("env-direct-dpop", {
+        label: "Tailscale Box",
+        httpBaseUrl: "http://100.64.0.10:3773",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "direct-dpop-header-upgrade-and-fallback",
+        connection: { directWebSocketHeaders: true, dpopWebSocketHeaders: true },
+        hosts: [direct],
+      })(
+        Story.Client.pair(direct),
+        Story.Client.awaitConnected(direct, { minGeneration: 1 }),
+        Connection.expectTransport(direct, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+
+        // A rejected direct-DPoP upgrade falls back to the ticket path and surfaces session_revoked.
+        Connection.setEndpoint(direct, { failHeaderSocketOpen: true }),
+        Auth.setHostFault(direct, {
+          wsTicket: {
+            status: 401,
+            credentialFailureReason: "session_revoked",
+            traceId: "trace-dpop-revoked-1",
+            once: true,
+          },
+        }),
+        Story.Host.dropSockets(direct, { code: 1012 }),
+        Story.advance("300 millis"),
+        Story.Client.awaitPhase(direct, "blocked"),
+        Connection.expectState(direct, {
+          phase: "blocked",
+          failure: {
+            tag: "ConnectionBlockedError",
+            reason: "authentication",
+            failureCause: "session_revoked",
+            traceId: "trace-dpop-revoked-1",
+          },
+        }),
+
+        // Early session_expired renews once via the ticket fallback and connects with protocol params.
+        Auth.rememberCounts(direct),
+        Auth.setHostFault(direct, {
+          wsTicket: {
+            status: 401,
+            credentialFailureReason: "session_expired",
+            once: true,
+          },
+        }),
+        Story.Client.retryNow(direct),
+        Story.Client.awaitConnected(direct, { minGeneration: 2 }),
+        Auth.expectCounts(direct, { tokenExchangesDelta: 1 }),
+        Story.do(
+          "ticket fallback socket carries orchestrationProtocol and clientCapabilities",
+          (state) => {
+            const sockets = state.host(direct).sockets;
+            const opened = [...sockets].reverse().find((socket) => socket.headers === undefined);
+            if (opened === undefined) {
+              throw new Error("Expected a ticket-based fallback WebSocket without custom headers");
+            }
+            const url = new URL(opened.url);
+            if (url.searchParams.get("orchestrationProtocol") !== "2") {
+              throw new Error(
+                `Expected orchestrationProtocol=2 on fallback socket, got ${opened.url}`,
+              );
+            }
+            if (!url.searchParams.has("clientCapabilities")) {
+              throw new Error(`Expected clientCapabilities on fallback socket, got ${opened.url}`);
+            }
+          },
+        ),
+
+        // Once header upgrades work again, reconnects cleanly over direct headers without tickets.
+        Connection.setEndpoint(direct, { failHeaderSocketOpen: false }),
+        Connection.remember(direct),
+        Story.Host.dropSockets(direct, { code: 1012 }),
+        Story.advance("300 millis"),
+        Story.Client.awaitConnected(direct, { minGeneration: 3 }),
+        Connection.expectTransport(direct, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", increased: false },
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
     () => {
       const box = Story.Host.define("env-wakeups", {
@@ -808,6 +896,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           step: "100 millis",
           maxSteps: 10,
           preparedUrlIncludes: "http://192.168.1.61:3773",
+          connected: true,
         }),
         Connection.expectState(relayLanBox, {
           prepared: { httpBaseUrlContains: "http://192.168.1.61:3773" },
