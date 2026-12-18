@@ -50,11 +50,12 @@ export function MachineLauncherSettings({
     }
     setFailure(null);
     setBusy(true);
+    const args = String(form?.get("args") ?? "");
     const save = form
       ? bridge.save({
           name,
           executable,
-          args: String(form.get("args")).split("\n").filter(Boolean),
+          args: args ? args.replace(/\n$/, "").split("\n") : [],
         })
       : bridge.remove(name);
     void save
@@ -145,7 +146,7 @@ export function MachineLauncherSettings({
                       id="launcher-args"
                       name="args"
                       rows={2}
-                      defaultValue={editing.args.join("\n")}
+                      defaultValue={editing.args.map((arg) => arg + "\n").join("")}
                     />
                   </div>
                   <p className="text-sm text-muted-foreground">

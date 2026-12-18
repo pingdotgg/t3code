@@ -64,7 +64,7 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 ## Create a machine from a new thread
 
-On desktop, open **Settings → Environments → Machine launchers → Add launcher**. Give the launcher a name, enter the absolute path to a trusted executable (or a path starting with `~/`), and put each argument on its own line. Review the command before you trust it. It's saved on this computer and runs with your permissions. Keep credentials out of the arguments.
+On desktop, open **Settings → Environments → Machine launchers → Add launcher**. Give the launcher a name, enter the absolute path to a trusted executable (or a path starting with `~/`), and put each argument on its own line. Leave the field empty for no arguments. A blank line passes an empty string. Review the command before you trust it. It's saved on this computer and runs with your permissions. Keep credentials out of the arguments.
 
 In a new thread for a Git project with a recognized remote, choose **Run on → New** followed by the launcher name. Keep typing while the machine starts. Once the machine name appears, send your message to run the thread in the checkout the launcher prepared.
 
