@@ -141,6 +141,11 @@ import {
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
+  WorkingAnimationButton,
+  WorkingAnimationModal,
+  workingAnimationButtonSizePx,
+} from "./WorkingAnimation";
+import {
   WorkGroupSection,
   WorkingTimelineRow,
   WorkDisclosure,
@@ -176,7 +181,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
-import { useClientSettings } from "../../hooks/useSettings";
+import { persistClientSettingsPatch, useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 
@@ -294,6 +299,7 @@ interface MessagesTimelineProps {
   onRetryWorkspacePreparation?: (runId: RunId) => void;
   onWorktreeSetupWorkLocally?: () => void;
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
+  onCustomizeWorkingAnimation?: () => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
   awaitingUser?: "approval" | "input" | null;
@@ -440,6 +446,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRetryWorkspacePreparation,
   onWorktreeSetupWorkLocally,
   onOpenWorktreeSetupTerminal,
+  onCustomizeWorkingAnimation: onCustomizeWorkingAnimationProp,
   isPreparingWorktree = false,
   isCompacting = false,
   awaitingUser = null,
@@ -547,6 +554,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () => new Map(),
   );
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const workingAnimation = useClientSettings((settings) => settings.workingAnimation);
+  const workingAnimationColor = useClientSettings((settings) => settings.workingAnimationColor);
+  const workingAnimationSize = useClientSettings((settings) => settings.workingAnimationSize);
+  const workingAnimationCustom = useClientSettings((settings) => settings.workingAnimationCustom);
+  const [workingAnimationModalOpen, setWorkingAnimationModalOpen] = useState(false);
+  const handleCustomizeWorkingAnimation = useStableCallback(() => {
+    if (onCustomizeWorkingAnimationProp) {
+      onCustomizeWorkingAnimationProp();
+      return;
+    }
+    setWorkingAnimationModalOpen(true);
+  });
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
@@ -1545,6 +1564,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
+    onCustomizeWorkingAnimation: handleCustomizeWorkingAnimation,
     workGroupViewState,
   };
   const compactionAwaitingRow =
@@ -1994,6 +2014,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
       </MarkdownFindContext>
+      {onCustomizeWorkingAnimationProp ? null : (
+        <WorkingAnimationModal
+          open={workingAnimationModalOpen}
+          onOpenChange={setWorkingAnimationModalOpen}
+          config={{
+            style: workingAnimation,
+            color: workingAnimationColor,
+            size: workingAnimationSize,
+            custom: workingAnimationCustom,
+          }}
+          onUpdate={(patch) => {
+            void persistClientSettingsPatch(patch);
+          }}
+        />
+      )}
     </TooltipProvider>
   );
 });
@@ -2269,6 +2304,15 @@ function ContextCompactionTimelineRow({
   row: Extract<TimelineRow, { kind: "context-compaction" }>;
 }) {
   const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const workingAnimation = useClientSettings((settings) => settings.workingAnimation);
+  const workingAnimationColor = useClientSettings((settings) => settings.workingAnimationColor);
+  const workingAnimationSize = useClientSettings((settings) => settings.workingAnimationSize);
+  const workingAnimationCustom = useClientSettings((settings) => settings.workingAnimationCustom);
+  const showAnimation = row.active && workingAnimation !== "none";
+  const animationMinHeight = showAnimation
+    ? { minHeight: workingAnimationButtonSizePx(workingAnimationSize) }
+    : undefined;
   const label =
     row.title && row.compacted
       ? row.tokenCounts
@@ -2328,8 +2372,18 @@ function ContextCompactionTimelineRow({
     <div
       role="separator"
       aria-label={row.failure ? `${label}: ${row.failure}` : label}
-      className="py-1"
+      style={animationMinHeight}
+      className={cn("flex items-center py-1", showAnimation && "gap-1.5")}
     >
+      {showAnimation ? (
+        <WorkingAnimationButton
+          style={workingAnimation}
+          color={workingAnimationColor}
+          size={workingAnimationSize}
+          custom={workingAnimationCustom}
+          onClick={ctx.onCustomizeWorkingAnimation}
+        />
+      ) : null}
       <div
         ref={row.active ? observeVisibleAnimation : undefined}
         className="relative w-fit max-w-full overflow-hidden"

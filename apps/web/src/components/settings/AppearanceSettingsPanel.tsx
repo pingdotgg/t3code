@@ -24,6 +24,7 @@ import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -39,6 +40,11 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import {
+  WORKING_ANIMATION_LABELS,
+  WorkingAnimationGlyph,
+  WorkingAnimationModal,
+} from "../chat/WorkingAnimation";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -109,6 +115,7 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+  const [isWorkingAnimationOpen, setIsWorkingAnimationOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
@@ -552,6 +559,73 @@ export function AppearanceSettingsPanel() {
             }
           />
         </AdvancedSettings>
+      </SettingsSection>
+
+      <SettingsSection id="appearance-fun" title={gt`Fun`}>
+        <SettingsRow
+          {...searchableSetting("working-animation")}
+          description={gt`Show a customizable icon, GIF, or Lottie beside active steps, or keep the shimmer only.`}
+          resetAction={
+            settings.workingAnimation !== DEFAULT_UNIFIED_SETTINGS.workingAnimation ||
+            settings.workingAnimationColor !== DEFAULT_UNIFIED_SETTINGS.workingAnimationColor ||
+            settings.workingAnimationSize !== DEFAULT_UNIFIED_SETTINGS.workingAnimationSize ||
+            settings.workingAnimationCustom !== DEFAULT_UNIFIED_SETTINGS.workingAnimationCustom ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset working animation to default`}
+                onClick={() =>
+                  updateSettings({
+                    workingAnimation: DEFAULT_UNIFIED_SETTINGS.workingAnimation,
+                    workingAnimationColor: DEFAULT_UNIFIED_SETTINGS.workingAnimationColor,
+                    workingAnimationSize: DEFAULT_UNIFIED_SETTINGS.workingAnimationSize,
+                    workingAnimationCustom: DEFAULT_UNIFIED_SETTINGS.workingAnimationCustom,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full items-center justify-end gap-2.5 sm:w-auto">
+              <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+                {settings.workingAnimation !== "none" ? (
+                  <WorkingAnimationGlyph
+                    variant={settings.workingAnimation}
+                    size={16}
+                    color={settings.workingAnimationColor}
+                    custom={settings.workingAnimationCustom}
+                  />
+                ) : null}
+                <span className="truncate font-medium text-foreground">
+                  {m(WORKING_ANIMATION_LABELS[settings.workingAnimation])}
+                </span>
+                {settings.workingAnimation !== "none" ? (
+                  <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                    {settings.workingAnimationSize}px
+                  </span>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={() => setIsWorkingAnimationOpen(true)}
+              >
+                {gt`Customize…`}
+              </Button>
+              <WorkingAnimationModal
+                open={isWorkingAnimationOpen}
+                onOpenChange={setIsWorkingAnimationOpen}
+                config={{
+                  style: settings.workingAnimation,
+                  color: settings.workingAnimationColor,
+                  size: settings.workingAnimationSize,
+                  custom: settings.workingAnimationCustom,
+                }}
+                onUpdate={(patch) => updateSettings(patch)}
+              />
+            </div>
+          }
+        />
       </SettingsSection>
 
       <TypographySection />

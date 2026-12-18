@@ -228,6 +228,63 @@ export const EnvironmentIdentificationMode = Schema.Literals([
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
 export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
 
+export const WorkingAnimationStyle = Schema.Literals([
+  "blob",
+  "sphere",
+  "chibi",
+  "helix",
+  "bot",
+  "orbit",
+  "bars",
+  "dots",
+  "spark",
+  "custom",
+  "none",
+]);
+export type WorkingAnimationStyle = typeof WorkingAnimationStyle.Type;
+const DEFAULT_WORKING_ANIMATION_STYLE: WorkingAnimationStyle = "sphere";
+
+export const MIN_WORKING_ANIMATION_SIZE_PX = 14;
+export const MAX_WORKING_ANIMATION_SIZE_PX = 44;
+export const DEFAULT_WORKING_ANIMATION_SIZE_PX = 20;
+export const WorkingAnimationSize = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_WORKING_ANIMATION_SIZE_PX,
+    maximum: MAX_WORKING_ANIMATION_SIZE_PX,
+  }),
+);
+export type WorkingAnimationSize = typeof WorkingAnimationSize.Type;
+const LEGACY_WORKING_ANIMATION_SIZE_PX = { sm: 16, md: 20, lg: 28, xl: 36 } as const;
+const LegacyWorkingAnimationSize = Schema.Literals(["sm", "md", "lg", "xl"]).pipe(
+  Schema.decodeTo(
+    WorkingAnimationSize,
+    SchemaTransformation.transform({
+      decode: (size): WorkingAnimationSize => LEGACY_WORKING_ANIMATION_SIZE_PX[size],
+      encode: (px): "sm" | "md" | "lg" | "xl" =>
+        px <= 17 ? "sm" : px <= 24 ? "md" : px <= 32 ? "lg" : "xl",
+    }),
+  ),
+);
+const WorkingAnimationSizeSetting = Schema.Union([
+  WorkingAnimationSize,
+  LegacyWorkingAnimationSize,
+]);
+
+export const WorkingAnimationColor = Schema.String.check(
+  Schema.isPattern(/^(?:|#[0-9a-fA-F]{6})$/),
+);
+export type WorkingAnimationColor = typeof WorkingAnimationColor.Type;
+
+export const WorkingAnimationCustomKind = Schema.Literals(["image", "lottie"]);
+export type WorkingAnimationCustomKind = typeof WorkingAnimationCustomKind.Type;
+
+export const WorkingAnimationCustomSource = Schema.Struct({
+  kind: WorkingAnimationCustomKind,
+  data: Schema.String,
+  label: Schema.optionalKey(Schema.String),
+});
+export type WorkingAnimationCustomSource = typeof WorkingAnimationCustomSource.Type;
+
 export const SnapShotKeyChord = KeybindingShortcut.check(
   Schema.makeFilter(
     (shortcut) =>
@@ -662,6 +719,16 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  workingAnimation: WorkingAnimationStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKING_ANIMATION_STYLE)),
+  ),
+  workingAnimationColor: WorkingAnimationColor.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  workingAnimationSize: WorkingAnimationSizeSetting.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKING_ANIMATION_SIZE_PX)),
+  ),
+  workingAnimationCustom: Schema.NullOr(WorkingAnimationCustomSource).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;
