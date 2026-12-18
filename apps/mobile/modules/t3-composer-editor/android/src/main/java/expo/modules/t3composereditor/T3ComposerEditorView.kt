@@ -39,6 +39,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.annotation.RequiresApi
+import androidx.core.view.ViewCompat
 import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -70,6 +71,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerPasteContext by EventDispatcher()
   private val onComposerPasteText by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
+  private val onComposerPlaceholderHintPress by EventDispatcher()
+  private var hintActionId = View.NO_ID
   private var applyingNativeValue = false
   private var desiredLineHeightPx = 0
   private var lastContentHeight = 0
@@ -166,9 +169,24 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           }
         }
       )
+    // A touch that starts on the hint pill uses the offer, and the editor never sees it, so it
+    // stays unfocused.
+    var pressingHint = false
     editor.setOnTouchListener { _, event ->
-      contextGestures.onTouchEvent(event)
-      false
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        pressingHint = editor.hintPillContains(event.x, event.y)
+      }
+      if (!pressingHint) {
+        contextGestures.onTouchEvent(event)
+        return@setOnTouchListener false
+      }
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        pressingHint = false
+        if (event.actionMasked == MotionEvent.ACTION_UP && editor.hintPillContains(event.x, event.y)) {
+          onComposerPlaceholderHintPress(emptyMap<String, Any>())
+        }
+      }
+      true
     }
     editor.pasteTextListener = { text, start, end ->
       nativeEventCount += 1
@@ -296,6 +314,17 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   fun setPlaceholderHint(placeholderHint: String) {
     editor.placeholderHint = placeholderHint
+    // A screen reader cannot aim a tap at the pill, so the hint is also an accessibility action.
+    if (hintActionId != View.NO_ID) ViewCompat.removeAccessibilityAction(editor, hintActionId)
+    hintActionId =
+      if (placeholderHint.isEmpty()) {
+        View.NO_ID
+      } else {
+        ViewCompat.addAccessibilityAction(editor, placeholderHint) { _, _ ->
+          onComposerPlaceholderHintPress(emptyMap<String, Any>())
+          true
+        }
+      }
     emitContentSizeIfNeeded()
   }
 
@@ -727,6 +756,31 @@ internal class SelectionAwareEditText(
         .setIncludePad(includeFontPadding)
         .build()
     }
+  }
+
+  /** Whether ([x], [y]) falls on the hint pill that ends a wrapped placeholder, padded to 48 dp. */
+  fun hintPillContains(x: Float, y: Float): Boolean {
+    val layout = wrappedHintLayout() ?: return false
+    val pillStart = layout.text.length - placeholderHint.length
+    val line = layout.getLineForOffset(pillStart)
+    val start = layout.getPrimaryHorizontal(pillStart)
+    val end = layout.getPrimaryHorizontal(layout.text.length)
+    val pill =
+      RectF(minOf(start, end), layout.getLineTop(line).toFloat(), maxOf(start, end), layout.getLineBottom(line).toFloat())
+    val target = 48 * resources.displayMetrics.density
+    pill.inset(minOf(0f, (pill.width() - target) / 2), minOf(0f, (pill.height() - target) / 2))
+    // TextView offsets a short hint by its vertical gravity.
+    val box = height - extendedPaddingTop - extendedPaddingBottom
+    val gravityOffset =
+      when (gravity and Gravity.VERTICAL_GRAVITY_MASK) {
+        Gravity.CENTER_VERTICAL -> (box - layout.height) / 2
+        Gravity.BOTTOM -> box - layout.height
+        else -> 0
+      }.coerceAtLeast(0)
+    return pill.contains(
+      x + scrollX - compoundPaddingLeft,
+      y + scrollY - extendedPaddingTop - gravityOffset,
+    )
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

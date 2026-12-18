@@ -595,7 +595,7 @@ export const Composer = memo(function Composer(props: {
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
-    /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+    /** The provider's predicted next prompt; tapping its hint, or typing a space into the empty composer, inserts it. */
     readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
   };
 }) {
@@ -1771,8 +1771,14 @@ export const Composer = memo(function Composer(props: {
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={
-                  offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
+                  offeredPromptSuggestion === null ? undefined : m(msg("Tap to use"))
                 }
+                onPlaceholderHintPress={() => {
+                  // Swapping the draft mid-dictation would make its transcript stale.
+                  if (offeredPromptSuggestion !== null && !dictating) {
+                    replaceDraft(offeredPromptSuggestion);
+                  }
+                }}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
                 fontSize={FONT_SIZE}

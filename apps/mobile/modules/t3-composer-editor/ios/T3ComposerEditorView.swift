@@ -533,7 +533,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
   private let textView = ComposerTextView(usingTextLayoutManager: false)
-  private let placeholderLabel = UILabel()
+  private let placeholderLabel = ComposerPlaceholderLabel()
   private var placeholder = ""
   private var placeholderHint = ""
   private var value = ""
@@ -579,6 +579,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   let onComposerPasteContext = EventDispatcher()
   let onComposerPasteText = EventDispatcher()
   let onComposerContentSizeChange = EventDispatcher()
+  let onComposerPlaceholderHintPress = EventDispatcher()
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -650,6 +651,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
 
     placeholderLabel.numberOfLines = 0
     placeholderLabel.adjustsFontForContentSizeCategory = true
+    placeholderLabel.onHintPress = { [weak self] in
+      self?.onComposerPlaceholderHintPress()
+    }
     addSubview(placeholderLabel)
     applyTypography()
     applyTheme()
@@ -855,6 +859,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       placeholderLabel.numberOfLines = 0
       placeholderLabel.text = placeholder
       textView.accessibilityLabel = placeholder
+      textView.accessibilityCustomActions = nil
     } else {
       let color = UIColor(composerHex: theme.placeholder) ?? .placeholderText
       var attributes = baseAttributes()
@@ -869,6 +874,13 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       placeholderLabel.lineBreakMode = .byTruncatingTail
       placeholderLabel.attributedText = text
       textView.accessibilityLabel = placeholder + ", " + placeholderHint
+      // VoiceOver cannot aim a tap at the pill, so the hint is also an action.
+      textView.accessibilityCustomActions = [
+        UIAccessibilityCustomAction(name: placeholderHint) { [weak self] _ in
+          self?.onComposerPlaceholderHintPress()
+          return true
+        },
+      ]
     }
     setNeedsLayout()
   }
@@ -1552,6 +1564,51 @@ private extension UIColor {
         alpha: 1
       )
     }
+  }
+}
+
+/// Takes touches only on the hint pill that ends a hinted placeholder, so tapping the pill uses the
+/// offer without focusing the editor, and a tap anywhere else still reaches the text view.
+private final class ComposerPlaceholderLabel: UILabel {
+  var onHintPress: (() -> Void)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = true
+    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pressHint)))
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  @objc private func pressHint() {
+    onHintPress?()
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    guard let pill = hintPillFrame() else { return false }
+    return pill.insetBy(dx: min(0, (pill.width - 44) / 2), dy: min(0, (pill.height - 44) / 2)).contains(point)
+  }
+
+  private func hintPillFrame() -> CGRect? {
+    guard let text = attributedText, text.length > 0,
+          text.attribute(.attachment, at: text.length - 1, effectiveRange: nil) != nil else { return nil }
+    let container = NSTextContainer(size: CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.maximumNumberOfLines = numberOfLines
+    container.lineBreakMode = lineBreakMode
+    let layout = NSLayoutManager()
+    layout.addTextContainer(container)
+    let storage = NSTextStorage(attributedString: text)
+    storage.addLayoutManager(layout)
+    let glyph = layout.glyphIndexForCharacter(at: text.length - 1)
+    // A placeholder past its line limit truncates the pill away.
+    guard NSLocationInRange(glyph, layout.glyphRange(for: container)),
+          layout.truncatedGlyphRange(inLineFragmentForGlyphAt: glyph).location == NSNotFound else { return nil }
+    let rect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+    // UILabel centers its text vertically in a taller frame.
+    return rect.offsetBy(dx: 0, dy: max(0, (bounds.height - layout.usedRect(for: container).height) / 2))
   }
 }
 
