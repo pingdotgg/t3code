@@ -138,6 +138,8 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
     FONT_DATA_SERVICE_FEATURE,
     ...(input.ozonePlatform === "wayland" &&
     isHyprlandSession(input.env) &&
+    !enabled.includes(WAYLAND_COLOR_MANAGER_FEATURE) &&
+    !disabled.includes(WAYLAND_COLOR_MANAGER_FEATURE) &&
     hasBrokenColorManager(input.readHyprctlVersionJson)
       ? [WAYLAND_COLOR_MANAGER_FEATURE]
       : []),
