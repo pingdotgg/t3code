@@ -112,3 +112,17 @@ export function useEnvironmentPresentation(environmentId: EnvironmentId | null) 
     presentation,
   };
 }
+
+export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const connection = useAtomValue(
+    environmentId === null
+      ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.connection ?? null,
+  );
+  return {
+    isReady,
+    connection,
+  };
+}
