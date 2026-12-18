@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="248" viewBox="0 0 960 248" role="img" aria-labelledby="title desc">
+  <title id="title">One room, two subscriptions</title>
+  <desc id="desc">You prompt Codex on your account. Your friend prompts Claude on theirs. Both can share selected prompts and replies in the middle.</desc>
+  <rect width="960" height="248" rx="18" fill="#10141e"/>
+  <g fill="#191f2e" stroke="#354056">
+    <rect x="28" y="27" width="252" height="194" rx="14"/>
+    <rect x="680" y="27" width="252" height="194" rx="14"/>
+  </g>
+  <g fill="none" stroke-width="2">
+    <path stroke="#69dbc7" d="M154 83v37m-6-6 6 6 6-6M280 124h67m-7-7 7 7-7 7"/>
+    <path stroke="#b9a3ff" d="M806 83v37m-6-6 6 6 6-6M680 124h-67m7-7-7 7 7 7"/>
+  </g>
+  <rect x="352" y="55" width="256" height="138" rx="16" fill="#242b3e" stroke="#505e79"/>
+  <g text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" fill="#f7f8ff" font-size="23" font-weight="600">
+    <text x="154" y="68" fill="#69dbc7">You</text>
+    <text x="806" y="68" fill="#b9a3ff">Your friend</text>
+    <text x="154" y="156">Codex</text>
+    <text x="806" y="156">Claude</text>
+    <text x="480" y="103">Shared room</text>
+    <g font-size="18" font-weight="400" fill="#c7d0e2">
+      <text x="154" y="188">Your subscription</text>
+      <text x="806" y="188">Their subscription</text>
+      <text x="480" y="137">Prompts and replies</text>
+      <text x="480" y="161">you choose to share</text>
+    </g>
+  </g>
+</svg>
