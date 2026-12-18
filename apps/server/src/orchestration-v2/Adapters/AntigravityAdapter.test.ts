@@ -3580,6 +3580,78 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #41467 agy 1.5.20+ holds session/prompt open until its own `schedule` timer fires
+  it.effect("detaches a pending schedule timer after reply end and keeps awaiting it", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-schedule-");
+      const schedule = {
+        toolCallId: "call_schedule",
+        kind: "other",
+        title: "Run schedule",
+        rawInput: { DurationSeconds: 10800, Prompt: "Check the deploy.", TimerCondition: "any" },
+      } as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.32",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...schedule, status: "in_progress" }],
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      assert.equal(agy.controller().cancels(), 0);
+
+      // Unlike a command, a timer is silent until it fires, so silence never releases it.
+      yield* TestClock.adjust("2 hours");
+      yield* Effect.yieldNow;
+      assert.deepEqual(
+        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks,
+        [
+          {
+            taskId: schedule.toolCallId,
+            kind: "background_task",
+            description: schedule.title,
+            awaited: true,
+          },
+        ],
+      );
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      yield* agy.send({ sessionUpdate: "tool_call_update", ...schedule, status: "completed" });
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.nativeItemRef?.nativeId === schedule.toolCallId &&
+          e.turnItem.status === "completed",
+      );
+      assert.lengthOf(agy.offers, 1);
+      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const wake = yield* agy.thread.startTurn("wake", agy.continuation);
+      yield* TestClock.adjust("8 seconds");
+      yield* agy.send(u.msg("The deploy is green."));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* wake.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(wake), "The deploy is green.");
+      assert.deepEqual(
+        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+          .pendingBackgroundTasks,
+        [],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");
