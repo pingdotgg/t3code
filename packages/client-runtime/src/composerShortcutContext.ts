@@ -1,7 +1,9 @@
+import type { ClientSettings } from "@t3tools/contracts/settings";
+
 /**
  * What the composer adds to a keybinding `when` context: `composerEmpty`, which a binding that
  * acts on the thread instead of the draft (Ctrl+Enter's Send now) checks, and
- * `composerRequiresModifier`. Shared so every client reads the composer the same way.
+ * `composerRequiresModifier`.
  */
 export interface ComposerShortcutState {
   /** A queued message is being edited in the composer. */
@@ -19,7 +21,7 @@ export interface ComposerShortcutState {
   readonly prompt: string;
 }
 
-/** apps/web's `composerEmpty`: nothing owns the composer and the draft holds nothing. */
+/** Nothing owns the composer and the draft holds nothing. */
 export function composerShortcutEmpty(state: ComposerShortcutState): boolean {
   return (
     !state.editingQueuedMessage &&
@@ -32,9 +34,9 @@ export function composerShortcutEmpty(state: ComposerShortcutState): boolean {
   );
 }
 
-/** apps/web's `composerRequiresModifier`: Enter alone does not send this prompt. */
+/** Enter alone does not send this prompt. */
 export function composerRequiresModifier(
-  sendShortcut: "enter" | "mod-enter" | "mod-enter-multiline" | undefined,
+  sendShortcut: ClientSettings["sendShortcut"] | undefined,
   prompt: string,
 ): boolean {
   return (

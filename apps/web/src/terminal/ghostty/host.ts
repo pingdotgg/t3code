@@ -5,15 +5,22 @@ import { isMonospaceFamily } from "../../appearanceFonts";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import { observeResize } from "../../lib/observeResize";
 
-// Labels are read synchronously, so the active catalog is kept here once it has loaded.
-let labelMessages: M = mSource;
+type TerminalLabels = ReturnType<GhosttyHost["labels"]>;
+
+const terminalLabels = (resolve: M): TerminalLabels => ({
+  input: resolve(msg("Terminal input")),
+  scrollback: resolve(msg("Terminal scrollback")),
+});
+
+// Labels are read synchronously, so the active locale's labels are kept here once loaded.
+let loadedLabels: { readonly locale: string; readonly labels: TerminalLabels } | null = null;
 
 function subscribeLabels(listener: () => void): () => void {
   const refresh = async () => {
     const locale = getLocale();
     const next = await getMessages();
     if (locale !== getLocale()) return;
-    labelMessages = next;
+    loadedLabels = { locale, labels: terminalLabels(next) };
     listener();
   };
   void refresh();
@@ -24,10 +31,8 @@ function subscribeLabels(listener: () => void): () => void {
 export const webGhosttyHost: GhosttyHost = {
   observeResize: (element, callback) => observeResize(element, () => callback()),
   isMonospaceFamily,
-  labels: () => ({
-    input: labelMessages(msg("Terminal input")),
-    scrollback: labelMessages(msg("Terminal scrollback")),
-  }),
+  labels: () =>
+    loadedLabels?.locale === getLocale() ? loadedLabels.labels : terminalLabels(mSource),
   subscribeLabels,
   selectionMultiClickIntervalMs: SELECTION_MULTI_CLICK_INTERVAL_MS,
   primaryPasteEnabled: () => window.desktopBridge?.getPrimaryPasteEnabled?.() !== false,

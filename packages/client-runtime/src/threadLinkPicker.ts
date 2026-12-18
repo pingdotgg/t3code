@@ -1,23 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-
-function foldSearchText(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/ς/g, "σ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 
 /** Matches a thread link picker's query in the reader's locale, or with accents folded away. */
 export function threadLinkMatcher(query: string, locale?: string) {
   const localQuery = query.trim().toLocaleLowerCase(locale);
   if (localQuery === "") return () => true;
-  const foldedQuery = foldSearchText(query);
+  const foldedQuery = normalizeSearchText(query);
   return (text: string) =>
     text.toLocaleLowerCase(locale).includes(localQuery) ||
-    foldSearchText(text).includes(foldedQuery);
+    normalizeSearchText(text).includes(foldedQuery);
 }
 
 /** The link is stored on `environmentId`, so a thread on another environment is never a candidate. */

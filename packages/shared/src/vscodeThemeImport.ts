@@ -6,12 +6,12 @@ import {
   createVividThemeColors,
   getStandardThemeColors,
   readableThemeColorOn,
+  localizedError,
   themeColorToHex,
 } from "./themeColors.ts";
 import {
   getThemeModes,
   isReservedThemeId,
-  localizedError,
   parseThemeFile,
   renameTheme,
   themeIdFromName,

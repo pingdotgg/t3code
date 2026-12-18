@@ -14,23 +14,22 @@ import {
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
-// apps/web's pull request list merge and project assignment (pullRequestList.logic.ts and
-// pullRequestProjectAssignment.logic.ts), shared so every client reads a list across machines
-// the same way.
-
-interface EnvironmentPullRequestEntry extends PullRequestListEntry {
+export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
   readonly environmentId: EnvironmentId;
 }
 
-interface EnvironmentPullRequestError extends PullRequestListProjectError {
+export interface EnvironmentPullRequestError extends PullRequestListProjectError {
   readonly environmentId: EnvironmentId;
 }
 
-const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+export const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
   JSON.stringify([environmentId, projectId]);
 
 /** Newest update first; a row without a readable time goes last. */
-function comparePullRequestsByRecency(left: PullRequestListEntry, right: PullRequestListEntry) {
+export function comparePullRequestsByRecency(
+  left: PullRequestListEntry,
+  right: PullRequestListEntry,
+) {
   const leftUpdated = toSortableTimestamp(left.updatedAt);
   const rightUpdated = toSortableTimestamp(right.updatedAt);
   const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
@@ -39,7 +38,7 @@ function comparePullRequestsByRecency(left: PullRequestListEntry, right: PullReq
   return rightUpdated - leftUpdated;
 }
 
-interface MergedPullRequestList {
+export interface MergedPullRequestList {
   /** Each environment's viewer per host, keyed `${environmentId} ${host}`. */
   readonly viewers: Readonly<Record<string, string>>;
   readonly providers: PullRequestListResult["providers"];
@@ -53,7 +52,7 @@ interface MergedPullRequestList {
 }
 
 /**
- * apps/web's mergePullRequestLists: the first environment to answer keeps a pull request several
+ * The first environment to answer keeps a pull request several
  * read (a newer copy from that same environment replaces it), a host's providers add up, and the
  * rows are sorted newest first.
  */
@@ -139,12 +138,12 @@ export interface PullRequestHostRead {
   >;
 }
 
-type PullRequestHostAvailability = ReadonlyMap<
+export type PullRequestHostAvailability = ReadonlyMap<
   EnvironmentId,
   Pick<PullRequestHostRead, "hosts" | "projectHosts">
 >;
 
-/** apps/web's resetPullRequestHosts: a refresh forgets what the hosts answered before it. */
+/** A refresh forgets what the hosts answered before it. */
 export function resetPullRequestHosts(
   previous: ReadonlyMap<EnvironmentId, PullRequestHostRead>,
 ): ReadonlyMap<EnvironmentId, PullRequestHostRead> {
@@ -156,7 +155,7 @@ export function resetPullRequestHosts(
   );
 }
 
-/** apps/web's rememberPullRequestHosts: which hosts each environment can read, newest answer wins. */
+/** Which hosts each environment can read, newest answer wins. */
 export function rememberPullRequestHosts(
   previous: ReadonlyMap<EnvironmentId, PullRequestHostRead>,
   observations: ReadonlyArray<
@@ -226,15 +225,15 @@ export function rememberPullRequestHosts(
   return next;
 }
 
-const repositoryKey = (project: AssignableProject): string | undefined =>
+export const pullRequestRepositoryKey = (project: AssignableProject): string | undefined =>
   project.repositoryIdentity?.canonicalKey?.toLowerCase();
 
 /**
- * apps/web's assignProjectsToEnvironments: a repository checked out on several environments is
+ * A repository checked out on several environments is
  * read by one of them, the cheapest (reachable, its host readable), then the preferred, then the
  * first in order.
  */
-function assignProjectsToEnvironments(
+export function assignProjectsToEnvironments(
   projects: ReadonlyArray<AssignableProject>,
   environmentIds: ReadonlyArray<EnvironmentId>,
   preferredEnvironmentId?: EnvironmentId | null,
@@ -256,7 +255,7 @@ function assignProjectsToEnvironments(
   const cost = (project: AssignableProject) =>
     (unreachableEnvironmentIds.has(project.environmentId) ? 2 : 0) + (unreadable(project) ? 1 : 0);
   for (const project of projects) {
-    const key = repositoryKey(project);
+    const key = pullRequestRepositoryKey(project);
     if (!key) continue;
     const environmentRank = rank.get(project.environmentId);
     if (environmentRank === undefined) continue;
@@ -282,7 +281,7 @@ function assignProjectsToEnvironments(
   const assignment = new Map<EnvironmentId, ProjectId[]>();
   for (const project of projects) {
     if (!rank.has(project.environmentId)) continue;
-    const key = repositoryKey(project);
+    const key = pullRequestRepositoryKey(project);
     if (key && owner.get(key)?.environmentId !== project.environmentId) continue;
     const listed = assignment.get(project.environmentId);
     if (listed === undefined) assignment.set(project.environmentId, [project.id]);
@@ -292,7 +291,7 @@ function assignProjectsToEnvironments(
 }
 
 /**
- * apps/web's pullRequestProjectQueries: the reads a list across environments makes, each project
+ * The reads a list across environments makes, each project
  * on its one environment. An environment that reads all its projects asks for all of them; one
  * that reads some names them, at most a hundred per read; one that reads none is not asked.
  */

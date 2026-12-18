@@ -4,6 +4,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
+
+import type { MessageResolver } from "./i18n/messages";
 import {
   canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition,
   createVividThemeColors,
@@ -775,8 +777,8 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
   );
 }
 
-export function parseThemeFile(value: unknown): ThemeDefinition {
-  return parseSharedThemeFile(value);
+export function parseThemeFile(value: unknown, resolve?: MessageResolver): ThemeDefinition {
+  return parseSharedThemeFile(value, resolve);
 }
 
 /** A copy of `theme` under `name` and the id it derives. The collection stays behind. */

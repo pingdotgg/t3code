@@ -136,6 +136,10 @@
       "types": "./src/projectFaviconCache.ts",
       "default": "./src/projectFaviconCache.ts"
     },
+    "./project-content-search": {
+      "types": "./src/projectContentSearch.ts",
+      "default": "./src/projectContentSearch.ts"
+    },
     "./user-message": {
       "types": "./src/userMessage.ts",
       "default": "./src/userMessage.ts"
@@ -808,6 +812,10 @@
       "types": "./src/pullRequestReply.ts",
       "default": "./src/pullRequestReply.ts"
     },
+    "./pull-request-list-merge": {
+      "types": "./src/pullRequestListMerge.ts",
+      "default": "./src/pullRequestListMerge.ts"
+    },
     "./issue-presentation": {
       "types": "./src/issuePresentation.ts",
       "default": "./src/issuePresentation.ts"
@@ -816,10 +824,6 @@
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"
     },
-    "./project-content-search": {
-      "types": "./src/projectContentSearch.ts",
-      "default": "./src/projectContentSearch.ts"
-    },
     "./pull-request-query": {
       "types": "./src/pullRequestQuery.ts",
       "default": "./src/pullRequestQuery.ts"
@@ -827,10 +831,6 @@
     "./pull-request-list": {
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
-    },
-    "./pull-request-list-merge": {
-      "types": "./src/pullRequestListMerge.ts",
-      "default": "./src/pullRequestListMerge.ts"
     },
     "./model-traits": {
       "types": "./src/modelTraits.ts",

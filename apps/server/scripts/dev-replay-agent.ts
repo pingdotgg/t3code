@@ -110,7 +110,8 @@ const REPLAYED_REQUESTS = new Set(["session/request_permission", "elicitation/cr
 const CHUNK_DELAY_MS = 30;
 const FRAME_DELAY_MS = 250;
 // Tests shorten every wait with T3_DEV_REPLAY_MAX_DELAY_MS.
-const DELAY_CAP_MS = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS ?? Infinity);
+const delayCapSetting = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS);
+const DELAY_CAP_MS = delayCapSetting >= 0 ? delayCapSetting : Infinity;
 const MAX_RECORDED_DELAY_MS = Math.min(2_000, DELAY_CAP_MS);
 const MAX_BACKGROUND_DELAY_MS = Math.min(60_000, DELAY_CAP_MS);
 const WORDS_PER_CHUNK = 3;
@@ -455,10 +456,15 @@ function runAgent(): void {
           sendUpdate(sessionId, { sessionUpdate: "state_update", state: "idle", stopReason });
         }
         if (stopReason !== "cancelled" && turn !== undefined && turn.after.length > 0) {
-          // Work that outlives the turn reports on its own clock, so it may take a while.
+          // Work that outlives the turn reports on its own clock, so it may take a while. Its
+          // recorded idle state would end whichever prompt is running by then, so it is dropped.
           void playTurn(
             sessionId,
-            turn.after,
+            turn.after.filter(
+              (recorded) =>
+                (recorded.frame.params as { update?: { sessionUpdate?: unknown } } | undefined)
+                  ?.update?.sessionUpdate !== "state_update",
+            ),
             session.background.signal,
             live,
             MAX_BACKGROUND_DELAY_MS,
