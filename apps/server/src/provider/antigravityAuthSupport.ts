@@ -286,6 +286,102 @@ function miseDirectories(platform: NodeJS.Platform, baseEnv: NodeJS.ProcessEnv) 
   };
 }
 
+const KEYRING_TOKEN_PREFIX = "go-keyring-base64:";
+const KeyringToken = Schema.fromJsonString(
+  Schema.Struct({
+    token: Schema.Struct({
+      access_token: Schema.optional(Schema.String),
+      refresh_token: Schema.optional(Schema.String),
+    }),
+    id_token_email: Schema.optional(Schema.String),
+  }),
+);
+const decodeKeyringToken = Schema.decodeUnknownOption(KeyringToken);
+
+/**
+ * antigravity stores its OAuth token under `gemini`/`antigravity`, base64-wrapped by go-keyring.
+ * `expectedEmail` rejects a Keychain account that is not the one the instance authenticated as.
+ */
+export function decodeAntigravityKeyringToken(
+  raw: string,
+  expectedEmail?: string,
+): string | undefined {
+  const value = raw.trim();
+  if (!value.startsWith(KEYRING_TOKEN_PREFIX)) return undefined;
+  const decoded = Buffer.from(value.slice(KEYRING_TOKEN_PREFIX.length), "base64").toString("utf8");
+  const parsed = decodeKeyringToken(decoded);
+  if (Option.isNone(parsed)) return undefined;
+  const { access_token, refresh_token } = parsed.value.token;
+  if (access_token === undefined && refresh_token === undefined) return undefined;
+  const email = parsed.value.id_token_email?.trim().toLowerCase();
+  const expected = expectedEmail?.trim().toLowerCase() || undefined;
+  return expected !== undefined && email !== expected ? undefined : decoded;
+}
+
+const SESSION_LOG_BYTES = 256 * 1024;
+const authEmailLine = /applyAuthResult: email=([^,\s]+), authMethod=/gu;
+
+/** The account the latest ACP session authenticated as, from its own log. */
+export const readAntigravitySessionEmail = Effect.fn("readAntigravitySessionEmail")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const logDirectory = path.join(profileDirectory, "antigravity-acp", "log");
+  const entries = yield* fs.readDirectory(logDirectory).pipe(Effect.orElseSucceed(() => []));
+  const logs: Array<{ file: string; mtime: number }> = [];
+  for (const entry of entries) {
+    if (!entry.startsWith("acp-server-") || !entry.endsWith(".log")) continue;
+    const file = path.join(logDirectory, entry);
+    const info = yield* fs.stat(file).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    logs.push({ file, mtime: Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0 });
+  }
+  logs.sort((left, right) => right.mtime - left.mtime);
+  const latest = logs[0];
+  if (latest === undefined) return undefined;
+  // Only the newest session is evidence of the current account; an older log could name one that
+  // has since been replaced.
+  const text = yield* collectUint8StreamText({
+    stream: fs.stream(latest.file, { bytesToRead: SESSION_LOG_BYTES }),
+  }).pipe(
+    Effect.map((read) => read.text),
+    Effect.orElseSucceed(() => ""),
+  );
+  return [...text.matchAll(authEmailLine)].at(-1)?.[1]?.trim() || undefined;
+});
+
+/**
+ * A profile from before file token storage kept its sign-in in the OS keyring. Read it once so the
+ * probe can move it into the profile instead of asking an already signed-in user to sign in again.
+ */
+export const readAntigravityKeyringToken = Effect.fn("readAntigravityKeyringToken")(function* (
+  platform: NodeJS.Platform,
+  expectedEmail?: string,
+) {
+  // Only macOS is read: its Keychain is addressed by the agy service and account names below.
+  if (platform !== "darwin") return undefined;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
+      { stdin: "ignore" },
+    ),
+  );
+  const [stdout, , exitCode] = yield* Effect.all(
+    [
+      collectUint8StreamText({ stream: child.stdout, maxBytes: 16 * 1024 }),
+      collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+      child.exitCode,
+    ],
+    { concurrency: "unbounded" },
+  );
+  return Number(exitCode) === 0
+    ? decodeAntigravityKeyringToken(stdout.text, expectedEmail)
+    : undefined;
+});
+
 /**
  * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
  * at a private copy of the instance's token with file token storage forced.

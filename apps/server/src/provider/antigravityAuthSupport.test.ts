@@ -18,7 +18,9 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  decodeAntigravityKeyringToken,
   isAntigravitySignInRequiredError,
+  readAntigravitySessionEmail,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
@@ -759,5 +761,72 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+});
+
+describe("Antigravity keyring token", () => {
+  it("decodes the go-keyring wrapper agy stores on macOS", () => {
+    const token = JSON.stringify({
+      token: { access_token: "access", refresh_token: "refresh" },
+      auth_method: "consumer",
+    });
+    expect(
+      decodeAntigravityKeyringToken(`go-keyring-base64:${Buffer.from(token).toString("base64")}`),
+    ).toBe(token);
+  });
+
+  it("rejects a Keychain account that is not the authenticated one", () => {
+    const token = JSON.stringify({
+      token: { access_token: "access" },
+      id_token_email: "keyring@example.com",
+    });
+    const wrapped = `go-keyring-base64:${Buffer.from(token).toString("base64")}`;
+    expect(decodeAntigravityKeyringToken(wrapped, "session@example.com")).toBeUndefined();
+    expect(decodeAntigravityKeyringToken(wrapped, "KEYRING@example.com")).toBe(token);
+    // Without a session address there is nothing to compare against.
+    expect(decodeAntigravityKeyringToken(wrapped)).toBe(token);
+    const noAddress = JSON.stringify({ token: { access_token: "access" } });
+    expect(
+      decodeAntigravityKeyringToken(
+        `go-keyring-base64:${Buffer.from(noAddress).toString("base64")}`,
+        "session@example.com",
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["a plain value", "not-a-token"],
+    [
+      "a payload without a token",
+      `go-keyring-base64:${Buffer.from('{"auth":{}}').toString("base64")}`,
+    ],
+    [
+      "a token without a credential",
+      `go-keyring-base64:${Buffer.from('{"token":{}}').toString("base64")}`,
+    ],
+    ["invalid base64 JSON", "go-keyring-base64:not-json"],
+  ])("ignores %s", (_name, value) => {
+    expect(decodeAntigravityKeyringToken(value)).toBeUndefined();
+  });
+});
+
+it.layer(NodeServices.layer)("Antigravity session email", (it) => {
+  it.effect("reads the last account from the ACP log", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const logDirectory = path.join(profile, "antigravity-acp", "log");
+      yield* fs.makeDirectory(logDirectory, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(logDirectory, "acp-server-session.log"),
+        [
+          "I1218 start",
+          "I1218 applyAuthResult: email=first@example.com, authMethod=consumer",
+          "I1218 applyAuthResult: email=last@example.com, authMethod=consumer",
+        ].join("\n"),
+      );
+      expect(yield* readAntigravitySessionEmail(profile)).toBe("last@example.com");
+    }).pipe(Effect.scoped),
   );
 });

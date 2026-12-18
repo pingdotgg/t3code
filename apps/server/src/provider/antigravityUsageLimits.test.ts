@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Ref from "effect/Ref";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -65,6 +67,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly keyringToken?: Effect.Effect<string | undefined>;
+  readonly instanceSignedIn?: Effect.Effect<boolean>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -89,6 +93,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    keyringToken: input.keyringToken ?? Effect.undefined,
+    instanceSignedIn: input.instanceSignedIn ?? Effect.succeed(true),
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -187,6 +193,100 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("moves a Keyring sign-in into the profile once and reads its limits", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const keyringToken = JSON.stringify({
+          token: { access_token: "access", refresh_token: "refresh" },
+          id_token_email: "keyring@example.com",
+        });
+        const reads = yield* Ref.make(0);
+        const usage = yield* probeWith({
+          signedIn: false,
+          keyringToken: Ref.updateAndGet(reads, (count) => count + 1).pipe(Effect.as(keyringToken)),
+          script: [
+            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = ${shellQuote(keyringToken)} ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        // Denying and regranting usage access is not a sign-out, before or after the move.
+        yield* usage.clear;
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+        expect(yield* usage.accountEmail).toBe("keyring@example.com");
+        yield* usage.clear;
+        // The sign-in now lives in the profile, so the next read never touches the shared keyring.
+        expect((yield* usage.probe).windows).toHaveLength(3);
+        expect(yield* Ref.get(reads)).toBe(1);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        expect(
+          yield* fs.readFileString(
+            path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe(keyringToken);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a token a concurrent sign-in wrote instead of the Keyring copy", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let profileDirectory: string | undefined;
+        const usage = yield* probeWith({
+          signedIn: false,
+          keyringToken: Effect.suspend(() => {
+            if (profileDirectory === undefined) return Effect.undefined;
+            const acp = path.join(profileDirectory, "antigravity-acp");
+            return fs.makeDirectory(acp, { recursive: true }).pipe(
+              Effect.andThen(
+                fs.writeFileString(path.join(acp, "antigravity-oauth-token"), "concurrent"),
+              ),
+              Effect.as("keyring"),
+              Effect.orElseSucceed(() => "keyring" as const),
+            );
+          }),
+          script: [
+            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = concurrent ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        profileDirectory = usage.profileDirectory;
+        expect((yield* usage.probe).windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("takes back a Keyring token when a sign-out races the read", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let discard: Effect.Effect<void, PlatformError.PlatformError> | undefined;
+        const keyringToken = JSON.stringify({ token: { access_token: "access" } });
+        const usage = yield* probeWith({
+          signedIn: false,
+          // The snapshot can still say authenticated while native logout is running.
+          instanceSignedIn: Effect.succeed(true),
+          keyringToken: Effect.suspend(() => discard ?? Effect.void).pipe(
+            Effect.ignore,
+            Effect.as(keyringToken),
+          ),
+          // A sign-out during the read must not let the probe start agy.
+          script: "exit 9",
+        });
+        discard = usage.discard;
+        const limits = yield* usage.probe;
+        expect(limits.unavailable?.message).toContain("Sign in");
+        expect(
+          yield* fs.exists(
+            path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+
     // mise 2026.12 resolves a shim's tool from its data dir under $HOME and exits 1 when it is missing.
     it.effect("reads usage when agy is a mise shim that needs the user's home", () =>
       Effect.gen(function* () {
@@ -238,6 +338,7 @@ describe("Antigravity usage limits", () => {
             PATH: `${path.dirname(shim)}:${path.dirname(mise)}:/usr/bin:/bin`,
             HOME: userHome,
           },
+          instanceSignedIn: Effect.succeed(true),
           executable: Effect.succeed({ executablePath: shim, version: "1.5.30" }),
         });
         const limits = yield* usage.probe;
@@ -384,6 +485,7 @@ describe("Antigravity usage limits", () => {
           profileDirectory,
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          instanceSignedIn: Effect.succeed(true),
           executable: Effect.die("not spawned"),
         });
         expect(yield* usage.accountEmail).toBe(expected);
