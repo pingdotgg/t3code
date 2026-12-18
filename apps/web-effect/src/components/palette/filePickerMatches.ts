@@ -5,7 +5,8 @@ export type MatchRange = readonly [start: number, end: number];
 // Accents only: Indic and Thai vowel signs are letters and still have to match.
 const COMBINING_ACCENTS = /[̀-ͯ᪰-᫿᷀-᷿︠-︯]/g;
 
-const foldCharacter = (char: string) => char.normalize("NFD").replace(COMBINING_ACCENTS, "");
+const foldCharacter = (char: string) =>
+  char.length === 1 && char <= "\x7f" ? char : char.normalize("NFD").replace(COMBINING_ACCENTS, "");
 
 // A letter and the marks or jamo that compose onto it (NFD が, 한) are one character.
 // Nothing below U+0300 composes onto the character before it.
