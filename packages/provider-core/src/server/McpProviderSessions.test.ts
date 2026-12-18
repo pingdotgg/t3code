@@ -1,8 +1,41 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
+
+function startupSession(
+  threadId: ThreadId,
+  definedBy: "settings" | "project",
+  providerSessionId: string = threadId,
+) {
+  const name = "docs";
+  return {
+    environmentId: EnvironmentId.make("env"),
+    threadId,
+    providerSessionId,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    endpoint: "http://127.0.0.1/mcp",
+    authorizationHeader: "",
+    browserToolsAvailable: false,
+    mcpProject: {
+      id: ProjectId.make(`project-${threadId}`),
+      servers: new Set<string>(definedBy === "project" ? [name] : []),
+    },
+    tools: {
+      servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
+      disabledSkills: [],
+      fingerprint: threadId,
+    },
+  } as const;
+}
 
 it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
   Effect.gen(function* () {
@@ -12,21 +45,7 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
     const a = ThreadId.make("a");
     const b = ThreadId.make("b");
     for (const threadId of [a, b]) {
-      yield* sessions.set({
-        environmentId: EnvironmentId.make("env"),
-        threadId,
-        providerSessionId: threadId,
-        providerInstanceId: instance,
-        endpoint: "http://127.0.0.1/mcp",
-        authorizationHeader: "Bearer token",
-        browserToolsAvailable: false,
-        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
-        tools: {
-          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
-          disabledSkills: [],
-          fingerprint: threadId,
-        },
-      });
+      yield* sessions.set(startupSession(threadId, "project"));
     }
     yield* sessions.reportStartup(a, instance, name, { canDisable: true });
     yield* sessions.reportStartup(b, instance, name, null);
@@ -35,6 +54,71 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
       [["project", ProjectId.make("project-a")]],
     );
     yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("keeps one MCP sign-in action until every affected thread recovers", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const a = ThreadId.make("a");
+    const b = ThreadId.make("b");
+    const fail = (threadId: ThreadId) =>
+      sessions.reportStartup(threadId, instance, "docs", {
+        canDisable: true,
+        signIn: { threadId, providerThreadId: ProviderThreadId.make(`provider-${threadId}`) },
+      });
+    const ready = (id: ThreadId) => sessions.reportStartup(id, instance, "docs", null);
+    const targets = sessions.startupFailures.pipe(
+      Effect.map((failures) => failures.map((failure) => failure.signIn?.threadId)),
+    );
+
+    yield* fail(a);
+    yield* ready(b);
+    assert.deepEqual(yield* targets, [a]);
+    yield* fail(b);
+    yield* fail(b);
+    assert.deepEqual(yield* targets, [b]);
+    yield* ready(b);
+    assert.deepEqual(yield* targets, [a]);
+    yield* fail(b);
+    yield* ready(a);
+    assert.deepEqual(yield* targets, [b]);
+    yield* fail(a);
+    yield* sessions.clearStartupFailures((entry) => entry.signIn?.threadId === b);
+    assert.deepEqual(yield* targets, [a]);
+    yield* ready(a);
+    assert.deepEqual(yield* targets, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("retires only the ending session's failure in a shared Settings row", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const a = ThreadId.make("a");
+    const b = ThreadId.make("b");
+    yield* sessions.set(startupSession(a, "settings"));
+    yield* sessions.set(startupSession(b, "settings"));
+    const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
+    yield* sessions.reportStartup(a, instance, "docs", { canDisable: true, signIn });
+    yield* sessions.reportStartup(b, instance, "docs", { canDisable: true });
+    yield* sessions.set(startupSession(a, "settings"));
+    const row = {
+      instanceId: instance,
+      name: "docs",
+      definedBy: "settings" as const,
+      projectId: null,
+      canDisable: true,
+    };
+    const updates = yield* sessions.startupFailureChanges.pipe(Stream.take(1), Stream.runCollect);
+    assert.deepEqual(updates, [[{ ...row, signIn }]]);
+    yield* sessions.set(startupSession(a, "settings", "replacement"));
+    assert.deepEqual(yield* sessions.startupFailures, [row]);
+    yield* sessions.reportStartup(a, instance, "docs", null);
+    assert.deepEqual(yield* sessions.startupFailures, [row]);
+    yield* sessions.clear(b);
     assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );

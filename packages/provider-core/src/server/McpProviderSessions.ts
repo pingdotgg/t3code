@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Option from "effect/Option";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
@@ -78,6 +78,23 @@ export const hashToolInput = (input: unknown): string => {
 };
 
 type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
+
+interface ThreadStartupFailure {
+  readonly threadId: ThreadId;
+  readonly failure: StartupFailure;
+}
+
+// Settings has one row per server, but each agent thread can need its own sign-in.
+// Keep the latest action visible until it recovers, then show the next outstanding one.
+function visibleStartupFailures(failures: ReadonlyArray<ThreadStartupFailure>) {
+  const rows = new Map<string, StartupFailure>();
+  for (const { failure } of failures) {
+    const { instanceId, name, definedBy, projectId } = failure;
+    const key = JSON.stringify([instanceId, name, definedBy, projectId]);
+    if (failure.signIn || !rows.has(key)) rows.set(key, failure);
+  }
+  return Array.from(rows.values());
+}
 
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
@@ -286,7 +303,7 @@ interface ThreadStoreState {
 }
 
 const make = Effect.gen(function* () {
-  const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
+  const failures = yield* SubscriptionRef.make<ReadonlyArray<ThreadStartupFailure>>([]);
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
@@ -312,9 +329,18 @@ const make = Effect.gen(function* () {
           : new Map(current.approvalRequests).set(threadId, rest);
       return [taken, { ...current, approvalRequests }];
     });
+  const clearFailures = (matches: (entry: ThreadStartupFailure) => boolean) =>
+    SubscriptionRef.updateSome(failures, (current) => {
+      const remaining = current.filter((entry) => !matches(entry));
+      return remaining.length === current.length ? Option.none() : Option.some(remaining);
+    });
+  const clearThreadFailures = (threadId: ThreadId) =>
+    clearFailures((entry) => entry.threadId === threadId);
   return McpProviderSessions.of({
-    startupFailures: SubscriptionRef.get(failures),
-    startupFailureChanges: SubscriptionRef.changes(failures),
+    startupFailures: SubscriptionRef.get(failures).pipe(Effect.map(visibleStartupFailures)),
+    startupFailureChanges: SubscriptionRef.changes(failures).pipe(
+      Stream.map(visibleStartupFailures),
+    ),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
@@ -327,54 +353,56 @@ const make = Effect.gen(function* () {
             ? "project"
             : "settings";
         const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const matches = (entry: ThreadStartupFailure) =>
+          entry.threadId === threadId &&
+          entry.failure.instanceId === instanceId &&
+          entry.failure.name === name;
+        if (status === null) return yield* clearFailures(matches);
+        const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
         yield* SubscriptionRef.updateSome(failures, (current) => {
-          const index = current.findIndex(
-            (entry) =>
-              entry.instanceId === instanceId &&
-              entry.name === name &&
-              entry.definedBy === definedBy &&
-              entry.projectId === projectId,
-          );
-          if (status === null)
-            return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
-          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
-          if (index < 0) return Option.some([...current, failure]);
-          const previous = current[index]!;
-          return previous.canDisable === failure.canDisable &&
+          const previous = current.find(matches)?.failure;
+          if (
+            previous?.definedBy === definedBy &&
+            previous.projectId === projectId &&
+            previous.canDisable === failure.canDisable &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
-            ? Option.none()
-            : Option.some(current.with(index, failure));
+          )
+            return Option.none();
+          return Option.some([
+            ...current.filter((entry) => !matches(entry)),
+            { threadId, failure },
+          ]);
         });
       },
     ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
-      return SubscriptionRef.updateSome(failures, (current) =>
-        current.some(matches)
-          ? Option.some(current.filter((entry) => !matches(entry)))
-          : Option.none(),
-      );
+      return clearFailures(({ failure }) => matches(failure));
     }),
-    set: Effect.fn("McpProviderSessions.set")(function (config) {
-      return Ref.update(store, (current) => {
-        const replaced =
-          current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
+    set: Effect.fn("McpProviderSessions.set")(function* (config) {
+      const replaced = yield* Ref.modify(store, (current) => {
+        const previous = current.sessions.get(config.threadId);
         const sessions = new Map(current.sessions).set(config.threadId, config);
-        if (!replaced) {
-          return { ...current, sessions };
+        if (previous?.providerSessionId === config.providerSessionId) {
+          return [false, { ...current, sessions }] as const;
         }
-        return {
-          sessions,
-          htmlRenders: withoutThread(current.htmlRenders, config.threadId),
-          toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
-          approvalRequests: withoutThread(current.approvalRequests, config.threadId),
-        };
+        return [
+          previous !== undefined,
+          {
+            sessions,
+            htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+            toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
+            approvalRequests: withoutThread(current.approvalRequests, config.threadId),
+          },
+        ] as const;
       });
+      if (replaced) yield* clearThreadFailures(config.threadId);
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
-    clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(store, (current) => ({
+    clear: Effect.fn("McpProviderSessions.clear")(function* (threadId) {
+      yield* clearThreadFailures(threadId);
+      yield* Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
