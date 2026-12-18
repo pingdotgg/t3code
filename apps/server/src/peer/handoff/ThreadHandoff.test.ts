@@ -1248,6 +1248,47 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live.each(["unlinked", "revoked", "relinked"] as const)(
+  "a confirming retry stays fenced when the link is %s after the peer imported the thread",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const dropped = yield* Ref.make(2);
+        const a = yield* makeLaptop(laptopRepo, turns, undefined, dropped);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId }).pipe(Effect.flip);
+        expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "departing",
+          confirmingImport: true,
+        });
+
+        if (mode === "unlinked") {
+          yield* a.links.unlink(box.environmentId);
+        } else if (mode === "revoked") {
+          const [session] = yield* b.linkedSessions;
+          yield* b.auth.revokeSession(session!.sessionId);
+        } else {
+          yield* a.links.unlink(box.environmentId);
+          yield* linkTo(a.links, b, "full-access");
+        }
+
+        yield* a.handoff.settle(threadId);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "departing",
+          confirmingImport: true,
+        });
+        expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a stalled upload does not block another thread's accepted move", () =>
   Effect.gen(function* () {
     const nativeFetch = yield* FetchHttpClient.Fetch;
