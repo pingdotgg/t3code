@@ -278,7 +278,7 @@ export interface SourceControlDefinition {
   readonly repositoryPathHint: string;
   readonly publicHost: string | null;
   readonly publishDescription: string;
-  readonly publishHost: (signedInHost: string | null) => string;
+  readonly publishHost: (signedInHost: string | null) => string | null;
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
@@ -340,6 +340,7 @@ export interface SourceControlDefinition {
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
+  readonly changeRequestArtifactsUrl?: (changeRequestUrl: string) => string | null;
   /**
    * The actions a server too old to report `capabilities.actions` could still take on this host's
    * change requests. Absent means none.

@@ -162,6 +162,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
+    return .async {
+      let copy = try Self.cacheURL(destination)
+      try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
+      return copy.absoluteString
+    }
+  }
+
   func uploadCacheFile(
     id: String, url: String, path: String, contentType: String,
     onProgress: any Callback<(Double), Void>
@@ -422,6 +430,28 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func setAppShortcutListener(listener: (any Callback<(String), Void>)?) throws {
     T3AppEvents.shared.setAppShortcutListener(listener)
   }
+
+  func setIntentCatalog(json: String) throws {
+    T3AppEvents.shared.setIntentCatalog(json)
+  }
+
+  func setIntentListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setIntentListener(listener)
+  }
+
+  func resolveIntent(id: String, replyJson: String) throws {
+    T3AppEvents.shared.resolveIntent(id, replyJson)
+  }
+
+  func readHomeWidgetEdits() throws -> String {
+    T3AppGroupStore.readHomeWidgetEdits()
+  }
+
+  func removeHomeWidgetEdits(keys: [String], revs: [Double]) throws {
+    T3AppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
+  }
+
+  func requestPinHomeWidget(key: String) throws -> Bool { false }
 
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {

@@ -22,14 +22,12 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
-import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../src/orchestration-v2/ProjectionMaintenance.ts";
@@ -42,14 +40,6 @@ export const TEST_MODEL_SELECTION = {
   instanceId: TEST_PROVIDER_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
-
-export const noopEffectWorker = EffectWorker.OrchestrationEffectWorkerV2.of({
-  awaitWork: Effect.void,
-  runRecoveryOnce: Effect.succeed(false),
-  runOnce: () => Effect.succeed(false),
-  nextClaimableAt: () => Effect.succeedNone,
-  drain: () => Effect.succeed(0),
-});
 
 export function makePersistenceLayers() {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -162,7 +152,7 @@ export function makeProviderSession(
     status: "ready",
     cwd: process.cwd(),
     model: TEST_MODEL_SELECTION.model,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: CodexProviderCapabilities,
     createdAt: now,
     updatedAt: now,
     lastError: null,
