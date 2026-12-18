@@ -413,10 +413,22 @@ export const make = Effect.gen(function* () {
               }
               const { output } = next;
               const fed = snapshotFed.get(key);
-              if (output === undefined || output === fed) return Effect.void;
+              const screen = snapshotTails.get(key);
+              if (output === undefined || (output === fed && screen !== undefined)) {
+                return Effect.void;
+              }
+              if (output === fed) {
+                // Reopened on output already seen: rebuild the screen, but nothing new printed.
+                setBounded(
+                  snapshotTails,
+                  key,
+                  appendTerminalOutputScreen(EMPTY_TERMINAL_OUTPUT_SCREEN, output),
+                  MAX_LIVE_COMMANDS,
+                );
+                return wakeProgress(key);
+              }
               // A snapshot that grows the last one adds only its new lines, so the parser keeps
               // what it confirmed and remembered; any other snapshot rebuilds the screen.
-              const screen = snapshotTails.get(key);
               const grows = screen !== undefined && fed !== undefined && output.startsWith(fed);
               const chunk = grows ? output.slice(fed.length) : output;
               setBounded(snapshotFed, key, output, MAX_LIVE_COMMANDS);
@@ -434,8 +446,8 @@ export const make = Effect.gen(function* () {
               for (const other of subscribers.get(key) ?? []) {
                 if (other !== subscriber && other.progressOnly) return;
               }
+              // The fed snapshot stays, so reopening doesn't read old output as new.
               snapshotTails.delete(key);
-              snapshotFed.delete(key);
             }),
           );
           const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });

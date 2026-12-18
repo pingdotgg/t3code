@@ -356,6 +356,15 @@ layer("CommandOutputHub", (it) => {
       );
       assert.equal((yield* takeFrame(frames)).text, steps(3));
 
+      // Reopening on output already seen keeps how long the command has been quiet.
+      yield* TestClock.adjust("2 minutes");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.isAtLeast((yield* takeFrame(progress)).progress?.quietMs ?? 0, 120_000);
+        }),
+      );
+
       // Output keeps following snapshots once no progress viewer feeds them.
       yield* writeCommandItem(threadId, { status: "running", output: steps(4) });
       yield* TestClock.adjust("1 second");
