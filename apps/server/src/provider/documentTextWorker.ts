@@ -3097,11 +3097,28 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
       }
       const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
-      if (extension === ".odt")
-        yield* paragraphs(
-          children(children(content)[0]).find((child) => child.name === "body") ?? content,
+      if (extension === ".odt") {
+        // Writer saves each formula as MathML in its own object folder, read like EPUB MathML.
+        for (const object of all(content, "object")) {
+          const folder = object.attrs.href?.replace(/^\.\//, "").replace(/\/$/, "");
+          const formula = folder ? files.get(part(`${folder}/content.xml`)) : undefined;
+          try {
+            const math = formula && children(xml(formula, ".epub")).find((m) => m.name === "math");
+            if (math) {
+              // Linear formulas such as x still need spaces kept around them, like composite ones.
+              math.mathExpression = true;
+              object.children = [math];
+            }
+          } catch {
+            // A damaged formula part must not hide the rest of the document.
+          }
+        }
+        yield* separateMathExpressions(
+          paragraphs(
+            children(children(content)[0]).find((child) => child.name === "body") ?? content,
+          ),
         );
-      else {
+      } else {
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           if (extension === ".ods") {
