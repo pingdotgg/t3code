@@ -22,6 +22,7 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
+  antigravityUsageEnvironment,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
@@ -156,6 +157,20 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+});
+
+describe("Antigravity usage probe environment", () => {
+  it("does not mark the probe as an SSH session", () => {
+    // agy treats any SSH_CONNECTION as remote and fails its eligibility check.
+    const env = antigravityUsageEnvironment(
+      "win32",
+      { PATH: "C:\\bin" },
+      "C:\\usage-home",
+      undefined,
+    );
+    expect(env.SSH_CONNECTION).toBeUndefined();
+    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
   });
 });
 
