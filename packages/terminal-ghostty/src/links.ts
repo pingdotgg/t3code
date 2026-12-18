@@ -76,7 +76,7 @@ const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{
 // gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
 // gcc's `                 from main.c:1:` under it.
 const INCLUDE_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  String.raw`(?<=^(?:In file included | {17})from )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
 // gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
