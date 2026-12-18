@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../src/config.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
@@ -50,6 +51,9 @@ import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 
 export interface PullRequestServiceHarnessOptions {
   readonly settings?: ServerSettings;
+  readonly settingsChanges?: Stream.Stream<ServerSettings>;
+  readonly settingsRead?: Effect.Effect<ServerSettings>;
+  readonly subscribeSettings?: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   readonly rateLimits?: SourceControlRateLimit.SourceControlRateLimit["Service"];
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
@@ -109,6 +113,23 @@ export function makePullRequestServiceHarness(
 
     const layerDatabase = SqlitePersistence.layerMemory;
     const layerServerSettings = ServerSettingsService.layerTest(input.settings);
+    const layerPullRequestSettings =
+      input.settingsChanges === undefined &&
+      input.settingsRead === undefined &&
+      input.subscribeSettings === undefined
+        ? layerServerSettings
+        : Layer.effect(
+            ServerSettingsService.ServerSettingsService,
+            Effect.map(Effect.service(ServerSettingsService.ServerSettingsService), (settings) => ({
+              ...settings,
+              getSettings: input.settingsRead ?? settings.getSettings,
+              subscribeChanges:
+                input.subscribeSettings ??
+                (input.settingsChanges === undefined
+                  ? settings.subscribeChanges
+                  : Effect.succeed(input.settingsChanges)),
+            })),
+          ).pipe(Layer.provide(layerServerSettings));
     const layerServerConfig = ServerConfig.layerTest("/repo", "/tmp").pipe(
       Layer.provide(NodeServices.layer),
     );
@@ -255,7 +276,10 @@ export function makePullRequestServiceHarness(
       PullRequestFilesViewed.layer.pipe(Layer.provide(layerDatabase)),
     ).pipe(Layer.provideMerge(NodeCrypto.layer));
 
-    const layerAll = PullRequestService.layer.pipe(Layer.provideMerge(layerDeps));
+    const layerAll = PullRequestService.layer.pipe(
+      Layer.provide(layerPullRequestSettings),
+      Layer.provideMerge(layerDeps),
+    );
     const context = yield* Layer.build(layerAll).pipe(Effect.orDie);
 
     const projectStore = Context.get(context, ProjectStore.ProjectStoreV2);

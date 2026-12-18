@@ -5,6 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 
+import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
@@ -409,6 +410,97 @@ describe("what one diff slice spends", () => {
       expect(patchedPaths(read.slice.patch)).toEqual(["a.ts", "b.ts"]);
       expect(read.slice.nextCursor).toBe(`${ITERATION.id}:2`);
       expect(new Set(read.reads)).toEqual(new Set(["a.ts", "b.ts", "c.ts", "d.ts"]));
+    }),
+  );
+});
+
+describe("pull request locations", () => {
+  it.effect(
+    "reads the location again when the checkout's repository names another organization",
+    () =>
+      Effect.gen(function* () {
+        const acme = {
+          project: "platform",
+          repository: "web",
+          apiUrl: "https://dev.azure.com/acme/platform/_apis/git/repositories/r1",
+        };
+        const globex = {
+          ...acme,
+          apiUrl: "https://dev.azure.com/globex/platform/_apis/git/repositories/r2",
+        };
+        let checkoutLocation = acme;
+        let locationReads = 0;
+        let iterationReads = 0;
+        let changeReads = 0;
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              getPullRequest: () =>
+                Effect.sync(() => {
+                  locationReads += 1;
+                  return { ...PULL_REQUEST, location: checkoutLocation };
+                }),
+              listIterations: () =>
+                Effect.sync(() => {
+                  iterationReads += 1;
+                  return [ITERATION];
+                }),
+              listIterationChanges: ({ location }) =>
+                Effect.sync(() => {
+                  changeReads += 1;
+                  const path = location.apiUrl === acme.apiUrl ? "acme.ts" : "globex.ts";
+                  return { changes: [change(path, "new")], truncated: false };
+                }),
+              readItemContent: ({ location }) =>
+                Effect.succeed({ contents: `${location.apiUrl}\n`, isBinary: false }),
+              ...NO_BLOBS,
+            }),
+          ),
+        );
+        const readDiff = (repository: string) =>
+          provider.getDiff({ cwd: "/w", repository, host: "dev.azure.com", number: 7 });
+
+        const first = yield* readDiff("acme/platform/_git/web");
+        const repeated = yield* readDiff("acme/platform/_git/web");
+        checkoutLocation = globex;
+        const second = yield* readDiff("globex/platform/_git/web");
+
+        expect(patchedPaths(first.patch)).toEqual(["acme.ts"]);
+        expect(repeated.patch).toBe(first.patch);
+        expect(patchedPaths(second.patch)).toEqual(["globex.ts"]);
+        expect(second.patch).toContain(`+${globex.apiUrl}`);
+        // A first page always lists iterations again, to see a new push.
+        expect(locationReads).toBe(2);
+        expect(iterationReads).toBe(3);
+        expect(changeReads).toBe(2);
+      }),
+  );
+});
+
+describe("getViewer", () => {
+  it.effect("reports an unreadable saved token as its own failure, not an az sign-in", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getViewer: () =>
+              Effect.fail(
+                new AzureDevOpsCli.AzureDevOpsSavedTokenUnreadableError({
+                  operation: "execute",
+                  command: "az",
+                  cwd: "/w",
+                  argumentCount: 0,
+                  cause: "locked",
+                }),
+              ),
+          }),
+        ),
+      );
+
+      const error = yield* Effect.flip(provider.getViewer({ cwd: "/w" }));
+
+      expect(error.reason).toBe("failed");
+      expect(error.detail).toContain("secret provider");
     }),
   );
 });

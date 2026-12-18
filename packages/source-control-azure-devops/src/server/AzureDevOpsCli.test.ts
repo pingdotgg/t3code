@@ -7,6 +7,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { AzureCliInstallLocation, type AzureCliInstall } from "./azureCliLauncher.ts";
@@ -22,6 +23,7 @@ const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOu
 });
 
 const mockRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const mockGit = vi.fn(() => Effect.succeed(processOutput("")));
 
 // The CLI layer is exercised on a host that spawns `az` itself, so the launcher upgrade stays out of these assertions.
 const layerSupport = Layer.mergeAll(
@@ -29,16 +31,27 @@ const layerSupport = Layer.mergeAll(
     // No remotes: these cases leave `--detect true` to az.
     process: {
       run: (input) =>
-        input.command === "git" ? Effect.succeed(processOutput("")) : mockRun(input),
+        input.command === "git"
+          ? mockGit()
+          : input.operation === "AzureDevOpsCli.readDefaults"
+            ? Effect.succeed(processOutput(""))
+            : mockRun(input),
     },
   }),
   NodeServices.layer,
   Layer.succeed(HostProcess.Platform, "linux"),
 );
-const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
+const layer = Layer.mergeAll(
+  AzureDevOpsCli.layer.pipe(
+    Layer.provide(AzureDevOpsCredentials.layer),
+    Layer.provide(layerSupport),
+  ),
+  layerSupport,
+);
 
 afterEach(() => {
   mockRun.mockReset();
+  mockGit.mockReset();
 });
 
 describe("AzureDevOpsCli.layer", () => {
@@ -162,8 +175,15 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("looks up a project/repository path as that project's repository", () =>
+  it.effect("looks up a project/repository using CLI defaults outside a Git repository", () =>
     Effect.gen(function* () {
+      mockGit.mockReturnValueOnce(
+        Effect.succeed({
+          ...processOutput(""),
+          exitCode: ChildProcessSpawner.ExitCode(128),
+          stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+        }),
+      );
       mockRun.mockReturnValueOnce(
         Effect.succeed(
           processOutput(
@@ -361,8 +381,12 @@ describe("AzureDevOpsCli.executeAll", () => {
   );
   const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
 
-  it.effect("answers reads from one interpreter and asks again for the one that failed", () =>
+  it.effect("uses the saved token for a batch and for the command that is retried", () =>
     Effect.gen(function* () {
+      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+      yield* settings.update({
+        sourceControlHosts: { "azure-devops": { tokens: { "dev.azure.com/acme": "acme-pat" } } },
+      });
       mockRun.mockImplementation((input) => {
         const boundary = input.args.at(-1) ?? "";
         return Effect.succeed(
@@ -377,23 +401,46 @@ describe("AzureDevOpsCli.executeAll", () => {
               },
         );
       });
+      const scopedShow = (id: string) => [
+        ...show(id).slice(0, -2),
+        "--organization",
+        "https://dev.azure.com/acme",
+        "--id",
+        id,
+      ];
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
       const results = yield* az.executeAll({
         cwd: "/repo",
         concurrency: 2,
-        commands: [show("1"), show("2"), show("3")],
+        commands: [scopedShow("1"), scopedShow("2"), scopedShow("3")],
       });
 
       const [batch, ...reruns] = mockRun.mock.calls.map(([input]) => input);
       expect(batch?.command).toBe(interpreter);
       expect(batch?.args.slice(0, 4)).toEqual(["-X", "utf8", "-IB", "-c"]);
-      expect(JSON.parse(batch?.stdin ?? "")).toEqual([show("1"), show("2"), show("3")]);
+      expect(JSON.parse(batch?.stdin ?? "")).toEqual([
+        scopedShow("1"),
+        scopedShow("2"),
+        scopedShow("3"),
+      ]);
       // The failed read goes through `execute`, which is what classifies its error.
-      expect(reruns.map((input) => input.args.slice(-7))).toEqual([show("2")]);
+      expect(reruns.map((input) => input.args.slice(-scopedShow("2").length))).toEqual([
+        scopedShow("2"),
+      ]);
+      expect(batch?.env?.AZURE_DEVOPS_EXT_PAT).toBe("acme-pat");
+      expect(batch?.env?.AZURE_CONFIG_DIR).toBeDefined();
+      expect(reruns[0]?.env).toEqual(batch?.env);
       expect(
         results.map((result) => (result._tag === "Success" ? result.success.stdout.trim() : null)),
       ).toEqual(['{"id":1}', '{"again":2}', '{"id":3}']);
-    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
+    }).pipe(
+      Effect.provide(
+        AzureDevOpsCli.layer.pipe(
+          Layer.provide(AzureDevOpsCredentials.layer),
+          Layer.provideMerge(windows),
+        ),
+      ),
+    ),
   );
 
   it.effect("runs one process per read where only the launcher is known", () =>
@@ -514,8 +561,14 @@ describe("scopeAzureCliArgs", () => {
 });
 
 describe("primaryRemoteUrl", () => {
-  const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
-    entries.map(([name, url]) => `${name}\t${url} (fetch)\n${name}\tpush-url (push)\n`).join("");
+  const remotes = (...entries: ReadonlyArray<readonly [string, string, ...string[]]>) =>
+    entries
+      .map(
+        ([name, fetch, ...push]) =>
+          `${name}\t${fetch} (fetch)\n` +
+          (push.length === 0 ? [fetch] : push).map((url) => `${name}\t${url} (push)\n`).join(""),
+      )
+      .join("");
   const azure = (name: string) => [name, `https://dev.azure.com/${name}/P/_git/R`] as const;
 
   it.each([
@@ -525,10 +578,24 @@ describe("primaryRemoteUrl", () => {
       remotes(["github", "https://github.com/acme/repo"], azure("zebra"), azure("alpha")),
       azure("zebra")[1],
     ],
-    // A non-Azure origin leaves detection to az rather than scoping another repository.
+    [remotes(["origin", "https://github.com/acme/repo"], azure("upstream")), azure("upstream")[1]],
     [
-      remotes(azure("upstream"), ["origin", "https://github.com/acme/repo"]),
-      "https://github.com/acme/repo",
+      remotes(["origin", "https://github.com/acme/repo", azure("first")[1], azure("last")[1]]),
+      azure("last")[1],
+    ],
+    [
+      "no-url\t\n" + remotes(["mirror", "ssh://git@gitlab.example/acme/repo"], azure("upstream")),
+      azure("upstream")[1],
+    ],
+    [
+      "origin\tssh://git@github.com/acme/repo (fetch)\norigin\tssh://git@github.com/acme/repo (push)\n" +
+        `upstream\t${azure("upstream")[1]} (fetch)\nupstream\t${azure("upstream")[1]} (push)\n`,
+      azure("upstream")[1],
+    ],
+    [
+      "origin\thttps://tfs.example.com/p/_git/r (fetch)\norigin\thttps://tfs.example.com/p/_git/r (push)\n" +
+        `upstream\t${azure("upstream")[1]} (fetch)\nupstream\t${azure("upstream")[1]} (push)\n`,
+      "https://tfs.example.com/p/_git/r",
     ],
   ])("picks the scoping remote from %j", (output, url) => {
     expect(primaryRemoteUrl(output)).toBe(url);

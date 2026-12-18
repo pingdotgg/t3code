@@ -175,7 +175,10 @@ export interface PullRequestListAnsweredHead {
   readonly environmentId: string;
   readonly projectId?: string | undefined;
   readonly projectIds?: readonly string[] | undefined;
-  readonly head: Pick<PullRequestListResult, "errors" | "providers" | "viewers">;
+  readonly head: Pick<
+    PullRequestListResult,
+    "errors" | "providers" | "viewers" | "repositoryViewers"
+  >;
 }
 
 /**
@@ -208,7 +211,9 @@ export function pullRequestListCoveredRepositories(
         source.head.providers.find((item) => item.host.toLowerCase() === rawHost);
       const host = provider ? provider.host.toLowerCase() : rawHost;
       return {
-        key: sourceControlClients.canonicalRepositoryKey(`${host}/${rawPath}`),
+        key: sourceControlClients.canonicalRepositoryKey(
+          provider?.kind === "azure-devops" ? rawCanonicalKey : `${host}/${rawPath}`,
+        ),
         provider,
         host,
       };
@@ -241,7 +246,10 @@ export function pullRequestListCoveredRepositories(
         viewers = new Set();
         covered.set(resolved.key, viewers);
       }
-      const viewer = viewersByHost.get(resolved.host);
+      const viewer =
+        resolved.provider.kind === "azure-devops"
+          ? source.head.repositoryViewers?.[resolved.key]?.trim().toLowerCase()
+          : viewersByHost.get(resolved.host);
       if (viewer) viewers.add(viewer);
     }
   }
@@ -282,6 +290,7 @@ export function filterPullRequestList<
   const parsed = parsePullRequestQuery(query);
   const words = foldPullRequestCompletionSearch(parsed.text).split(/\s+/).filter(Boolean);
   const filters = combinePullRequestFilters(controls.filters, parsed.filters);
+  const viewerAuthorFilter = filters.author !== undefined && /^@?me$/i.test(filters.author.trim());
   const hasLabelFilter =
     (filters.labels !== undefined && filters.labels.length > 0) ||
     (filters.excludedLabels !== undefined && filters.excludedLabels.length > 0);
@@ -293,7 +302,7 @@ export function filterPullRequestList<
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-    const viewer = viewers[viewerKey];
+    const viewer = entry.viewerUnavailable ? undefined : (entry.viewer ?? viewers[viewerKey]);
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;
     if (
       controls.involvement === "authored" &&
@@ -303,6 +312,7 @@ export function filterPullRequestList<
     if ((filters.draft === "only" && !entry.isDraft) || (filters.draft === "hide" && entry.isDraft))
       return false;
     if (filters.author) {
+      if (viewerAuthorFilter && !viewer) return false;
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
@@ -326,7 +336,7 @@ export function filterPullRequestList<
   const viewerScoped =
     controls.involvement === "authored" ||
     controls.involvement === "reviewing" ||
-    (filters.author !== undefined && /^@?me$/i.test(filters.author.trim()));
+    viewerAuthorFilter;
   const reachable = (entry: Entry) =>
     !connectedEnvironmentIds ||
     (entry.environmentId !== undefined && connectedEnvironmentIds.has(entry.environmentId));
@@ -337,7 +347,11 @@ export function filterPullRequestList<
       if (coveredViewers !== undefined) {
         if (!viewerScoped) continue;
         const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-        const entryViewer = viewers[viewerKey]?.trim().toLowerCase();
+        const entryViewer = (
+          entry.viewerUnavailable ? undefined : (entry.viewer ?? viewers[viewerKey])
+        )
+          ?.trim()
+          .toLowerCase();
         if (entryViewer && coveredViewers.has(entryViewer)) continue;
       }
     }
