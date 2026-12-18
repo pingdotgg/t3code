@@ -3,7 +3,12 @@
  * to add them to T3's list. Read-only: T3 never writes a provider's config.
  */
 import {
+  ClaudeSettings,
+  CodexSettings,
   ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+  resolveProviderInstanceEnabled,
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
@@ -19,6 +24,10 @@ import * as Schema from "effect/Schema";
 import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
+import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
+import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as McpServerIcons from "./McpServerIcons.ts";
 
 /** One server as one config file states it. */
@@ -42,12 +51,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/** Written values stay behind for the user to enter again; a plain reference comes along. */
+/** Written values stay behind for the user to enter again; a plain reference or "" comes along. */
 function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
   if (!isRecord(record)) return [];
   return Object.entries(record).flatMap(([name, value]) => {
     if (typeof value !== "string") return [];
-    if (REFERENCE.test(value)) return [{ name, value, sensitive: false }];
+    if (value === "" || REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
     return [{ name, value: "", sensitive: true }];
   });
@@ -81,7 +90,8 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
   const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
-  const disabled = entry.disabled === true || entry.enabled === false;
+  // As in a pasted settings.json entry: `enabled` wins over `disabled` when both are set.
+  const disabled = "enabled" in entry ? entry.enabled === false : entry.disabled === true;
   const common = {
     valuesToEnter,
     dropped,
@@ -102,6 +112,8 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
+  // Claude's WebSocket servers aren't HTTP ones, and T3 has no transport for them.
+  if (entry.type === "ws") return undefined;
   const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
   return found(name, { type: "http", url, headers }, common);
 }
@@ -170,10 +182,12 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     };
     // Names Codex passes through from its own environment, skipping unset ones: an empty default
     // keeps T3 from leaving the whole server out over one.
-    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
-      (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
-    );
+    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
+      // Codex also takes `{ name, source }`; T3 starts the server on its own host either way.
+      const variable =
+        typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined;
+      return variable === undefined ? [] : [{ name: variable, value: `\${${variable}:-}` }];
+    });
     const command = stringOf(entry.command);
     if (command !== undefined) {
       const args = Array.isArray(entry.args)
@@ -208,7 +222,20 @@ interface ConfigFile {
   readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
 }
 
-const configFiles = Effect.gen(function* () {
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
+
+const enabledInstances = (
+  providerInstances: ProviderInstanceConfigMap,
+  driver: "claudeAgent" | "codex",
+) =>
+  Object.values(providerInstances).filter(
+    (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
+  );
+
+const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
+  providerInstances: ProviderInstanceConfigMap,
+) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
@@ -216,23 +243,58 @@ const configFiles = Effect.gen(function* () {
     const value = env[variable]?.trim();
     return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
   };
+  // An instance's own environment can move its home, as it does when T3 starts the agent.
+  const variable = (instance: ProviderInstanceConfig, name: string) => {
+    const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
+    return (typeof value === "string" ? value : env[name])?.trim() ?? "";
+  };
+  const claudeFiles: Array<string> = [];
+  for (const instance of enabledInstances(providerInstances, "claudeAgent")) {
+    const config = decodeClaudeSettings(instance.config ?? {});
+    if (Option.isNone(config)) continue;
+    const configDir = variable(instance, "CLAUDE_CONFIG_DIR");
+    // Without CLAUDE_CONFIG_DIR, Claude keeps .claude.json in the home folder, not ~/.claude.
+    const folder =
+      config.value.homePath.trim().length > 0 || configDir.length > 0
+        ? yield* resolveClaudeHomePath(config.value, { CLAUDE_CONFIG_DIR: configDir })
+        : home;
+    claudeFiles.push(path.join(folder, ".claude.json"));
+  }
+  const codexFiles: Array<string> = [];
+  for (const instance of enabledInstances(providerInstances, "codex")) {
+    const config = decodeCodexSettings(instance.config ?? {});
+    if (Option.isNone(config)) continue;
+    const codexHome = variable(instance, "CODEX_HOME");
+    // Managed Codex keeps its configured shared home and sets CODEX_HOME itself at launch.
+    const settings =
+      config.value.setupMode !== "managed" &&
+      config.value.homePath.trim().length === 0 &&
+      codexHome.length > 0
+        ? { ...config.value, homePath: codexHome }
+        : config.value;
+    // A shadow home links the shared home's config.toml.
+    const layout = yield* resolveCodexHomeLayout(settings);
+    codexFiles.push(path.join(layout.sharedHomePath, "config.toml"));
+  }
+  const unique = (files: Array<string>) => [...new Set(files)];
   return [
-    {
+    ...unique(claudeFiles).map((file) => ({
       agent: "Claude",
       driver: ProviderDriverKind.make("claudeAgent"),
-      path: path.join(dir("CLAUDE_CONFIG_DIR", ""), ".claude.json"),
+      path: file,
       parse: parseClaudeJson,
-    },
-    {
+    })),
+    ...unique(codexFiles).map((file) => ({
       agent: "Codex",
       driver: ProviderDriverKind.make("codex"),
-      path: path.join(dir("CODEX_HOME", ".codex"), "config.toml"),
+      path: file,
       parse: parseCodexToml,
-    },
+    })),
     {
       agent: "Grok Build",
       driver: ProviderDriverKind.make("cursor"),
-      path: path.join(dir("CURSOR_CONFIG_DIR", ".cursor"), "mcp.json"),
+      // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
+      path: path.join(home, ".cursor", "mcp.json"),
       parse: parseMcpServersJson,
     },
     {
@@ -287,8 +349,17 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
+  const serverSettings = yield* ServerSettingsService.ServerSettingsService;
   const list = Effect.fn("AgentMcpServers.list")(function* () {
-    return yield* listFrom(fs, icons).pipe(Effect.provideService(Path.Path, path));
+    // The instances the registry runs, project-enabled ones included. Unreadable settings name
+    // no Claude or Codex instance, so no file of theirs is offered.
+    const providerInstances = yield* serverSettings.getSettings.pipe(
+      Effect.map(deriveProviderInstanceConfigMap),
+      Effect.orElseSucceed((): ProviderInstanceConfigMap => ({})),
+    );
+    return yield* listFrom(fs, icons, providerInstances).pipe(
+      Effect.provideService(Path.Path, path),
+    );
   });
   return AgentMcpServers.of({ list: list() });
 });
@@ -298,6 +369,7 @@ export const layer = Layer.effect(AgentMcpServers, make);
 const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
   fs: FileSystem.FileSystem,
   icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
+  providerInstances: ProviderInstanceConfigMap,
 ) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) =>
@@ -310,7 +382,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       dropped: Array<string>;
     }
   >();
-  for (const config of yield* configFiles) {
+  for (const config of yield* configFiles(providerInstances)) {
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
     if (Option.isNone(text)) continue;
     // A file the agent itself couldn't read either names nothing worth offering.

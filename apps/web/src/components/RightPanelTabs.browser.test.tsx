@@ -20,13 +20,22 @@ vi.mock(import("../localApi"), async (original) => ({
 }));
 
 const SIDE_CHAT_TITLE = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
-vi.mock(import("../state/entities"), async (original) => ({
-  ...(await original()),
-  useQuietThreadShell: ((ref: { readonly threadId: string } | null) =>
-    ref?.threadId === "side-chat-1"
-      ? { title: SIDE_CHAT_TITLE, lineage: { sideChat: true }, runtime: null }
-      : null) as never,
-}));
+vi.mock(import("../state/threads"), async (original) => {
+  const { Atom: EffectAtom } = await import("effect/reactivity");
+  const sideChatShellAtom = EffectAtom.make(() => ({
+    title: SIDE_CHAT_TITLE,
+    lineage: { sideChat: true },
+    runtime: null,
+  }));
+  const emptyShellAtom = EffectAtom.make(null);
+  return {
+    ...(await original()),
+    environmentThreadShells: {
+      quietThreadShellAtom: (ref: { readonly threadId: string }) =>
+        ref.threadId === "side-chat-1" ? sideChatShellAtom : emptyShellAtom,
+    } as never,
+  };
+});
 
 const BROWSER_SURFACE: RightPanelSurface = {
   id: "browser:tab-1",
@@ -38,6 +47,7 @@ const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 function panel(
   activeSurface: RightPanelSurface,
   surfaces: RightPanelSurface[] = [BROWSER_SURFACE, DIFF_SURFACE],
+  overrides: Partial<RightPanelTabsProps> = {},
 ) {
   const noop = () => {};
   const props: RightPanelTabsProps = {
@@ -91,7 +101,7 @@ function panel(
       </div>
     ),
   };
-  return <RightPanelTabs {...props} />;
+  return <RightPanelTabs {...props} {...overrides} />;
 }
 
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
@@ -259,4 +269,33 @@ describe("side chat tab", () => {
     expect(tooltipTitle.element().closest("button")).toBeNull();
     expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
   });
+});
+
+// regression: #19079
+it("closes the tab even when the pointer moves past the drag threshold", async () => {
+  const onCloseSurface = vi.fn();
+  const onMoveSurfaces = vi.fn();
+  await using screen = await render(
+    panel(BROWSER_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
+  );
+  const close = screen.getByRole("button", { name: "Close Diff" }).element();
+  const pointer = (type: string, clientX: number) =>
+    close.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerType: "mouse",
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+      }),
+    );
+  await act(() => {
+    pointer("pointerdown", 100);
+    pointer("pointermove", 20);
+    pointer("pointerup", 20);
+    close.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  expect(onMoveSurfaces).not.toHaveBeenCalled();
+  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
 });
