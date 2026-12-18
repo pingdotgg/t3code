@@ -35,8 +35,6 @@ export interface TaskFoldersTestState {
   onApprovalRead?: Effect.Effect<void>;
   /** Runs once the thread worktree query has returned its snapshot. */
   onWorktreePathsRead?: Effect.Effect<void>;
-  /** Runs after each read of a thread shell, in the fiber that asked. */
-  onThreadShellRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
@@ -127,16 +125,14 @@ export const layerTaskFoldersWithGit = (
             .getThreadWorktreePaths(options)
             .pipe(Effect.tap(() => state.onWorktreePathsRead ?? Effect.void)),
         getThreadShell: () =>
-          Effect.suspend(() => state.onThreadShellRead ?? Effect.void).pipe(
-            Effect.map(() =>
-              state.thread === null
-                ? null
-                : ({
-                    projectId: taskFoldersTestProjectId,
-                    deletedAt: null,
-                    ...state.thread,
-                  } as OrchestrationV2ThreadShell),
-            ),
+          Effect.succeed(
+            state.thread === null
+              ? null
+              : ({
+                  projectId: taskFoldersTestProjectId,
+                  deletedAt: null,
+                  ...state.thread,
+                } as OrchestrationV2ThreadShell),
           ),
       }),
     ),

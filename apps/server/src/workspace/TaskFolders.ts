@@ -1860,129 +1860,129 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const removeWorktreeLocked = Effect.fnUntraced(function* (
+    input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
+    target: string,
+    initialFound: TaskFolder | null,
+  ) {
+    // Read again under the lease: another add or remove may have changed the folder.
+    const found = initialFound === null ? null : yield* store.findContaining(target);
+    const taskFolder =
+      found !== null && (target === found.root || target === found.projectPath) ? found : null;
+    if (initialFound !== null && found === null && !(yield* exists(target))) return;
+    // A project added through a symbolic link into the worktree only matches once resolved.
+    const removedPaths = (yield* Effect.forEach(
+      taskFolder === null
+        ? [target]
+        : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
+      withRealPath,
+    )).flat();
+    const shells = yield* projects
+      .listShells()
+      .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
+    for (const project of shells) {
+      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
+      const inside = removedPaths.some((removedPath) =>
+        projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
+      );
+      if (inside) {
+        return yield* new TaskFolderError({
+          operation: "remove",
+          detail: `The worktree is still used by the project "${project.title}".`,
+        });
+      }
+    }
+    // A client can attach a thread after the orphan check or before a forced retry.
+    const checkUnused = Effect.gen(function* () {
+      // A thread at the task folder root can use any checkout underneath it.
+      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
+      if (threadIds.length > 0) {
+        return yield* new TaskFolderError({
+          operation: "remove",
+          detail: "The worktree is still used by a thread.",
+        });
+      }
+    });
+    if (taskFolder === null) {
+      yield* checkUnused;
+      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+    }
+    const { kept } = yield* removeLocked(taskFolder, {
+      checkUnused,
+      force: input.force,
+      forget: true,
+      projectCommands: input.projectCommands,
+    });
+    if (kept.length > 0) {
+      return yield* new TaskFolderError({
+        operation: "remove",
+        detail: `Kept ${kept.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}.`,
+      });
+    }
+  });
+
   const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
     "TaskFolders.removeWorktree",
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    const run = Effect.fnUntraced(function* (initialFound: TaskFolder | null) {
-      // Read again under the lease: another add or remove may have changed the folder.
-      const currentFound = initialFound === null ? null : yield* store.findContaining(target);
-      const taskFolder =
-        currentFound !== null &&
-        (target === currentFound.root || target === currentFound.projectPath)
-          ? currentFound
-          : null;
-      if (initialFound !== null && currentFound === null && !(yield* exists(target))) return;
-      // A project added through a symbolic link into the worktree only matches once resolved.
-      const removedPaths = (yield* Effect.forEach(
-        taskFolder === null
-          ? [target]
-          : [taskFolder.root, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-        withRealPath,
-      )).flat();
-      const shells = yield* projects
-        .listShells()
-        .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
-      for (const project of shells) {
-        const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
-        const inside = removedPaths.some((removedPath) =>
-          projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
-        );
-        if (inside) {
-          return yield* new TaskFolderError({
-            operation: "remove",
-            detail: `The worktree is still used by the project "${project.title}".`,
-          });
-        }
-      }
-      // A client can attach a thread after the orphan check or before a forced retry.
-      const checkUnused = Effect.gen(function* () {
-        // A thread at the task folder root can use any checkout underneath it.
-        const threadIds = yield* worktreeThreadIds(currentFound?.root ?? target);
-        if (threadIds.length > 0) {
-          return yield* new TaskFolderError({
-            operation: "remove",
-            detail: "The worktree is still used by a thread.",
-          });
-        }
-      });
-      if (taskFolder === null) {
-        yield* checkUnused;
-        return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
-      }
-      const { kept } = yield* removeLocked(taskFolder, {
-        checkUnused,
-        force: input.force,
-        forget: true,
-        projectCommands: input.projectCommands,
-      });
-      if (kept.length > 0) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: `Kept ${kept.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}.`,
-        });
-      }
-    });
-    if (found === null) return yield* withWorkspaceLease(target, run(null));
-    return yield* locked(found, run(found));
+    if (found === null)
+      return yield* withWorkspaceLease(target, removeWorktreeLocked(input, target, null));
+    return yield* locked(found, removeWorktreeLocked(input, target, found));
+  });
+
+  const renameBranchLocked = Effect.fnUntraced(function* (
+    input: Parameters<TaskFolders["Service"]["renameBranch"]>[0],
+    found: TaskFolder,
+  ) {
+    const taskFolder = yield* requireTaskFolder("create", found.root);
+    const cwds = [
+      ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+      ...taskFolder.repositories.map((repository) => repository.worktreePath),
+    ];
+    if (cwds.length === 0 || input.oldBranch === input.newBranch)
+      return { branch: input.oldBranch };
+    const renameFailed = fail("create", "Could not rename the branch");
+    const branch =
+      input.exactName === true
+        ? input.newBranch
+        : yield* freeBranchName(
+            "create",
+            input.newBranch,
+            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
+              list.filter((existing) => existing !== input.oldBranch),
+            ),
+          );
+    const renamed: string[] = [];
+    yield* Effect.forEach(
+      cwds,
+      (cwd) =>
+        git
+          .renameBranch({ cwd, oldBranch: input.oldBranch, newBranch: branch, exactName: true })
+          .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
+      { discard: true },
+    ).pipe(
+      // One name everywhere or the old one everywhere.
+      Effect.onError(() =>
+        Effect.forEach(
+          renamed,
+          (cwd) =>
+            git
+              .renameBranch({ cwd, oldBranch: branch, newBranch: input.oldBranch, exactName: true })
+              .pipe(Effect.ignoreCause({ log: true })),
+          { discard: true },
+        ),
+      ),
+      Effect.mapError(renameFailed),
+    );
+    return { branch };
   });
 
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
     "TaskFolders.renameBranch",
   )(function* (input) {
     const found = yield* requireTaskFolder("create", input.root);
-    return yield* locked(
-      found,
-      Effect.gen(function* () {
-        const taskFolder = yield* requireTaskFolder("create", found.root);
-        const cwds = [
-          ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
-          ...taskFolder.repositories.map((repository) => repository.worktreePath),
-        ];
-        if (cwds.length === 0 || input.oldBranch === input.newBranch)
-          return { branch: input.oldBranch };
-        const renameFailed = fail("create", "Could not rename the branch");
-        const branch =
-          input.exactName === true
-            ? input.newBranch
-            : yield* freeBranchName(
-                "create",
-                input.newBranch,
-                (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-                  list.filter((existing) => existing !== input.oldBranch),
-                ),
-              );
-        const renamed: string[] = [];
-        yield* Effect.forEach(
-          cwds,
-          (cwd) =>
-            git
-              .renameBranch({ cwd, oldBranch: input.oldBranch, newBranch: branch, exactName: true })
-              .pipe(Effect.tap(() => Effect.sync(() => renamed.push(cwd)))),
-          { discard: true },
-        ).pipe(
-          // One name everywhere or the old one everywhere.
-          Effect.onError(() =>
-            Effect.forEach(
-              renamed,
-              (cwd) =>
-                git
-                  .renameBranch({
-                    cwd,
-                    oldBranch: branch,
-                    newBranch: input.oldBranch,
-                    exactName: true,
-                  })
-                  .pipe(Effect.ignoreCause({ log: true })),
-              { discard: true },
-            ),
-          ),
-          Effect.mapError(renameFailed),
-        );
-        return { branch };
-      }),
-    );
+    return yield* locked(found, renameBranchLocked(input, found));
   });
 
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({
