@@ -1,5 +1,6 @@
 import {
   adjacentGroupMembers,
+  threadGroupIcons,
   groupRowsEqual,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -231,7 +232,8 @@ export function resolveThreadListWokeAt(
   // Older servers cannot persist an acknowledgement.
   if (thread.lastVisitedAt === undefined || thread.settledOverride === "settled") return null;
   const wokeAt = threadWokeAt(thread, options);
-  const wokeAtMs = Date.parse(wokeAt ?? "");
+  if (wokeAt === null) return null;
+  const wokeAtMs = Date.parse(wokeAt);
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs)
     ? wokeAt
@@ -294,8 +296,6 @@ export function getThreadListOrderedSection(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
@@ -303,11 +303,8 @@ export function getThreadListOrderedSection(input: {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
-    const snoozed =
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now });
+    const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
     return (
@@ -698,8 +695,6 @@ export function buildThreadListItems(input: {
   readonly matchedThreadKeys?: ReadonlySet<string>;
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
@@ -741,8 +736,6 @@ export function buildThreadListItems(input: {
     environmentId: input.environmentId,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
-    settlementEnvironmentIds: input.settlementEnvironmentIds,
-    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
     sortActiveBySend: projectFolders !== null,
@@ -834,6 +827,7 @@ export function buildThreadListItems(input: {
 
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
+  const groupIcons = threadGroupIcons(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -846,6 +840,7 @@ export function buildThreadListItems(input: {
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
+            groupIcons,
             loaded,
             section,
             startIndex: items.length,

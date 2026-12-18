@@ -147,6 +147,7 @@ export function PullRequestEditScreen() {
         title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}

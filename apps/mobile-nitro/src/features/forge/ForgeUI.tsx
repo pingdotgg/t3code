@@ -134,6 +134,8 @@ export function ListMessage(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail?: string;
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
 }) {
   const theme = useTheme();
   return (
@@ -148,6 +150,9 @@ export function ListMessage(props: {
         <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
           {props.detail}
         </Text>
+      ) : null}
+      {props.actionLabel !== undefined && props.onAction !== undefined ? (
+        <TextButton label={props.actionLabel} onPress={props.onAction} color={theme.primaryText} />
       ) : null}
     </View>
   );
@@ -164,9 +169,8 @@ export function TextButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.busy !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.busy === true}
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text
