@@ -4,7 +4,6 @@ import {
   setVoiceThreadStateOverride,
   subscribeVoiceThreadStates,
   voiceThreadStateOverride,
-  voiceThreadStatesVersion,
 } from "@t3tools/client-runtime/voice-updates";
 import type { EnvironmentId, ThreadId, VoiceThreadState } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
@@ -23,14 +22,18 @@ export function useVoiceThreadState(
   environmentId: EnvironmentId | null,
   threadId: ThreadId | null,
 ): VoiceThreadState | null {
-  useSyncExternalStore(subscribeVoiceThreadStates, voiceThreadStatesVersion);
+  const override = useSyncExternalStore(subscribeVoiceThreadStates, () =>
+    environmentId === null || threadId === null
+      ? undefined
+      : voiceThreadStateOverride(environmentId, threadId),
+  );
   const query = useEnvironmentQuery(
     environmentId === null || threadId === null
       ? null
       : voiceUpdatesEnvironment.threadState({ environmentId, input: { threadId } }),
   );
   if (environmentId === null || threadId === null) return null;
-  return voiceThreadStateOverride(environmentId, threadId) ?? query.data?.state ?? null;
+  return override ?? query.data?.state ?? null;
 }
 
 /** Whether this session may change the chat's voice state, as the server will decide too. */

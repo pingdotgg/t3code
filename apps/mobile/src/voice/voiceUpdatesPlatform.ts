@@ -3,6 +3,7 @@ import {
   layerVoiceUpdates,
   noticeVoiceInteraction,
 } from "@t3tools/client-runtime/voice-updates";
+import type { ReadAloudState, SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Device from "expo-device";
 import { AppState, Platform } from "react-native";
 
-import { startReadAloudPlayback } from "../features/read-aloud/playback";
+import { readAloudController, readAloudPlayback } from "../features/read-aloud/playback";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobilePreferencesAtom } from "../state/preferences";
 
@@ -19,6 +20,7 @@ import { mobilePreferencesAtom } from "../state/preferences";
 const START_BUDGET_MS = 4_000;
 
 const isPlaybackRefused = Schema.is(VoicePlaybackRefused);
+const IDLE: ReadAloudState = { id: null, status: "idle" };
 
 const readAloudSettings = () => {
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
@@ -27,7 +29,17 @@ const readAloudSettings = () => {
     : DEFAULT_READ_ALOUD_SETTINGS;
 };
 
-let current: { readonly stop: () => void; readonly abort: AbortController } | null = null;
+let current: {
+  readonly abort: AbortController;
+  playback: SpeechPlayback | null;
+} | null = null;
+
+function stopSpeaking() {
+  const stopping = current;
+  current = null;
+  stopping?.abort.abort();
+  stopping?.playback?.stop();
+}
 
 async function startSpeaking(message: string): Promise<void> {
   const saved = readAloudSettings();
@@ -39,32 +51,38 @@ async function startSpeaking(message: string): Promise<void> {
       : saved),
     backgroundPlayback: false,
   };
-  current?.abort.abort();
-  current?.stop();
-  current = null;
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), START_BUDGET_MS);
+  stopSpeaking();
+  // One voice at a time: the system voice queues a new line behind a paused reading.
+  const reading = readAloudController.getSnapshot().status;
+  if (reading !== "idle" && reading !== "error") readAloudController.stop();
+  const speaking: NonNullable<typeof current> = { abort: new AbortController(), playback: null };
+  current = speaking;
+  const stopIfCurrent = () => {
+    if (current === speaking) stopSpeaking();
+  };
+  const timer = setTimeout(() => speaking.abort.abort(), START_BUDGET_MS);
   try {
-    const playback = await startReadAloudPlayback(message, settings, abort.signal);
-    if (abort.signal.aborted) {
+    // Interruptions stop the line instead of pausing read aloud.
+    const playback = await readAloudPlayback({
+      pause: stopIfCurrent,
+      resume: async () => {},
+      getSnapshot: () => IDLE,
+    })(message, settings, speaking.abort.signal);
+    if (current !== speaking || speaking.abort.signal.aborted) {
       playback.stop();
       throw new VoicePlaybackRefused({ reason: "playback_failed" });
     }
-    current = { stop: playback.stop, abort };
+    speaking.playback = playback;
+    // Stopping releases the audio session, the foreground listener and the player.
+    void playback.finished.then(stopIfCurrent, stopIfCurrent);
     try {
       await playback.play();
     } catch {
-      playback.stop();
-      current = null;
+      stopIfCurrent();
       throw new VoicePlaybackRefused({ reason: "playback_failed" });
     }
-    void playback.finished.then(
-      () => {
-        if (current?.stop === playback.stop) current = null;
-      },
-      () => {},
-    );
   } catch (error) {
+    stopIfCurrent();
     if (isPlaybackRefused(error)) throw error;
     throw new VoicePlaybackRefused({ reason: "playback_failed" });
   } finally {

@@ -122,7 +122,7 @@ export function SentMessageTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   if (row.spoken !== undefined) {
-    return <SpokenMessageRow id={row.id} text={row.text} spoken={row.spoken} />;
+    return <SpokenMessageRow text={row.text} spoken={row.spoken} />;
   }
 
   return (

@@ -7,19 +7,21 @@ import {
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { request, subscribe } from "../rpc/client.ts";
+import { request, subscribeDynamicWithInput } from "../rpc/client.ts";
 import { followStreamInEnvironment } from "../state/environmentStreams.ts";
 import { createVoicePlayback, type VoicePlaybackHost } from "./playback.ts";
-import { createVoicePresenceThrottle, onVoiceInteraction } from "./presence.ts";
-import { setVoiceThreadStateOverride } from "./threadState.ts";
+import {
+  VOICE_PRESENCE_INTERVAL_MS,
+  createVoicePresenceThrottle,
+  onVoiceInteraction,
+} from "./presence.ts";
+import { clearVoiceThreadStateOverrides, setVoiceThreadStateOverride } from "./threadState.ts";
 
 const REPORT_TIMEOUT_MS = 15_000;
-const RESUBSCRIBE_DELAY_MS = 5_000;
 
 export interface VoiceUpdatesPlatform extends VoicePlaybackHost {
   readonly clientKind: VoiceClientKind;
@@ -37,12 +39,37 @@ export const layerVoiceUpdates = (platform: VoiceUpdatesPlatform) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const throttle = createVoicePresenceThrottle(platform.now ?? Date.now);
+      const now = platform.now ?? Date.now;
+      const throttle = createVoicePresenceThrottle(now);
       const play = createVoicePlayback(platform);
       const subscriptions = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       const enabled = new Set<EnvironmentId>();
+      let lastInteractionAt = Number.NEGATIVE_INFINITY;
       const services = yield* Effect.context<EnvironmentRegistry.EnvironmentRegistry>();
       const runFork = Effect.runForkWith(services);
+
+      const reportActive = (environmentId: EnvironmentId) => {
+        if (!throttle.shouldReport(environmentId)) return;
+        runFork(
+          registry
+            .run(
+              environmentId,
+              request(WS_METHODS.voiceUpdatesReportActive, {
+                deviceLabel: platform.deviceLabel(),
+                clientKind: platform.clientKind,
+              }),
+            )
+            .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause),
+        );
+      };
+
+      // Every attempt is a connection the server knows nothing about yet, and may have missed
+      // state changes: register again if the person is here, and read every state afresh.
+      const onNewSubscription = (environmentId: EnvironmentId) => {
+        throttle.forget(environmentId);
+        clearVoiceThreadStateOverrides(environmentId);
+        if (now() - lastInteractionAt < VOICE_PRESENCE_INTERVAL_MS) reportActive(environmentId);
+      };
 
       const acknowledge = (
         environmentId: EnvironmentId,
@@ -64,21 +91,22 @@ export const layerVoiceUpdates = (platform: VoiceUpdatesPlatform) =>
       const subscribeTo = (environmentId: EnvironmentId) =>
         followStreamInEnvironment(
           environmentId,
-          subscribe(WS_METHODS.voiceUpdatesSubscribe, {}).pipe(
-            Stream.onStart(Effect.sync(() => throttle.forget(environmentId))),
+          subscribeDynamicWithInput(WS_METHODS.voiceUpdatesSubscribe, () =>
+            Effect.sync(() => {
+              onNewSubscription(environmentId);
+              return {};
+            }),
           ),
         ).pipe(
-          Stream.runForEach((event) =>
+          Stream.runForEach(([, event]) =>
             event.type === "speak"
-              ? acknowledge(environmentId, event)
+              ? // Each request answers on its own, so a second is not held behind the first's start.
+                Effect.asVoid(Effect.forkChild(acknowledge(environmentId, event)))
               : Effect.sync(() =>
                   setVoiceThreadStateOverride(environmentId, event.threadId, event.state),
                 ),
           ),
-          // A dropped socket ends the stream; ask again rather than go deaf.
-          Effect.repeat(Schedule.spaced(`${RESUBSCRIBE_DELAY_MS} millis`)),
           Effect.ignoreCause,
-          Effect.asVoid,
         );
 
       const sync = Effect.fnUntraced(function* (
@@ -92,6 +120,7 @@ export const layerVoiceUpdates = (platform: VoiceUpdatesPlatform) =>
           if (enabled.has(environmentId)) continue;
           subscriptions.delete(environmentId);
           throttle.forget(environmentId);
+          clearVoiceThreadStateOverrides(environmentId);
           yield* Fiber.interrupt(fiber);
         }
         for (const environmentId of enabled) {
@@ -109,25 +138,8 @@ export const layerVoiceUpdates = (platform: VoiceUpdatesPlatform) =>
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           onVoiceInteraction(() => {
-            for (const environmentId of enabled) {
-              if (!throttle.shouldReport(environmentId)) continue;
-              runFork(
-                registry
-                  .run(
-                    environmentId,
-                    request(WS_METHODS.voiceUpdatesReportActive, {
-                      deviceLabel: platform.deviceLabel(),
-                      clientKind: platform.clientKind,
-                    }),
-                  )
-                  .pipe(
-                    Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
-                    // A report that failed leaves nothing behind: the next interaction sends again.
-                    Effect.tapError(() => Effect.sync(() => throttle.forget(environmentId))),
-                    Effect.ignoreCause,
-                  ),
-              );
-            }
+            lastInteractionAt = now();
+            for (const environmentId of enabled) reportActive(environmentId);
           }),
         ),
         (remove) => Effect.sync(remove),

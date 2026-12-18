@@ -3,14 +3,8 @@ import type { SpokenOutcome } from "@t3tools/shared/toolOutput";
 import { useMessages } from "gt-react";
 import { Volume2Icon, VolumeXIcon } from "lucide-react";
 
-import { cn } from "~/lib/utils";
-
 /** A line an agent said with `speak_to_user`, and what became of the audio. */
-export function SpokenMessageRow(props: {
-  readonly id: string;
-  readonly text: string;
-  readonly spoken: SpokenOutcome;
-}) {
+export function SpokenMessageRow(props: { readonly text: string; readonly spoken: SpokenOutcome }) {
   const m = useMessages();
   const outcome = spokenOutcomeLabel(props.spoken, m);
   const Icon = props.spoken.state === "not_spoken" ? VolumeXIcon : Volume2Icon;
@@ -23,16 +17,7 @@ export function SpokenMessageRow(props: {
       <div className="flex min-w-0 flex-col">
         <p className="min-w-0 text-sm text-foreground wrap-anywhere">{props.text}</p>
         {outcome === null ? null : (
-          <p
-            className={cn(
-              "min-w-0 text-xs wrap-anywhere",
-              props.spoken.state === "not_spoken"
-                ? "text-warning-foreground"
-                : "text-muted-foreground",
-            )}
-          >
-            {outcome}
-          </p>
+          <p className="min-w-0 text-xs text-muted-foreground wrap-anywhere">{outcome}</p>
         )}
       </div>
     </div>

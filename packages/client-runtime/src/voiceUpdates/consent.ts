@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { OrchestrationV2TurnItem, VoiceUpdatesError } from "@t3tools/contracts";
+import { type OrchestrationV2TurnItem, VoiceUpdatesError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 export type VoiceConsentItem = Extract<
   OrchestrationV2TurnItem,
@@ -45,9 +46,10 @@ export function voiceConsentDisplay(
   }
 }
 
+const isVoiceUpdatesError = Schema.is(VoiceUpdatesError);
+
 export function voiceConsentFailureMessage(failure: unknown, resolve: M = mFallback): string {
-  const reason = (failure as Partial<VoiceUpdatesError> | undefined)?.reason;
-  switch (reason) {
+  switch (isVoiceUpdatesError(failure) ? failure.reason : undefined) {
     case "already_answered":
       return resolve(msg("This voice request was already answered."));
     case "not_found":

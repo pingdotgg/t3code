@@ -1,7 +1,9 @@
+import { speakFailureText } from "@t3tools/shared/voiceUpdatesText";
 import { describe, expect, it } from "vite-plus/test";
 
 import { VoicePlaybackRefused, createVoicePlayback } from "./playback.ts";
 import { createVoicePresenceThrottle } from "./presence.ts";
+import { spokenOutcomeLabel } from "./spoken.ts";
 
 describe("createVoicePlayback", () => {
   it("plays a request once and never replays one it has seen", async () => {
@@ -70,5 +72,26 @@ describe("createVoicePresenceThrottle", () => {
     expect(throttle.shouldReport("env-a")).toBe(true);
     throttle.forget("env-a");
     expect(throttle.shouldReport("env-a")).toBe(true);
+  });
+});
+
+describe("spokenOutcomeLabel", () => {
+  it("shows the person its own copy for what the server told the agent", () => {
+    const label = (reason: string | undefined) =>
+      spokenOutcomeLabel({ state: "not_spoken", reason });
+    expect(
+      label(
+        speakFailureText({
+          kind: "cannot_play",
+          reason: "app_in_background",
+          device: "iPhone (iOS app)",
+        }),
+      ),
+    ).toBe("Not spoken: iPhone (iOS app) is in the background");
+    expect(label(speakFailureText({ kind: "voice_off" }))).toBe(
+      "Not spoken: voice updates are off in this chat",
+    );
+    expect(label("connection closed")).toBe("Not spoken");
+    expect(label(undefined)).toBe("Not spoken");
   });
 });

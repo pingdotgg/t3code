@@ -39,7 +39,15 @@ export function VoiceConsentCard(props: {
         data-v2-item-type={props.item.type}
         icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
         wrapLabel
-        label={display.label}
+        label={
+          display.kind === "pending-elsewhere" ? (
+            <>
+              {m(TITLE)} · {display.label}
+            </>
+          ) : (
+            display.label
+          )
+        }
       />
     );
   }
@@ -99,23 +107,26 @@ function PendingVoiceConsent(props: {
             You can turn this off again from the command palette.
           </T>
         </p>
-        {error === null ? null : (
+        {error !== null ? (
           <p role="alert" className="px-1 text-xs text-destructive">
             {error}
           </p>
-        )}
-        <div className="flex min-w-0 items-center justify-end gap-2">
+        ) : !canAnswer ? (
+          <p className="px-1 text-xs text-muted-foreground">
+            <T>Only someone who can run agents on this machine can answer it.</T>
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <Button type="button" disabled={disabled} onClick={() => void reply("allow")}>
+            <T>Allow</T>
+          </Button>
           <Button
             type="button"
-            size="sm"
-            variant="ghost"
+            variant="ghost-muted"
             disabled={disabled}
             onClick={() => void reply("decline")}
           >
             <T>Not now</T>
-          </Button>
-          <Button type="button" size="sm" disabled={disabled} onClick={() => void reply("allow")}>
-            <T>Allow</T>
           </Button>
         </div>
       </div>

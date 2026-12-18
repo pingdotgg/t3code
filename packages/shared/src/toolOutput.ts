@@ -354,6 +354,15 @@ export type SpokenOutcome =
   | { readonly state: "not_spoken"; readonly reason: string | undefined }
   | { readonly state: "unknown" };
 
+export function spokenOutcomesEqual(
+  a: SpokenOutcome | undefined,
+  b: SpokenOutcome | undefined,
+): boolean {
+  if (a?.state === "spoken" && b?.state === "spoken") return a.device === b.device;
+  if (a?.state === "not_spoken" && b?.state === "not_spoken") return a.reason === b.reason;
+  return a?.state === b?.state;
+}
+
 /**
  * A `speak_to_user` call as clients show it: the line, and what became of the audio. The line comes
  * from the call's input, so a call that failed still shows what the agent tried to say.

@@ -1,4 +1,4 @@
-const VOICE_PRESENCE_INTERVAL_MS = 30_000;
+export const VOICE_PRESENCE_INTERVAL_MS = 30_000;
 
 /**
  * Says at most once per interval per environment that the person is using this device. Nothing

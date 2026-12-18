@@ -3,7 +3,7 @@ import {
   layerVoiceUpdates,
   noticeVoiceInteraction,
 } from "@t3tools/client-runtime/voice-updates";
-import type { SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
+import type { ReadAloudState, SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -22,13 +22,28 @@ const readAloudSettings = () => (getClientSettings ? getClientSettings().readAlo
 
 const isPlaybackRefused = Schema.is(VoicePlaybackRefused);
 
-let current: { readonly playback: SpeechPlayback; readonly abort: AbortController } | null = null;
+let current: {
+  readonly abort: AbortController;
+  playback: SpeechPlayback | null;
+  unwatch: () => void;
+} | null = null;
+
+function stopSpeaking() {
+  const stopping = current;
+  current = null;
+  stopping?.unwatch();
+  stopping?.abort.abort();
+  stopping?.playback?.stop();
+}
 
 const isAutoplayRefusal = (error: unknown) =>
   typeof error === "object" &&
   error !== null &&
   "name" in error &&
   error.name === "NotAllowedError";
+
+const isReading = (status: ReadAloudState["status"]) =>
+  status === "loading" || status === "playing" || status === "paused";
 
 async function startSpeaking(message: string): Promise<void> {
   const saved = readAloudSettings();
@@ -38,20 +53,32 @@ async function startSpeaking(message: string): Promise<void> {
     saved.provider === "off"
       ? { ...saved, provider: "system" as const, environmentId: null, voice: "", model: "" }
       : saved;
-  current?.abort.abort();
-  current?.playback.stop();
-  current = null;
-  const abort = new AbortController();
-  const timer = window.setTimeout(() => abort.abort(), START_BUDGET_MS);
+  stopSpeaking();
+  const speaking: NonNullable<typeof current> = {
+    abort: new AbortController(),
+    playback: null,
+    unwatch: () => {},
+  };
+  current = speaking;
+  const stopIfCurrent = () => {
+    if (current === speaking) stopSpeaking();
+  };
+  const timer = window.setTimeout(() => speaking.abort.abort(), START_BUDGET_MS);
   try {
     // Loaded on first use: the read-aloud module reaches the connection runtime that mounts this one.
-    const { startReadAloudPlayback } = await import("../speech/readAloud");
-    const playback = await startReadAloudPlayback(message, settings, abort.signal);
-    if (abort.signal.aborted) {
+    const { readAloudController } = await import("../speech/readAloud");
+    // One voice at a time: system voices share one queue, where a paused reading holds back the line.
+    if (isReading(readAloudController.getSnapshot().status)) readAloudController.stop();
+    speaking.unwatch = readAloudController.subscribe(() => {
+      if (isReading(readAloudController.getSnapshot().status)) stopIfCurrent();
+    });
+    const playback = await readAloudController.prepare(message, settings, speaking.abort.signal);
+    if (current !== speaking || speaking.abort.signal.aborted) {
       playback.stop();
       throw new VoicePlaybackRefused({ reason: "playback_failed" });
     }
-    current = { playback, abort };
+    speaking.playback = playback;
+    void playback.finished.then(stopIfCurrent, stopIfCurrent);
     try {
       await playback.play();
       await Promise.race([
@@ -59,19 +86,13 @@ async function startSpeaking(message: string): Promise<void> {
         new Promise<void>((resolve) => window.setTimeout(resolve, REFUSAL_WINDOW_MS)),
       ]);
     } catch (error) {
-      playback.stop();
-      current = null;
+      stopIfCurrent();
       throw new VoicePlaybackRefused({
         reason: isAutoplayRefusal(error) ? "autoplay_blocked" : "playback_failed",
       });
     }
-    void playback.finished.then(
-      () => {
-        if (current?.playback === playback) current = null;
-      },
-      () => {},
-    );
   } catch (error) {
+    stopIfCurrent();
     if (isPlaybackRefused(error)) throw error;
     throw new VoicePlaybackRefused({ reason: "playback_failed" });
   } finally {

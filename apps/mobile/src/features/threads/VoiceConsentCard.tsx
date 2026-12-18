@@ -44,7 +44,7 @@ export function VoiceConsentCard(props: {
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
       <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-        {m(TITLE)} · {display.label}
+        {display.kind === "pending-elsewhere" ? `${m(TITLE)} · ${display.label}` : display.label}
       </Text>
     </View>
   );
@@ -98,8 +98,16 @@ function PendingVoiceConsent(props: {
         </Text>
       </View>
       {error !== null ? (
-        <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="font-sans text-sm text-danger-foreground"
+        >
           {error}
+        </Text>
+      ) : !canAnswer ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          <T>Only someone who can run agents on this machine can answer it.</T>
         </Text>
       ) : null}
       <Button
