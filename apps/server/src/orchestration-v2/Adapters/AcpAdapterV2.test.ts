@@ -11197,6 +11197,30 @@ describe("AcpAdapterV2", () => {
         >();
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterV2ExtensionContext["reportForegroundWork"] | undefined;
+      let requestPermission:
+        | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleRequestPermission"]>[0]
+        | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleRequestPermission: (handler) =>
+            Effect.sync(() => {
+              requestPermission = handler;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+          prompt: () =>
+            Effect.gen(function* () {
+              const response = yield* Deferred.make<
+                EffectAcpSchema.PromptResponse,
+                EffectAcpErrors.AcpError
+              >();
+              yield* Queue.offer(prompts, response);
+              return yield* Deferred.await(response);
+            }),
+        }),
+      });
       const instanceId = ProviderInstanceId.make("acp-test-wire-retention");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -11208,22 +11232,10 @@ describe("AcpAdapterV2", () => {
             Effect.sync(() => {
               reportForegroundWork = context.reportForegroundWork;
             }),
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner,
-            mockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              prompt: () =>
-                Effect.gen(function* () {
-                  const response = yield* Deferred.make<
-                    EffectAcpSchema.PromptResponse,
-                    EffectAcpErrors.AcpError
-                  >();
-                  yield* Queue.offer(prompts, response);
-                  return yield* Deferred.await(response);
-                }),
-            }),
-          }),
+          makeRuntime: (input) => {
+            runtimeInput = input;
+            return makeRuntime(input);
+          },
         },
         testHooks: {
           afterPromptCallback: () => Queue.offer(callbacks, undefined).pipe(Effect.asVoid),
@@ -11232,7 +11244,7 @@ describe("AcpAdapterV2", () => {
       const threadId = ThreadId.make("thread-acp-wire-retention");
       const modelSelection = { instanceId, model: "default" } as const;
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: process.cwd(),
       });
@@ -11261,7 +11273,42 @@ describe("AcpAdapterV2", () => {
       yield* runtime.startTurn(turnInput(1));
       const firstPrompt = yield* Queue.take(prompts);
       assert.isDefined(reportForegroundWork);
+      assert.isDefined(requestPermission);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      assert.isFalse(yield* pendingWork);
+
+      const approval = yield* requestPermission!(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "root-command", title: "Run tests", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        { requestId: "perm-wire-retention", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      const pending = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+          ),
+          Stream.runHead,
+        ),
+      );
+      if (pending.type !== "runtime_request.updated") {
+        return yield* Effect.die("Expected a pending approval");
+      }
+      assert.isTrue(yield* pendingWork);
+      const responseFiber = yield* runtime
+        .respondToRuntimeRequest({
+          requestId: pending.runtimeRequest.id,
+          decision: "accept",
+        })
+        .pipe(Effect.forkScoped);
+      yield* Fiber.join(approval);
+      yield* runtimeInput!.onOutgoingResponse!("perm-wire-retention");
+      yield* Fiber.join(responseFiber);
+      assert.isFalse(yield* pendingWork);
+
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");
