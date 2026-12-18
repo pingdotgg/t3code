@@ -13,7 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
-import { scriptNumber } from "~/markdown/markdownText";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 

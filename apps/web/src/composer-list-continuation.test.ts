@@ -5,7 +5,7 @@ import {
   listIndentForTab,
   listOutdentForTab,
   nextOrderedMarkerText,
-} from "./composer-list-continuation";
+} from "@t3tools/client-runtime/composer-editor/list-continuation";
 
 function applyEdit(value: string, edit: { start: number; end: number; replacement: string }) {
   return value.slice(0, edit.start) + edit.replacement + value.slice(edit.end);
