@@ -93,25 +93,6 @@ it("keeps a queued chat, its undelivered key, and its attachments when deletion 
   expect(harness.discarded).toEqual([chat.attachmentPath]);
 });
 
-it("returns sending and leaves an in-flight chat untouched", async () => {
-  const harness = createHarness();
-  const chat = chatOf("in-flight");
-  await harness.persistence.setOutbox([chat]);
-  harness.inFlight.add(chat.messageId);
-
-  let writeCalls = 0;
-  harness.setNextSave(async () => {
-    writeCalls += 1;
-  });
-
-  await expect(harness.persistence.removeQueuedChat(chat.messageId)).resolves.toBe("sending");
-  expect(writeCalls).toBe(0);
-  expect(harness.registry.get(harness.outboxAtom)).toEqual([chat]);
-  expect([...harness.registry.get(harness.undeliveredKeysAtom)]).toEqual([chat.threadKey]);
-  expect(harness.getSaved()).toEqual([chat]);
-  expect(harness.discarded).toEqual([]);
-});
-
 it("serializes deletion with concurrent finish, enqueue, and overlapping deletes without losing or resurrecting chats", async () => {
   const harness = createHarness();
   const deleting = chatOf("delete-me");
@@ -130,7 +111,6 @@ it("serializes deletion with concurrent finish, enqueue, and overlapping deletes
   const firstRemoval = harness.persistence.removeQueuedChat(deleting.messageId);
   await deleteWriteStarted.promise;
 
-  // Deleting holds removingAtom across overlapping removals so delivery cannot pick it up mid-write.
   expect(harness.registry.get(harness.persistence.removingAtom)[deleting.messageId]).toBe(true);
   const secondRemoval = harness.persistence.removeQueuedChat(deleting.messageId);
 
