@@ -448,7 +448,7 @@ describe("runUpdateEverything", () => {
     let bDone = false;
     let bDoneAtRejection: boolean | null = null;
 
-    const run = runUpdateEverything({
+    const settled = runUpdateEverything({
       prepareLocal: async () => null,
       providerMachineIds: [machineA],
       updateProviders: async () => {
@@ -466,17 +466,33 @@ describe("runUpdateEverything", () => {
         }
         return environmentId;
       },
-    }).catch((error: unknown) => {
-      bDoneAtRejection = bDone;
-      throw error;
-    });
+    }).then(
+      () => null,
+      (error: unknown) => {
+        bDoneAtRejection = bDone;
+        return error;
+      },
+    );
 
     await startedB.promise;
     providersFail.resolve();
     await providersThrew.promise;
-    doneB.resolve();
+    // Drain all microtasks so a fail-fast rejection settles before doneB resolves.
+    await new Promise<void>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+    });
+    expect(bDoneAtRejection).toBeNull();
 
-    await expect(run).rejects.toThrow("providers failed");
+    doneB.resolve();
+    const error = await settled;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("providers failed");
     expect(bDoneAtRejection).toBe(true);
     expect(started).toEqual([machineB]);
 
