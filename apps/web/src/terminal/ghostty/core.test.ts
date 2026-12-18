@@ -604,6 +604,35 @@ describe("GhosttyTerminalCore scrollback", () => {
       core.dispose();
     }
   });
+
+  it("scrolls by each delta and back to the bottom with one reused request", async () => {
+    const core = await GhosttyTerminalCore.create(
+      80,
+      10,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write(Array.from({ length: 100 }, (_, index) => `${index}\r\n`).join(""));
+      const bottom = core.scrollbarState()!.offset;
+      core.scroll(-5);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 5);
+      core.scroll(-3);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 8);
+      core.scrollToBottom();
+      expect(core.scrollbarState()!.offset).toBe(bottom);
+      core.scroll(-2);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 2);
+    } finally {
+      core.dispose();
+    }
+  });
 });
 
 describe("GhosttyTerminalCore mouse encoding", () => {
