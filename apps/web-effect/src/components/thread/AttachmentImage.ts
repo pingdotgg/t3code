@@ -2,7 +2,9 @@ import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -16,8 +18,48 @@ import { SnapShotDetails } from "./SnapShotDetails.ts";
 import { DecodeImageFallback, decodableImageKind } from "../files/imageDecode.ts";
 import { VoiceNote } from "../media/VoiceNote.ts";
 
+const NaturalSize = Schema.Struct({ width: Schema.Number, height: Schema.Number });
+
+const LONE_IMAGE_MAX_HEIGHT_PX = 192;
+/** Keeps a sliver of an image tappable; past it the whole image still shows, letterboxed. */
+const LONE_IMAGE_MIN_SIDE_PX = 24;
+
+/** apps/web's lone image frame: its own shape, at most 192px tall and never upscaled. */
+export function loneImageFrameSize(natural: typeof NaturalSize.Type) {
+  const height = Math.min(natural.height, LONE_IMAGE_MAX_HEIGHT_PX);
+  const width = Math.max(
+    (height * natural.width) / natural.height,
+    Math.min(LONE_IMAGE_MIN_SIDE_PX, natural.width),
+  );
+  return { width, height };
+}
+
+/** Reports the image's natural size once it loads; `load` does not bubble, so this captures it. */
+const MeasureNaturalSize = Mount.makeStream(
+  "MeasureAttachmentNaturalSize",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<typeof NaturalSize.Type>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const measure = (image: Element | null) => {
+            if (!(image instanceof HTMLImageElement) || !image.complete) return;
+            if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
+            Queue.offerUnsafe(queue, { width: image.naturalWidth, height: image.naturalHeight });
+          };
+          const loaded = (event: Event) => measure(event.target as Element | null);
+          node.addEventListener("load", loaded, true);
+          measure(node.querySelector("img"));
+          return loaded;
+        }),
+        (loaded) => Effect.sync(() => node.removeEventListener("load", loaded, true)),
+      ),
+    ),
+);
+
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },
+  MeasuredImage: { size: NaturalSize },
   FailedResolveImage: {},
   Pressed: {},
   RequestedVoiceOpen: {},
@@ -60,10 +102,11 @@ export const AttachmentImage = Html.component({
     guestShareId: Schema.NullOr(GuestShareId),
     media: Schema.optional(Schema.Literals(["image", "video", "audio"])),
     /**
-     * `contain` keeps a lone image's own shape; `cover` fills a tile; `snap-shot` is a standalone
-     * capture at its own shape, at most 12rem tall. Unset is a thumbnail.
+     * `contain` keeps an image's own shape in a 12rem tall frame; `lone` is a message's only image,
+     * whose frame takes the image's shape once it loads; `cover` fills a tile; `snap-shot` is a
+     * standalone capture at its own shape, at most 12rem tall. Unset is a thumbnail.
      */
-    fit: Schema.optional(Schema.Literals(["contain", "cover", "snap-shot"])),
+    fit: Schema.optional(Schema.Literals(["contain", "lone", "cover", "snap-shot"])),
     /** Where a sent capture came from, which its details overlay copies with it. */
     sentIn: Schema.optional(
       Schema.Struct({ environmentId: EnvironmentId, messageId: Schema.String }),
@@ -79,7 +122,12 @@ export const AttachmentImage = Html.component({
       }),
     ),
   }),
-  model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
+  model: Schema.Struct({
+    url: Schema.NullOr(Schema.String),
+    failed: Schema.Boolean,
+    /** A `lone` image's natural size, once it loaded. */
+    natural: Schema.optional(NaturalSize),
+  }),
   message: AttachmentImageMessage,
   events: AttachmentImageEvents,
   reads: { i18n: I18n },
@@ -96,6 +144,8 @@ export const AttachmentImage = Html.component({
           ),
     update: {
       SucceededResolveImage: ($, { url }) => $.evolve({ url }),
+      MeasuredImage: ($, { size }) =>
+        $.model.natural === undefined ? $.evolve({ natural: size }) : $.model,
       FailedResolveImage: ($) => $.evolve({ url: null, failed: true }),
       RequestedVoiceOpen: ($) => $.emit(AttachmentImageEvents.RequestedOpen()),
       RequestedVoiceRemove: ($) => $.emit(AttachmentImageEvents.RequestedRemove()),
@@ -148,7 +198,7 @@ export const AttachmentImage = Html.component({
           : Skeleton(h, { shape: "card" }).class(
               fit === undefined
                 ? "h-16 w-24"
-                : fit === "contain" || fit === "snap-shot"
+                : fit === "contain" || fit === "lone" || fit === "snap-shot"
                   ? "h-48 w-64 max-w-full"
                   : "size-full",
             );
@@ -177,6 +227,10 @@ export const AttachmentImage = Html.component({
       const { snapShot, sentIn } = h.props;
       const decodable = decodableImageKind(name);
       const url = model.url;
+      // Attachments carry no dimensions, so the frame keeps its 192px reservation until the image
+      // loads. Most screenshots fill that height; only a short image that loads on screen shrinks it.
+      const frame =
+        fit === "lone" && model.natural !== undefined ? loneImageFrameSize(model.natural) : null;
       const preview = h.button
         .attr("type", "button")
         .attr("aria-label", m(msg`Preview ${{ label: name }}`))
@@ -185,6 +239,15 @@ export const AttachmentImage = Html.component({
           fit === undefined ? "overflow-hidden rounded-lg border border-border" : "h-full w-full",
         )
         .on("click", AttachmentImageMessage.Pressed())
+        .pipe((button) =>
+          fit === "lone" && model.natural === undefined
+            ? button.onMount(
+                MeasureNaturalSize({}).pipe(
+                  Mount.map((size) => AttachmentImageMessage.MeasuredImage({ size })),
+                ),
+              )
+            : button,
+        )
         .children(
           h.img
             .attr("src", model.url)
@@ -192,13 +255,25 @@ export const AttachmentImage = Html.component({
             .attr("loading", "lazy")
             .attr("decoding", "async")
             .class(
-              fit === "contain"
-                ? "block h-48 w-auto min-w-24 max-w-full object-contain"
-                : fit === "snap-shot"
-                  ? "block h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                  : fit === "cover"
-                    ? "block size-full object-cover"
-                    : "max-h-40 max-w-56 object-cover",
+              fit === "lone" && frame !== null
+                ? "block h-auto max-w-full object-contain"
+                : fit === "contain" || fit === "lone"
+                  ? "block h-48 w-auto min-w-24 max-w-full object-contain"
+                  : fit === "snap-shot"
+                    ? "block h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                    : fit === "cover"
+                      ? "block size-full object-cover"
+                      : "max-h-40 max-w-56 object-cover",
+            )
+            .style(
+              frame === null
+                ? {}
+                : {
+                    width: `${frame.width}px`,
+                    // A narrower column shrinks the frame through its aspect ratio.
+                    aspectRatio: `${frame.width} / ${frame.height}`,
+                    minHeight: `${Math.min(LONE_IMAGE_MIN_SIDE_PX, frame.height)}px`,
+                  },
             )
             // apps/web's AttachmentImage: HEIC and TIFF decode once the browser fails to draw them.
             .pipe((img) =>

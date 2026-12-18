@@ -76,6 +76,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Snooze options"), ["snoozePresets"]],
   [msg("Word wrap"), ["wordWrap"]],
   [msg("Composer context"), ["persistComposerContextStrip"]],
+  [msg("Shared panel width"), ["sharedPanelWidth"]],
   [msg("Interface font"), ["fontFamilySans", "fontSizeInterface"]],
   [msg("Prompt font"), ["fontFamilyComposer", "fontSizePrompt"]],
   [msg("Code font"), ["fontFamilyCode", "fontSizeCode"]],

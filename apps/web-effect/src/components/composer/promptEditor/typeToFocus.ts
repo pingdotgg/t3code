@@ -137,6 +137,8 @@ export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | nu
   if (focused !== null) {
     if (focused.closest('[data-v2-item-type="secret_request"]') !== null) return false;
     if (focused.closest(EDITABLE) !== null || focused.closest(INTERACTIVE) !== null) return false;
+    // Keys typed into a focused browser preview stay with the page.
+    if (focused.closest("[data-preview-tab]") !== null) return false;
   }
   // Tests run without a document.
   const document: Document | undefined = focused?.ownerDocument ?? globalThis.document;

@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html";
 import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -43,13 +44,35 @@ const LEVEL_CURVE = 0.75;
 // Fractions of the row over which bars fade in from the oldest end and out at the newest.
 const OLD_EDGE_FADE = 0.28;
 const NEW_EDGE_FADE = 0.06;
+// The symmetric row: one bar per 4px, and a fixed height under reduced motion.
+const SYMMETRIC_BAR_PITCH = 4;
+const SYMMETRIC_STILL_HEIGHT = 7;
+
+/**
+ * apps/web's voice level capsule surface, shared by the meter above the composer and the
+ * window-wide indicator: an opaque tint of the text color over the background, a hairline edge and
+ * a soft shadow, so it reads the same in every theme.
+ */
+export const VOICE_LEVEL_PILL_SURFACE =
+  "bg-[color-mix(in_srgb,var(--foreground)_4.6%,var(--background))] text-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_10%,transparent),0_2px_8px_#0001]";
+
+/**
+ * The capsule's level row: bars that taper toward its round ends and fade out just before them,
+ * growing in once when it appears. Draw it `symmetric`, with a width.
+ */
+export const VOICE_LEVEL_PILL_METER =
+  "h-[22px] shrink-0 [mask-image:linear-gradient(90deg,transparent,#000_15%,#000_85%,transparent)] motion-safe:animate-voice-level-in";
 
 /**
  * apps/web's VoiceLevelLine: one row of thin bars scrolling the microphone level across its width,
  * in the text color it inherits. It draws on each level, never on a timer, and never passes the
- * levels through the composer's Model.
+ * levels through the composer's Model. `symmetric` tapers the bars toward both ends, as a capsule.
  */
-const drawVoiceLevel = (node: HTMLElement, activity: Stream.Stream<VoiceActivity>) =>
+const drawVoiceLevel = (
+  node: HTMLElement,
+  activity: Stream.Stream<VoiceActivity>,
+  symmetric: boolean,
+) =>
   Stream.unwrap(
     Effect.sync(() => {
       const view = node.ownerDocument.defaultView;
@@ -75,13 +98,38 @@ const drawVoiceLevel = (node: HTMLElement, activity: Stream.Stream<VoiceActivity
         context.setTransform(scale, 0, 0, scale, 0, 0);
         context.clearRect(0, 0, width, height);
         context.fillStyle = view.getComputedStyle(canvas).color;
-        const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
+        const bars = symmetric
+          ? // An odd count puts one bar on the center line.
+            2 * Math.floor(width / (2 * SYMMETRIC_BAR_PITCH)) + 1
+          : Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
         const current = lift(history[LEVEL_HISTORY - 1] ?? 0);
+        // Hairlines on a high density screen read thinner, so the bars widen a touch there.
+        const symmetricBarWidth = scale < 2 ? BAR_WIDTH : 2.15;
         for (let bar = 0; bar < bars; bar++) {
           // Reduced motion holds every bar still and lets only its opacity follow the voice.
           const level = reduced ? 0.4 : lift(history[LEVEL_HISTORY - bars + bar] ?? 0);
-          const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
           const position = bars > 1 ? bar / (bars - 1) : 1;
+          if (symmetric) {
+            // 0 at either end, 1 at the center: the bars shorten toward the capsule's rounded ends.
+            const center = Math.max(0, 1 - Math.abs(2 * position - 1));
+            const barHeight = reduced
+              ? SYMMETRIC_STILL_HEIGHT
+              : MIN_BAR_HEIGHT + (height - 3) * level * (0.33 + 0.67 * Math.sqrt(center));
+            context.globalAlpha = 0.28 + 0.72 * (reduced ? current : level);
+            // Bars sit on whole device pixels so they stay crisp.
+            const x = Math.round(position * (width - symmetricBarWidth) * scale) / scale;
+            context.beginPath();
+            context.roundRect(
+              x,
+              (height - barHeight) / 2,
+              symmetricBarWidth,
+              barHeight,
+              symmetricBarWidth / 2,
+            );
+            context.fill();
+            continue;
+          }
+          const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
           const edge = Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE);
           context.globalAlpha = (reduced ? 0.3 + current * 0.6 : 0.4 + level * 0.6) * edge;
           context.beginPath();
@@ -110,23 +158,27 @@ const drawVoiceLevel = (node: HTMLElement, activity: Stream.Stream<VoiceActivity
 
 const MountVoiceLevel = Mount.makeStream(
   "t3/ComposerVoiceLevel",
-  { args: {} },
-  (node: HTMLElement) =>
+  { args: { symmetric: Schema.Boolean } },
+  (node: HTMLElement, { symmetric }) =>
     Stream.unwrap(
-      Effect.map(ComposerApi.ComposerApi, (api) => drawVoiceLevel(node, api.voice.activity)),
+      Effect.map(ComposerApi.ComposerApi, (api) =>
+        drawVoiceLevel(node, api.voice.activity, symmetric),
+      ),
     ),
 );
 
 /** apps/web's ComposerDictationLevel bars, sized by `className`; dimmed once recording stops. */
 export const VoiceLevelBars = <Msg>(h: Html.H<Msg>, className: string, live: boolean) =>
-  h.div.class("text-foreground", className, live ? "" : "opacity-50").onMount(MountVoiceLevel({}));
+  h.div
+    .class("text-foreground", className, live ? "" : "opacity-50")
+    .onMount(MountVoiceLevel({ symmetric: false }));
 
 /** The level of the dictation under way, wherever its draft is, for the off-screen indicator. */
 export const MountOwnerVoiceLevel = Mount.makeStream(
   "t3/VoiceOwnerLevel",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.unwrap(Effect.map(VoiceOwners, (owners) => drawVoiceLevel(node, owners.activity))),
+    Stream.unwrap(Effect.map(VoiceOwners, (owners) => drawVoiceLevel(node, owners.activity, true))),
 );
 
 /**
@@ -142,15 +194,17 @@ export const VoiceLevelPill = <Msg>(h: Html.H<Msg>, live: boolean) =>
       "pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex justify-center group-has-data-[scroll-to-end]/thread-view:mb-12",
     )
     .children(
-      // The capsule is translucent; this backs it so the conversation under it does not show.
       h.div
-        .class("rounded-full bg-popover shadow-lg")
+        .class(
+          VOICE_LEVEL_PILL_SURFACE,
+          "flex h-8 items-center rounded-full px-0.75",
+          // Rises into place from the composer below it.
+          "origin-bottom transition-[opacity,translate,scale] duration-260 ease-out starting:translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+        )
         .children(
-          pillShell(h, "default", "default").children(
-            h.span
-              .class("flex items-center px-3 text-foreground", live ? "" : "opacity-50")
-              .children(h.div.class("h-5 w-40 shrink-0").onMount(MountVoiceLevel({}))),
-          ),
+          h.div
+            .class(VOICE_LEVEL_PILL_METER, "mx-0.5 w-48", live ? "" : "opacity-50")
+            .onMount(MountVoiceLevel({ symmetric: true })),
         ),
     );
 

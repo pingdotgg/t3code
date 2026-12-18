@@ -38,7 +38,7 @@ import {
 } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
-import { messagesFor } from "../i18n/messages.ts";
+import { localeOf, messagesFor } from "../i18n/messages.ts";
 import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
 import { storedJson } from "../lib/storage.ts";
@@ -972,12 +972,12 @@ export const IssuesView = Html.component({
                                 .attr(
                                   "aria-label",
                                   m(
-                                    msg`${plural({ count: issue.commentCount }, { one: part`${{ formatted: issue.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: issue.commentCount.toLocaleString() }} comments` })}`,
+                                    msg`${plural({ count: issue.commentCount }, { one: part`${{ formatted: issue.commentCount.toLocaleString(localeOf(m)) }} comment`, other: part`${{ formatted: issue.commentCount.toLocaleString(localeOf(m)) }} comments` })}`,
                                   ),
                                 )
                                 .children(
                                   LucideIcon(h, MessageSquare, { size: 12 }),
-                                  String(issue.commentCount),
+                                  issue.commentCount.toLocaleString(localeOf(m)),
                                 )
                             : null,
                         ),

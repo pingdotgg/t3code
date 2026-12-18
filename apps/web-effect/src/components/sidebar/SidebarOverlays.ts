@@ -175,7 +175,11 @@ export function SidebarContextMenu(
         submenuIds.has(value) ? undefined : SidebarMessage.PressedMenuItem({ menuItemId: value }),
     }),
     view: (root) =>
-      ContextMenu.Popup(h, root, { maxWidth: "available" })
+      // apps/web: a thread's menu gets more room than the popup's default minimum.
+      ContextMenu.Popup(h, root, {
+        maxWidth: "available",
+        ...(menu.target === "thread" ? { minWidth: "176px" as const } : {}),
+      })
         .attr("aria-label", label)
         .class("w-max")
         .children(
@@ -1076,6 +1080,7 @@ export function ThreadGroupDialog(
                     joinable.map((group) =>
                       PlainButton(h, {
                         onPress: SidebarMessage.SubmittedGroupDialog({ group }),
+                        props: { disabled: dialog.saving === true },
                       })
                         .key(group.id)
                         .class(
@@ -1101,10 +1106,13 @@ export function ThreadGroupDialog(
                   variant: "outline",
                   size: "sm",
                   onPress: SidebarMessage.ClosedGroupDialog(),
+                  disabled: dialog.saving === true,
                 }).children(m(msg("Cancel"))),
                 Button(h, {
                   size: "sm",
-                  disabled: !removing && (name === "" || dialog.iconInvalid === true),
+                  disabled:
+                    dialog.saving === true ||
+                    (!removing && (name === "" || dialog.iconInvalid === true)),
                   type: "submit",
                 }).children(
                   removing

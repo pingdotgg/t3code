@@ -606,6 +606,8 @@ export const makeMemory = (environmentId: EnvironmentId) =>
           findPr(ref, "pullRequestDetail").pipe(Effect.map((pr) => pr.detail)),
         pullRequestActivity: (ref) =>
           findPr(ref, "pullRequestActivity").pipe(Effect.map((pr) => pr.activity)),
+        pullRequestArtifacts: (input) =>
+          findPr(input, "pullRequestArtifacts").pipe(Effect.as({ items: [], hasNextPage: false })),
         pullRequestDiff: (input) =>
           findPr(input, "pullRequestDiff").pipe(
             Effect.map((pr) => ({ patch: pr.patch, truncated: false, nextCursor: null })),

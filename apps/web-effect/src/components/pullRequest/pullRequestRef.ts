@@ -19,7 +19,7 @@ export const PullRequestRefArgs = Schema.Struct({
 });
 export type PullRequestRefArgs = typeof PullRequestRefArgs.Type;
 
-export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"]);
+export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code", "artifacts"]);
 export type DetailTab = typeof DetailTab.Type;
 
 export function toPullRequestRef(ref: PullRequestRefArgs): InEnvironment<PullRequestRef> {

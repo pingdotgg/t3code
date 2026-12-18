@@ -66,6 +66,18 @@ function describe(state: DesktopCliCommandState, m: M): string {
       msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
     );
   }
+  // apps/web: in WSL-only mode the command installs inside the distro.
+  const distro = state.wslDistro;
+  if (distro !== undefined) {
+    if (path === null) {
+      return m(msg`Run T3 Code's CLI as \`t3\` from any terminal in WSL (${{ distro }}).`);
+    }
+    return state.onPath
+      ? m(msg`Installed in WSL (${{ distro }}) at ${{ path }}. Open a new WSL terminal to use it.`)
+      : m(
+          msg`Installed in WSL (${{ distro }}) at ${{ path }}, which is not on your PATH yet. Add its folder to your PATH to run \`t3\`.`,
+        );
+  }
   if (path === null) return m(msg("Run T3 Code's CLI as `t3` from any terminal."));
   if (state.onPath) return m(msg`Installed at ${{ path }}. Open a new terminal to use it.`);
   if (state.pathSetup?.added) {

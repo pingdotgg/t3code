@@ -30,6 +30,8 @@ import {
   type IssueUpdateInput,
   type PullRequestActionInput,
   type PullRequestActivity,
+  type PullRequestArtifacts,
+  type PullRequestArtifactsInput,
   type PullRequestChangeBreakdown,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
@@ -100,6 +102,7 @@ const OPERATION_LABELS = {
   pullRequestFilterOptions: "Filter options failed",
   pullRequestDetail: "Pull request failed",
   pullRequestActivity: "Activity failed",
+  pullRequestArtifacts: "Artifacts failed",
   pullRequestDiff: "Diff failed",
   pullRequestFilesViewed: "Viewed files failed",
   pullRequestDiffFileContents: "File contents failed",
@@ -321,6 +324,8 @@ export class SourceControlApi extends Context.Service<
     >;
     readonly pullRequestDetail: Scoped<PullRequestRef, PullRequestDetail>;
     readonly pullRequestActivity: Scoped<PullRequestRef, PullRequestActivity>;
+    /** A page of the host's artifacts for the pull request, or one HTML artifact's document. */
+    readonly pullRequestArtifacts: Scoped<PullRequestArtifactsInput, PullRequestArtifacts>;
     /** Read over HTTP: the server keeps large diffs off the WebSocket. */
     readonly pullRequestDiff: Scoped<PullRequestDiffInput, PullRequestDiffResult>;
     readonly pullRequestFilesViewed: Scoped<PullRequestRef, PullRequestFilesViewedResult>;
@@ -521,6 +526,9 @@ const make = Effect.gen(function* () {
     ),
     pullRequestActivity: run("pullRequestActivity", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsActivity](i),
+    ),
+    pullRequestArtifacts: run("pullRequestArtifacts", (c, i: PullRequestArtifactsInput) =>
+      c[WS_METHODS.pullRequestsArtifacts](i),
     ),
     pullRequestDiff,
     pullRequestFilesViewed: run("pullRequestFilesViewed", (c, i: PullRequestRef) =>

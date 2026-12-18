@@ -130,7 +130,7 @@ import { EMPTY_SUBAGENTS_SUMMARY, SubagentsSummary } from "../domain/thread/suba
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
-import { readStoredText, storedJson } from "../lib/storage.ts";
+import { otherTabWrites, readStoredText, storedJson } from "../lib/storage.ts";
 import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
 import {
   FileDiff,
@@ -192,6 +192,8 @@ export const DiffViewProps = Schema.Struct({
    * (animated with panel animations), takes no input, and its streams stop as when off screen.
    */
   open: Schema.optional(Schema.Boolean),
+  /** apps/web's Shared panel width: one width for every thread's panel, not one per thread. */
+  sharedWidth: Schema.optional(Schema.Boolean),
   cwd: Schema.String,
   files: Schema.Array(DiffFileEntry),
   /** The file edits of rewound turns: a diff open on one goes back to the branch. */
@@ -447,6 +449,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ChangedSheetLayout: { sheet: Schema.Boolean },
   ChangedFullscreen: { fullscreen: Schema.Boolean },
   ResizedPanel: { width: Schema.Number },
+  /** The stored width, read again as the panel shows, its key changes or another window saves. */
+  ReadStoredWidth: { width: Schema.Number },
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
   ReceivedDiffToggle: { show: Schema.Boolean },
@@ -704,12 +708,12 @@ const browserNewSurface = (profileId: string): Surface => ({
   revealLine: 0,
 });
 const TAB_DRAG_TYPE = "application/x-t3code-panel-tab";
-// apps/web's key and shape: each thread's panel keeps its own width.
-const storedWidth = (props: DiffViewProps) =>
-  storedJson(
-    `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`,
-    Schema.Finite,
-  );
+// apps/web's keys and shape: each thread's panel keeps its own width, unless one is shared.
+const widthKey = (props: DiffViewProps) =>
+  props.sharedWidth === true
+    ? "t3code:preview-panel-width"
+    : `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
+const storedWidth = (props: DiffViewProps) => storedJson(widthKey(props), Schema.Finite);
 const DEFAULT_WIDTH = 540;
 // apps/web's preview panel: 360px to 70% of the window, leaving the chat column 360px.
 const MIN_WIDTH = 360;
@@ -2063,6 +2067,7 @@ export const DiffViewNoDeps = Html.component({
       }
     },
     ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth($.props).save(width)),
+    ReadStoredWidth: ($, { width }) => (width === $.model.width ? $.model : $.evolve({ width })),
     PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
     ReceivedPreviewToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
@@ -2442,6 +2447,15 @@ export const DiffViewNoDeps = Html.component({
             ),
           ),
         ),
+      // apps/web: panels that share a width follow each other's drags, here and in other windows.
+      props.onScreen !== false &&
+        Subscription.make("stored-width", widthKey(props), (key) => {
+          const read = () =>
+            DiffViewMessage.ReadStoredWidth({
+              width: storedJson(key, Schema.Finite).readOr(DEFAULT_WIDTH),
+            });
+          return Stream.concat(Stream.sync(read), otherTabWrites(key).pipe(Stream.map(read)));
+        }),
       HtmlSubscription.onMediaQuery("(max-width: 980px)", (sheet) =>
         DiffViewMessage.ChangedSheetLayout({ sheet }),
       ),

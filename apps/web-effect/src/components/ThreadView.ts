@@ -5260,6 +5260,12 @@ const ThreadViewBase = Html.component({
                 props: {
                   ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
                   ...(h.props.diffPanelOpen ? {} : { open: false }),
+                  ...(Option.exists(
+                    AsyncResult.value(h.queries.settings),
+                    (settings) => settings.sharedPanelWidth,
+                  )
+                    ? { sharedWidth: true }
+                    : {}),
                   cwd: workspaceCwd,
                   files: derived.diffFiles,
                   ...(snapshot?.meta.rewoundEdits === undefined

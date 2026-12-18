@@ -1135,7 +1135,7 @@ export const BackgroundWorkLine = Html.component({
               .class("min-h-0 overflow-hidden")
               .children(
                 h.div
-                  .class("mb-1.5 max-h-96 overflow-y-auto pe-0.5")
+                  .class("relative mb-1.5 max-h-96 overflow-y-auto pe-0.5")
                   .children(
                     detailSections(h, m, sections, watches, h.props, model.expandedCommands),
                   ),

@@ -1401,7 +1401,7 @@ function renderUserMessage(
                     standalone && image.snapShot !== undefined
                       ? "snap-shot"
                       : loneImage
-                        ? "contain"
+                        ? "lone"
                         : "cover",
                   gallery: images,
                   sentIn,
