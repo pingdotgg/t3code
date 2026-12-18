@@ -173,6 +173,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
           "No project: a new Scratch folder. Not with `projectId` or `workspaceStrategy`.",
       }),
     ),
+    reviewPullRequest: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "PR URL only for a dedicated review thread. Links it and allows auto-settlement on merge.",
+      }),
+    ),
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
