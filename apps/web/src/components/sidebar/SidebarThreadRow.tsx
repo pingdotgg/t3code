@@ -1777,16 +1777,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "time" &&
         !endsOutline(token),
     );
+  const layoutTokens = [...props.layout.top, ...props.layout.middle, ...props.layout.bottom];
   const outlineEnd = (["pullRequest", "agents"] as const).flatMap((id) =>
-    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
-      (token) => endsOutline(token) && token.id === id,
-    ),
+    layoutTokens.filter((token) => endsOutline(token) && token.id === id),
   );
-  // A spacer with nothing before it is dropped. When that was the layout's only space before the
-  // end items, keep it so they still sit at the end of the line.
+  // A spacer with nothing before it is dropped. When the layout put one before an end item and none
+  // survives, keep it so the end items still sit at the end of the line.
   const withOutlineEndSpacer = (tokens: ReadonlyArray<SidebarRowToken>) => {
     const kept = withoutStraySpacers(tokens);
-    const spacer = tokens.find((token) => token.id === "spacer");
+    const spacer = layoutTokens
+      .slice(0, layoutTokens.findLastIndex(endsOutline))
+      .find((token) => token.id === "spacer" && tokens.includes(token));
     if (outlineEnd.length === 0 || !spacer || kept.some((token) => token.id === "spacer")) {
       return kept;
     }
