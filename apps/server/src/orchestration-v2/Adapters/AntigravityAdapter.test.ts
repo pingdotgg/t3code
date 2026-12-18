@@ -1811,46 +1811,48 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect.each(["no space left on device", "database or disk is full", "permission denied"])(
-    "classifies an agy abort after a write failed with %s",
-    (reason) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped();
-        const agy = yield* openAgyHarness({
-          profileDirectory,
-          runtime: (_, { profileMcpLogFile }) => ({
-            onPrompt: () =>
-              Effect.gen(function* () {
-                assert.isDefined(profileMcpLogFile);
-                yield* fs
-                  .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
-                  .pipe(Effect.orDie);
-                yield* fs
-                  .writeFileString(
-                    profileMcpLogFile!,
-                    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
-                      "x".repeat(180000),
-                  )
-                  .pipe(Effect.orDie);
-                return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
-              }),
-          }),
-        });
-        const turn = yield* agy.thread.startTurn("continue");
-        const { failure } = yield* turn.awaitTerminal();
-        assert.equal(
-          failure?.code,
-          reason === "permission denied" ? null : "provider_storage_full",
-          failure?.message,
-        );
-        assert.notInclude(failure!.message, "/private/session");
-        if (reason !== "permission denied") {
-          assert.equal(failure?.retryable, false);
-          assert.include(failure!.message, "Check free space");
-        }
-      }).pipe(Effect.provide(layerSession)),
+  const abortAfter = (reason: string) =>
+    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+    "x".repeat(180000);
+  it.effect.each([
+    { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
+    { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
+    { name: "permission denied", log: abortAfter("permission denied"), full: false },
+    {
+      name: "a log cut off by the full disk",
+      log:
+        "E1218 21:12:33.076844  656 dbtrajectory.go:653] TRAJ_STORAGE_V1_DISK_FULL: failed to save step 2: database or disk is full\n" +
+        "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
+      full: true,
+    },
+  ])("classifies an agy exit after $name", ({ log, full }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        profileDirectory,
+        runtime: (_, { profileMcpLogFile }) => ({
+          onPrompt: () =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              yield* fs
+                .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs.writeFileString(profileMcpLogFile!, log).pipe(Effect.orDie);
+              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+            }),
+        }),
+      });
+      const turn = yield* agy.thread.startTurn("continue");
+      const { failure } = yield* turn.awaitTerminal();
+      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      assert.notInclude(failure!.message, "/private/sess");
+      if (full) {
+        assert.equal(failure?.retryable, false);
+        assert.include(failure!.message, "Check free space");
+      }
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps the run open while a command the agent waits for still runs", () =>

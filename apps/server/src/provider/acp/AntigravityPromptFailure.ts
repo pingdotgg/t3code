@@ -11,8 +11,9 @@ const isStorageFullExit = Schema.is(
   }),
 );
 
-// agy redirects diagnostics to its per-process log. A Go stack dump can follow the abort.
-const diskFullBeforeAbort = Effect.fnUntraced(
+// agy redirects diagnostics to its per-process log. A Go stack dump can follow the abort, and
+// when the log shares the full disk, writes stop before the abort is recorded.
+const diskFullBeforeExit = Effect.fnUntraced(
   function* (logFile: string) {
     const fs = yield* FileSystem.FileSystem;
     const file = yield* fs.open(logFile);
@@ -22,11 +23,9 @@ const diskFullBeforeAbort = Effect.fnUntraced(
     if (Option.isNone(bytes)) return false;
     const log = new TextDecoder().decode(bytes.value);
     const abort = log.lastIndexOf("\nSIGABRT: abort");
-    return (
-      abort >= 0 &&
-      /^[EW]\d{4} .*\.go:\d+\] .*: (?:no space left on device|database or disk is full)$/mu.test(
-        log.slice(Math.max(0, abort - 8192), abort),
-      )
+    const end = abort >= 0 ? abort : log.length;
+    return /^[EW]\d{4} .*\.go:\d+\] .*: (?:no space left on device|database or disk is full)$/mu.test(
+      log.slice(Math.max(0, end - 8192), end),
     );
   },
   Effect.scoped,
@@ -37,7 +36,7 @@ export const diagnoseAntigravityExit = Effect.fnUntraced(function* (
   error: AcpProcessExitedError,
   logFile: string | undefined,
 ) {
-  if (error.code !== 2 || !logFile || !(yield* diskFullBeforeAbort(logFile))) return yield* error;
+  if (error.code !== 2 || !logFile || !(yield* diskFullBeforeExit(logFile))) return yield* error;
   return yield* new AcpProcessExitedError({
     ...error,
     cause: { reason: "storageFull", cause: error.cause },
