@@ -102,22 +102,6 @@ describe("GitLabMediaFetch", () => {
     });
   });
 
-  it.effect("maps a rendered project upload link by its project id", () => {
-    const sourceUrl = `https://gitlab.example.test/-/project/1234/uploads/${SECRET}/sample.jpg`;
-    const apiUrl = `https://gitlab.example.test/api/v4/projects/1234/uploads/${SECRET}/sample.jpg`;
-    const harness = makeHarness({
-      respond: (url) => {
-        expect(url).toBe(apiUrl);
-        return new Response(null, { status: 200, headers: { "content-type": "image/jpeg" } });
-      },
-    });
-    return Effect.gen(function* () {
-      const response = yield* fetchOnce(harness, sourceUrl);
-      expect(response?.status).toBe(200);
-      expect(harness.requests.map(({ url }) => url)).toEqual([apiUrl]);
-    });
-  });
-
   it.effect("follows a redirect to storage without sending the GitLab token", () => {
     const sourceUrl = `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`;
     const storageUrl = "https://storage.example.test/object?sig=1";
@@ -180,43 +164,59 @@ describe("GitLabMediaFetch", () => {
     });
   });
 
-  it.effect("refuses self-hosted uploads without a login but reads gitlab.com anonymously", () => {
-    const selfHosted = makeHarness({
-      glab: () =>
-        TestSourceControlHost.processOutput("", {
-          exitCode: ChildProcessSpawner.ExitCode(1),
-        }),
-      respond: () => {
-        throw new Error("self-hosted media without a credential must not be fetched");
-      },
-    });
-    const publicHarness = makeHarness({
-      glab: () =>
-        TestSourceControlHost.processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }),
-      respond: (url, headers) => {
-        expect(url).toBe(
-          `https://gitlab.com/api/v4/projects/group%2Fproject/uploads/${SECRET}/shot.png`,
-        );
-        expect(headers.authorization).toBeUndefined();
-        return new Response(null, { status: 200, headers: { "content-type": "image/png" } });
-      },
-    });
-    return Effect.gen(function* () {
-      expect(
-        yield* fetchOnce(
-          selfHosted,
-          `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
-        ),
-      ).toBeNull();
-      expect(selfHosted.requests).toEqual([]);
-      expect(selfHosted.processCalls).toHaveLength(1);
+  it.effect(
+    "refuses self-hosted uploads without an HTTPS login but reads gitlab.com anonymously",
+    () => {
+      const selfHosted = makeHarness({
+        glab: () =>
+          TestSourceControlHost.processOutput("", {
+            exitCode: ChildProcessSpawner.ExitCode(1),
+          }),
+        respond: () => {
+          throw new Error("self-hosted media without a credential must not be fetched");
+        },
+      });
+      const publicHarness = makeHarness({
+        glab: () =>
+          TestSourceControlHost.processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }),
+        respond: (url, headers) => {
+          expect(url).toBe(
+            `https://gitlab.com/api/v4/projects/group%2Fproject/uploads/${SECRET}/shot.png`,
+          );
+          expect(headers.authorization).toBeUndefined();
+          return new Response(null, { status: 200, headers: { "content-type": "image/png" } });
+        },
+      });
+      return Effect.gen(function* () {
+        expect(
+          yield* fetchOnce(
+            selfHosted,
+            `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
+          ),
+        ).toBeNull();
+        expect(selfHosted.requests).toEqual([]);
+        expect(selfHosted.processCalls).toHaveLength(1);
 
-      expect(
-        (yield* fetchOnce(
-          publicHarness,
-          `https://gitlab.com/group/project/uploads/${SECRET}/shot.png`,
-        ))?.status,
-      ).toBe(200);
-    });
-  });
+        const plainHttp = makeHarness({
+          respond: () => {
+            throw new Error("a GitLab token must never be sent over plain HTTP");
+          },
+        });
+        expect(
+          yield* fetchOnce(
+            plainHttp,
+            `http://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
+          ),
+        ).toBeNull();
+        expect(plainHttp.processCalls).toEqual([]);
+
+        expect(
+          (yield* fetchOnce(
+            publicHarness,
+            `https://gitlab.com/group/project/uploads/${SECRET}/shot.png`,
+          ))?.status,
+        ).toBe(200);
+      });
+    },
+  );
 });

@@ -71,8 +71,13 @@ export const make = Effect.gen(function* () {
       ) {
         return null;
       }
+      // The token only goes back to the host it belongs to, and never in clear text.
       const authorization =
-        token !== null && target.host.toLowerCase() === credentialHost ? `Bearer ${token}` : null;
+        token !== null &&
+        target.protocol === "https:" &&
+        target.host.toLowerCase() === credentialHost
+          ? `Bearer ${token}`
+          : null;
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
         .execute(
           HttpClientRequest.get(target.href).pipe(
@@ -104,7 +109,10 @@ export const make = Effect.gen(function* () {
     const apiUrl = gitLabMediaApiUrl(source);
     if (apiUrl === null) return null;
     const host = source.host.toLowerCase();
-    const token = yield* credential(host).pipe(Effect.orElseSucceed(() => null));
+    const token =
+      source.protocol === "https:"
+        ? yield* credential(host).pipe(Effect.orElseSucceed(() => null))
+        : null;
     // A Markdown body can name any host. Only public gitlab.com is read anonymously; a
     // self-hosted instance must have a login, the same one T3 needs to read its issues.
     if (token === null && source.hostname.toLowerCase() !== PUBLIC_HOST) return null;

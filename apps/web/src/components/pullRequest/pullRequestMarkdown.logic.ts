@@ -2,8 +2,7 @@ import {
   changeRequestRepositoryUrl,
   referenceAutolinkerForRepository,
 } from "@t3tools/client-runtime/pull-request-references";
-import type { IssueDetail, ScopedThreadRef } from "@t3tools/contracts";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { IssueDetail } from "@t3tools/contracts";
 import type { Nodes } from "hast";
 
 import {
@@ -182,20 +181,25 @@ export function pullRequestMarkdownExtensions(
   );
 }
 
-export function issueMarkdownContext(
-  detail: Pick<IssueDetail, "tracker" | "scope" | "url">,
-  threadRef: ScopedThreadRef | null,
-) {
-  const provider = sourceControlClients.find(detail.tracker) ?? null;
-  return {
-    extensions: repositoryMarkdownExtensions(
-      detail.tracker,
-      changeRequestRepositoryUrl({ provider: detail.tracker, url: detail.url }, detail.scope),
-    ),
-    lineBreaks: provider?.hardLineBreaks ?? false,
-    threadRef,
-    repository: provider === null ? null : detail.scope,
-  };
+const issueExtensions = new Map<string, MarkdownExtensions>();
+
+/**
+ * Issue bodies only take their repository's media context, so root-relative uploads resolve on
+ * the host; references and line breaks keep the plain issue rendering.
+ */
+export function issueMarkdownContext(detail: Pick<IssueDetail, "tracker" | "scope" | "url">) {
+  const repositoryUrl = changeRequestRepositoryUrl(
+    { provider: detail.tracker, url: detail.url },
+    detail.scope,
+  );
+  if (repositoryUrl === null) return { extensions: NO_EXTENSIONS, repository: null };
+  const key = `${detail.tracker}\u0000${repositoryUrl}`;
+  let extensions = issueExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = { changeRequest: { provider: detail.tracker, repositoryUrl, autolinks: null } };
+    issueExtensions.set(key, extensions);
+  }
+  return { extensions, repository: detail.scope };
 }
 
 const PREVIEW_MARKDOWN = {

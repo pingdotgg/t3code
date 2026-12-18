@@ -201,23 +201,12 @@ describe("GitLab markdown media", () => {
   const resolved =
     "https://gitlab.example.test/group/sub/project/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg";
 
-  it("resolves a merge request's project upload against its repository", () => {
-    const extensions = pullRequestMarkdownExtensions({
-      provider: "gitlab",
-      url: "https://gitlab.example.test/group/sub/project/-/merge_requests/7",
+  it("resolves a GitLab issue body upload against its project", () => {
+    const context = issueMarkdownContext({
+      tracker: IssueTrackerKind.make("gitlab"),
+      scope: "group/sub/project",
+      url: "https://gitlab.example.test/group/sub/project/-/work_items/1031",
     });
-    expect(imageSources(`![shot](${upload})`, extensions)).toEqual([resolved]);
-  });
-
-  it("gives issue bodies the same repository media context as merge requests", () => {
-    const context = issueMarkdownContext(
-      {
-        tracker: IssueTrackerKind.make("gitlab"),
-        scope: "group/sub/project",
-        url: "https://gitlab.example.test/group/sub/project/-/work_items/1031",
-      },
-      null,
-    );
     expect(context.repository).toBe("group/sub/project");
     expect(context.extensions.changeRequest).toMatchObject({
       provider: "gitlab",

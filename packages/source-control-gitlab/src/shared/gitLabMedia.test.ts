@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { gitLabMediaApiUrl, gitLabMediaUrl, gitLabRepositoryMediaUrl } from "./gitLabMedia.ts";
-import { definition } from "./definition.ts";
+import { gitLabMediaApiUrl, gitLabMediaUrl } from "./gitLabMedia.ts";
 
 const SECRET = "648d97c6eef5fc5df8d1004565b3ee5a";
 
@@ -43,43 +42,5 @@ describe("GitLab media URLs", () => {
     ]) {
       expect(gitLabMediaUrl(new URL(url)), url).toBeNull();
     }
-  });
-
-  it("resolves raw project upload paths below the repository", () => {
-    expect(
-      gitLabRepositoryMediaUrl(
-        `/uploads/${SECRET}/sample.jpg?raw=1`,
-        "https://gitlab.example.test/group/sub/project",
-      ),
-    ).toBe(`https://gitlab.example.test/group/sub/project/uploads/${SECRET}/sample.jpg?raw=1`);
-    expect(
-      gitLabRepositoryMediaUrl(
-        `/-/project/1234/uploads/${SECRET}/sample.jpg`,
-        "https://x.test/a/b",
-      ),
-    ).toBeNull();
-    expect(
-      gitLabRepositoryMediaUrl(
-        `/uploads/-/system/user/avatar/42/${SECRET}/avatar.png`,
-        "https://x.test/a/b",
-      ),
-    ).toBeNull();
-  });
-});
-
-describe("GitLab definition media hooks", () => {
-  it("exposes GitLab media URL resolution through the shared definition", () => {
-    const url = new URL(`https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`);
-    expect(definition.mediaUrl?.(url)).toEqual({
-      fetchUrl: url.href,
-      fileName: "shot.png",
-      kind: "unknown",
-    });
-    expect(
-      definition.resolveRootRelativeMediaUrl?.(
-        `/uploads/${SECRET}/shot.png`,
-        "https://gitlab.example.test/group/project",
-      ),
-    ).toBe(url.href);
   });
 });

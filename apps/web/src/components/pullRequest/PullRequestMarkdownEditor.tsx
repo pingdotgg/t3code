@@ -31,7 +31,6 @@ export function PullRequestMarkdownEditor({
   className,
   extensions,
   repository,
-  lineBreaks,
   onSave,
   onCancel,
   onDraftChange,
@@ -48,7 +47,6 @@ export function PullRequestMarkdownEditor({
   readonly className?: string | undefined;
   readonly extensions?: MarkdownExtensions | undefined;
   readonly repository?: string | null | undefined;
-  readonly lineBreaks?: boolean | undefined;
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
@@ -123,7 +121,6 @@ export function PullRequestMarkdownEditor({
               threadRef={threadRef}
               extensions={extensions}
               repository={repository}
-              lineBreaks={lineBreaks}
             />
           )}
         </div>

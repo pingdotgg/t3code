@@ -564,7 +564,7 @@ export function IssueDetailPanel({
   const currentState = issueStatePresentation(detail.state);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
-  const markdownContext = issueMarkdownContext(detail, threadRef);
+  const markdownContext = issueMarkdownContext(detail);
   const openEventSource = (source: IssueEventReference) => {
     if (source.kind === "pull-request") {
       if (!onSelectPullRequest) return false;
@@ -881,7 +881,6 @@ export function IssueDetailPanel({
                 allowEmpty
                 extensions={markdownContext.extensions}
                 repository={markdownContext.repository}
-                lineBreaks={markdownContext.lineBreaks}
                 onSave={(next) => void save({ body: next })}
                 onCancel={() => cancelEditing("body")}
               />
@@ -893,7 +892,6 @@ export function IssueDetailPanel({
                 threadRef={threadRef}
                 extensions={markdownContext.extensions}
                 repository={markdownContext.repository}
-                lineBreaks={markdownContext.lineBreaks}
               />
             )}
             {detail.reactions !== undefined ? (
@@ -1067,7 +1065,6 @@ export function IssueDetailPanel({
                     threadRef={threadRef}
                     extensions={markdownContext.extensions}
                     repository={markdownContext.repository}
-                    lineBreaks={markdownContext.lineBreaks}
                   />
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar
