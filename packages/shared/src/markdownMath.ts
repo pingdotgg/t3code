@@ -4,6 +4,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
+import { literalFileLinkLabel } from "./markdownLinks.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -11,8 +12,26 @@ const mathParser = unified()
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
-export function parseMarkdownWithMath(source: string) {
-  return mathParser.parse(source);
+export function parseMarkdownWithMath(
+  source: string,
+  parser: Pick<typeof mathParser, "parse"> = mathParser,
+) {
+  const tree = parser.parse(source);
+  if (!source.includes("$") || !source.includes("](")) return tree;
+  // Remark positions start after the optional byte order mark.
+  const markdown = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const visit = (node: Root | Root["children"][number]) => {
+    if (node.type === "link") {
+      const value = literalFileLinkLabel(markdown, node.url, node.children);
+      const start = node.children[0]?.position?.start;
+      const end = node.children.at(-1)?.position?.end;
+      if (value !== null && start && end) {
+        node.children = [{ type: "text", value, position: { start, end } }];
+      }
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
+  return tree;
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
@@ -74,15 +93,12 @@ export function mayContainMath(text: string): boolean {
  * chips and prices skip the parser.
  */
 function mayContainDollarMath(text: string): boolean {
-  let opened = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (char === "\n" || char === "\r") {
-      opened = false;
-    } else if (char === "$") {
-      if (opened && text[index - 1] !== " ") return true;
-      opened = true;
-    }
+  let previous = text.indexOf("$");
+  while (previous !== -1) {
+    const next = text.indexOf("$", previous + 1);
+    if (next === -1) break;
+    if (text[next - 1] !== " " && !/[\r\n]/.test(text.slice(previous + 1, next))) return true;
+    previous = next;
   }
   return false;
 }

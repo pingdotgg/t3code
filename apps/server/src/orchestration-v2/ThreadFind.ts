@@ -7,7 +7,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -20,6 +19,7 @@ import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -105,10 +105,26 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey, windowsDrivePaths: boolean): readonly string[] {
+type ThreadFindTextModule = typeof import("@t3tools/shared/threadFindText");
+
+// The Markdown pipeline is a large import graph that most boots never search.
+const loadThreadFindText = Effect.promise(() => import("@t3tools/shared/threadFindText"));
+
+function parseText(
+  threadFindText: ThreadFindTextModule,
+  key: TextKey,
+  windowsDrivePaths: boolean,
+  homeDirectory: string,
+): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme, windowsDrivePaths)
-    : (searchableMessageSegments(
+    ? threadFindText.searchablePlanSegments(
+        key.text,
+        key.cwd,
+        key.theme,
+        windowsDrivePaths,
+        homeDirectory,
+      )
+    : (threadFindText.searchableMessageSegments(
         {
           role: key.role,
           text: key.text,
@@ -119,6 +135,7 @@ function parseText(key: TextKey, windowsDrivePaths: boolean): readonly string[] 
         key.skills,
         key.theme,
         windowsDrivePaths,
+        homeDirectory,
       ) ?? []);
 }
 
@@ -273,6 +290,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
     }),
   );
+  // Chat expands `~/` against this home, so find's chip labels do too.
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -343,7 +362,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     Cache.make({
       capacity,
       lookup: (key: TextKey) =>
-        Effect.map(windowsDrivePaths, (drivePaths) => parseText(key, drivePaths)),
+        Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
+          parseText(threadFindText, key, drivePaths, homeDirectory),
+        ),
     });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole

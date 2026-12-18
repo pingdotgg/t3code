@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -164,17 +165,21 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-prs-",
-  name: "mcp-pull-requests",
-  environmentDescriptor: {
-    environmentId: EnvironmentId.make("environment-1"),
-    label: "Test",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0",
-    capabilities: { repositoryIdentity: false },
-  },
-});
+const layerBaseSupport = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-mcp-prs-",
+      name: "mcp-pull-requests",
+      environmentDescriptor: {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      },
+    }),
+  ),
+);
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -182,6 +187,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
+  const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread ?? makeThread([]);
@@ -248,11 +254,37 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       pullRequestDetail: ({ reference }) =>
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
+      pullRequestRead: ({ reference, diff }) =>
+        Effect.gen(function* () {
+          const detail = yield* (
+            options.pullRequests?.detail?.({
+              ...reference,
+              allowStale: false,
+            }) ?? Effect.die("pullRequests.detail is not mocked")
+          );
+          const activity = yield* (
+            options.pullRequests?.activity?.(reference, "conversation") ??
+            Effect.die("pullRequests.activity is not mocked")
+          );
+          const diffResult =
+            diff === undefined
+              ? Option.none()
+              : Option.some(
+                  yield* (
+                    options.pullRequests?.diff?.({
+                      ...reference,
+                      ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }),
+                    }) ?? Effect.die("pullRequests.diff is not mocked")
+                  ),
+                );
+          return { detail, activity, diff: diffResult };
+        }),
       ...options.git,
     }),
     Layer.succeed(
       WorkspaceFolders.WorkspaceFolders,
       WorkspaceFolders.WorkspaceFolders.of({
+        ...realWorkspaceFolders,
         forThread: () =>
           Effect.succeed({
             folders: (project.trackedFolders ?? []).map((folder) => ({
@@ -262,9 +294,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
             })),
             extraRoots: [],
           }),
-        submodules: () => Effect.succeed([]),
-        list: () => Effect.die("unused"),
-        scan: () => Effect.die("unused"),
       }),
     ),
     NodeServices.layer,
@@ -544,6 +573,23 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("unlinks a PR named by number alone in the project's repository", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });
+        expect(yield* harness.call("unlink_pull_request", { number: 5 })).toEqual({
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 5,
+          wasLinked: true,
+        });
+        expect(
+          yield* harness
+            .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+      }),
+    );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -738,6 +784,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     const detail: PullRequestDetail = {
       provider: SourceControlProviderKind.make("github"),
       capabilities: {
+        artifacts: true,
         diff: true,
         comment: true,
         actions: ["merge", "close", "reopen", "enable-auto-merge"],
@@ -828,11 +875,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           editedAt: "2026-11-01T00:03:00Z",
           url: null,
         };
+        const meta = { type: "generic", commitSha: detail.headSha!, updatedAt: detail.updatedAt };
+        const reports = [7, 8].map((number) => ({ ...meta, number, name: "Coverage" }));
+        const body = "All lines covered";
+        const preview = { author: null, markdown: body, body, truncated: false };
+        const pages: number[] = [];
         let reviewThreadsTruncated = false;
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
             detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            artifacts: ({ page, headSha }) => {
+              expect(headSha).toBe(detail.headSha);
+              pages.push(page);
+              const rows = page === 1 ? [{ ...meta, number: 1, name: "Build" }] : reports;
+              return Effect.succeed({
+                items: rows.map((row) => ({ ...row, ...preview })),
+                hasNextPage: page === 1,
+              });
+            },
             activity: () =>
               Effect.sync(() => ({
                 ...activity,
@@ -886,6 +947,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
+        expect(pages).toEqual([]);
+        const first = yield* harness.call("pull_request_read", { include: ["artifacts"] });
+        const last = yield* harness.call("pull_request_read", {
+          cursor: first.artifacts!.nextCursor!,
+        });
+        expect(last.artifacts).toEqual({ items: reports, nextCursor: null });
+        const search = yield* harness.call("pull_request_read", { artifact: "Coverage" });
+        const match = yield* harness.call("pull_request_read", {
+          cursor: search.artifacts!.nextCursor!,
+        });
+        expect(match.artifacts?.items).toEqual([{ ...reports[0], body }]);
+        expect(pages).toEqual([1, 2, 1, 2]);
       }),
     );
 
