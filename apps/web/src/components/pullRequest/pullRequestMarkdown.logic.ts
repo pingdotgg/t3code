@@ -146,7 +146,7 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
  * One extension object per repository, so every comment of a pull request shares one markdown
  * renderer and its parse cache instead of parsing again on each render.
  */
-export function repositoryMarkdownExtensions(
+function repositoryMarkdownExtensions(
   provider: string | null,
   repositoryUrl: string | null,
 ): MarkdownExtensions {
