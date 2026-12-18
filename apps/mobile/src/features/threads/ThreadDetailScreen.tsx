@@ -269,7 +269,7 @@ export interface ThreadDetailScreenProps {
       bottomInset: number,
       viewportHeight: number,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number, menuOpen: boolean) => React.ReactNode;
+    readonly controls: (viewportHeight: number) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -2253,9 +2253,7 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={(menuOpen) =>
-                          props.draftMode?.controls(draftViewportHeight, menuOpen)
-                        }
+                        draftControls={props.draftMode?.controls(draftViewportHeight)}
                         commandMenuStyle={commandMenuStyle}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}

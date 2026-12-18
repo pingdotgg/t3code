@@ -1001,7 +1001,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number, menuOpen: boolean) => (
+  const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1027,13 +1027,8 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {/* On short screens the command list needs the space occupied by these rows. */}
-      {menuOpen && viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
-        <>
-          {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-          {flow.canChooseWorkspace ? workspaceControls : null}
-        </>
-      )}
+      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
 

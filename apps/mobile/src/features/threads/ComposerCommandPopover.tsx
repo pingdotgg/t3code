@@ -198,7 +198,7 @@ const CommandRow = memo(function CommandRow(props: {
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
-      className="min-h-[44px] flex-row items-center gap-2.5 border-border px-3.5 py-1.5 active:opacity-60"
+      className="flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60"
       style={{ borderBottomWidth: props.isLast ? 0 : StyleSheet.hairlineWidth }}
     >
       {props.item.type === "path" ? (
@@ -264,7 +264,11 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
         </View>
       ) : null}
       {props.items.length > 0 ? (
-        <ScrollView className="max-h-[176px]" keyboardShouldPersistTaps="always">
+        <ScrollView
+          className="max-h-[180px]"
+          keyboardShouldPersistTaps="always"
+          showsVerticalScrollIndicator={false}
+        >
           {props.items.map((item, index) => (
             <CommandRow
               key={item.id}

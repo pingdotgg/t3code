@@ -167,8 +167,8 @@ export interface ThreadComposerProps {
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
   readonly promptSuggestion?: string | null;
   readonly contentMaxWidth?: number;
-  readonly draftControls?: (menuOpen: boolean) => ReactNode;
-  readonly commandMenuStyle: ComponentProps<typeof Animated.View>["style"];
+  readonly draftControls?: ReactNode;
+  readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
   readonly rowRef?: AnimatedRef<Animated.View>;
@@ -923,7 +923,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
-        {props.draftControls?.(showsCommandMenu)}
+        {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
