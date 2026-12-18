@@ -14318,7 +14318,6 @@
   "79c76abeed1d8415": "Waiting…",
   "e28e89af443a9896": ["Spoken on ", ["device"]],
   "3c5aaa3bed593e41": "Not spoken",
-  "02ceb550be1aa901": ["Not spoken: ", ["reason"]],
   "b16d92729ae8f775": "Voice updates",
   "d02b7a846fcf843b": "Speak agent voice updates on this device",
   "d2fab71abc33a305": "Turn voice updates off",
@@ -14348,5 +14347,20 @@
   "9a5f0076e4c3e8ba": "Voice request closed without an answer",
   "7e8d6b35f4e28fac": "This voice request was already answered.",
   "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again."
+  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
+  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
+  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
+  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
+  "77b5814995d8e5ac": "Not spoken: no device was active recently",
+  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
+  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
+  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
+  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "9ad454548e01a190": [
+    "Not spoken: ",
+    ["device"],
+    " blocked audio until you interact with the page"
+  ],
+  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
+  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it."
 }
