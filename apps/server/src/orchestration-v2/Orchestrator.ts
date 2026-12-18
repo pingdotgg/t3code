@@ -8435,7 +8435,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
-            (projection.thread.providerInstanceId !== run?.providerInstanceId ||
+            (projection.thread.archivedAt !== null ||
+              projection.thread.providerInstanceId !== run?.providerInstanceId ||
               projection.runtimeRequests.some((request) => request.status === "pending") ||
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >

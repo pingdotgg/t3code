@@ -36,6 +36,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
@@ -444,6 +445,229 @@ describe("limitRecoveryCommand arming", () => {
             ),
             resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
           );
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "resumes and returns to idle when a thread is archived mid-sweep and later unarchived",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const modelSelection = { instanceId, model: "claude-test" };
+        const cwd = yield* checkpointWorkspace("archive-race-usage-limit");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver,
+          model: modelSelection.model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        let candidateQueries = 0;
+        let archivedMidSweep = false;
+        const base = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-archive-race-usage-limit-",
+          name: "archive-race-usage-limit",
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          settings: { autoResumeLimitedThreads: true },
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:archive-race-limit"),
+            "Archive Race Limit",
+          ),
+        });
+        const observedProjectionStore = Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            return ProjectionStore.ProjectionStoreV2.of({
+              ...store,
+              getLimitRecoveryCandidates: (options) =>
+                Effect.suspend(() => {
+                  candidateQueries += 1;
+                  return store.getLimitRecoveryCandidates(options);
+                }),
+            });
+          }),
+        );
+        const racingThreadManagement = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: (command) =>
+                Effect.gen(function* () {
+                  if (
+                    !archivedMidSweep &&
+                    command.type === "message.dispatch" &&
+                    command.usageLimitContinuationOfRunId !== undefined
+                  ) {
+                    archivedMidSweep = true;
+                    // Simulate thread.archive landing after the sweep read the candidate outside the lock.
+                    yield* orchestrator.dispatch({
+                      type: "thread.archive",
+                      commandId: CommandId.make("archive-mid-sweep"),
+                      threadId: command.threadId,
+                    });
+                  }
+                  return yield* threads.dispatch(command);
+                }),
+            });
+          }),
+        );
+        const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(Scheduler.Scheduler, {
+                register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                  Effect.gen(function* () {
+                    const context = yield* Effect.context<R>();
+                    sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                  }),
+              }),
+              observedProjectionStore,
+              racingThreadManagement,
+            ),
+          ),
+          Layer.provideMerge(base),
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadId = ThreadId.make("thread:archive-race-limit");
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
+          const sweep = Effect.andThen(
+            Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
+            worker.drain(),
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("archive-race-create"),
+            threadId,
+            projectId: ProjectId.make("project:archive-race-limit"),
+            title: "Archive Race",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const turnRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("archive-race-start"),
+            threadId,
+            messageId: MessageId.make("message:archive-race-start"),
+            text: "Work on this.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(turnRunning);
+          const entry = turns[0]!;
+          const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+          const now = yield* DateTime.now;
+          const runFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === entry.turn.runId &&
+              event.payload.status === "failed",
+          );
+          yield* Effect.forEach(
+            [
+              {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: { ...turn, status: "failed", completedAt: now },
+              },
+              {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: turn.providerThreadId,
+                providerTurnId: turn.id,
+                runOrdinal: entry.turn.runOrdinal,
+                failureItemOrdinal: 1,
+                status: "failed",
+                failure: {
+                  class: "usage_limit",
+                  message: "Claude usage limit reached.",
+                  code: null,
+                  retryable: null,
+                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                },
+                threadDisposition: "reusable",
+              },
+            ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+            (event) => Queue.offer(entry.events, event),
+            { discard: true },
+          );
+          yield* Fiber.join(runFailed);
+          yield* worker.drain();
+          yield* sweep;
+          const armedRequestId = (yield* orchestrator.getThreadProjection(threadId)).thread
+            .limitRecovery?.requestId;
+          assert.isDefined(armedRequestId);
+
+          yield* TestClock.adjust("1 minute");
+          yield* sweep;
+          const whileArchived = yield* orchestrator.getThreadProjection(threadId);
+          assert.isTrue(archivedMidSweep);
+          assert.isNotNull(whileArchived.thread.archivedAt);
+          assert.isTrue(whileArchived.thread.limitRecovery?.autoResume);
+          assert.deepEqual(
+            whileArchived.messages.flatMap((message) =>
+              message.role === "user" ? [message.text] : [],
+            ),
+            ["Work on this."],
+          );
+
+          yield* orchestrator.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make("archive-race-unarchive"),
+            threadId,
+          });
+          yield* sweep;
+          const afterUnarchive = yield* orchestrator.getThreadProjection(threadId);
+          assert.notEqual(afterUnarchive.thread.limitRecovery?.requestId, armedRequestId);
+          assert.deepEqual(
+            afterUnarchive.messages.flatMap((message) =>
+              message.role === "user" ? [message.text] : [],
+            ),
+            ["Work on this.", "Continue where you left off."],
+          );
+
+          // Confirm DueHint idles instead of spinning on a consumed no-op receipt.
+          const queriesBeforeIdle = candidateQueries;
+          yield* sweep;
+          yield* sweep;
+          assert.equal(candidateQueries, queriesBeforeIdle + 1);
         }).pipe(Effect.provide(layerTest));
       }),
   );
