@@ -214,6 +214,7 @@ interface XmlNode {
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
   pptxScriptSign?: XmlNode;
+  pptxScriptDigits?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1338,16 +1339,20 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
-        else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
+        // A formatting change can split the shifted sign and digits into adjacent runs, as in Fe³⁺.
+        const previous = stack.at(-2)?.children.at(-2);
+        const shifted =
+          typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
+            ? undefined
+            : previous;
+        if (/^[+−-]$/u.test(value)) {
+          if (shifted?.pptxScriptDigits) node.children = [scriptNumber(value, parent.pptxScript)];
+          else parent.pptxScriptSign = node;
+        } else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
           node.children = [scriptNumber(value, parent.pptxScript)];
-          // A formatting change can split the shifted sign and digits into adjacent runs.
-          const previous = stack.at(-2)?.children.at(-2);
-          const sign =
-            typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
-              ? undefined
-              : previous.pptxScriptSign;
+          parent.pptxScriptDigits = /\d$/u.test(value);
+          const sign = shifted?.pptxScriptSign;
           if (sign && /^\d/u.test(value))
             sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
         }
@@ -1571,6 +1576,25 @@ function xml(
         hasPrevious = true;
       }
     }
+    if (
+      extension === ".epub" &&
+      node.name === "a" &&
+      isXhtmlElement(tag.name, [...stack, node], rootTagName) &&
+      (odfAttribute(tag.attributes, "type", [...stack, node], EPUB_OPS_NS)
+        ?.split(/\s+/u)
+        .includes("noteref") ||
+        tag.attributes.role?.split(/\s+/u).includes("doc-noteref"))
+    ) {
+      let label = "";
+      for (const part of text(node)) {
+        if (typeof part !== "string" || !/^[\s\p{Nd}]*$/u.test(part)) {
+          label = "";
+          break;
+        }
+        label += part;
+      }
+      if (label.trim()) node.children = ["[", label.trim(), "]"];
+    }
     if (extension === ".epub" && node.name === "ruby" && stack[1]?.name === "html")
       separateRubyReadings(node);
     if (
@@ -1694,7 +1718,7 @@ function xml(
       );
     }
   };
-  const text = (value: string) => {
+  const appendText = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
@@ -1710,8 +1734,8 @@ function xml(
     if (value.trim() !== "") node.hasText = true;
   };
   parser.on("closetag", closeTag);
-  parser.on("text", text);
-  parser.on("cdata", text);
+  parser.on("text", appendText);
+  parser.on("cdata", appendText);
   try {
     parser.write(source).close();
   } catch (error) {
