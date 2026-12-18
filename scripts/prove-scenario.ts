@@ -284,7 +284,7 @@ const upload = Effect.fn("prove.upload")(function* (
   const [command = "", ...args] = uploadCommand.split(/\s+/).filter(Boolean);
   if (captures.length === 0) return new Map<string, string>();
   return yield* run(command, [...args, ...captures]).pipe(
-    Effect.map((result) => result.stdout.trim().split("\n")),
+    Effect.map((result) => result.stdout.trim().split(/\r?\n/)),
     // Lines pair with captures by position, so a different count would mislabel every image.
     Effect.filterOrFail(
       (urls) => urls.length === captures.length,
