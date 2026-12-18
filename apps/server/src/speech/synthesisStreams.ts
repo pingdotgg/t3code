@@ -181,7 +181,9 @@ const make = Effect.gen(function* () {
             count: job.chunks.length,
           })),
         ),
-        Effect.andThen(Deferred.succeed(first, undefined)),
+        Effect.andThen(
+          Effect.suspend(() => (job.failed ? Effect.void : Deferred.succeed(first, undefined))),
+        ),
       );
     // Speech that starts at a word is made from its sentence's start for context. Its audio is
     // held until that word is timed, then released from the frame it starts in, with the
@@ -214,7 +216,7 @@ const make = Effect.gen(function* () {
     // `force` releases what is held once no more timings can come, from the start if need be.
     const release = (force: boolean) =>
       Effect.suspend(() => {
-        if (!lead || lead.cut >= 0) return Effect.void;
+        if (!lead || lead.cut >= 0 || job.failed) return Effect.void;
         const target = lead.words.find((word) => word.end > from)?.startSeconds;
         if (target === undefined && !force) return Effect.void;
         const bytes = joined(lead.held);
