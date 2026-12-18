@@ -66,7 +66,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const rootDir = path.resolve(options.rootDir ?? process.cwd());
-  let changed = false;
+  const updates: Array<{ filePath: string; packageJsonString: string }> = [];
 
   for (const relativePath of releasePackageFiles) {
     const filePath = path.join(rootDir, relativePath);
@@ -104,6 +104,10 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
           }),
       ),
     );
+    updates.push({ filePath, packageJsonString });
+  }
+
+  for (const { filePath, packageJsonString } of updates) {
     yield* fs.writeFileString(filePath, `${packageJsonString}\n`).pipe(
       Effect.mapError(
         (cause) =>
@@ -114,10 +118,9 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
           }),
       ),
     );
-    changed = true;
   }
 
-  return { changed };
+  return { changed: updates.length > 0 };
 });
 
 const writeGithubOutput = Effect.fn("writeGithubOutput")(function* (changed: boolean) {
