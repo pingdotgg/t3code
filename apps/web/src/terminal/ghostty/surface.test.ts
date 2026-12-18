@@ -89,6 +89,8 @@ describe("GhosttyTerminalSurface visibility", () => {
       width = 300;
       height = 150;
       value = "";
+      textContent = "";
+      className = "";
       children: TerminalTestElement[] = [];
       private readonly captures = new Set<number>();
 
@@ -289,6 +291,19 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("exposes rendered text for browse mode without leaking concealed cells", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("界ok\r\n\x1b[8msecret\x1b[28m!");
+    harness.flushFrame();
+    const output = harness.mount.children.find((child) => child.className === "sr-only");
+    expect(output?.textContent).toBe("界ok\n      !");
+    const wrapped = "x".repeat(harness.renderedSnapshot.cols + 1);
+    surface.resetAndWrite(wrapped);
+    harness.flushFrame();
+    expect(output?.textContent).toBe(wrapped);
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
