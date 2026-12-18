@@ -119,8 +119,14 @@ function PullRequestBodySegmentView({
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const repository = context?.repository ?? undefined;
   if (segment.kind === "details") {
+    // Task changes should keep this section open while replacement sections get a fresh state.
     return (
-      <MarkdownDetails key={JSON.stringify(segment)} open={segment.open}>
+      <MarkdownDetails
+        key={JSON.stringify(segment, (key, value: unknown) =>
+          key === "text" && typeof value === "string" ? value.replace(/\[[ xX]\]/gu, "[ ]") : value,
+        )}
+        open={segment.open}
+      >
         {segment.summary === undefined ? null : (
           <summary>
             {context?.extensions.githubEmoji

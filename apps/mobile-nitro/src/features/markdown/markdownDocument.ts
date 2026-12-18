@@ -655,6 +655,21 @@ function splitParagraphLineImages(
 
 const mediaScanSource = cached(maskMultilineCodeSpans);
 
+export function markdownWithReadOnlyTasks(markdown: string): string {
+  if (!/\[[ xX]\]/.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
+    if (code) return;
+    const task = /^(?:[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t])+[ \t]*\[([ xX])\](?=\s|$)/.exec(line);
+    if (!task) return;
+    const end = start + task[0].length;
+    result += markdown.slice(cursor, end - 3) + (task[1] === " " ? "☐" : "☑");
+    cursor = end;
+  });
+  return result + markdown.slice(cursor);
+}
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
