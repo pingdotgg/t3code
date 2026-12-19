@@ -11,6 +11,7 @@ import { HttpClient, HttpClientError, type HttpClientResponse } from "effect/htt
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { columnsQuery } from "./columnWire.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
@@ -60,6 +61,7 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
       ...(input.compactShell === false ? {} : { compactShell: "1" }),
       ...(input.compactIds === false ? {} : { compactIds: "1" }),
+      ...columnsQuery(),
     },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({

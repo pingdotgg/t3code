@@ -17,6 +17,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
+import { acceptColumnsInput } from "./columnWire.ts";
 import { arrayElementsEqual } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -114,6 +115,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         threadId: input.threadId,
         compactShell: true,
         compactIds: true,
+        ...acceptColumnsInput(),
       });
     }),
   });

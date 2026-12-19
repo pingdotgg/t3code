@@ -56,6 +56,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import { acceptColumnsInput } from "./columnWire.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -1864,6 +1865,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   }
                 : {}),
               acceptDedupedBodies: true as const,
+              ...acceptColumnsInput(),
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
             };

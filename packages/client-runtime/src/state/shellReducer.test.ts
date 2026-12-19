@@ -426,6 +426,32 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
         expect(filled.get(plainId)).toEqual([]);
         expect(filled.has(omittedId)).toBe(false);
 
+        // As columns there are no rows to detach links from until they are restored.
+        const more = ["a", "b", "c"].map((name) => {
+          const id = ThreadId.make(`thread-more-${name}`);
+          return { ...omittedThread, id, lineage: { ...omittedThread.lineage, rootThreadId: id } };
+        });
+        const columnWire = JSON.parse(
+          JSON.stringify(
+            encodeHttp({
+              ...snapshot,
+              threads: [...snapshot.threads, ...more],
+              compactShell: true,
+              idTable: true,
+              columns: true,
+            }),
+          ),
+        );
+        expect(columnWire.threads[0]).toBe("~s");
+        const fromColumns: DeferredShellSnapshot =
+          yield* decodeShellSnapshotDeferringPullRequests(columnWire);
+        expect(fromColumns.threads.map((thread) => thread.id)).toEqual([
+          ...decoded.threads.map((thread) => thread.id),
+          ...more.map((thread) => thread.id),
+        ]);
+        expect(fromColumns.threads.every((thread) => thread.pullRequests === undefined)).toBe(true);
+        expect(yield* fromColumns.loadPullRequests!).toEqual(filled);
+
         const { pullRequests: _stripped, ...withoutPullRequests } = v2ThreadShell;
         const omittedWire = JSON.parse(
           JSON.stringify(

@@ -3,6 +3,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
+  unpackColumns,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -85,6 +86,8 @@ const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
+  // The rows are read here before the schema decodes them, so restore them first.
+  unpackColumns(json);
   const rawLinks = detachPullRequests(json);
   const { projectIdentities: _projectIdentities, ...snapshot } =
     yield* decodeShellSnapshotJson(json);
