@@ -27,6 +27,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  collectComposerContextReferences,
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -46,6 +47,7 @@ import {
   readDraftAttachments,
 } from "./composerAttachments.ts";
 import {
+  addComposerDraftRecord,
   clearComposerDraft,
   composerDraftsAtom,
   moveComposerDraft,
@@ -365,7 +367,20 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
-  setComposerDraftText(queuedEditDraftKey(key, edit.runId), edit.originalText);
+  const editKey = queuedEditDraftKey(key, edit.runId);
+  setComposerDraftText(editKey, edit.originalText);
+  const records = edit.context?.records;
+  if (records && records.length > 0) {
+    const referenced = new Set(
+      collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
+    );
+    for (const record of records) {
+      // The message keeps its own attachments; non-attachment chips travel with the edit draft.
+      if (!("attachmentId" in record) && referenced.has(record.contextId)) {
+        addComposerDraftRecord(editKey, record);
+      }
+    }
+  }
   queuedRunEdits.begin(key, edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
@@ -429,7 +444,7 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  // The composer draft holds only the chips added while editing; the message keeps its own.
+  // The composer draft holds non-attachment chips; the message's own attachment records stay on edit.context.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
       !("attachmentId" in record) ||
