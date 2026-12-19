@@ -2966,7 +2966,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       });
       assert.equal(h.claude.latestOptions()?.resume, forkedSessionId);
       assert.isUndefined(h.claude.latestOptions()?.sessionId);
-      assert.equal(h.claude.latestOptions()?.cwd, NodePath.resolve("/workspace"));
+      assert.equal(
+        NodePath.resolve(h.claude.latestOptions()!.cwd!),
+        NodePath.resolve("/workspace"),
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4318,7 +4321,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
-      const link = NodePath.join(root, "claude");
+      const link = NodePath.join(root, "claude.exe");
       const install = (version: string) => {
         const file = NodePath.join(root, version);
         NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });

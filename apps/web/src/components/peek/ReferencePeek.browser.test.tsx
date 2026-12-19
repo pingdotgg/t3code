@@ -25,9 +25,11 @@ vi.mock("../../state/entities", () => ({
     { item: { type: "assistant_message", messageId: "reply", text: "Keep the smaller design." } },
   ],
   useThreadShell: () => null,
+  readThreadShell: () => null,
   useProject: () => null,
 }));
-vi.mock("../../state/threads", () => ({
+vi.mock("../../state/threads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/threads")>()),
   useEnvironmentThread: () => ({
     status: "live",
     data: Option.some({ thread: { projectId: "project", worktreePath: "/repo" } }),
@@ -127,6 +129,7 @@ it("reads a referenced thread without navigating until Open thread is pressed", 
   await using screen = await render(
     <ReferencePeekProvider>
       <ThreadContextChip
+        projectId={null}
         record={{ ...threadRef, threadId: ThreadId.make("other"), title: "Design notes" }}
       />
     </ReferencePeekProvider>,

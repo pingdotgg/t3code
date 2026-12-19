@@ -1228,7 +1228,7 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={sideChatTitle === null ? undefined : textDirection(title)}
+                dir={sideChatShell === null ? undefined : textDirection(title)}
               >
                 {title}
               </span>
@@ -1246,8 +1246,10 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
-            ) : (
+            ) : sideChatShell === null ? (
               sideChatTitle
+            ) : (
+              <div dir={textDirection(title)}>{sideChatTitle}</div>
             )
           }
         />
