@@ -274,7 +274,12 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import type { ProjectPreview, ProjectSwipeSession } from "./sidebar/projectSwipe";
+import {
+  projectPickerOrder,
+  sameProjectScope,
+  type ProjectPreview,
+  type ProjectSwipeSession,
+} from "./sidebar/projectSwipe";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1234,6 +1239,7 @@ export default function Sidebar({
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  const pickerGroups = sidebarSwipe ? projectPickerOrder(scopeGroups) : scopeGroups;
   const chosen = resolveSidebarProjectScope({
     groups: projectGroups,
     keys: persistedProjectScopeKeys,
@@ -1297,7 +1303,7 @@ export default function Sidebar({
   const [preview, setPreview] = useState<ProjectPreview | null>(null);
   useImperativeHandle(sidebarSwipe?.sidebar, () => ({
     content: sidebarContentRef.current,
-    projects: scopeGroups,
+    projects: pickerGroups,
     keys: projectScopeKeys,
     enabled: showThreadList && !dragState && !actionSweep && !renamingThreadKey,
     preview: setPreview,
@@ -3646,6 +3652,14 @@ export default function Sidebar({
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
+  const shortcutRows = { draftIdByRowKey, orderedRowKeys, routeRowKey, threadByKey };
+  const committedRows = useRef(shortcutRows);
+  const previewing = preview && !sameProjectScope(preview.keys, projectScopeKeys);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window shortcuts must not navigate through a swipe preview
+  useLayoutEffect(() => {
+    if (!previewing) committedRows.current = shortcutRows;
+  }, [committedRows, previewing, shortcutRows]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
@@ -3661,10 +3675,11 @@ export default function Sidebar({
             : threadJumpIndexFromCommand(candidate) !== null,
         readContext: () => threadShortcutContext(routeThreadRef),
       });
+      const rows = committedRows.current;
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
-        const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = threadByKey.get(targetRowKey);
+        const targetDraftId = rows.draftIdByRowKey.get(targetRowKey);
+        const targetThread = rows.threadByKey.get(targetRowKey);
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
@@ -3682,15 +3697,15 @@ export default function Sidebar({
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
-            threadIds: orderedRowKeys,
-            currentThreadId: routeRowKey,
+            threadIds: rows.orderedRowKeys,
+            currentThreadId: rows.routeRowKey,
             direction: traversalDirection,
           }),
         );
         return;
       }
       if (jumpIndex === null) return;
-      navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(rows.orderedRowKeys[jumpIndex] ?? null);
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
@@ -3700,16 +3715,7 @@ export default function Sidebar({
       window.removeEventListener("keydown", onCaptureKeyDown, true);
       window.removeEventListener("keydown", onBubbleKeyDown);
     };
-  }, [
-    draftIdByRowKey,
-    keybindings,
-    navigateToDraft,
-    navigateToThread,
-    orderedRowKeys,
-    routeRowKey,
-    routeThreadRef,
-    threadByKey,
-  ]);
+  }, [committedRows, keybindings, navigateToDraft, navigateToThread, routeThreadRef]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
   const draftJumpLabelById = showJumpHints
@@ -3802,7 +3808,7 @@ export default function Sidebar({
                   environments={environments}
                   excludedEnvironmentIds={excludedEnvironmentIds}
                   onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
+                  scopeGroups={pickerGroups}
                   scopedProjectGroups={selectedGroups}
                   iconGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}

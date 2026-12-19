@@ -53,6 +53,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -85,6 +86,7 @@ vi.mock(import("../state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+tab", command: "thread.next" },
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
@@ -180,15 +182,16 @@ function setupProjectPicker(stack: DisposableStack, extra = 0) {
     { environmentId: remote.environmentId, label: "Studio" },
   ]);
   vi.mocked(useProjects).mockReturnValue([local, remote]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([
+  const threads = [
     threadShell(local.id, 0),
     { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
     ...Array.from({ length: extra }, (_, i) => threadShell(local.id, 200 + i)),
-  ]);
+  ];
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
   stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
   stack.defer(() => vi.mocked(useProjects).mockRestore());
   stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
-  return { drafts, remote };
+  return { drafts, remote, threads };
 }
 
 it("hides and restores an environment's threads and drafts from the project picker", async () => {
@@ -223,7 +226,23 @@ it("hides and restores an environment's threads and drafts from the project pick
 it("tracks sidebar swipes through cancellation, reversal, grouping and an immediate thread click", async () => {
   using stack = new DisposableStack();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  setupProjectPicker(stack, 59);
+  const { threads } = setupProjectPicker(stack, 59);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  stack.defer(() => vi.mocked(useEnvironmentScope).mockRestore());
+  const first = threads[0]!;
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...first, pinnedAt: first.createdAt },
+    ...threads.slice(1),
+  ]);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        first.environmentId,
+        { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+  stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
   const bridge = {
     getClientSettings: async () => DEFAULT_CLIENT_SETTINGS,
     onTrackpadScrollBegin: vi.fn((_listener: () => void) => () => {}),
@@ -252,6 +271,7 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   const swipe = async (distance: number, projects: number) => {
     wheel(distance);
     await act(end);
+    await vi.waitFor(() => expect(list.inert).toBe(false));
     expect(scope()).toHaveLength(projects);
   };
   const settled = async (thread: number) => {
@@ -293,6 +313,20 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   wheel(10, 90);
   expect(list.inert).toBe(false);
   end();
+  {
+    const media = window.matchMedia.bind(window);
+    using _motion = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        media(query === "(prefers-reduced-motion: reduce)" ? "all" : query),
+      );
+    begin();
+    wheel(-40);
+    wheel(180);
+    await act(end);
+    expect(scope()).toHaveLength(1);
+    await swipe(-140, 0);
+  }
   await bounce(-1);
   wheel(100);
   expect(scope()).toEqual([]);
@@ -352,7 +386,12 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   await userEvent.click(tail.querySelector("[data-sidebar-row]")!);
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-229"));
   list.scrollTop = 0;
+  begin();
   wheel(60);
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-0"));
+  await userEvent.keyboard("{Meta>}2{/Meta}");
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-200"));
   await swipe(-200, 0);
   await swipe(140, 1);
   await screen.getByRole("combobox", { name: "Projects: web" }).click();
@@ -363,7 +402,8 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   await swipe(140, 2);
   await screen.getByRole("combobox", { name: "Projects: web, api" }).click();
   await page.getByText("All projects", { exact: true }).click();
-  await swipe(140, 1);
+  wheel(140);
+  end();
   await swipe(140, 1);
   expect(list.textContent).toContain("Thread 1");
   await bounce(1);
@@ -386,12 +426,15 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     distance: number,
     side: "incoming" | "outgoing",
     phase: "dragging" | "settling",
+    action?: "select" | "unpin",
   ) => {
     // Browser automation can take longer than the idle timeout to position the pointer.
     using _timers = fakeTimers();
     const from = list.textContent!.includes("Thread 0") ? 0 : 1;
     const direction = from === 0 ? 1 : -1;
     const expected = side === "incoming" ? 1 - from : from;
+    const selection = useThreadSelectionStore.getState();
+    if (action === "select") await act(() => selection.toggleThread("local:thread-200"));
     begin();
     wheel(-direction * 40);
     wheel(direction * (distance + 40));
@@ -407,21 +450,35 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     const row = visible.querySelector("[data-sidebar-row]")!;
     expect(row.textContent).toContain(`Thread ${expected}`);
     const bounds = panel.getBoundingClientRect();
-    const rect = row.getBoundingClientRect();
+    const selector =
+      action === "unpin" ? 'button[aria-label="Unpin thread"]' : "[data-sidebar-row]";
+    const rect = visible.querySelector(selector)!.getBoundingClientRect();
     const x = (Math.max(rect.left, bounds.left) + Math.min(rect.right, bounds.right)) / 2;
     const y = rect.top + rect.height / 2;
     const click = vi.fn<(event: MouseEvent) => void>();
     panel.addEventListener("click", click, { capture: true, once: true });
-    await userEvent.click(panel, { position: { x: x - bounds.left, y: y - bounds.top } });
+    await userEvent.click(panel, {
+      modifiers: action === "select" ? ["Meta"] : [],
+      position: { x: x - bounds.left, y: y - bounds.top },
+    });
     const event = click.mock.calls[0]![0];
     expect(event.isTrusted).toBe(true);
-    expect(event.target).toBe(list.querySelector("[data-sidebar-row]"));
+    expect(event.target).toBe(list.querySelector(selector));
+    if (action === "select") {
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set(["local:thread-200", "local:thread-0"]),
+      );
+      await act(selection.clearSelection);
+    }
     expect(list.inert).toBe(false);
     await settled(expected);
+    if (action) return end();
     const path = expected ? "/remote/thread-1" : "/local/thread-0";
     await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(path));
     end();
   };
+  await press(124, "outgoing", "settling", "select");
+  await press(10, "outgoing", "dragging", "unpin");
   // Either side can still be visible just below or above the 120px commit threshold.
   for (const phase of ["dragging", "settling"] as const) {
     for (const distance of [116, 124]) {

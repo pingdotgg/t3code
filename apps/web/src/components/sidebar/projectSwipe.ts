@@ -8,8 +8,15 @@ type Project = Pick<SidebarProjectSnapshot, "projectKey" | "isScratch" | "pinned
 export type ProjectPreview = { keys: Keys; rows: number };
 export type ProjectSwipe = NonNullable<ReturnType<ProjectSwipeSession["start"]>>;
 
-function sameScope(a: Keys, b: Keys) {
+export function sameProjectScope(a: Keys, b: Keys) {
   return a.length === b.length && a.every((key) => b.includes(key));
+}
+
+export function projectPickerOrder<T extends Project>(projects: readonly T[]) {
+  const last = (project: Project) => project.isScratch === true && !project.pinned;
+  return projects.some(last)
+    ? projects.toSorted((a, b) => Number(last(a)) - Number(last(b)))
+    : projects;
 }
 
 export function adjacentProjectScope(
@@ -18,12 +25,7 @@ export function adjacentProjectScope(
   group: Keys,
   direction: HistoryDirection,
 ) {
-  // Keep No Project at the end unless the user pinned it.
-  const unpinnedScratch = (project: Project) =>
-    Number(project.isScratch === true && !project.pinned);
-  const order = projects
-    .toSorted((a, b) => unpinnedScratch(a) - unpinnedScratch(b))
-    .map((project) => project.projectKey);
+  const order = projects.map((project) => project.projectKey);
   // A filter change can leave a single member selected outside the remembered group.
   const members =
     current.length === 1 && group.includes(current[0]!)
@@ -34,7 +36,7 @@ export function adjacentProjectScope(
     if (!members.includes(key)) stops.push([key]);
     else if (key === members[0]) stops.push(members);
   }
-  const index = stops.findIndex((stop) => sameScope(stop, current));
+  const index = stops.findIndex((stop) => sameProjectScope(stop, current));
   return index < 0 ? undefined : stops[index + (direction === "back" ? -1 : 1)];
 }
 
@@ -108,7 +110,6 @@ export class ProjectSwipeSession {
     if (current.length > 1) this.group = current;
     const next = adjacentProjectScope(projects, current, this.group, direction);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced && !next) return null;
     const width = list.clientWidth;
     const top = list.scrollTop;
     const sign = direction === "forward" ? 1 : -1;
@@ -137,16 +138,8 @@ export class ProjectSwipeSession {
       return `${sign * (start - progress) * 100}%`;
     };
     let progress = 0;
-    let selected = current;
-    const apply = (keys: Keys) => {
-      const state = this.sidebar.current;
-      if (!state?.enabled || keys === selected || !sameScope(state.keys, selected)) return;
-      if (!keys.every((k) => state.projects.some((p) => p.projectKey === k))) return;
-      selected = keys;
-      state.select(keys);
-    };
     const animations: Animation[] = [];
-    const stop = (target: Keys, press?: PointerEvent) => {
+    const stop = (commitSwipe: boolean, press?: PointerEvent) => {
       if (animations[0]) animations[0].onfinish = animations[0].oncancel = null;
       this.pendingSettle = null;
       // Resolve the visible row before snapping, then capture Chromium's click on its live twin.
@@ -154,27 +147,40 @@ export class ProjectSwipeSession {
       const hit = !reduced && press && document.elementFromPoint(press.clientX, press.clientY);
       const side = hit && [list, copies[0]].find((node) => node?.contains(hit));
       const key = hit && side && hit.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+      const button =
+        hit && key && hit.closest("button:not([data-sidebar-row])")?.getAttribute("aria-label");
       for (const animation of animations) animation.cancel();
       for (const node of copies) node.remove();
       for (const node of live) node.style.translate = "";
       if (next && list.isConnected) {
-        const destination = side ? (side === list ? next : current) : target;
-        // A press must capture the final row, even when expanding the preview replaces it.
-        if (key || destination === current) {
+        // A press can still choose the outgoing side during settling. Only commit once.
+        const state = this.sidebar.current;
+        const commit =
+          (side ? side === list : commitSwipe) &&
+          state?.enabled &&
+          sameProjectScope(state.keys, current) &&
+          next.every((k) => state.projects.some((p) => p.projectKey === k));
+        if (commit && !key) {
+          flushSync(() => state.select(next));
+          startTransition(() => preview(null));
+        } else {
+          // A press must capture the final row, even when expanding the preview replaces it.
           flushSync(() => {
-            apply(destination);
+            if (commit) state.select(next);
             preview(null);
           });
-        } else {
-          if (selected !== destination) flushSync(() => apply(destination));
-          startTransition(() => preview(null));
         }
-        if (selected !== next) list.scrollTop = top;
+        if (!commit) list.scrollTop = top;
       }
       const rowFor = (id: string) =>
         list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(id)}"]`);
-      if (key && press?.isTrusted && !press.button) rowFor(key)?.setPointerCapture(press.pointerId);
-      else if (!press && focusKey && document.activeElement === document.body)
+      if (key && press?.isTrusted && !press.button) {
+        const row = rowFor(key);
+        const control = button
+          ? row?.querySelector(`button[aria-label="${CSS.escape(button)}"]`)
+          : row;
+        control?.setPointerCapture(press.pointerId);
+      } else if (!press && focusKey && document.activeElement === document.body)
         rowFor(focusKey)?.focus({ preventScroll: true });
     };
     return {
@@ -183,19 +189,17 @@ export class ProjectSwipeSession {
         progress = next ? Math.min(distance / width, 1) : (0.06 * distance) / (distance + 70);
         for (const node of layers) node.style.translate = offset(node, progress);
       },
-      cancel: () => stop(current),
+      cancel: () => stop(false),
       finish: (armed: boolean, press?: PointerEvent) => {
-        const target = armed && next ? next : current;
-        const end = target === current ? 0 : 1;
-        if (press || reduced || progress === end) return stop(target, press);
-        if (selected !== target) flushSync(() => apply(target));
+        const end = armed && next ? 1 : 0;
+        if (press || reduced || progress === end) return stop(armed, press);
         const timing = { duration: 160, easing: "ease-out", fill: "forwards" } as const;
         for (const node of layers) {
           const translate = [node.style.translate, offset(node, end)];
           animations.push(node.animate({ translate }, timing));
         }
-        this.pendingSettle = (press) => stop(target, press);
-        animations[0]!.onfinish = animations[0]!.oncancel = () => stop(target);
+        this.pendingSettle = (press) => stop(armed, press);
+        animations[0]!.onfinish = animations[0]!.oncancel = () => stop(armed);
       },
     };
   }
