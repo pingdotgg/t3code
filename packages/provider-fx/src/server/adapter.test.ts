@@ -46,6 +46,17 @@ describe("fx subagent messages", () => {
     expect(extractFxSubagentUpdate(messageCall(sent, { report: "never" }))).toMatchObject({
       status: "completed",
     });
+    const queued =
+      '{"ok":true,"result":"reviewer is busy, so the message waits and starts its next turn. Its report arrives on its own."}';
+    expect(extractFxSubagentUpdate(messageCall(queued))).toMatchObject({
+      status: "running",
+      result: null,
+    });
+    const queuedNever =
+      '{"ok":true,"result":"reviewer is busy, so the message waits and starts its next turn. Its report rule is never, so only a failure reports back."}';
+    expect(extractFxSubagentUpdate(messageCall(queuedNever))).toMatchObject({
+      status: "completed",
+    });
     const inheritedNever =
       '{"ok":true,"result":"Sent to reviewer, which works on it now. Its report rule is never, so only a failure reports back; keep working or end your turn."}';
     expect(extractFxSubagentUpdate(messageCall(inheritedNever))).toMatchObject({

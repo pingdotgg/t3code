@@ -145,12 +145,14 @@ export function extractFxSubagentUpdate(
         decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
       )
     : undefined;
-  // Under report rule `never` (asked here or kept from an earlier message) no report follows.
+  // fx reports later on this call when it starts the work now or queues it for the child's next
+  // turn; not under report rule `never` (asked here or kept from an earlier message).
   const sentOnly =
     request.action === "message" &&
     request.report !== "never" &&
     outcome?.ok === true &&
-    outcome.result?.startsWith(`Sent to ${request.agent}`) === true &&
+    (outcome.result?.startsWith(`Sent to ${request.agent}`) === true ||
+      outcome.result?.startsWith(`${request.agent} is busy, so the message waits`) === true) &&
     !outcome.result.includes("report rule is never");
   const status =
     tool.status === "failed"
