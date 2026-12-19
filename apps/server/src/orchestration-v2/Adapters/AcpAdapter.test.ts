@@ -79,6 +79,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -4004,6 +4005,132 @@ describe("AcpAdapter", () => {
         });
         yield* declineAsk("edit-unread");
         yield* t1.interrupt();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([false, true])(
+    "rewinds a released Antigravity session and continues without restoring it (retry: %s)",
+    (retry) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const threadId = ThreadId.make("thread-antigravity-cold-rollback");
+        const providerSessionId = ProviderSessionId.make(
+          "provider-session-antigravity-cold-rollback",
+        );
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const previousSessionId = "prior-antigravity-session";
+        const resumeSessionIds: Array<string | undefined> = [];
+        let spawnOrdinal = 0;
+        let coldStarts = 0;
+        let newSessionCalls = 0;
+        let loadSessionCalls = 0;
+        let resumeSessionCalls = 0;
+        const adapter = yield* makeAcpAdapter({
+          instanceId,
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilities,
+            makeRuntime: (runtimeInput) =>
+              Effect.gen(function* () {
+                const ordinal = ++spawnOrdinal;
+                resumeSessionIds.push(runtimeInput.resumeSessionId);
+                const sessionId =
+                  ordinal === 1 ? previousSessionId : `fresh-antigravity-session-${ordinal}`;
+                const fake = yield* makeFakeAcpRuntime({
+                  sessionId,
+                  initializeResult: acpInit(),
+                  configOptions: DEFAULT_CONFIG_OPTIONS(),
+                  onStart: () => {
+                    if (ordinal === 1) return Effect.succeed(acpStartResult(sessionId));
+                    coldStarts += 1;
+                    if (retry && coldStarts === 1) {
+                      return Effect.fail(
+                        new EffectAcpErrors.AcpRequestError({
+                          code: -32603,
+                          errorMessage: "transient session/new failure",
+                          method: "session/new",
+                        }),
+                      );
+                    }
+                    return Effect.succeed(acpStartResult(sessionId));
+                  },
+                  onNewSession: () => {
+                    newSessionCalls += 1;
+                    return Effect.succeed(acpStartResult(`unexpected-new-${newSessionCalls}`));
+                  },
+                  onLoadSession: () => {
+                    loadSessionCalls += 1;
+                    return Effect.succeed(acpStartResult(previousSessionId));
+                  },
+                  onResumeSession: () => {
+                    resumeSessionCalls += 1;
+                    return Effect.succeed(acpStartResult(previousSessionId));
+                  },
+                  onPrompt: () => Effect.succeed(END_TURN),
+                });
+                return fake.attach(runtimeInput);
+              }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const providerThread = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* adapter.openSession({
+              ...open,
+              initialNativeThreadId: previousSessionId,
+            });
+            return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }),
+        );
+
+        const rollback: ProviderAdapter.ProviderAdapterRollbackThreadInput = {
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback"),
+            appRunOrdinal: 0,
+          },
+        };
+        const runtime = yield* adapter.openSession({
+          ...open,
+          initialNativeThreadId: previousSessionId,
+          initialRollbackCheckpointId: rollback.target.checkpointId,
+        });
+        const rolledBack = yield* runtime.rollbackThread(rollback);
+        assert.equal(coldStarts, retry ? 2 : 1);
+        assert.deepEqual(
+          resumeSessionIds,
+          retry ? [previousSessionId, undefined, undefined] : [previousSessionId, undefined],
+        );
+        assert.equal(newSessionCalls, 0);
+        assert.equal(loadSessionCalls, 0);
+        assert.equal(resumeSessionCalls, 0);
+        assert.equal(rolledBack.providerThread.id, providerThread.id);
+        assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
+        assert.deepEqual(rolledBack.providerThread.nativeMetadata, { itemIdentityVersion: 2 });
+
+        const terminal = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: rolledBack.providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        assert.equal(Option.getOrThrow(yield* Fiber.join(terminal)).status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );
 
