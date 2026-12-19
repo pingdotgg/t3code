@@ -1572,6 +1572,128 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
+it.effect(
+  "does not alias ambiguous bare Azure selectors across folders during shared project reads",
+  () =>
+    Effect.gen(function* () {
+      const azureIdentity = (organization: string) =>
+        project({
+          id: organization,
+          title: organization,
+          workspaceRoot: `/ws/${organization}`,
+          repository: `${organization}/project/_git/web`,
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+        }).repositoryIdentity!;
+      const identities: Record<string, ReturnType<typeof azureIdentity>> = {
+        "/ws/org-a": azureIdentity("org-a"),
+        "/ws/org-b": azureIdentity("org-b"),
+      };
+      const seen: Array<string> = [];
+      const service = yield* makeService({
+        projects: [
+          {
+            ...project({ id: "ws", title: "ws", workspaceRoot: "/ws" }),
+            trackedFolders: [
+              { name: "org-a", path: "/ws/org-a", discovered: true },
+              { name: "org-b", path: "/ws/org-b", discovered: true },
+            ],
+          },
+        ],
+        resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+            ...keyedByCanonicalKey,
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                seen.push(`${input.cwd} ${input.repository}`);
+                return changeRequest(input.number, "2026-07-02T00:00:00Z");
+              }),
+          }),
+        ],
+      });
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          yield* service.summary(
+            {
+              projectId: "ws" as ProjectId,
+              host: "dev.azure.com",
+              repository: "org-b/project/_git/web",
+              number: 7,
+            },
+            { recoverTransientFailure: false },
+          );
+          yield* service.summary(
+            {
+              projectId: "ws" as ProjectId,
+              host: "dev.azure.com",
+              repository: "web",
+              number: 8,
+            },
+            { recoverTransientFailure: false },
+          );
+        }),
+      );
+      // Bare "web" still resolves to the first matching checkout (/ws/org-a), matching uncached lookup.
+      assert.strictEqual(seen[1], "/ws/org-a web");
+    }),
+);
+
+it.effect("resolves project checkouts freshly for post-merge confirmation rereads", () =>
+  Effect.gen(function* () {
+    const repoIdentity = project({
+      id: "ws",
+      title: "ws",
+      workspaceRoot: "/ws/old-web",
+      repository: "acme/web",
+    }).repositoryIdentity!;
+    let activeFolder = "/ws/old-web";
+    const seen: Array<string> = [];
+    const harness = yield* makePullRequestServiceHarness({
+      projects: [
+        {
+          ...project({ id: "ws", title: "ws", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "old-web", path: "/ws/old-web", discovered: true },
+            { name: "new-web", path: "/ws/new-web", discovered: true },
+          ],
+        },
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === activeFolder ? repoIdentity : null),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          runAction: (input) =>
+            Effect.sync(() => {
+              seen.push(`write ${input.cwd}`);
+              activeFolder = "/ws/new-web";
+            }),
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`read ${input.cwd}`);
+              return {
+                ...changeRequest(input.number, "2026-07-02T00:00:00Z"),
+                state: "merged",
+                mergedAt: "2026-07-02T00:01:00Z",
+              };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "ws" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+    };
+    yield* harness.service.withRoutingCredential(
+      ref,
+      harness.service.runAction({ ...ref, action: "merge" }),
+    );
+    assert.deepStrictEqual(seen, ["write /ws/old-web", "read /ws/new-web"]);
+  }),
+);
+
 it.effect("retries a replacement list read that joins a canceled lookup", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
