@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -30,6 +31,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CLAUDE_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -1275,4 +1277,64 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("shows the resolved effort label in the subagent bar for dated or aliased models", async () => {
+  await page.viewport(1280, 720);
+  const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+  const parent = threadWithHistory("subagent-effort-parent", 1, {
+    instanceId: claudeInstanceId,
+    model: "claude-opus-4-6",
+    options: [{ id: "effort", value: "high" }],
+  });
+  const child = {
+    ...threadWithHistory("subagent-effort-child", 1, {
+      instanceId: claudeInstanceId,
+      model: "claude-opus-4-6-20260301",
+      options: [{ id: "effort", value: "high" }],
+    }),
+    providerSubagentOf: parent.id,
+  };
+  const provider = {
+    ...CLAUDE_PROVIDER,
+    models: [
+      {
+        slug: "claude-opus-4-6",
+        name: "Claude Opus 4.6",
+        aliases: ["claude-opus-4-6-20260301"],
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Effort",
+              type: "select",
+              role: "reasoning",
+              options: [
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([parent, child], { providers: [provider] });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${child.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText("Runs on its own")).toBeVisible();
+  await expect.element(page.getByText("Opus 4.6", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("High", { exact: true })).toBeVisible();
 });

@@ -25,11 +25,12 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
+  deriveReportedModelSelection,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
-  formatModelSelectionEffort,
+  formatSubagentEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -58,7 +59,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
@@ -1139,37 +1140,52 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
-    useMemo(() => {
-      if (projection === null) {
-        return {
-          latestRun: null,
-          runlessWorkStartedAt: null,
-          activeWorkStartedAt: null,
-          providerSubagentStatus: null,
-        };
-      }
-      const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
-      const runtime = deriveThreadStructureRuntime(projection);
-      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+  const {
+    latestRun,
+    runlessWorkStartedAt,
+    activeWorkStartedAt,
+    providerSubagentStatus,
+    reportedModelSelection,
+  } = useMemo(() => {
+    if (projection === null) {
       return {
-        latestRun,
-        runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
-        providerSubagentStatus: deriveProviderSubagentStatus(projection),
+        latestRun: null,
+        runlessWorkStartedAt: null,
+        activeWorkStartedAt: null,
+        providerSubagentStatus: null,
+        reportedModelSelection: null,
       };
-    }, [projection, providers]);
+    }
+    const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
+    const runtime = deriveThreadStructureRuntime(projection);
+    const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+    return {
+      latestRun,
+      runlessWorkStartedAt,
+      activeWorkStartedAt:
+        resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+      providerSubagentStatus: deriveProviderSubagentStatus(projection),
+      reportedModelSelection: deriveReportedModelSelection(projection),
+    };
+  }, [projection, providers]);
 
   const providerSubagentProvider =
     isProviderSubagent && shell
       ? (providers?.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
         null)
       : null;
-  const providerSubagentModel =
+  const providerSubagentModelSlug =
     providerSubagentProvider && shell
+      ? resolveSelectableModel(
+          providerSubagentProvider.driver,
+          shell.modelSelection.model,
+          providerSubagentProvider.models,
+        )
+      : null;
+  const providerSubagentModel =
+    providerSubagentProvider && providerSubagentModelSlug !== null
       ? (providerSubagentProvider.models.find(
-          (candidate) => candidate.slug === shell.modelSelection.model,
+          (candidate) => candidate.slug === providerSubagentModelSlug,
         ) ?? null)
       : null;
 
@@ -1411,10 +1427,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               modelLabel={
                 providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
               }
-              effortLabel={formatModelSelectionEffort(
-                shell.modelSelection,
-                providerSubagentProvider?.models,
-              )}
+              effortLabel={formatSubagentEffort({
+                modelSlug: providerSubagentModelSlug ?? shell.modelSelection.model.trim(),
+                modelSelection: shell.modelSelection,
+                provider: providerSubagentProvider ?? undefined,
+                reportedSelection: reportedModelSelection,
+              })}
               status={providerSubagentStatus}
               inspect={
                 providerSubagentProvider?.driver === "antigravity"

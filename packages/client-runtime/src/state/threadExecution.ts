@@ -382,17 +382,36 @@ export function formatSubagentEffort(input: {
   readonly modelSlug: string | null;
   readonly modelSelection: ModelSelection | undefined;
   readonly provider: Pick<ServerProvider, "driver" | "models"> | undefined;
+  readonly reportedSelection?: ModelSelection | null | undefined;
 }): string | null {
-  const { modelSlug, modelSelection: selection, provider } = input;
+  const { modelSlug, modelSelection: selection, provider, reportedSelection } = input;
   if (!provider || !selection || !modelSlug) return null;
   const selectionSlug =
     resolveSelectableModel(provider.driver, selection.model, provider.models) ??
     selection.model.trim();
   if (selectionSlug !== modelSlug) return null;
+  const normalizedReported =
+    reportedSelection &&
+    reportedSelection.instanceId === selection.instanceId &&
+    (resolveSelectableModel(provider.driver, reportedSelection.model, provider.models) ??
+      reportedSelection.model.trim()) === modelSlug
+      ? { ...reportedSelection, model: modelSlug }
+      : reportedSelection;
   if (provider.models.some((model) => model.slug === modelSlug)) {
-    return formatModelSelectionEffort({ ...selection, model: modelSlug }, provider.models);
+    return formatModelSelectionEffort(
+      { ...selection, model: modelSlug },
+      provider.models,
+      normalizedReported,
+    );
   }
-  return formatSelectedEffort(selection);
+  return (
+    formatSelectedEffort(selection) ??
+    (normalizedReported &&
+    normalizedReported.instanceId === selection.instanceId &&
+    normalizedReported.model === modelSlug
+      ? formatSelectedEffort(normalizedReported)
+      : null)
+  );
 }
 
 /** Show only an explicit effort. Keep its saved value when the catalog has no label for it. */
