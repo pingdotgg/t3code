@@ -1158,22 +1158,6 @@ export const layer: Layer.Layer<
       },
     );
 
-    const hasRef = (cwd: string, checkpointRef: CheckpointRef) =>
-      checkpointStore
-        .hasCheckpointRef({ cwd, checkpointRef })
-        .pipe(Effect.orElseSucceed(() => false));
-    const newestSnapshotBelow = Effect.fnUntraced(function* (
-      scopeId: CheckpointScopeId,
-      cwd: string,
-      ordinal: number,
-    ) {
-      for (let below = ordinal - 1; below >= 0; below--) {
-        const checkpointRef = yield* checkpointRefFor({ scopeId, ordinalWithinScope: below });
-        if (yield* hasRef(cwd, checkpointRef)) return below;
-      }
-      return undefined;
-    });
-
     const captureRepository: CheckpointServiceV2Shape["captureRepository"] = Effect.fn(
       "CheckpointService.captureRepository",
     )(function* (input) {
@@ -1189,31 +1173,21 @@ export const layer: Layer.Layer<
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          if (cleanHead !== null && cleanAtStart === cleanHead) {
-            return { changed: false as const, cleanHead, refOrdinal: baselineOrdinal };
-          }
-          const baselineRef = yield* checkpointRefFor({
-            scopeId: id,
-            ordinalWithinScope: baselineOrdinal,
-          });
           // Uncommitted work left alone keeps the ref that first held it, so an untouched turn
           // writes no ref. A retried turn finds the same pointer at its own ordinal.
-          const pointer =
+          const refOrdinal =
             stored !== undefined &&
             (stored.ordinal === baselineOrdinal || stored.ordinal === input.ordinalWithinScope) &&
             stored.refOrdinal !== undefined &&
             stored.refOrdinal < baselineOrdinal
               ? stored.refOrdinal
-              : undefined;
-          // A capture replayed after a restart has lost the pointer. Every turn that changes the
-          // folder leaves a ref, so the newest one below holds what the untouched turns left.
-          const refOrdinal =
-            pointer ??
-            (known === undefined && !(yield* hasRef(cwd, baselineRef))
-              ? yield* newestSnapshotBelow(id, cwd, baselineOrdinal)
-              : undefined) ??
-            baselineOrdinal;
+              : baselineOrdinal;
           const unchanged = { changed: false as const, cleanHead, refOrdinal };
+          if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
+          const baselineRef = yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: baselineOrdinal,
+          });
           const sourceRef =
             refOrdinal === baselineOrdinal
               ? baselineRef
@@ -1257,7 +1231,10 @@ export const layer: Layer.Layer<
             }
             return changed;
           }
-          if (!(yield* hasRef(cwd, baselineRef))) {
+          const baselineExists = yield* checkpointStore
+            .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
               yield* checkpointStore

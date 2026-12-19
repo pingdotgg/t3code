@@ -1185,10 +1185,16 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const turn2Subcommands = (yield* thread.takeGitCommands).map(gitSubcommand);
         assert.notInclude(turn2Subcommands, "update-ref");
 
-        // Turn 3 modifies `sub` again: must materialize baseline and capture the diff.
+        // Turn 3 edits `sub` and adds a submodule the kept snapshot never saw.
         const turn3Recorded = yield* thread.turn(
           3,
-          thread.write(`${repoPath}/README.md`, "# changed\n"),
+          thread
+            .write(`${repoPath}/README.md`, "# changed\n")
+            .pipe(
+              Effect.andThen(
+                thread.git(repoPath, ...allowFile, "submodule", "add", sources, "added"),
+              ),
+            ),
         );
         assert.deepEqual(
           turn3Recorded.flatMap((entry) =>
@@ -1196,7 +1202,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               ? [{ status: entry.status, files: entry.files }]
               : [],
           ),
-          [{ status: "ready", files: ["README.md"] }],
+          [{ status: "ready", files: [".gitmodules", "added", "README.md"] }],
         );
       }),
     ),

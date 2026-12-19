@@ -2526,6 +2526,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         if (input.withSubmodules !== true) return false;
         // Submodules first, so the root ref is never published without theirs.
         for (const cwd of submodules) {
+          // One added since the snapshot was taken has no ref of its own to carry.
+          if ((yield* resolveCheckpointCommit(cwd, input.fromCheckpointRef)) === null) continue;
           if (!(yield* checkpoints.copyCheckpointRef({ ...input, cwd }))) return false;
         }
       }
