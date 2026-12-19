@@ -47,6 +47,7 @@ const decodeJsonLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
 interface JsonRpcEnvelope {
   readonly id?: unknown;
   readonly method?: unknown;
+  readonly params?: unknown;
   readonly error?: unknown;
   readonly result?: unknown;
 }
@@ -73,6 +74,46 @@ function protocolVersionOf(entry: unknown): string | null {
       ? (result as { readonly protocolVersion?: unknown }).protocolVersion
       : undefined;
   return typeof version === "string" && version.length > 0 ? version : null;
+}
+
+/** 2026-07-28 requests name their protocol in `_meta` instead of negotiating it with `initialize`. */
+function protocolVersionClaimOf(envelope: JsonRpcEnvelope): string | null {
+  const params = envelope.params;
+  const meta =
+    typeof params === "object" && params !== null
+      ? (params as { readonly _meta?: unknown })._meta
+      : undefined;
+  const version =
+    typeof meta === "object" && meta !== null
+      ? (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"]
+      : undefined;
+  return typeof version === "string" && version.length > 0 ? version : null;
+}
+
+const BASE64_HEADER_PREFIX = "=?base64?";
+const BASE64_HEADER_SUFFIX = "?=";
+
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#custom-headers-from-tool-parameters
+const routingHeaderValue = (value: string) =>
+  /^[\x20-\x7e]*$/.test(value) &&
+  value.trim() === value &&
+  !(value.startsWith(BASE64_HEADER_PREFIX) && value.endsWith(BASE64_HEADER_SUFFIX))
+    ? value
+    : `${BASE64_HEADER_PREFIX}${Buffer.from(value, "utf8").toString("base64")}${BASE64_HEADER_SUFFIX}`;
+
+/** The 2026-07-28 transport requires `Mcp-Method`, and `Mcp-Name` for named targets. */
+function routingHeadersOf(envelope: JsonRpcEnvelope): Record<string, string> {
+  const method = envelope.method;
+  if (typeof method !== "string") return {};
+  const params = envelope.params;
+  const target =
+    typeof params === "object" && params !== null
+      ? (params as Record<string, unknown>)[method === "resources/read" ? "uri" : "name"]
+      : undefined;
+  const named = method === "tools/call" || method === "prompts/get" || method === "resources/read";
+  return named && typeof target === "string"
+    ? { "mcp-method": method, "mcp-name": routingHeaderValue(target) }
+    : { "mcp-method": method };
 }
 
 function replyToServerRequest(envelope: JsonRpcEnvelope): unknown {
@@ -217,6 +258,8 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     let sessionId: string | null = null;
     let protocolVersion: string | null = null;
     const running = new Set<Fiber.Fiber<void>>();
+    // 2026-07-28 cancels a request by closing its HTTP stream; the server ignores `notifications/cancelled`.
+    const sessionless = new Map<unknown, Fiber.Fiber<void>>();
 
     const writeMessage = (message: unknown): Effect.Effect<void> =>
       Effect.sync(() => {
@@ -247,6 +290,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       "AcpMcpStdioBridge.forward",
     )(
       function* (line: string, envelope: JsonRpcEnvelope) {
+        const requestProtocolVersion = protocolVersionClaimOf(envelope) ?? protocolVersion;
         const response = yield* Effect.tryPromise({
           try: (signal) =>
             fetchImplementation(options.endpoint, {
@@ -259,7 +303,10 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
                   ? {}
                   : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
                 ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
-                ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
+                ...(requestProtocolVersion === null
+                  ? {}
+                  : { "mcp-protocol-version": requestProtocolVersion }),
+                ...routingHeadersOf(envelope),
               },
               body: line,
               signal,
@@ -281,7 +328,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       (effect, _line, envelope) =>
         effect.pipe(
           Effect.catchCause((cause) => {
-            if (envelope.id === undefined) return Effect.void;
+            if (envelope.id === undefined || Cause.hasInterruptsOnly(cause)) return Effect.void;
             const error = Cause.squash(cause);
             return respondWithError(
               envelope.id,
@@ -297,14 +344,17 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
 
     const launch = Effect.fn("AcpMcpStdioBridge.launch")(function* (
       task: Effect.Effect<void>,
+      sessionlessId?: unknown,
     ): Effect.fn.Return<void> {
       const fiber = yield* Effect.forkChild(task);
       running.add(fiber);
+      if (sessionlessId !== undefined) sessionless.set(sessionlessId, fiber);
       yield* Effect.forkChild(
         Fiber.await(fiber).pipe(
           Effect.andThen(
             Effect.sync(() => {
               running.delete(fiber);
+              if (sessionless.get(sessionlessId) === fiber) sessionless.delete(sessionlessId);
             }),
           ),
         ),
@@ -346,10 +396,22 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         );
         return;
       }
+      if (envelope.method === "notifications/cancelled") {
+        const params = envelope.params;
+        const cancelled = sessionless.get(
+          typeof params === "object" && params !== null
+            ? (params as { readonly requestId?: unknown }).requestId
+            : undefined,
+        );
+        if (cancelled !== undefined) return yield* Fiber.interrupt(cancelled);
+      }
       const task = sessionBarrierPending
         ? sessionBarrier.pipe(Effect.andThen(forward(line, envelope)))
         : forward(line, envelope);
-      return yield* launch(task);
+      return yield* launch(
+        task,
+        protocolVersionClaimOf(envelope) === null ? undefined : envelope.id,
+      );
     });
 
     // node:readline also splits on U+2028/U+2029, which JSON.stringify leaves raw inside strings.

@@ -26,7 +26,6 @@ import {
   acpTransportError,
   defaultAcpInitializeResult,
   makeFakeAcpRuntime,
-  type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
 } from "@t3tools/provider-acp/testing";
@@ -76,6 +75,7 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
+  type AntigravityAdapterRuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -378,7 +378,7 @@ interface OpenAgyOptions {
   readonly ensureThread?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
-    | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
+    | ((index: number, input: AntigravityAdapterRuntimeInput) => FakeAcpRuntimeOptions);
 }
 
 const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOptions = {}) {
@@ -1811,6 +1811,50 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  const abortAfter = (reason: string) =>
+    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+    "x".repeat(180000);
+  it.effect.each([
+    { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
+    { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
+    { name: "permission denied", log: abortAfter("permission denied"), full: false },
+    {
+      name: "a log cut off by the full disk",
+      log:
+        "E1218 21:12:33.076844  656 dbtrajectory.go:653] TRAJ_STORAGE_V1_DISK_FULL: failed to save step 2: database or disk is full\n" +
+        "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
+      full: true,
+    },
+  ])("classifies an agy exit after $name", ({ log, full }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        profileDirectory,
+        runtime: (_, { profileMcpLogFile }) => ({
+          onPrompt: () =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              yield* fs
+                .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs.writeFileString(profileMcpLogFile!, log).pipe(Effect.orDie);
+              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+            }),
+        }),
+      });
+      const turn = yield* agy.thread.startTurn("continue");
+      const { failure } = yield* turn.awaitTerminal();
+      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      assert.notInclude(failure!.message, "/private/sess");
+      if (full) {
+        assert.equal(failure?.retryable, false);
+        assert.include(failure!.message, "Check free space");
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -3153,6 +3197,46 @@ describe("AntigravityAdapter runtime restart", () => {
       );
       assert.equal((yield* agy.thread.turn("turn 3")).terminal.status, "completed");
       assert.deepEqual(activations, ["resume", "resume"]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+// regression: #58400 agy ignores the cwd sent with session/resume
+describe("AntigravityAdapter workspace change", () => {
+  const NATIVE_SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  const openAfterMove = Effect.fn("openAfterMove")(function* (recordedCwd: "old" | "new") {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profile = yield* makeAgyProfile("t3-agy-move-");
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
+    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
+    yield* fileSystem.writeFileString(
+      path.join(profile.dir, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.meta`),
+      JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
+    );
+    const resumeSessionIds: Array<string | undefined> = [];
+    yield* openAgyHarness({
+      profileDirectory: profile.dir,
+      cwd: worktree,
+      initialNativeThreadId: NATIVE_SESSION_ID,
+      ensureThread: false,
+      runtime: (_index, input) => {
+        resumeSessionIds.push(input.resumeSessionId);
+        return {};
+      },
+    });
+    return resumeSessionIds;
+  });
+
+  it.effect("starts a fresh session when the native session belongs to another checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("old"), [NATIVE_SESSION_ID, undefined]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("resumes the native session recorded for the same checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("new"), [NATIVE_SESSION_ID]);
     }).pipe(Effect.provide(layerSession)),
   );
 });
