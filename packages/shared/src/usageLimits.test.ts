@@ -170,6 +170,7 @@ describe("new thread model fallback", () => {
     ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
+    ["opencode", ["go_monthly"], "opencode-go/beam-contributor", false, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
     [
@@ -219,6 +220,29 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it("accepts a free OpenCode Go fallback while the Go allowance is spent", () => {
+    const freeGo = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "opencode-go/beam-contributor",
+    };
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        fallbackSelection: freeGo,
+        providers: [
+          limited,
+          provider({
+            instanceId: freeGo.instanceId,
+            driver: ProviderDriverKind.make("opencode"),
+            usageLimits: {
+              checkedAt: limited.checkedAt,
+              windows: [{ ...window, id: "go_monthly", usedPercent: 100 }],
+            },
+          }),
+        ],
+      }).selection,
+    ).toEqual(freeGo);
+  });
 });
 
 describe("pace", () => {
