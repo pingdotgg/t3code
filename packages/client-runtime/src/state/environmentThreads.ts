@@ -315,8 +315,11 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
-  /** False once a reader opened the thread or the environment was removed. */
-  mayWrite: Effect.Effect<boolean>,
+  /**
+   * Called right before the write, with no await in between, so nothing that supersedes the
+   * write can slip past it. False once a reader opened the thread or the environment went.
+   */
+  claim: (snapshotSequence: number) => boolean,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -335,16 +338,12 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
-  if (result._tag !== "present" || result.history === undefined || !(yield* mayWrite)) return;
+  if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  const environmentId = supervisor.target.environmentId;
-  // A reader that opened and closed during the fetch may have saved a newer copy.
-  const saved = yield* services.cache.loadThread(environmentId, threadId);
-  if (Option.exists(saved, (value) => value.snapshotSequence >= result.snapshot.snapshotSequence))
-    return;
+  if (!claim(result.snapshot.snapshotSequence)) return;
   yield* services.cache.saveThread(
-    environmentId,
+    supervisor.target.environmentId,
     snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
   );
 });
@@ -1979,6 +1978,8 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
+  // One per background page save in flight; a reader opening the thread or a removal drops it.
+  const latestPageLeases = new Map<string, object>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2010,6 +2011,9 @@ const make = Effect.gen(function* () {
   yield* removedEnvironmentIds(registry).pipe(
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
+        for (const key of latestPageLeases.keys()) {
+          if (parseThreadKey(key).environmentId === environmentId) latestPageLeases.delete(key);
+        }
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
           if (activeStateKeys.has(key)) continue;
           cache.snapshot = undefined;
@@ -2024,6 +2028,7 @@ const make = Effect.gen(function* () {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
       activeStateKeys.add(key);
+      latestPageLeases.delete(key);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           activeStateKeys.delete(key);
@@ -2090,15 +2095,30 @@ const make = Effect.gen(function* () {
       const key = threadKey(ref);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || activeStateKeys.has(key)) return;
-      const mayWrite = SubscriptionRef.get(registry.entries).pipe(
-        Effect.map((entries) => entries.has(ref.environmentId) && !activeStateKeys.has(key)),
-      );
+      const lease = {};
+      latestPageLeases.set(key, lease);
+      const claim = (sequence: number) => {
+        if (latestPageLeases.get(key) !== lease) return false;
+        // The registry drops the entry before it clears the environment's cache.
+        if (!SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId)) return false;
+        // A recently closed reader's older state would otherwise reopen instead of this page.
+        const resume = activeResumes.get(ref.environmentId)?.get(key);
+        if (resume?.snapshot !== undefined && resume.snapshot.sequence < sequence) {
+          resume.snapshot = undefined;
+        }
+        return true;
+      };
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, mayWrite, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, claim, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (latestPageLeases.get(key) === lease) latestPageLeases.delete(key);
+            }),
+          ),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),

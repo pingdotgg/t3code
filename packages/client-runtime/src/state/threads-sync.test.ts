@@ -24,7 +24,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -57,6 +59,9 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -135,6 +140,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
+  /** `loadThread` answers with the last saved copy, like a real store. */
+  readonly loadsSavedThreads?: true;
+  /** Runs before each HTTP snapshot load, so a test can hold one back. */
+  readonly beforeLoad?: () => Effect.Effect<void>;
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
@@ -210,7 +219,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   );
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
     load: (_prepared, threadId) =>
-      Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
+      (options?.beforeLoad?.() ?? Effect.void).pipe(
+        Effect.andThen(Ref.updateAndGet(loaderCalls, (count) => count + 1)),
         Effect.map((count) =>
           threadId === THREAD_ID
             ? (options?.httpSnapshots?.[Math.min(count, options.httpSnapshots.length) - 1] ??
@@ -234,6 +244,15 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     saveShell: () => Effect.void,
     loadThread: (_environmentId, threadId) =>
       options?.loadCached ??
+      (options?.loadsSavedThreads
+        ? Ref.get(savedThreads).pipe(
+            Effect.map((saved) =>
+              Option.fromUndefinedOr(
+                saved.findLast((thread) => thread.projection.thread.id === threadId),
+              ),
+            ),
+          )
+        : undefined) ??
       Effect.succeed(
         threadId === THREAD_ID && options?.cached !== undefined
           ? Option.some({
@@ -317,8 +336,46 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         range,
       ),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
-    saveLatestPage: (mayWrite = true) =>
-      saveLatestThreadPage(THREAD_ID, Effect.succeed(mayWrite), {
+    /** The real thread service over this harness's server, cache and a registry the test edits. */
+    service: Effect.gen(function* () {
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(new Map([[TARGET.environmentId, {} as ConnectionCatalogEntry]]));
+      const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+        _id,
+        stream,
+      ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const registry = {
+        entries,
+        run,
+        followStream,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
+      const context = yield* Layer.build(
+        EnvironmentThreads.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
+              Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+              Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+              Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
+              Layer.succeed(
+                ConnectionWakeups.ConnectionWakeups,
+                ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("Unexpected history HTTP request")),
+              ),
+            ),
+          ),
+        ),
+      );
+      return { threads: Context.get(context, EnvironmentThreads.EnvironmentThreads), entries };
+    }),
+    saveLatestPage: (claim = true) =>
+      saveLatestThreadPage(THREAD_ID, () => claim, {
         cache,
         snapshotLoader,
         historyGap: false,
@@ -2220,23 +2277,9 @@ describe("EnvironmentThreads", () => {
         projection: { thread: { title: "Latest page" } },
       });
 
-      // A reader that opened during the fetch, or a removed environment, writes nothing.
+      // A save whose claim was taken back writes nothing.
       yield* harness.saveLatestPage(false);
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(saved.length);
-
-      // A newer copy saved by a reader that came and went during the fetch stays.
-      const newer = yield* makeHarness({
-        httpSnapshot: { ...latestPage, snapshot: { ...latestPage.snapshot, snapshotSequence: 1 } },
-        socketSnapshots: true,
-        cached: BASE_PROJECTION,
-      });
-      yield* awaitSubscriptionCount(newer, 1);
-      const loadsBefore = yield* Ref.get(newer.loaderCalls);
-      yield* newer.saveLatestPage();
-      expect(yield* Ref.get(newer.loaderCalls)).toBe(loadsBefore + 1);
-      expect(
-        (yield* Ref.get(newer.savedThreads)).some((thread) => thread.snapshotSequence === 1),
-      ).toBe(false);
 
       // A server that does not page snapshots would answer with the whole thread.
       const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
@@ -2246,6 +2289,120 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(loads);
     }),
   );
+
+  describe("background latest-page saves", () => {
+    const page = (snapshotSequence: number, title: string): ThreadSnapshotLoadResult => ({
+      _tag: "present",
+      snapshot: {
+        snapshotSequence,
+        projection: { ...BASE_PROJECTION, thread: { ...BASE_PROJECTION.thread, title } },
+      },
+      history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
+    });
+    const REF = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+    const savedAt = (saved: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>, sequence: number) =>
+      saved.some((thread) => thread.snapshotSequence === sequence);
+    /** Holds every snapshot load from now on; `started` resolves when the first one waits. */
+    const holdLoads = Effect.fn("holdLoads")(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      return {
+        started,
+        release: Deferred.succeed(release, undefined),
+        hold: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      };
+    });
+    const open = Effect.fn("open")(function* (
+      threads: EnvironmentThreads.EnvironmentThreads["Service"],
+    ) {
+      const states = yield* Queue.unbounded<EnvironmentThreadState>();
+      const reader = yield* threads.changes(REF).pipe(
+        Stream.runForEach((state) => Queue.offer(states, state)),
+        Effect.forkChild,
+      );
+      yield* Queue.take(states);
+      return { states, close: Fiber.interrupt(reader) };
+    });
+
+    it.effect("drops a page whose environment was removed and re-added during the fetch", () =>
+      Effect.gen(function* () {
+        let hold = Effect.void;
+        const harness = yield* makeHarness({
+          socketSnapshots: true,
+          httpSnapshot: page(11, "Latest page"),
+          beforeLoad: () => hold,
+        });
+        const { threads, entries } = yield* harness.service;
+        const loads = yield* holdLoads();
+        hold = loads.hold;
+        const save = yield* Effect.forkChild(threads.saveLatestPage(REF));
+        yield* Deferred.await(loads.started);
+        const registered = yield* SubscriptionRef.get(entries);
+        yield* SubscriptionRef.set(entries, new Map());
+        yield* Effect.yieldNow;
+        yield* SubscriptionRef.set(entries, registered);
+        yield* loads.release;
+        yield* Fiber.join(save);
+        expect(savedAt(yield* Ref.get(harness.savedThreads), 11)).toBe(false);
+      }),
+    );
+
+    it.effect("drops a page when a reader opened the thread during the fetch", () =>
+      Effect.gen(function* () {
+        let hold = Effect.void;
+        const harness = yield* makeHarness({
+          socketSnapshots: true,
+          httpSnapshot: page(11, "Latest page"),
+          beforeLoad: () => hold,
+        });
+        const { threads } = yield* harness.service;
+        const loads = yield* holdLoads();
+        hold = loads.hold;
+        const save = yield* Effect.forkChild(threads.saveLatestPage(REF));
+        yield* Deferred.await(loads.started);
+        const reader = yield* open(threads);
+        yield* reader.close;
+        yield* loads.release;
+        yield* Fiber.join(save);
+        expect(savedAt(yield* Ref.get(harness.savedThreads), 11)).toBe(false);
+      }),
+    );
+
+    it.effect(
+      "reopens a recently closed thread from the saved page, not the reader's older state",
+      () =>
+        Effect.gen(function* () {
+          const readerPage = page(5, "Reader page");
+          if (readerPage._tag !== "present") return yield* Effect.die("Expected a page");
+          let socket: Stream.Stream<OrchestrationV2ThreadStreamItem> = Stream.make(
+            snapshot(readerPage.snapshot.projection, 5),
+            synchronized(),
+          );
+          const harness = yield* makeHarness({
+            socketSnapshots: true,
+            loadsSavedThreads: true,
+            httpSnapshot: page(11, "Latest page"),
+            streamFor: () => socket,
+          });
+          const { threads } = yield* harness.service;
+          const first = yield* open(threads);
+          yield* awaitThreadState(first.states, (state) => state.status === "live");
+          yield* first.close;
+
+          yield* threads.saveLatestPage(REF);
+          expect(savedAt(yield* Ref.get(harness.savedThreads), 11)).toBe(true);
+
+          // The server sends nothing now, so only the device's copy can paint.
+          socket = Stream.never;
+          const reopened = yield* open(threads);
+          const painted = yield* awaitThreadState(reopened.states, (state) =>
+            Option.isSome(state.data),
+          );
+          expect(Option.getOrThrow(painted.data).thread.title).toBe("Latest page");
+          yield* reopened.close;
+        }),
+    );
+  });
 
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>
     Effect.gen(function* () {
