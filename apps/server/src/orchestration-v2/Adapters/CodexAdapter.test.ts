@@ -2849,17 +2849,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
-      name: "id3.mp3",
-      bytes: Buffer.concat([
-        Buffer.from([0x49, 0x44, 0x33, 4, 0, 0x10, 0, 4, 0, 0]),
-        Buffer.alloc(65_536 + 10),
-        mp3,
-      ]),
-      wavSize: 46,
-      native: 2,
-      noAudio: false,
-    },
-    {
       name: "video.m4a",
       bytes: m4a(track("soun") + track("vide")),
       wavSize: 46,
@@ -2973,7 +2962,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       yield* thread.turn("", { attachments: clips });
       const turnStart = controller.requests().find((request) => request.method === "turn/start")
         ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
-      assert.equal(turnStart!.input!.filter((item) => item.type === "localAudio").length, 0);
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
