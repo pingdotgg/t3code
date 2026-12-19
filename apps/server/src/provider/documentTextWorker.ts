@@ -392,6 +392,8 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
     /^(?:[\p{L}\p{M}]+|\p{Nd}+(?:\.\p{Nd}+)?)$/u.test(value)
   )
     return [operand];
+  // Stretchy fences such as \left( a+b \right) already group the operand.
+  if (hasOuterMathFence(operand)) return [operand];
   return ["(", operand, ")"];
 }
 
