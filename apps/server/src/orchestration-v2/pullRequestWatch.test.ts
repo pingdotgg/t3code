@@ -710,6 +710,28 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(unreadable.next, failed, noRemarks).changes, []);
   });
 
+  it("keeps a refused check read unknown until a read succeeds", () => {
+    const placeholder = {
+      ...check("Overall check status", "action-required"),
+      placeholder: true,
+    };
+    const refused = detail({ checks: [placeholder] });
+    const first = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), refused, noRemarks);
+    assert.deepEqual(first.changes, []);
+    assert.isTrue(first.next.checksPending);
+    assert.equal(first.next.awaitingBaseline, "checks");
+    const later = Date.parse(STARTED) + 20 * 60_000;
+    assert.deepEqual(evaluate(first.next, refused, noRemarks, later).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        first.next,
+        detail({ checks: [check("lint", "success")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 1, required: false }],
+    );
+  });
+
   it("reports remarks from others once and never the agent's own", () => {
     const comments = [
       remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),

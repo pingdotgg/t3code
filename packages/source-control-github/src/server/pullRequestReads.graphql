@@ -171,7 +171,7 @@ fragment PullRequestCoreFields on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
-        statusCheckRollup {
+        statusCheckRollup @include(if: $checks) {
           state
           contexts(first: 100) @include(if: $detailedChecks) {
             nodes {
@@ -198,6 +198,7 @@ query PullRequestCore(
   $required: Boolean!
   $requestedReviewers: Int!
   $detailedChecks: Boolean!
+  $checks: Boolean!
   $mergeQueue: Boolean!
   $branchRules: Boolean!
 ) {
@@ -232,6 +233,7 @@ query PullRequestCoreEnterprise(
   $required: Boolean!
   $requestedReviewers: Int!
   $detailedChecks: Boolean!
+  $checks: Boolean!
   $mergeQueue: Boolean!
 ) {
   repository(owner: $owner, name: $name) {

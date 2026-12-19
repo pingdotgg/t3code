@@ -165,6 +165,8 @@ interface CheckFields {
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
+  /** Stands for checks the host could not list, so it is not counted as a real check. */
+  readonly placeholder?: boolean | undefined;
 }
 
 interface PageInfoFields {
@@ -724,6 +726,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(check.placeholder === true ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
@@ -739,8 +742,12 @@ function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksState | null {
   return rollupCheckStatuses([
-    ...toChecks(raw).map((check) => check.status),
-    ...(raw ?? []).filter(isNamelessCheck).map((check) => toCheckStatus(check)),
+    ...toChecks(raw)
+      .filter((check) => check.placeholder !== true)
+      .map((check) => check.status),
+    ...(raw ?? [])
+      .filter((check) => isNamelessCheck(check) && check.placeholder !== true)
+      .map((check) => toCheckStatus(check)),
   ]);
 }
 
@@ -1176,7 +1183,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const commit = nodesOf(pr.commits)[0]?.commit;
+  const rollup = commit?.statusCheckRollup;
   const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
@@ -1214,17 +1222,27 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       ),
       labels: nodesOf(pr.labels),
       statusCheckRollup:
-        rollup != null && contexts === undefined
+        rollup === undefined && commit !== undefined
           ? [
               {
                 context: "Overall check status",
-                state: rollup.state,
-                description:
-                  "Individual checks are unavailable with the current GitHub credential.",
+                state: "ACTION_REQUIRED",
+                description: "Checks are unavailable with the current GitHub credential.",
                 targetUrl: `${pr.url}/checks`,
+                placeholder: true,
               },
             ]
-          : toCheckContexts(nodesOf(contexts)),
+          : rollup != null && contexts === undefined
+            ? [
+                {
+                  context: "Overall check status",
+                  state: rollup.state,
+                  description:
+                    "Individual checks are unavailable with the current GitHub credential.",
+                  targetUrl: `${pr.url}/checks`,
+                },
+              ]
+            : toCheckContexts(nodesOf(contexts)),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,

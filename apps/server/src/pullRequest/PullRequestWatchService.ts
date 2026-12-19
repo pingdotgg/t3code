@@ -6,6 +6,7 @@ import {
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
 } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -74,6 +75,8 @@ export class PullRequestWatchService extends Context.Service<
         readonly checksState?: PullRequestChecksState;
         /** Set when a stop leaves the thread snoozed, so it does not return to the inbox yet. */
         readonly snoozedUntil?: string;
+        /** Set when the host refused the start read, so checks stay unknown for now. */
+        readonly checksUnavailable?: boolean;
       },
       | PullRequestWatchFailedError
       | PullRequestWatchFromSubagentError
@@ -169,6 +172,7 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+    let checksUnavailable = false;
     if (watching && !wasWatching) {
       const read = yield* pullRequests
         .summary(
@@ -185,7 +189,13 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
             // A failed read leaves the seed to the link's last sync.
-            PullRequestOperationError: () => Effect.undefined,
+            PullRequestOperationError: (error) => {
+              const cause = error.cause;
+              if (Schema.is(PullRequestProviderError)(cause) && cause.reason === "forbidden") {
+                checksUnavailable = true;
+              }
+              return Effect.undefined;
+            },
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
@@ -246,6 +256,7 @@ const make = Effect.gen(function* () {
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),
+      ...(checksUnavailable && { checksUnavailable }),
     };
   }, Effect.scoped);
 
