@@ -37,6 +37,7 @@ import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
   {
+    /** Opens a checkout of the same repository already at the destination instead of cloning. */
     readonly start: (
       input: ProjectCloneStartInput,
       hooks: ProjectCloneHooks,
@@ -290,9 +291,93 @@ export const make = Effect.gen(function* () {
       return [true, next] as const;
     });
 
+  /** Reported as a finished clone so clients copy files and open the project as they do after one. */
+  const adoptCheckout = Effect.fn("ProjectCloneTracker.adoptCheckout")(function* (
+    input: ProjectCloneStartInput,
+    hooks: ProjectCloneHooks,
+    prepared: SourceControlRepositoryService.SourceControlPreparedClone,
+  ) {
+    const current = yield* Ref.get(clones);
+    if (
+      Array.from(current.values()).some(
+        (tracked) =>
+          tracked.snapshot.phase === "running" &&
+          tracked.input.destinationPath === prepared.destinationPath,
+      )
+    ) {
+      return yield* new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+        detail: "A clone into this destination is already in progress.",
+      });
+    }
+    const projectId = yield* hooks
+      .createProject({
+        projectId: input.projectId,
+        title: input.title,
+        workspaceRoot: prepared.destinationPath,
+        createdAt: input.createdAt,
+      })
+      .pipe(
+        Effect.as(input.projectId),
+        // A project that already owns the folder, such as one whose clone failed, takes it.
+        Effect.catchTags({
+          ProjectConflictError: (conflict) => Effect.succeed(conflict.conflictingProjectId),
+        }),
+      );
+    yield* hooks
+      .onCloned({
+        projectId,
+        workspaceRoot: prepared.destinationPath,
+        subdirectory: input.subdirectory ?? null,
+      })
+      .pipe(Effect.ignoreCause({ log: true }));
+    const now = yield* nowIso;
+    yield* clearRetention(projectId);
+    yield* Ref.update(clones, (map) => {
+      const next = new Map(map);
+      next.set(projectId, {
+        snapshot: {
+          projectId,
+          remoteUrl: prepared.remoteUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          phase: "done",
+          stage: "checkout",
+          percent: 100,
+          detail: null,
+          stalled: false,
+          error: null,
+          startedAt: now,
+          endedAt: now,
+          sequence: ++sequence,
+        },
+        fiber: null,
+        hooks,
+        input: {
+          cloneUrl: prepared.cloneUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          protocol: input.protocol ?? "auto",
+          subdirectory: input.subdirectory ?? null,
+        },
+      });
+      return next;
+    });
+    yield* publish;
+    yield* scheduleRemoval(projectId);
+    return {
+      projectId,
+      cwd: prepared.destinationPath,
+      remoteUrl: prepared.remoteUrl,
+      repository: prepared.repository,
+    };
+  });
+
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
-      const prepared = yield* repositories.prepareClone(input);
+      const prepared = yield* repositories.prepareClone(input, { acceptExistingCheckout: true });
+      if (prepared.existingCheckout) return yield* adoptCheckout(input, hooks, prepared);
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,

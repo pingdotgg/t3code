@@ -185,7 +185,7 @@ export async function addProjectToMachine(
     setFileCopy(requestedKey, null);
     throw new Error(failureMessage(started, await getMessages()));
   }
-  // The server clones for the existing project when one already owns the empty destination.
+  // The answer names the existing project when one already owns the destination.
   const { projectId } = started.value;
   const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
@@ -229,6 +229,8 @@ export async function addProjectToMachine(
               ? `${input.subdirectory}/${read.relativePath}`
               : read.relativePath,
             contents: read.contents,
+            // An existing checkout the server opened instead of cloning keeps its own copies.
+            overwrite: false,
           },
         },
         { label: "Copy file to machine", reportFailure: false },
