@@ -124,6 +124,7 @@ export interface IncomingShareFileReader {
   readonly removeOwnedFile: (uri: string) => Promise<void> | void;
   readonly persistFile?: (uri: string, name: string) => Promise<string>;
   readonly readSize?: (uri: string) => Promise<number | null>;
+  readonly digest?: (base64: string) => Promise<string>;
 }
 
 export function selectIncomingShareAttachments(
@@ -485,6 +486,9 @@ export async function buildIncomingShareDraft(input: {
           sizeBytes,
           fileUri: persistedImageUri,
           previewUri: persistedImageUri,
+          ...(input.fileReader.digest
+            ? { contentDigest: await input.fileReader.digest(base64) }
+            : {}),
         });
         retainedImageUri = persistedImageUri;
         continue;

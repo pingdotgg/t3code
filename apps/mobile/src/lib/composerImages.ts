@@ -41,7 +41,7 @@ export interface DraftComposerImageAttachment extends Omit<UploadChatImageAttach
   readonly previewUri: string;
   readonly fileUri?: string;
   readonly dataUrl?: string;
-  /** Every paste is stored under a new file name, so only this tells a repeated paste apart. */
+  /** Every image is stored under a new file name, so only this tells a repeated image apart. */
   readonly contentDigest?: string;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;
@@ -259,6 +259,11 @@ export async function persistComposerAttachmentFile(
   return destination.uri;
 }
 
+export async function composerImageContentDigest(base64: string): Promise<string> {
+  const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
+  return digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
+}
+
 async function ownedComposerImageAttachment(input: {
   readonly fileUri: string;
   readonly name: string;
@@ -277,8 +282,12 @@ async function ownedComposerImageAttachment(input: {
         fileAttachmentTooLargeMessage(input.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m),
       );
     }
+    const contentDigest =
+      input.contentDigest ??
+      (await composerImageContentDigest(await new File(input.fileUri).base64()));
     return {
       ...input,
+      contentDigest,
       id: uuidv4(),
       type: "image",
       sizeBytes,
@@ -817,8 +826,7 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
+      const contentDigest = await composerImageContentDigest(base64);
       const fileUri = await persistComposerAttachmentFile(
         sourceUri,
         name,

@@ -72,6 +72,7 @@ describe("incoming native shares", () => {
         readBase64,
         persistFile,
         readSize: async (uri) => (uri === persistedUri ? 3 : null),
+        digest: async (base64) => `sha256:${base64}`,
         removeOwnedFile,
       },
     });
@@ -90,6 +91,7 @@ describe("incoming native shares", () => {
           sizeBytes: 3,
           fileUri: persistedUri,
           previewUri: persistedUri,
+          contentDigest: "sha256:YWJj",
         },
       ],
       warnings: [],
