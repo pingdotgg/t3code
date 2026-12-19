@@ -139,6 +139,7 @@ export function useNativeFileDrag(
   const download = useRef<{ name: string; url: string; at: number } | { error: unknown } | null>(
     null,
   );
+  const mints = useRef(0);
   const mint = () => {
     if (!remote) return;
     // A link is signed for the file as it is on disk, and an agent may write the file again, so
@@ -148,14 +149,20 @@ export function useNativeFileDrag(
     if (link !== null && ("error" in link || Date.now() - link.at >= LINK_FRESH_MS)) {
       download.current = null;
     }
+    // Two hovers can be minting at once, and the older answer may arrive last.
+    const run = ++mints.current;
     void (async () => {
       const { path } = splitFilePathPosition(await resolvePath());
       // The format is `type:name:url`, so a colon would end the name early.
       const name = (path.split(/[\\/]/).at(-1) || path).replaceAll(":", "_");
       return { name, url: await remote.downloadUrl(remote.cwd, path), at: Date.now() };
     })().then(
-      (minted) => (download.current = minted),
-      (error: unknown) => (download.current = { error }),
+      (minted) => {
+        if (run === mints.current) download.current = minted;
+      },
+      (error: unknown) => {
+        if (run === mints.current) download.current = { error };
+      },
     );
   };
   const fail = (error: unknown) =>
