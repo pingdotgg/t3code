@@ -1348,6 +1348,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect("leases a managed override path until its scope closes", () =>
+    Effect.gen(function* () {
+      const { installation, fs } = yield* makeHarness({ previous: true });
+      const managed = yield* installation.resolve();
+      const leaseScope = yield* Scope.make();
+      const acquired = yield* installation
+        .acquire(managed.executablePath)
+        .pipe(Scope.provide(leaseScope));
+      expect(acquired).toMatchObject({
+        executablePath: managed.executablePath,
+        source: "override",
+        managedVersionDirectory: managed.managedVersionDirectory,
+      });
+      expect(yield* installation.remove().pipe(Effect.flip)).toMatchObject({ operation: "remove" });
+      yield* Scope.close(leaseScope, Exit.void);
+      yield* installation.remove();
+      expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
+    }),
+  );
+
   it.effect("keeps leased releases available while new sessions resolve the new release", () =>
     Effect.gen(function* () {
       const manifestEntered = yield* Deferred.make<void>();

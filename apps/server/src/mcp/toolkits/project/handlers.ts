@@ -14,6 +14,7 @@ import {
   type RunId,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -172,30 +173,29 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
     message:
       "Could not read the project's current branch for the new worktree. No thread was created. Retry, or pass workspaceStrategy.",
   });
-  const commit = yield* git
-    .execute({
-      operation: "mcp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
+  const run = (args: ReadonlyArray<string>) =>
+    git
+      .execute({
+        operation: "mcp.defaultWorktreeStrategy",
+        cwd: workspaceRoot,
+        args,
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+  const [commit, head] = yield* Effect.all(
+    [
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
-      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
+      run(["rev-parse", "--verify", "--quiet", "HEAD"]),
+      // symbolic-ref skips the index, so a held index lock cannot drop the launch into the shared checkout.
+      run(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+    ],
+    { concurrency: "unbounded" },
+  );
   // Only Git saying "no commit yet" (exit 1) or "not a repository" keeps the launch shared.
   if (commit?.exitCode === 1 || (commit !== null && NON_REPOSITORY_FATAL.test(commit.stderr)))
     return undefined;
   if (commit?.exitCode !== 0) return yield* unreadable;
-  // symbolic-ref skips the index, so a held index lock cannot drop the launch into the shared checkout.
-  const head = yield* git
-    .execute({
-      operation: "mcp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
-      args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
   if (head?.exitCode === 1) return undefined;
   const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
   if (branch.length === 0) return yield* unreadable;
@@ -436,6 +436,7 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      let baseRefConfirmed = false;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
           ...input.workspaceStrategy,
@@ -457,24 +458,41 @@ const launchesThread = McpToolAccess.startsThreads(
           };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;
-          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
-            Effect.flatMap((remoteName) =>
+          // Most repositories have origin as their primary remote, so ask for origin's default
+          // branch beside the primary remote lookup instead of after it.
+          const [primaryRemote, originDefault] = yield* Effect.all(
+            [
               git
-                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
-                .pipe(
-                  Effect.map((branch) =>
-                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
-                  ),
-                ),
-            ),
-            Effect.orElseSucceed(() => null),
+                .resolvePrimaryRemoteName(project.workspaceRoot)
+                .pipe(Effect.orElseSucceed(() => null)),
+              git
+                .resolveDefaultBranchName(project.workspaceRoot, "origin")
+                .pipe(Effect.orElseSucceed(() => null)),
+            ],
+            { concurrency: "unbounded" },
           );
+          const remoteDefault =
+            primaryRemote === null
+              ? null
+              : primaryRemote === "origin"
+                ? originDefault === null
+                  ? null
+                  : GitRefName.make(`origin/${originDefault}`)
+                : yield* git.resolveDefaultBranchName(project.workspaceRoot, primaryRemote).pipe(
+                    Effect.map((branch) =>
+                      branch === null ? null : GitRefName.make(`${primaryRemote}/${branch}`),
+                    ),
+                    Effect.orElseSucceed(() => null),
+                  );
           let baseRef: typeof GitRefName.Type;
           if (remoteDefault !== null) {
             baseRef = remoteDefault;
           } else {
             const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
             baseRef = fallback?.type === "worktree" ? fallback.baseRef : GitRefName.make("HEAD");
+            // The fallback is the checkout's current branch after the same HEAD check, so it
+            // still resolves and the base check need not ask Git a second time.
+            baseRefConfirmed = fallback?.type === "worktree";
           }
           workspaceStrategy = {
             ...input.workspaceStrategy,
@@ -567,6 +585,8 @@ const launchesThread = McpToolAccess.startsThreads(
           (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
           ? yield* defaultWorktreeStrategy(project.workspaceRoot)
           : workspaceStrategy;
+      if (requestedStrategy !== workspaceStrategy && requestedStrategy?.type === "worktree")
+        baseRefConfirmed = true;
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
       // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
       const strategy =
@@ -582,7 +602,12 @@ const launchesThread = McpToolAccess.startsThreads(
       if (!replaying && strategy?.type === "worktree")
         yield* ThreadLaunch.ThreadLaunchService.pipe(
           Effect.flatMap((launches) =>
-            launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
+            launches.checkWorktreeBase({
+              projectId,
+              workspaceStrategy: strategy,
+              ...(project === undefined ? {} : { project }),
+              ...(baseRefConfirmed ? { baseRefConfirmed: true } : {}),
+            }),
           ),
           Effect.mapError(
             (error) =>
@@ -634,74 +659,93 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const result = yield* ThreadMessageIntake.launchThread({
-        commandId,
-        threadId,
-        projectId,
-        ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
-        title: firstLineTitle(input.title) ?? input.title,
-        ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
-        ...(input.generateTitle === true ? {} : { titleRenamed: true }),
-        modelSelection,
-        runtimeMode: startedRuntimeMode,
-        interactionMode,
-        // A worker gets its caller's tools as they are now; later changes stay with the caller.
-        ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
-        workspaceStrategy: strategy ?? { type: "root" },
-        // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
-          ? {}
-          : {
-              initialMessage: {
-                messageId,
-                ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-                // A linked environment's agent has no thread here; the link names it.
-                ...(caller === undefined && scope.client?.senderThread !== undefined
-                  ? { linkedSender: scope.client.senderThread }
-                  : {}),
-                text: input.message ?? "",
-                attachments,
-                ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-              },
-            }),
-        createdBy: "agent",
-        creationSource: "mcp",
-        ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
-      }).pipe(
-        Effect.mapError((error) => {
-          if (error._tag === "AttachmentClaimError") {
-            return new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: error.message,
-            });
-          }
-          if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.message,
-            });
-          }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.cause.message,
-            });
-          }
-          return unavailable();
-        }),
-      );
+      const launchWithGroup = (inlineGroup: ThreadGroup | undefined) =>
+        ThreadMessageIntake.launchThread({
+          commandId,
+          threadId,
+          projectId,
+          ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
+          title: firstLineTitle(input.title) ?? input.title,
+          ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+          ...(input.generateTitle === true ? {} : { titleRenamed: true }),
+          modelSelection,
+          runtimeMode: startedRuntimeMode,
+          interactionMode,
+          // A worker gets its caller's tools as they are now; later changes stay with the caller.
+          ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+          ...(inlineGroup === undefined ? {} : { group: inlineGroup }),
+          workspaceStrategy: strategy ?? { type: "root" },
+          // A blank message is no message: clients that fill every optional field send "".
+          ...(!input.message?.trim() && attachments.length === 0
+            ? {}
+            : {
+                initialMessage: {
+                  messageId,
+                  ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                  // A linked environment's agent has no thread here; the link names it.
+                  ...(caller === undefined && scope.client?.senderThread !== undefined
+                    ? { linkedSender: scope.client.senderThread }
+                    : {}),
+                  text: input.message ?? "",
+                  attachments,
+                  ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+                },
+              }),
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(linkOrigin === undefined ? {} : { linkOrigin }),
+          // Kept only alongside linkOrigin: thread.create drops it otherwise.
+          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          // A link's word for it, like `delegatedFrom`: nothing else may name a run.
+          ...(linkOrigin === undefined || input.workflowRun === undefined
+            ? {}
+            : { workflowRun: input.workflowRun }),
+        }).pipe(
+          Effect.mapError((error) => {
+            if (error._tag === "AttachmentClaimError") {
+              return new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: error.message,
+              });
+            }
+            if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.message,
+              });
+            }
+            // The administrator's ceiling refuses the mode; say so rather than "unavailable".
+            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.cause.message,
+              });
+            }
+            return unavailable();
+          }),
+        );
+      // An already grouped awake parent gives the child its group on its own create command, so no
+      // second group dispatch is needed. An ungrouped, snoozed, or changing parent falls back below.
+      const { result, inlineGroup } =
+        caller === undefined || replaying
+          ? { result: yield* launchWithGroup(undefined), inlineGroup: undefined }
+          : yield* SpawnGroup.withInlineSpawnGroup(
+              scope,
+              context.threads,
+              caller,
+              launchWithGroup,
+              (launched, group) =>
+                !launched.resumed && launched.projection.thread.group?.id === group.id
+                  ? launched.projection.thread.id
+                  : undefined,
+            );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      const inlineGroupApplied = inlineGroup !== undefined && thread.group?.id === inlineGroup.id;
       // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
+      // shows as resumed. A create that did not apply the inline group (an older server, a
+      // snoozed/settled parent, an undone batch, or a mock that drops it) falls back here.
+      if (caller !== undefined && !replaying && !result.resumed && !inlineGroupApplied)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );

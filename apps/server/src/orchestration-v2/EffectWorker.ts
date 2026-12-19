@@ -1136,7 +1136,7 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     control: { concurrency: 8, hardCap: 16, slotWait: Duration.seconds(30) },
     // A provider request can hang indefinitely; release the soft slot sooner while the hard
     // cap bounds this lane's in-flight executions.
-    turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
+    turns: { concurrency: 64, hardCap: 128, slotWait: Duration.seconds(10) },
     // Equal caps keep at most three generations running even after their slots time out.
     titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
