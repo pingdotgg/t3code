@@ -470,6 +470,65 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
   }),
 );
 
+it.effect("a server stop before a one-time run is dispatched still sends it after restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "once-stopped",
+        next: runAt,
+        enabled: 1,
+        status: "never",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      runAt,
+    );
+    yield* TestClock.setTime(Date.parse(runAt));
+    const runServer = <A>(
+      launch: ThreadLaunchService.ThreadLaunchService["Service"]["launch"],
+      body: Effect.Effect<A>,
+    ) =>
+      Effect.scoped(
+        Layer.build(
+          Layer.provideMerge(
+            ScheduledTaskService.layer,
+            Layer.mergeAll(
+              ManagedPolicy.layerTest(),
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({ launch }),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: Effect.succeed("/projects"),
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              NodeCrypto.layer,
+              Scheduler.layer,
+            ),
+          ),
+        ).pipe(Effect.andThen(TestClock.adjust("6 seconds")), Effect.andThen(body)),
+      );
+
+    const dispatching = yield* Deferred.make<void>();
+    // Closing the layer is what SIGTERM does to the server.
+    yield* runServer(
+      () => Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+      Deferred.await(dispatching),
+    );
+
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* runServer(
+      (input) =>
+        Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+          Effect.as({ threadId: ThreadId.make("thread:once-stopped"), resumed: false } as never),
+        ),
+      Effect.void,
+    );
+    assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
