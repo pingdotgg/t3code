@@ -14,6 +14,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleDotDashedIcon,
   CircleDotIcon,
   CircleSlashIcon,
   CircleXIcon,
@@ -34,8 +35,8 @@ import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
-  isQueuedCheck,
   isRunningCheck,
+  isWaitingCheck,
   type PullRequestReviewOutcome,
 } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
@@ -272,14 +273,17 @@ const CHECK_STATUS_PRESENTATION = {
   { label: string | Msg; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
 >;
 
-const QUEUED_CHECK_PRESENTATION = {
-  label: msg({ context: "check status" })`Queued`,
-  Icon: CircleDotIcon,
-  toneClassName: "text-amber-600 dark:text-amber-400/90",
+// The word, icon and tone a waiting thread has in the sidebar.
+const WAITING_CHECK_PRESENTATION = {
+  label: msg("Waiting"),
+  Icon: CircleDotDashedIcon,
+  toneClassName: "text-muted-foreground",
 };
 
-function checkStatusPresentation(check: Pick<PullRequestCheck, "status" | "queued">) {
-  return isQueuedCheck(check) ? QUEUED_CHECK_PRESENTATION : CHECK_STATUS_PRESENTATION[check.status];
+function checkStatusPresentation(check: Pick<PullRequestCheck, "status" | "waiting">) {
+  return isWaitingCheck(check)
+    ? WAITING_CHECK_PRESENTATION
+    : CHECK_STATUS_PRESENTATION[check.status];
 }
 
 function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">): boolean {
@@ -291,7 +295,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 }
 
 export function pullRequestCheckStatusLabel(
-  check: Pick<PullRequestCheck, "status" | "url" | "queued">,
+  check: Pick<PullRequestCheck, "status" | "url" | "waiting">,
   resolve: MessageResolver = mSource,
 ): string {
   return isWorkflowApprovalCheck(check)
@@ -299,7 +303,7 @@ export function pullRequestCheckStatusLabel(
     : resolve(checkStatusPresentation(check).label);
 }
 
-export function PullRequestCheckStatusIcon(check: Pick<PullRequestCheck, "status" | "queued">) {
+export function PullRequestCheckStatusIcon(check: Pick<PullRequestCheck, "status" | "waiting">) {
   const presentation = checkStatusPresentation(check);
   return (
     <presentation.Icon
@@ -687,19 +691,8 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  const queued = checks.filter(isQueuedCheck).length;
-  if (queued > 0) {
-    return resolve(
-      msg({ context: "checks that have not started" })`${plural(
-        { count: queued },
-        {
-          one: part`${{ count: queued }} queued`,
-          other: part`${{ count: queued }} queued`,
-        },
-      )}`,
-    );
-  }
-  return null;
+  const waiting = checks.filter(isWaitingCheck).length;
+  return waiting > 0 ? resolve(msg`${{ count: waiting }} waiting`) : null;
 }
 
 export function summarizePullRequestChecks(
@@ -714,7 +707,7 @@ export function summarizePullRequestChecks(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
   const pending = checks.filter(isRunningCheck).length;
-  const queued = checks.filter(isQueuedCheck).length;
+  const waiting = checks.filter(isWaitingCheck).length;
   const passed = checks.filter((check) => check.status === "success").length;
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
@@ -757,7 +750,7 @@ export function summarizePullRequestChecks(
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
-  if (queued > 0) return resolve(msg`${{ queued }} of ${{ total: checks.length }} queued`);
+  if (waiting > 0) return resolve(msg`${{ waiting }} of ${{ total: checks.length }} waiting`);
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

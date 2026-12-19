@@ -338,13 +338,18 @@ export function classifyPullRequestChecks(
   return "passing";
 }
 
-/** A pending check that has not started, such as a job waiting for a runner. */
-export function isQueuedCheck(check: Pick<PullRequestCheck, "status" | "queued">): boolean {
-  return check.status === "pending" && check.queued === true;
+/** A pending check that has not started: queued for a runner or held for approval. */
+export function isWaitingCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting === true;
 }
 
-export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "queued">): boolean {
-  return check.status === "pending" && check.queued !== true;
+export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting !== true;
+}
+
+/** Some checks wait to start and none is running. */
+export function areChecksOnlyWaiting(checks: ReadonlyArray<PullRequestCheck>): boolean {
+  return checks.some(isWaitingCheck) && !checks.some(isRunningCheck);
 }
 
 export function describePullRequestChecks(
@@ -356,13 +361,13 @@ export function describePullRequestChecks(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
   const pending = checks.filter(isRunningCheck).length;
-  const queued = checks.filter(isQueuedCheck).length;
+  const waiting = checks.filter(isWaitingCheck).length;
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
   if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
-  if (queued > 0) parts.push(resolve(msg`${{ queued }} of ${{ total }} queued`));
+  if (waiting > 0) parts.push(resolve(msg`${{ waiting }} of ${{ total }} waiting`));
   if (actionRequired > 0) {
     parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
@@ -386,7 +391,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
     attention: checks.filter((check) =>
       ["failure", "cancelled", "action-required"].includes(check.status),
     ),
-    running: checks.filter((check) => check.status === "pending"),
+    running: [...checks.filter(isRunningCheck), ...checks.filter(isWaitingCheck)],
     completed: checks.filter((check) => ["success", "skipped", "neutral"].includes(check.status)),
   };
 }

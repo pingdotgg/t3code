@@ -553,7 +553,7 @@ describe("pull request detail decoding", () => {
     const checksOf = (rollup: ReadonlyArray<Record<string, unknown>>) => {
       const detail = detailOf(rollup.map(inWorkflow));
       return [
-        detail.checks.map((check) => [check.name, check.status, check.queued]),
+        detail.checks.map((check) => [check.name, check.status, check.waiting]),
         detail.checksState,
       ];
     };

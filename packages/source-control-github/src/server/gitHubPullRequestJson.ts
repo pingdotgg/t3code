@@ -412,7 +412,7 @@ export interface GitHubWorkflowRunApproval {
   readonly name: string;
   readonly url: string | null;
   /** An unfinished run that has not started. */
-  readonly queued?: boolean;
+  readonly waiting?: boolean;
 }
 
 export interface GitHubPullRequestHead {
@@ -669,7 +669,7 @@ function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
 }
 
 /** A check run that has not started: queued, requested, waiting or pending. */
-function isQueuedCheckRun(raw: CheckFields): boolean {
+function isWaitingCheckRun(raw: CheckFields): boolean {
   const status = raw.status?.trim().toUpperCase();
   return (
     status !== undefined && status !== "" && status !== "COMPLETED" && status !== "IN_PROGRESS"
@@ -734,7 +734,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
-          ...(isQueuedCheckRun(check) ? { queued: true } : {}),
+          ...(isWaitingCheckRun(check) ? { waiting: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
@@ -1314,7 +1314,7 @@ export function decodeUnfinishedWorkflowRunsJson(
         id: run.id,
         name: trimmed(run.name) ?? `Workflow run ${run.id}`,
         url: trimmed(run.html_url),
-        ...(run.status === "in_progress" ? {} : { queued: true }),
+        ...(run.status === "in_progress" ? {} : { waiting: true }),
       })),
   );
 }

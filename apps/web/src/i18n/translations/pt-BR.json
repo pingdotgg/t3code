@@ -15385,7 +15385,7 @@
   "89db2c7440f09a28": "Corrigir os apontamentos nesta thread",
   "de362c885cc0eb94": "Corrigir os apontamentos em uma thread",
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " em execução"],
-  "017bc5badf1cf28e": [["queued"], " de ", ["total"], " na fila"],
+  "e4949ab179249db6": [["waiting"], " de ", ["total"], " aguardando"],
   "d9d94f6262580527": [["actionRequired"], " de ", ["total"], " aguardando ação"],
   "e9b143ff56fcc911": [["failed"], " com falha"],
   "65188586054eb059": [["failed"], " de ", ["total"], " falhando"],
@@ -15459,7 +15459,6 @@
   "3c49349959e8c1d3": "Cancelada",
   "2f58184a4d874f06": "Pulada",
   "5bce0f9d1eb41c39": "Neutra",
-  "a6e002475b3f291c": "Na fila",
   "0b232608131cc08f": "Aguardando aprovação",
   "573791b020560b33": "Todas as verificações passaram",
   "0e5132973ebc16b0": "Algumas verificações não tiveram sucesso",
@@ -15501,16 +15500,6 @@
       {
         "one": [["count"], " em execução"],
         "other": [["count"], " em execução"]
-      }
-    ]
-  ],
-  "57f87e6a2df20104": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " na fila"],
-        "other": [["count"], " na fila"]
       }
     ]
   ],
