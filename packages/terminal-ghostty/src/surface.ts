@@ -1557,7 +1557,7 @@ export class GhosttyTerminalSurface {
         snapshot.rowData,
         snapshot.cursorX,
         snapshot.cursorY,
-      ).text;
+      ).text.trimEnd();
     }
     this.options.onData(data);
   };
@@ -1709,9 +1709,17 @@ export class GhosttyTerminalSurface {
       ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
       : { text: "", caret: 0 };
     if (!this.focused) this.clearLineAnnouncement();
-    if (this.lineBeforeHistoryKey !== null && text !== this.lineBeforeHistoryKey) {
-      this.lineBeforeHistoryKey = null;
-      this.lineAnnouncement.textContent = text;
+    // Shells can move cursor-home, erase, and redraw across frames; ignore unchanged or blank frames.
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else {
+        const line = text.trimEnd();
+        if (line.length > 0 && line !== this.lineBeforeHistoryKey) {
+          this.lineBeforeHistoryKey = null;
+          this.lineAnnouncement.textContent = text;
+        }
+      }
     }
     // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
     const description = this.hardwareKeys ? "" : text;
