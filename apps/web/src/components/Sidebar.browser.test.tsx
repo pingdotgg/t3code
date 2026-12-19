@@ -308,7 +308,7 @@ it("keeps the hover sidebar open over the part of the project filter outside it"
   const edge = screen.container.querySelector<HTMLElement>("[data-sidebar-hover-edge]")!;
   const panel = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
   await userEvent.hover(edge);
-  await userEvent.click(screen.getByRole("combobox", { name: /Filter threads by/ }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
   const option = page.getByRole("option", { name: /^Example/ });
   const { width, height, right } = option.element().getBoundingClientRect();
   expect(right - 4).toBeGreaterThan(panel.getBoundingClientRect().right);
@@ -641,7 +641,7 @@ describe("sidebar thread route renders", () => {
 
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
     const beforeOpen = rowRenders();
-    await userEvent.click(screen.getByRole("combobox", { name: /^Filter threads by/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
     const searchInput = page.getByPlaceholder("Search projects...");
     await expect.element(searchInput).toBeVisible();
 
@@ -713,9 +713,7 @@ describe("sidebar thread route renders", () => {
     ]);
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
-    await userEvent.click(
-      screen.getByRole("combobox", { name: /^Filter threads by.*project-095/ }),
-    );
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
     await expect.element(page.getByText("project-095")).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));

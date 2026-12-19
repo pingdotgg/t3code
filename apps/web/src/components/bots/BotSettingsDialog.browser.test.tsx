@@ -1,7 +1,7 @@
 import "../../index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -145,10 +145,12 @@ it("retries a sync command edit after the bot settings were saved", async () => 
   };
   const shell = makeThreadFixture({ bot });
   const ref = scopeThreadRef(shell.environmentId, shell.id);
+  const config = Atom.make<import("@t3tools/contracts").ServerConfig | null>(null);
+  using _config = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(config);
   const registry = AtomRegistry.make({
     initialValues: [
       [
-        serverEnvironment.configValueAtom(ref.environmentId),
+        config,
         {
           environment: { capabilities: { botSync: true } },
           settings: {
@@ -160,6 +162,7 @@ it("retries a sync command edit after the bot settings were saved", async () => 
       ],
     ],
   });
+  registry.mount(config);
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const update = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
   const onClose = vi.fn();

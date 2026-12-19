@@ -91,13 +91,13 @@ it("runs the configured bot sync on its host and allows another attempt after di
   const shell = makeThreadFixture({ bot });
   const ref = scopeThreadRef(shell.environmentId, shell.id);
   vi.mocked(useQuietThreadShell).mockReturnValue(shell);
+  const config = Atom.make<import("@t3tools/contracts").ServerConfig | null>(null);
+  using _config = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(config);
+  using _permission = vi.spyOn(runBotSync, "permissionAtom").mockReturnValue(Atom.make(true));
   const registry = AtomRegistry.make({
     initialValues: [
-      Atom.initialValue(runBotSync.permissionAtom(ref.environmentId), true, {
-        skipInitialRun: true,
-      }),
       [
-        serverEnvironment.configValueAtom(ref.environmentId),
+        config,
         {
           environment: { capabilities: { botSync: true } },
           settings: {
@@ -109,6 +109,7 @@ it("runs the configured bot sync on its host and allows another attempt after di
       ],
     ],
   });
+  registry.mount(config);
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const view = (target = ref) => (
     <RegistryContext value={registry}>
