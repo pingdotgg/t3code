@@ -52,8 +52,8 @@ export const GUARD_LENGTH = 64;
 const STREAMING_THRESHOLD_BYTES = 8 * 1024 * 1024;
 const READ_CHUNK_BYTES = 256 * 1024;
 const NEWLINE = 0x0a;
-const STAT_CONCURRENCY = 32;
-const WALK_CONCURRENCY = 16;
+const STAT_CONCURRENCY = 96;
+const WALK_CONCURRENCY = 48;
 // Measured about 3x faster than the promise API's stat across 20,000 transcripts.
 const statFile = NodeUtil.promisify(NodeFS.stat);
 const CARRIAGE_RETURN = 0x0d;
@@ -121,31 +121,67 @@ export async function listTranscriptFiles(
       if (next === undefined) reading -= 1;
       else next();
     }
-    const found = await Promise.all(
-      entries.map(async (entry) => {
-        const child = NodePath.join(dir, entry.name);
-        if (entry.isDirectory()) return walk(child, NodePath.join(realDir, entry.name));
-        if (
-          fileName !== undefined
-            ? entry.name === fileName
-            : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
-        ) {
-          return { files: [child], links: [] };
+    // Fast path: collect regular files synchronously without per-file Promise allocations,
+    // and only await subdirectories/symlinks while preserving exact readdir order.
+    type Slot =
+      | { readonly kind: "file"; readonly path: string }
+      | {
+          readonly kind: "sub";
+          readonly promise: Promise<{
+            readonly files: readonly string[];
+            readonly links: readonly string[];
+          }>;
         }
-        if (entry.isSymbolicLink()) {
-          try {
-            if ((await statFile(child)).isDirectory()) return { files: [], links: [child] };
-          } catch (error) {
-            if (!isMissing(error)) failedPaths += 1;
-          }
-        }
-        return { files: [], links: [] };
-      }),
-    );
-    return {
-      files: found.flatMap((listing) => listing.files),
-      links: found.flatMap((listing) => listing.links),
-    };
+      | { readonly kind: "link"; readonly promise: Promise<string | null> };
+    const slots: Slot[] = [];
+    let hasAsync = false;
+    for (const entry of entries) {
+      const child = NodePath.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        hasAsync = true;
+        slots.push({ kind: "sub", promise: walk(child, NodePath.join(realDir, entry.name)) });
+      } else if (
+        fileName !== undefined
+          ? entry.name === fileName
+          : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
+      ) {
+        slots.push({ kind: "file", path: child });
+      } else if (entry.isSymbolicLink()) {
+        hasAsync = true;
+        slots.push({
+          kind: "link",
+          promise: statFile(child).then(
+            (stats) => (stats.isDirectory() ? child : null),
+            (error) => {
+              if (!isMissing(error)) failedPaths += 1;
+              return null;
+            },
+          ),
+        });
+      }
+    }
+    if (!hasAsync) {
+      const files: string[] = [];
+      for (const slot of slots) {
+        if (slot.kind === "file") files.push(slot.path);
+      }
+      return { files, links: [] };
+    }
+    const files: string[] = [];
+    const links: string[] = [];
+    for (const slot of slots) {
+      if (slot.kind === "file") {
+        files.push(slot.path);
+      } else if (slot.kind === "sub") {
+        const sub = await slot.promise;
+        for (const f of sub.files) files.push(f);
+        for (const l of sub.links) links.push(l);
+      } else {
+        const link = await slot.promise;
+        if (link !== null) links.push(link);
+      }
+    }
+    return { files, links };
   };
   // Linked directories are walked one at a time after the roots, so which alias
   // of a directory gets read, and the resulting file order, stay the same from scan to scan.

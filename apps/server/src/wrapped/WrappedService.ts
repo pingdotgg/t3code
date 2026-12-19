@@ -1268,7 +1268,14 @@ const make = Effect.gen(function* () {
     return stats;
   });
 
+  const usageCache = new Map<
+    string,
+    { readonly cachedAtMs: number; readonly stats: WrappedUsageStats }
+  >();
+  const USAGE_CACHE_TTL_MS = 10 * 60_000;
+
   const readUsageStats = Effect.fn("WrappedService.readUsageStats")(function* (
+    cacheKey: string,
     input: WrappedSummaryInput,
   ) {
     if (input.includeUsage === false) {
@@ -1279,6 +1286,18 @@ const make = Effect.gen(function* () {
     }
 
     const startMs = yield* Clock.currentTimeMillis;
+    const maxAgeMs =
+      input.maxStaleMs !== undefined
+        ? Math.min(input.maxStaleMs, USAGE_CACHE_TTL_MS)
+        : USAGE_CACHE_TTL_MS;
+    const cached = usageCache.get(cacheKey);
+    if (cached && maxAgeMs > 0 && startMs - cached.cachedAtMs <= maxAgeMs) {
+      return {
+        stats: cached.stats,
+        usageMs: 0,
+      };
+    }
+
     const summary = yield* usageService
       .readSummary({
         sinceDay: UsageDay.make(`${input.year}-01-01`),
@@ -1295,12 +1314,16 @@ const make = Effect.gen(function* () {
         }),
       );
 
+    const stats =
+      summary === null ? emptyUsageStats("unavailable") : aggregateUsageSummaryForWrapped(summary);
+    const doneMs = yield* Clock.currentTimeMillis;
+    if (stats.status === "ok") {
+      usageCache.set(cacheKey, { cachedAtMs: doneMs, stats });
+    }
+
     return {
-      stats:
-        summary === null
-          ? emptyUsageStats("unavailable")
-          : aggregateUsageSummaryForWrapped(summary),
-      usageMs: Math.max(0, (yield* Clock.currentTimeMillis) - startMs),
+      stats,
+      usageMs: Math.max(0, doneMs - startMs),
     };
   });
 
@@ -1366,7 +1389,10 @@ const make = Effect.gen(function* () {
     const cacheKey = `${input.year}:${input.timeZone}`;
 
     const [sqliteResult, usageResult] = yield* Effect.all(
-      [getOrComputeSqliteStats(cacheKey, calendar, input.maxStaleMs), readUsageStats(input)],
+      [
+        getOrComputeSqliteStats(cacheKey, calendar, input.maxStaleMs),
+        readUsageStats(cacheKey, input),
+      ],
       { concurrency: 2 },
     );
 

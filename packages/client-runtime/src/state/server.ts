@@ -2079,7 +2079,7 @@ export function createServerEnvironmentAtoms<R, E>(
               ...input,
               provisional: false,
               awaitRefresh: true,
-              maxStaleMs: 0,
+              maxStaleMs,
             }),
           );
           return Exit.isSuccess(refreshed)
@@ -2114,7 +2114,7 @@ export function createServerEnvironmentAtoms<R, E>(
           ...fallbackBase,
           provisional: false,
           awaitRefresh: true,
-          maxStaleMs: 0,
+          maxStaleMs,
         }).pipe(
           Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
           Effect.orElseSucceed(() => provisionalUsage),

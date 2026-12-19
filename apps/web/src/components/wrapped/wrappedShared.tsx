@@ -69,7 +69,8 @@ export const HZ_CSS = `
 .hz-in{opacity:0;animation:hzIn 600ms ease var(--d,0ms) forwards;will-change:opacity}
 .hz-growx{transform:scale3d(0,1,1);transform-origin:left center;animation:hzGrowX 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
 .hz-growy{transform:scale3d(1,0,1);transform-origin:center bottom;animation:hzGrowY 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
-.hz-wipe{opacity:0;transform:scale3d(0,1,1);transform-origin:left center;animation:hzWipe 900ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
+.hz-bar{position:absolute;bottom:0;transform:scale3d(1,0,1);transform-origin:center bottom;animation:hzGrowY 680ms cubic-bezier(.16,1,.3,1) var(--d,0ms) forwards;will-change:transform}
+.hz-drop{opacity:0;transform:scale3d(1,0,1);transform-origin:center top;animation:hzDrop 780ms cubic-bezier(.16,1,.3,1) var(--d,0ms) forwards;will-change:transform,opacity}
 .hz-pop{opacity:0;transform:scale3d(.4,.4,1);animation:hzPop 420ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
 .hz-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:hzDraw 1000ms ${EASE} var(--d,0ms) forwards}
 .hz-lit{opacity:0;animation:hzLit 380ms ease-out var(--d,0ms) forwards;will-change:opacity}
@@ -82,7 +83,7 @@ export const HZ_CSS = `
 @keyframes hzOut{to{opacity:0}}
 @keyframes hzGrowX{to{transform:scale3d(1,1,1)}}
 @keyframes hzGrowY{to{transform:scale3d(1,1,1)}}
-@keyframes hzWipe{from{opacity:0;transform:scale3d(0,1,1)}30%{opacity:1}to{opacity:1;transform:scale3d(1,1,1)}}
+@keyframes hzDrop{from{opacity:0;transform:scale3d(1,0,1)}25%{opacity:1}to{opacity:1;transform:scale3d(1,1,1)}}
 @keyframes hzPop{to{opacity:1;transform:scale3d(1,1,1)}}
 @keyframes hzDraw{to{stroke-dashoffset:0}}
 @keyframes hzLit{to{opacity:1}}

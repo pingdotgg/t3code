@@ -629,27 +629,34 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
       </div>
 
       <div
-        className="hz-abs hz-growy"
-        style={{ left: 0, top: hy - maxH, width: w, height: maxH, ...d(360) }}
+        className="hz-abs"
+        aria-hidden="true"
+        style={{
+          left: 0,
+          top: hy - maxH,
+          width: w,
+          height: maxH,
+          contain: "layout style paint",
+        }}
       >
-        <div className="hz-wipe" style={d(360)}>
-          <svg width={w} height={maxH} viewBox={`0 0 ${w} ${maxH}`} aria-hidden="true">
-            {cadence.v.map((v, i) => {
-              const hh = Math.max(4, Math.round(v * maxH));
-              const dayKey = cadence.days[i] ?? `bar-${i}`;
-              return (
-                <rect
-                  key={dayKey}
-                  x={half(i * pitch + (pitch - bw) / 2)}
-                  y={maxH - hh}
-                  width={bw}
-                  height={hh}
-                  fill={cadence.top.has(i) ? COBALT : "#0E1015"}
-                />
-              );
-            })}
-          </svg>
-        </div>
+        {cadence.v.map((v, i) => {
+          const hh = Math.max(4, Math.round(v * maxH));
+          const dayKey = cadence.days[i] ?? `bar-${i}`;
+          const waveDelay = 200 + Math.round((i / Math.max(1, cadence.v.length - 1)) * 320);
+          return (
+            <div
+              key={dayKey}
+              className="hz-bar"
+              style={{
+                left: half(i * pitch + (pitch - bw) / 2),
+                width: bw,
+                height: hh,
+                background: cadence.top.has(i) ? COBALT : "#0E1015",
+                ...d(waveDelay),
+              }}
+            />
+          );
+        })}
       </div>
 
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
@@ -1913,8 +1920,8 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
 
       <div
-        className="hz-abs hz-wipe"
-        style={{ left: 0, top: hy + below, width: w, height: rows * rowPitch, ...d(620) }}
+        className="hz-abs hz-drop"
+        style={{ left: 0, top: hy + below, width: w, height: rows * rowPitch, ...d(540) }}
       >
         <svg
           width={w}
