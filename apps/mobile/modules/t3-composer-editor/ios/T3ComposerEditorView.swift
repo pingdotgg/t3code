@@ -358,14 +358,21 @@ private final class ComposerTextView: UITextView {
     for (index, provider) in providers.enumerated() {
       group.enter()
       if !provider.canLoadObject(ofClass: UIImage.self), let type = Self.pastedFileType(of: provider) {
-        let suggestedName = provider.suggestedName
-        _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
-          // The provider deletes its file when this handler returns.
-          let file = url.flatMap { Self.copyTemporaryFile($0, suggestedName: suggestedName, type: type) }
-          lock.lock()
-          files[index] = file
-          lock.unlock()
-          group.leave()
+        let load = { (suggestedName: String?) in
+          _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+            // The provider deletes its file when this handler returns.
+            let file = url.flatMap { Self.copyTemporaryFile($0, suggestedName: suggestedName, type: type) }
+            lock.lock()
+            files[index] = file
+            lock.unlock()
+            group.leave()
+          }
+        }
+        // Without a suggested name the loaded copy has a generic one, such as "PDF document.pdf".
+        if provider.suggestedName == nil, provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+          _ = provider.loadObject(ofClass: URL.self) { url, _ in load(url?.lastPathComponent) }
+        } else {
+          load(provider.suggestedName)
         }
         continue
       }
