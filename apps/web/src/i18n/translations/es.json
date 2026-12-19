@@ -20729,6 +20729,7 @@
   "66029954dc3532cb": "Servidores MCP",
   "1ed037385c0ab77b": "Servidores de este proyecto",
   "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "e3dc3aec2178d44a": "Iniciar con cada sesión de Claude",
   "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],

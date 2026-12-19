@@ -20853,6 +20853,7 @@
   "66029954dc3532cb": "Serveurs MCP",
   "1ed037385c0ab77b": "Serveurs de ce projet",
   "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
+  "e3dc3aec2178d44a": "Démarrer à chaque session Claude",
   "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
   "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],

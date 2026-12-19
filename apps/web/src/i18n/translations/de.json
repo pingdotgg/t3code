@@ -20817,6 +20817,7 @@
   "66029954dc3532cb": "MCP-Server",
   "1ed037385c0ab77b": "Server dieses Projekts",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "e3dc3aec2178d44a": "Mit jeder Claude-Sitzung starten",
   "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],

@@ -50,6 +50,7 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Switch } from "../ui/switch";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
@@ -397,6 +398,37 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>
+  );
+}
+
+function ServerStartup({
+  environmentId,
+  name,
+  disabled,
+}: {
+  environmentId: EnvironmentId;
+  name: string;
+  disabled: boolean;
+}) {
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const update = useAtomCommand(serverEnvironment.updateSettings);
+  const policy = useManagedPolicy(environmentId);
+  if (!settings?.mcpGatewayEnabled) return null;
+  return (
+    <label className="mt-1 flex w-fit items-center gap-2 text-xs text-muted-foreground">
+      <Switch
+        size="sm"
+        disabled={disabled || isManagedSettingPath(policy, "eagerMcpServers")}
+        checked={settings.eagerMcpServers?.includes(name) ?? false}
+        onCheckedChange={(eager) =>
+          void update({
+            environmentId,
+            input: { patch: { setMcpServerEager: { name, eager } } },
+          })
+        }
+      />
+      <T>Start with every Claude session</T>
+    </label>
   );
 }
 
@@ -965,6 +997,13 @@ function McpGatewayServerRow({
           )}
         >
           <ServerAddressText summary={server.summary} />
+          {canManage && config?.transport.type === "stdio" ? (
+            <ServerStartup
+              environmentId={environmentId}
+              name={server.name}
+              disabled={!canEdit || lockedReason !== undefined}
+            />
+          ) : null}
         </div>
 
         {noteBadge === null ? null : (
@@ -1356,6 +1395,17 @@ function AgentMcpServerRows({
                   <span className="block truncate text-xs leading-5 text-muted-foreground">
                     <T>SSE transport</T>
                   </span>
+                ) : null}
+                {!added &&
+                server.transport?.type === "stdio" &&
+                server.sources.some(
+                  (source) => source.driver === "claudeAgent" && source.project === undefined,
+                ) ? (
+                  <ServerStartup
+                    environmentId={environmentId}
+                    name={server.name}
+                    disabled={!canSwitch || off}
+                  />
                 ) : null}
               </div>
 

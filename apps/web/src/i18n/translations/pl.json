@@ -22279,6 +22279,7 @@
   "66029954dc3532cb": "Serwery MCP",
   "1ed037385c0ab77b": "Serwery tego projektu",
   "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "e3dc3aec2178d44a": "Uruchamiaj z każdą sesją Claude",
   "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],

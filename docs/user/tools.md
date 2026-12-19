@@ -70,6 +70,24 @@ With **Settings → Labs → MCP gateway** on, T3 Code signs in to such servers 
 that gets your servers reaches them through T3 Code, which keeps the sign-in out of the agent's
 config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
 
+The gateway can also start command servers on demand in Claude sessions. The first time you
+use a new or changed server in a project, Claude starts it as usual. After about 30 seconds,
+T3 Code starts a second copy in the background to learn its tools for all worktrees in the project.
+Later sessions see the saved tools immediately. After 15 minutes, or longer if the server requests
+it, the next session refreshes the list in the background. A change notification triggers this
+refresh sooner. After four hours without a refresh, Claude starts the server as usual.
+
+Each session starts its own process on first use and stops it when the session ends. A new
+session can still ask for consent when you use the tool.
+
+This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
+manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
+in Claude settings, Claude handles startup. The same applies when launch flags change which
+servers or settings Claude loads. Project and plugin servers stay with Claude. A subagent
+that uses the exact same command and arguments as a user server can lose access to that command.
+For these servers, or for one that must start right away to watch files or open a port, turn on
+**Start with every Claude session** in Settings → Tools.
+
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
 
