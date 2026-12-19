@@ -208,6 +208,9 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
+  // How much of the list's bottom the resting composer covers: from its top edge down to this
+  // view's bottom, so the gap it keeps above the navigation bar counts too. Overlays in the upper
+  // half, such as the browser float, cover no part of the end of the list.
   private fun computeComposerOverlayHeightPx(): Int {
     var maxOverlay = 0
     for (i in 0 until childCount) {
@@ -217,7 +220,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
       if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
-        maxOverlay = max(maxOverlay, childHeight)
+        val top = child.top.takeIf { child.height > 0 } ?: (height - childHeight)
+        if (top + childHeight / 2 > height / 2) maxOverlay = max(maxOverlay, height - top)
       }
     }
     return maxOverlay
