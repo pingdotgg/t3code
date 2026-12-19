@@ -5,7 +5,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 
-import * as NativeWebSocket from "./nativeWebSocket.ios";
+import * as NativeWebSocket from "./nativeWebSocket";
 
 function setup() {
   const listeners = new Map<string, (event: never) => void>();

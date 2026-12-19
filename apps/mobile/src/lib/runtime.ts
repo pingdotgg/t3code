@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import { Platform } from "react-native";
 
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 
@@ -19,7 +20,16 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+// React Native Android reads cookies through WebView's CookieManager unless credentials is "omit",
+// which loads Android System WebView on the first request. Remote requests authenticate with
+// headers and never use cookies.
+const remoteFetch: typeof fetch =
+  Platform.OS === "android"
+    ? (input, init) =>
+        fetch(input, init?.credentials === undefined ? { ...init, credentials: "omit" } : init)
+    : fetch;
+
+const layerHttpClient = layerRemoteHttpClient(remoteFetch);
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
