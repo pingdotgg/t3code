@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -393,10 +394,35 @@ function withoutMarkup(body: string): string {
   return parts.join("\n");
 }
 
+// The notifier quotes Markdown source: a comment used as a code example is visible to the reviewer.
+function withoutHiddenComments(body: string): string {
+  if (!body.includes("<!--") || !body.includes("-->")) return body;
+  const comment = /<!--[\s\S]*?-->/g;
+  // Most bookkeeping has no Markdown code or escapes to distinguish from HTML.
+  if (!/[`~\\\t]| {4}/.test(body)) return body.replaceAll(comment, " ");
+
+  const tree = parseMarkdownWithMath(body);
+  const offset = body.startsWith("\uFEFF") ? 1 : 0;
+  let text = "";
+  let from = 0;
+  const visit = (node: (typeof tree)["children"][number]): void => {
+    if (node.type === "html" && node.value.includes("<!--") && node.position) {
+      const { start, end } = node.position;
+      if (start.offset === undefined || end.offset === undefined) return;
+      const at = start.offset + offset;
+      const until = end.offset + offset;
+      text += body.slice(from, at) + body.slice(at, until).replaceAll(comment, " ");
+      from = until;
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  };
+  tree.children.forEach(visit);
+  return text + body.slice(from);
+}
+
 function snippet(body: string): string {
-  const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
-    .replaceAll(/\s+/g, " ")
-    .trim();
+  const text = withoutMarkup(withoutHiddenComments(body)).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(SNIPPET_LENGTH - 4);

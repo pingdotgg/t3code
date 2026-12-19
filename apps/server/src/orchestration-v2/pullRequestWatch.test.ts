@@ -748,6 +748,16 @@ describe("evaluatePullRequestWatch", () => {
 
   it.each([
     [
+      "a literal inline comment and hidden bookkeeping",
+      "Use `<!-- keep -->`, <!-- internal --> then retry.",
+      "Use `<!-- keep -->`, then retry.",
+    ],
+    [
+      "fenced and indented code beside a multiline hidden comment",
+      "~~~html\n<!-- keep -->\n~~~\n\n    <!-- keep too -->\n\n<!-- hidden\n\n```html\nsecret\n```\n-->\nDone.",
+      "~~~html <!-- keep --> ~~~ <!-- keep too --> Done.",
+    ],
+    [
       "a bot's leading badge",
       '<a href="https://app.coderabbit.ai/change-stack/o/r/pull/1?cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://coderabbit.ai/badge-dark.svg"><img alt="Severity > `Minor`" src="https://coderabbit.ai/badge.svg"></picture></a>\r\n\r\n_⚠️ Potential issue_ | _🟠 Major_\r\n\r\n**Guard the empty list.**',
       "_⚠️ Potential issue_ | _🟠 Major_ **Guard the empty list.**",
