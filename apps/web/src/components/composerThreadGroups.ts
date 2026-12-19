@@ -111,7 +111,11 @@ export function reconcileThreadGroups(state: EditorState, groupOf: GroupOf): Tra
     if (threadChips < 2) return false;
     let text = "";
     const spans: ChildSpan[] = [];
+    let previous: ProseMirrorNode | null = null;
     block.forEach((child, offset) => {
+      // A change of formatting ends a run too, so **A** B C still groups B and C.
+      if (previous && !Mark.sameSet(previous.marks, child.marks)) text += "\n";
+      previous = child;
       // Any other atom or a line break ends a run.
       const piece = child.isText
         ? child.text!
@@ -134,7 +138,6 @@ export function reconcileThreadGroups(state: EditorState, groupOf: GroupOf): Tra
         continue;
       }
       if (inCode(first.node.marks)) continue;
-      if (!inRun.every((span) => Mark.sameSet(span.node.marks, first.node.marks))) continue;
       replacements.push({
         from: first.pos,
         to: last.pos + last.node.nodeSize,

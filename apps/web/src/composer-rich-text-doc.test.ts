@@ -857,6 +857,11 @@ describe("thread group chips", () => {
     expect(chipsOf(merged.doc)).toEqual([["thread-group", "Agent demo"]]);
     expect(serializeEditorDoc(merged.doc).value).toBe(bold);
     expect(reconcileThreadGroups(stateOf(`**${ref("a")}** ${ref("b")}`), group)).toBeNull();
+    const mixed = stateOf(`**${ref("a")}** ${ref("b")} ${ref("c")}`);
+    expect(chipsOf(mixed.apply(reconcileThreadGroups(mixed, group)!).doc)).toEqual([
+      ["thread", "Ticket a"],
+      ["thread-group", "Agent demo"],
+    ]);
 
     const code = [schema.marks.code!.create()];
     const chip = (id: string) =>
