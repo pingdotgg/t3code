@@ -1231,6 +1231,20 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
         `${TASKKILL} /PID 4242 /F`,
       ]);
+
+      // A repair stops such a launcher too, so it must register the deleted task to start again.
+      const orphan = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      orphan.exec("BEGIN EXCLUSIVE");
+      control.launcher = orphan;
+      delete control.task;
+      commands.length = 0;
+
+      const repaired = yield* service.withStopped(Effect.succeed("repaired")).pipe(Effect.exit);
+      if (orphan.isOpen) orphan.close();
+
+      expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
     }),
   );
 

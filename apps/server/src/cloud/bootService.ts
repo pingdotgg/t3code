@@ -486,6 +486,8 @@ export interface WindowsSession {
 interface WindowsTaskSteps {
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
+  /** Enables the task, registering it again if it was deleted. */
+  readonly enable: Effect.Effect<void, BootServiceCommandError>;
   /** Ends the task and waits for its launcher to exit; Task Scheduler does not wait. */
   readonly stopLauncher: Effect.Effect<void, BootServiceCommandError>;
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
@@ -529,11 +531,7 @@ function schtasksManager(input: {
     // Registration also enables the task.
     activate: [register, run],
     restart: [
-      {
-        step: "enabling the scheduled task",
-        command: schtasks,
-        args: ["/Change", ...task, "/ENABLE"],
-      },
+      { step: "enabling the scheduled task", run: input.steps.enable },
       { ...run, step: "restarting the service after a failed update" },
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
@@ -1005,11 +1003,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const schtasks = schtasksPath(windowsSession.systemRoot);
   const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  /** Runs a command that changes the task; a task that is not registered has nothing to change. */
+  /**
+   * Runs a command that changes the task. A task that is not registered has nothing to change,
+   * unless `registerIfMissing`: then the installed unit registers it again.
+   */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
     verb: string,
     flag: string,
+    registerIfMissing = false,
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
@@ -1023,7 +1025,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.mapError(toError));
-    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) return;
+    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) {
+      if (registerIfMissing) {
+        yield* runStep("registering the scheduled task", schtasks, [
+          "/Create",
+          "/XML",
+          unitPath,
+          ...windowsTask,
+          "/F",
+        ]);
+      }
+      return;
+    }
     return yield* new BootServiceCommandError({
       step,
       exitCode: Number(changed.code),
@@ -1130,6 +1143,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               session: windowsSession,
               steps: {
                 disable: disableWindowsTask,
+                // A repair can stop a launcher whose task was deleted; starting it again needs one.
+                enable: changeWindowsTask(
+                  "enabling the scheduled task",
+                  "/Change",
+                  "/ENABLE",
+                  true,
+                ),
                 stopLauncher: stopWindowsLauncher,
                 remove: changeWindowsTask("removing the scheduled task", "/Delete", "/F"),
               },
