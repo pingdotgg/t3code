@@ -256,6 +256,18 @@ const isolateOverlayKey = (event: KeyboardEvent): void => {
 for (const type of ["keydown", "keypress", "keyup"] as const)
   window.addEventListener(type, isolateOverlayKey, true);
 
+// Registered before page scripts so page capture listeners (e.g. canvas/SVG editors) cannot
+// intercept clicks or drags while an annotation session is active.
+const isolatePageMouseEvent = (event: MouseEvent): void => {
+  if (!activeSession) return;
+  if (event.target instanceof Element && isAnnotationNode(event.target)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+
+for (const type of ["mousedown", "mousemove", "mouseup", "click", "dblclick"] as const)
+  window.addEventListener(type, isolatePageMouseEvent, { capture: true, passive: false });
+
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
 ipcRenderer.on(
   THUMB_PRESS_CHANNEL,
@@ -398,15 +410,23 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
       // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
       if (style.display !== "contents") {
         const bounds = ancestor.getBoundingClientRect();
-        const clipLeft = bounds.left + ancestor.clientLeft;
-        const clipTop = bounds.top + ancestor.clientTop;
+        // SVG ancestors without a CSS layout box (such as nested <svg> or <g> with overflow: hidden)
+        // report 0 for clientWidth/clientHeight in Chromium; keep valid client dimensions when
+        // present (e.g. outer <svg> with borders) and fall back to bounding-box dimensions otherwise.
+        const isSvg = ancestor instanceof SVGElement;
+        const useBoundsWidth = isSvg && ancestor.clientWidth === 0;
+        const useBoundsHeight = isSvg && ancestor.clientHeight === 0;
+        const clipLeft = bounds.left + (useBoundsWidth ? 0 : ancestor.clientLeft);
+        const clipTop = bounds.top + (useBoundsHeight ? 0 : ancestor.clientTop);
+        const clipWidth = useBoundsWidth ? bounds.width : ancestor.clientWidth;
+        const clipHeight = useBoundsHeight ? bounds.height : ancestor.clientHeight;
         if (style.overflowX !== "visible") {
           left = Math.max(left, clipLeft);
-          right = Math.min(right, clipLeft + ancestor.clientWidth);
+          right = Math.min(right, clipLeft + clipWidth);
         }
         if (style.overflowY !== "visible") {
           top = Math.max(top, clipTop);
-          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+          bottom = Math.min(bottom, clipTop + clipHeight);
         }
       }
       if (isTopLayer(ancestor)) break;
@@ -1618,8 +1638,18 @@ function startAnnotation(
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {
+    const isStandaloneSvgRoot = (element: Element): element is SVGSVGElement =>
+      element instanceof SVGSVGElement && !(element.parentElement instanceof SVGElement);
     const candidates = Array.from(document.querySelectorAll("body *"))
       .filter((element) => !isAnnotationNode(element))
+      // Let marquee drags over SVG/canvas surfaces (e.g. Google Slides, Figma) fall back to a
+      // clean region box instead of selecting internal SVG primitives, nested SVG viewports, or
+      // the whole canvas.
+      .filter(
+        (element) =>
+          !(element instanceof HTMLCanvasElement) &&
+          !(element instanceof SVGElement && !isStandaloneSvgRoot(element)),
+      )
       .map((element) => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect: candidate }) => {
         if (candidate.width < 2 || candidate.height < 2) return false;
@@ -1631,6 +1661,16 @@ function startAnnotation(
         );
       })
       .filter(({ element, rect: candidate }) => {
+        if (isStandaloneSvgRoot(element)) {
+          // Select standalone SVG icons when fully enclosed, while letting drags inside a
+          // large SVG drawing surface fall back to a clean region box.
+          return (
+            candidate.left >= rect.x &&
+            candidate.right <= rect.x + rect.width &&
+            candidate.top >= rect.y &&
+            candidate.bottom <= rect.y + rect.height
+          );
+        }
         const centerX = candidate.left + candidate.width / 2;
         const centerY = candidate.top + candidate.height / 2;
         return (
@@ -1755,12 +1795,6 @@ function startAnnotation(
     updateStatus();
   };
 
-  const onClick = (event: MouseEvent): void => {
-    if (isAnnotationNode(event.target as Element)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
   const stopAtOverlay = (event: Event): void => event.stopPropagation();
   // Focus moving from the page into the overlay targets the page element, so the host never sees it.
   const onFocusOutToOverlay = (event: FocusEvent): void => {
@@ -1827,7 +1861,6 @@ function startAnnotation(
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointerup", onPointerUp, true);
     window.removeEventListener("pointerout", onPointerOut, true);
-    window.removeEventListener("click", onClick, true);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("keydown", onKeyDown, true);
@@ -1995,7 +2028,6 @@ function startAnnotation(
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
-  window.addEventListener("click", onClick, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
   window.addEventListener("keydown", onKeyDown, { capture: true });
