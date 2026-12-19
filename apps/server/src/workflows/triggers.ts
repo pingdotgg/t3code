@@ -178,7 +178,13 @@ export const issuesOpened = (options: {
   readonly query?: string;
 }): Trigger<Issue> => {
   checkOptions("issues.opened", options, ["project", "labels", "query"]);
-  return { kind: "issues", id: openedId("issues", options), ...options };
+  const labels = options.labels === undefined ? undefined : [...options.labels];
+  return {
+    kind: "issues",
+    id: openedId("issues", { ...options, labels }),
+    ...options,
+    ...(labels === undefined ? {} : { labels }),
+  };
 };
 
 /**
