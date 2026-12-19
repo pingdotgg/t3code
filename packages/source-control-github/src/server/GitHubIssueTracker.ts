@@ -14,6 +14,7 @@ import {
   IssueTrackerError,
   type IssueInvolvementFilter,
   type IssueTrackerApi,
+  type IssueScopeTarget,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as GitHubRest from "./GitHubRest.ts";
@@ -141,6 +142,7 @@ const group = GraphQLGroup.merge(
 
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
+  const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
   const client = yield* GraphQLClient.make(group).pipe(Effect.provide(GitHubGraphQlClient.layer));
 
   const fail =
@@ -232,7 +234,7 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  return {
+  const tracker = {
     kind: KIND,
     capabilities: CAPABILITIES,
 
@@ -597,5 +599,37 @@ export const make = Effect.gen(function* () {
             : Effect.succeed(toIssueCandidates(repository)),
         ),
       ),
+  } satisfies IssueTrackerApi;
+
+  // Keep verification, pagination, fallbacks and writes under the same repository account.
+  const inRepository =
+    <I extends IssueScopeTarget, A>(call: (input: I) => Effect.Effect<A, IssueTrackerError>) =>
+    (input: I) =>
+      policy.withRepositoryAccount({ host: input.host, repository: input.scope }, call(input));
+
+  return {
+    kind: KIND,
+    capabilities: CAPABILITIES,
+    withCredentialScope: ({ host, scope }, read) =>
+      policy.withRepositoryAccount(
+        { host, repository: scope },
+        Effect.flatMap(GitHubRequestPolicy.GitHubCredentialRepository, (selected) =>
+          // GitHub can refuse the app and retry with the user's credential. The
+          // app fingerprint alone cannot identify who served the result.
+          read(selected?.held?.source === "app" ? null : (selected?.held?.fingerprint ?? null)),
+        ),
+      ),
+    getViewer: inRepository(tracker.getViewer),
+    listIssues: inRepository(tracker.listIssues),
+    getIssue: inRepository(tracker.getIssue),
+    getIssueLink: inRepository(tracker.getIssueLink),
+    getComments: inRepository(tracker.getComments),
+    create: inRepository(tracker.create),
+    comment: inRepository(tracker.comment),
+    update: inRepository(tracker.update),
+    setState: inRepository(tracker.setState),
+    setReaction: inRepository(tracker.setReaction),
+    listTemplates: inRepository(tracker.listTemplates),
+    listCandidates: inRepository(tracker.listCandidates),
   } satisfies IssueTrackerApi;
 });
