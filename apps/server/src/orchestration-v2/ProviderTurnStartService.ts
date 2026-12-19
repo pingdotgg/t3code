@@ -2896,28 +2896,43 @@ export const layer: Layer.Layer<
         acceptedAttempts,
         nativeInputRunIds,
         legacyInputRunIds,
+        missedRunIds,
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      // A provider switch hands history over as text only, so files from a request the old
-      // provider never answered (e.g. a voice note that hit a usage limit) ride on this prompt.
+      // A provider switch hands history over as text only, so files from a request another
+      // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
+      // prompt. A handoff whose own prompt was never accepted still owes them, even once injected.
       const unansweredRunIds = new Set(
-        effectiveHandoffs.flatMap((handoff) => {
+        [
+          ...effectiveHandoffs,
+          ...projection.contextHandoffs.filter((handoff) => missedRunIds.has(handoff.targetRunId)),
+        ].flatMap((handoff) => {
           if (
             handoff.threadId !== projection.thread.id ||
-            handoff.toProviderThreadId !== providerThread.id ||
-            handoff.fromProviderThreadIds.includes(providerThread.id)
+            handoff.toProviderThreadId !== providerThread.id
           )
             return [];
+          // Merge-back ranges number another thread's runs; matching source provider threads
+          // keeps them, and the destination's own runs, out.
           const covered = projection.runs.filter(
             (source) =>
               source.ordinal >= handoff.coveredRunOrdinals.from &&
               source.ordinal <= handoff.coveredRunOrdinals.to &&
-              source.ordinal < run.ordinal,
+              source.ordinal < run.ordinal &&
+              source.providerThreadId !== null &&
+              source.providerThreadId !== providerThread.id &&
+              handoff.fromProviderThreadIds.includes(source.providerThreadId),
           );
           const lastAnswered = Math.max(
             0,
-            ...covered.filter((source) => source.status === "completed").map((s) => s.ordinal),
+            ...covered
+              .filter(
+                (source) =>
+                  source.status === "completed" &&
+                  !slashCommandMessageIds.has(source.userMessageId),
+              )
+              .map((source) => source.ordinal),
           );
           return covered
             .filter(

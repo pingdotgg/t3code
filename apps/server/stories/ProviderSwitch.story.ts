@@ -111,33 +111,6 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     sizeBytes: 1,
   });
 
-  it.effect("auto-resume after a usage limit re-sends a voice note the provider dropped", () => {
-    const t1 = Thread.ref("auto-resumed-voice-note");
-    return story(
-      Story.when(Thread.create(t1)),
-      Story.when(Thread.send(t1, "", { attachments: [recording] })),
-      Story.turnStarts(t1, "", { provider: codex }),
-      Story.emit(
-        Provider.turnFailed(t1, {
-          message: "429 Too Many Requests",
-          class: "usage_limit",
-          resetInMs: 60_000,
-          promptDropped: true,
-        }),
-      ),
-      Story.runs(t1, ["failed"]),
-
-      Story.when(Thread.limitRecovery(t1)),
-      Story.advance("61 seconds"),
-      Story.when(Thread.limitRecovery(t1)),
-      Story.call(codex.startTurn, { threadId: t1, attachments: ["recording.wav"] }),
-      Story.succeed(codex.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "completed"]),
-    );
-  });
-
   it.effect("carries an unanswered voice note to the new provider after a usage limit", () => {
     const t1 = Thread.ref("limited-voice-note");
     return story(

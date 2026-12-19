@@ -23,8 +23,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
-import { threadShellFromProjection } from "../../src/orchestration-v2/ProjectionStore.ts";
-import { limitRecoveryCommand } from "../../src/orchestration-v2/usageLimitRecovery.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
@@ -786,21 +784,6 @@ export const Thread = {
         checkpointId: checkpoint.id,
         ...(options.restoreFiles === undefined ? {} : { restoreFiles: options.restoreFiles }),
       };
-    }),
-  }),
-
-  /** One usage-limit recovery sweep: arms auto-resume, or sends the resume once the limit resets. */
-  limitRecovery: (threadId: ThreadId): CommandBuilder => ({
-    _tag: "CommandBuilder",
-    label: "usage-limit recovery",
-    threadId,
-    build: Effect.fn("Story.Thread.limitRecovery")(function* (ctx, tid) {
-      const shell = threadShellFromProjection(yield* projectionOf(ctx.orchestrator, tid));
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
-      return yield* orFail(
-        limitRecoveryCommand(shell, true, now) ?? undefined,
-        `Thread.limitRecovery: ${tid} has nothing to recover`,
-      );
     }),
   }),
 

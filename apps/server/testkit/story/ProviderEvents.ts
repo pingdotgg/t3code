@@ -527,7 +527,6 @@ export const ProviderEvents = {
       readonly code?: string;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
-      readonly promptDropped?: true;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
     },
@@ -547,7 +546,6 @@ export const ProviderEvents = {
               runOrdinal: turn.runOrdinal,
               failureItemOrdinal: turn.runOrdinal * 100 + 99,
               status: "failed",
-              ...(input.promptDropped === undefined ? {} : { promptDropped: true }),
               failure: {
                 class: input.class ?? "provider_error",
                 message: input.message,
