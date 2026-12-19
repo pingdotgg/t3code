@@ -4653,6 +4653,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           assistantMessages(harness).map((e) => e.message.text),
           ["Checking the sources", ...kept],
         );
+        // A streamed draft shows through its turn item, so a superseded one must end withdrawn.
+        const superseded = drafts.flatMap((text, index) =>
+          text !== "" && !kept.includes(text) && completed !== `draft-${index + 1}`
+            ? [`draft-${index + 1}`]
+            : [],
+        );
+        assert.deepEqual(
+          harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "assistant_message" &&
+              superseded.includes(item.nativeItemRef?.nativeId ?? "")
+                ? [[item.nativeItemRef?.nativeId, item.status, item.text]]
+                : [],
+            ),
+          superseded.map((id) => [id, "cancelled", ""]),
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
