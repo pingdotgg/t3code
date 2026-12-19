@@ -330,6 +330,13 @@ describe("Regressions: Provider turn startup", () => {
         openError(true),
         Story.advance("2 seconds"),
         assertStartupFailure(thread, "Provider session failed to open"),
+        Story.projection(thread, ({ turnItems }) => {
+          const item = turnItems.findLast((candidate) => candidate.type === "error");
+          assert.equal(
+            item?.type === "error" ? item.failure?.message : undefined,
+            "Sign in to Codex in Settings, then send your message again.",
+          );
+        }),
       );
     },
   );

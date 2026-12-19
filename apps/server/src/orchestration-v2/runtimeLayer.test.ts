@@ -88,7 +88,11 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
+import {
+  CheckpointRollbackExecutionError,
+  ROLLBACK_FAILED_MESSAGE,
+  rollbackFailureClientMessage,
+} from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -118,7 +122,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
@@ -1294,6 +1298,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           }),
       };
     });
+
+  it.effect("tells the user to sign in when a rollback cannot open a signed-out session", () =>
+    Effect.sync(() => {
+      const providerSessionId = ProviderSessionId.make("rollback-sign-in");
+      const rollbackError = (requiresSignIn: boolean) =>
+        new CheckpointRollbackExecutionError({
+          reason: "unexpected-failure",
+          threadId: ThreadId.make("rollback-sign-in"),
+          providerThreadId: ProviderThreadId.make("rollback-sign-in"),
+          checkpointId: CheckpointId.make("rollback-sign-in"),
+          cause: new ProviderSessionManager.ProviderSessionOpenError({
+            instanceId: ProviderInstanceId.make("antigravity"),
+            providerSessionId,
+            cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: ProviderDriverKind.make("antigravity"),
+              providerSessionId,
+              ...(requiresSignIn ? { requiresSignIn: true } : {}),
+            }),
+          }),
+        });
+      assert.equal(
+        rollbackFailureClientMessage(rollbackError(true)),
+        "Sign in to Antigravity in Settings, then try again.",
+      );
+      assert.equal(rollbackFailureClientMessage(rollbackError(false)), ROLLBACK_FAILED_MESSAGE);
+    }),
+  );
 
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {
