@@ -15,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -77,45 +78,56 @@ const forkRunnerLayer = layerQueryRunner.pipe(
   Layer.provide(Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined })),
 );
 
-it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-fork-config-",
-      });
-      const projectDir = yield* writeClaudeSession(configDir);
-      const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
-      const inProcessFork = vi.spyOn(ClaudeSdk, "forkSession");
-      yield* Effect.addFinalizer(() => Effect.sync(() => inProcessFork.mockRestore()));
+it.effect.each(["the instance's own", "the server's"])(
+  "forks a session stored under %s CLAUDE_CONFIG_DIR in the history worker",
+  (owner) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-fork-config-",
+        });
+        const projectDir = yield* writeClaudeSession(configDir);
+        const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
+        const inProcessFork = vi.spyOn(ClaudeSdk, "forkSession");
+        yield* Effect.addFinalizer(() => Effect.sync(() => inProcessFork.mockRestore()));
 
-      const runner = yield* ClaudeAgentSdkQueryRunner;
-      const forked = yield* runner.forkSession({
-        sessionId: FORK_SESSION_ID,
-        options: { dir: "/repo" },
-        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
-        threadId: ThreadId.make("thread-fork-config-dir"),
-        providerSessionId: ProviderSessionId.make("session-fork-config-dir"),
-      });
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        const forked = yield* runner
+          .forkSession({
+            sessionId: FORK_SESSION_ID,
+            options: { dir: "/repo" },
+            environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+            threadId: ThreadId.make("thread-fork-config-dir"),
+            providerSessionId: ProviderSessionId.make("session-fork-config-dir"),
+          })
+          .pipe(
+            owner === "the server's"
+              ? Effect.provideService(HostProcess.Environment, {
+                  ...process.env,
+                  CLAUDE_CONFIG_DIR: configDir,
+                })
+              : identity,
+          );
 
-      assert.notEqual(forked.sessionId, FORK_SESSION_ID);
-      const transcript = yield* fileSystem.readFileString(
-        path.join(projectDir, `${forked.sessionId}.jsonl`),
-      );
-      assert.include(transcript, '"content":"hello"');
-      assert.include(transcript, '"text":"hi"');
-      const inheritedHead = transcript
-        .trim()
-        .split("\n")
-        .findLast((line) => line.includes('"type":"assistant"'))
-        ?.match(/"uuid"\s*:\s*"([^"]+)"/)?.[1];
-      assert.isString(inheritedHead);
-      assert.equal(forked.headMessageId, inheritedHead);
-      assert.equal((yield* HostProcess.Environment).CLAUDE_CONFIG_DIR, hostConfigDir);
-      assert.equal(inProcessFork.mock.calls.length, 0);
-    }).pipe(Effect.provide(forkRunnerLayer)),
-  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        assert.notEqual(forked.sessionId, FORK_SESSION_ID);
+        const transcript = yield* fileSystem.readFileString(
+          path.join(projectDir, `${forked.sessionId}.jsonl`),
+        );
+        assert.include(transcript, '"content":"hello"');
+        assert.include(transcript, '"text":"hi"');
+        const inheritedHead = transcript
+          .trim()
+          .split("\n")
+          .findLast((line) => line.includes('"type":"assistant"'))
+          ?.match(/"uuid"\s*:\s*"([^"]+)"/)?.[1];
+        assert.isString(inheritedHead);
+        assert.equal(forked.headMessageId, inheritedHead);
+        assert.equal((yield* HostProcess.Environment).CLAUDE_CONFIG_DIR, hostConfigDir);
+        assert.equal(inProcessFork.mock.calls.length, 0);
+      }).pipe(Effect.provide(forkRunnerLayer)),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect("forked Claude sessions keep their compaction chain", () =>
   Effect.scoped(
