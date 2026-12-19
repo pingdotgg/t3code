@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
-import { stubGlobal } from "../../test/render";
+import { fakeTimers, stubGlobal } from "../../test/render";
 
 it("records from the chosen microphone, cancels an unanswered prompt, and stops a late stream", async () => {
   let grantPermission!: (media: MediaStream) => void;
@@ -56,6 +56,12 @@ async function recordingMicrophone() {
   const resources = new DisposableStack();
   const track = Object.assign(new EventTarget(), { stop: vi.fn() });
   let context: (EventTarget & { state: AudioContextState }) | undefined;
+  type Port = {
+    onmessage?: (event: { data: Float32Array | "stopped" }) => void;
+    postMessage: (message: string) => void;
+    close: () => void;
+  };
+  let port: Port | undefined;
   resources.use(
     stubGlobal(
       "AudioContext",
@@ -81,7 +87,15 @@ async function recordingMicrophone() {
     stubGlobal(
       "AudioWorkletNode",
       class {
-        port = { postMessage() {}, close() {} };
+        port: Port = {
+          postMessage: (message) => {
+            if (message === "stop") this.port.onmessage?.({ data: "stopped" });
+          },
+          close() {},
+        };
+        constructor() {
+          port = this.port;
+        }
         connect() {}
         disconnect() {}
       },
@@ -102,11 +116,14 @@ async function recordingMicrophone() {
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
+  resources.use(fakeTimers());
   return {
     track,
     context: context!,
     onError,
     cancel: capture.cancelRecording,
+    recorder: capture.recorder,
+    speak: (samples: number) => port!.onmessage?.({ data: new Float32Array(samples) }),
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
@@ -114,7 +131,30 @@ async function recordingMicrophone() {
 it("reports a failure when the microphone track mutes mid-recording", async () => {
   using microphone = await recordingMicrophone();
   microphone.track.dispatchEvent(new Event("mute"));
-  await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
+  expect(microphone.onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1_000);
+  expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
+});
+
+it("keeps speech from both sides of a brief mute, and reports a track that ends at once", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.speak(1_600);
+  microphone.track.dispatchEvent(new Event("mute"));
+  microphone.track.dispatchEvent(new Event("unmute"));
+  vi.advanceTimersByTime(5_000);
+  microphone.speak(800);
+  expect(microphone.onError).not.toHaveBeenCalled();
+  await microphone.recorder.stop();
+  const saved = await fetch(microphone.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(saved.byteLength).toBe(2_400 * Float32Array.BYTES_PER_ELEMENT);
+
+  using ending = await recordingMicrophone();
+  ending.track.dispatchEvent(new Event("ended"));
+  expect(ending.onError).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ code: "microphone-disconnected" }),
+  );
 });
 
 it("reports a failure when the audio context stops running mid-recording", async () => {
