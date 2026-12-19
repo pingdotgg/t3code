@@ -1,14 +1,17 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
+import type { StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
 
-// The bot folder's hooks own both files. T3 only reads them, so a format it does not know
-// shows as unreadable (to-dos) or as no link (runs) instead of failing.
+// The bot folder's hooks own these files. T3 only reads them, so a format it does not know
+// shows as unreadable (to-dos, questions) or as no link (runs) instead of failing.
 export const BOT_TODO_FILE = "TODO.json";
+export const BOT_QUESTIONS_FILE = "QUESTIONS.json";
 export const botTodoRunsFile = (todoId: string) => `workspace/tracking/${todoId}.json`;
 
 const BotTodoRecord = Schema.Struct({
@@ -99,8 +102,164 @@ export function parseBotTodoRuns(contents: string): ReadonlyArray<BotTodoRun> {
   });
 }
 
-/** The bot's work panel shows its to-do list or the agents it started, one tab at a time. */
-export const BotWorkTab = Schema.Literals(["todos", "coding"]);
+const BotQuestionRecord = Schema.Struct({
+  id: Schema.Union([Schema.String, Schema.Number]),
+  text: Schema.String,
+  options: Schema.Array(Schema.String),
+  /** One of `options`, picked for the owner until they pick another. */
+  recommended: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  status: Schema.Literals(["pending", "answered", "cancelled"]),
+  answer: Schema.NullOr(Schema.String),
+  askedAt: Schema.String,
+  resolvedAt: Schema.NullOr(Schema.String),
+  closeReason: Schema.NullOr(Schema.String),
+});
+export type BotQuestion = typeof BotQuestionRecord.Type;
+
+const decodeQuestions = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ version: Schema.Literal(1), questions: Schema.Array(BotQuestionRecord) }),
+  ),
+);
+
+export interface BotQuestionGroups {
+  /** In the bot's order. */
+  readonly pending: ReadonlyArray<BotQuestion>;
+  /** Answered and cancelled, the last closed first. */
+  readonly closed: ReadonlyArray<BotQuestion>;
+}
+
+/** Null when the contents are not the question list this build knows. */
+export function parseBotQuestionGroups(contents: string): BotQuestionGroups | null {
+  const file = Option.getOrNull(decodeQuestions(contents));
+  if (file === null) return null;
+  const closedAt = (question: BotQuestion) => Date.parse(question.resolvedAt ?? question.askedAt);
+  return {
+    pending: file.questions.filter((question) => question.status === "pending"),
+    closed: file.questions
+      .filter((question) => question.status !== "pending")
+      .sort((left, right) => closedAt(right) - closedAt(left)),
+  };
+}
+
+/**
+ * The question list in a read of the bot folder's file: empty while the bot has asked nothing,
+ * since it writes the file with its first question, and null when the format is unknown.
+ */
+export function botQuestionGroupsOf(file: {
+  readonly contents: string;
+  readonly exists?: boolean | undefined;
+}): BotQuestionGroups | null {
+  return file.exists === false
+    ? { pending: [], closed: [] }
+    : parseBotQuestionGroups(file.contents);
+}
+
+export const botQuestionKey = (question: BotQuestion) => String(question.id);
+
+/** Open questions the owner has not answered here; a sent answer only waits for the bot. */
+export function botQuestionsWaiting(groups: BotQuestionGroups | null, drafts: BotQuestionDrafts) {
+  return (
+    groups?.pending.filter((question) => drafts.get(botQuestionKey(question))?.sent === undefined)
+      .length ?? 0
+  );
+}
+
+/** What the owner has done with one pending question on this device, before the bot records it. */
+export interface BotQuestionDraft {
+  readonly choice?: string;
+  /** The owner's own answer, which wins over any option while it has text. */
+  readonly custom?: string;
+  /** Left out of the next send. */
+  readonly skipped?: boolean;
+  /** The answer already sent, kept until the bot's list closes the question. */
+  readonly sent?: string;
+}
+
+type BotAnswerBatch = ReadonlyArray<{ readonly question: BotQuestion; readonly answer: string }>;
+
+/** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
+export function withBotAnswersSent(drafts: BotQuestionDrafts, batch: BotAnswerBatch) {
+  const next = new Map(drafts);
+  for (const { question, answer } of batch) {
+    const key = botQuestionKey(question);
+    next.set(key, { ...next.get(key), sent: answer });
+  }
+  return next;
+}
+
+/** Unlocks sent questions with the picks they had, for a send that failed or never reached the bot. */
+export function withoutBotAnswersSent(drafts: BotQuestionDrafts, keys: Iterable<string>) {
+  const next = new Map(drafts);
+  for (const key of keys) {
+    const { sent: _sent, ...picks } = next.get(key) ?? {};
+    next.set(key, picks);
+  }
+  return next;
+}
+
+export type BotQuestionDrafts = ReadonlyMap<string, BotQuestionDraft>;
+
+/** Kept for the session, so closing the bot's pane or drawer keeps the owner's picks. */
+export const botQuestionDraftsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<BotQuestionDrafts>(new Map()).pipe(Atom.keepAlive),
+);
+
+/** The answer the next send carries, or null when this question is left out of it. */
+export function botQuestionAnswer(
+  question: BotQuestion,
+  draft: BotQuestionDraft | undefined,
+): string | null {
+  if (draft?.skipped || draft?.sent !== undefined) return null;
+  const custom = draft?.custom?.trim() ?? "";
+  if (custom.length > 0) return custom;
+  const choice = draft?.choice ?? question.recommended;
+  return choice !== null && question.options.includes(choice) ? choice : null;
+}
+
+// The bot's prompt hook finds this message by its marker line, not the prompt's first line, since
+// the server can put context before it (`User message:`), and records the JSON on its last line.
+export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
+
+export const isBotAnswersMessage = (text: string | undefined) =>
+  text?.startsWith(`${BOT_ANSWERS_MARKER}\n`) === true;
+
+export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  return [
+    BOT_ANSWERS_MARKER,
+    ...answers.map(({ question, answer }) => `- ${oneLine(question.text)} → ${oneLine(answer)}`),
+    JSON.stringify({
+      answers: answers.map(({ question, answer }) => ({ id: question.id, answer })),
+    }),
+  ].join("\n");
+}
+
+/**
+ * The send that carries the owner's answers. Claude takes a message sent into a running turn only
+ * as an attachment of that turn, which the bot's prompt hook never sees, so the answers wait for
+ * the running turn to end and start the next one.
+ */
+export function botAnswersTurnInput(input: {
+  readonly shell: EnvironmentThreadShell;
+  readonly messageId: MessageId;
+  readonly text: string;
+}): StartThreadTurnInput {
+  const { shell } = input;
+  return {
+    threadId: shell.id,
+    message: { messageId: input.messageId, role: "user", text: input.text, attachments: [] },
+    modelSelection: shell.modelSelection,
+    runtimeMode: shell.runtimeMode,
+    interactionMode: shell.interactionMode,
+    dispatchMode: "queue",
+    resendUntilAnswered: true,
+  };
+}
+
+/** The bot's work panel shows the agents it started, its questions, or its to-do list. */
+export const BotWorkTab = Schema.Literals(["coding", "questions", "todos"]);
 export type BotWorkTab = typeof BotWorkTab.Type;
 
 export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished";
