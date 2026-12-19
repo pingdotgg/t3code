@@ -94,6 +94,7 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
+  isBotThreadId,
   isThreadMoveMessage,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -212,7 +213,7 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -415,6 +416,7 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import { createFeedArrivalObserver, noFeedArrivals } from "./feedArrivals";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
@@ -469,6 +471,8 @@ export interface ThreadFeedProps {
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
+  /** Set while the bot's conversation shows its messages without the steps of its runs. */
+  readonly botCleanView?: ThreadFeedDisplay["botCleanView"];
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -2125,6 +2129,8 @@ const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
 
 type AssistantMessageRowProps = {
   readonly message: Extract<ThreadFeedRow, { type: "message" }>["message"];
+  /** The row already plays its arrival, so the message does not fade in on top of it. */
+  readonly arriving: boolean;
   readonly followsBotUpdate?: boolean;
   readonly detailRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
@@ -2173,7 +2179,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
-  const enterAnimated = isFreshTimestamp(message.createdAt);
+  // A sent reply's settled text takes the sent message's place: the same words, already shown.
+  const enterAnimated = !props.arriving && !botMessage && isFreshTimestamp(message.createdAt);
   const content = (
     <Animated.View
       className={cn(
@@ -2425,6 +2432,7 @@ function renderFeedEntry(
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
     readonly userMessageGrouping: GroupedThreadFeedRow["userMessageGrouping"];
+    readonly arriving: boolean;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -2855,7 +2863,7 @@ function renderFeedEntry(
       );
     }
     if (isUser) {
-      const enterAnimated = isFreshTimestamp(message.createdAt);
+      const enterAnimated = !props.arriving && isFreshTimestamp(message.createdAt);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
@@ -3211,6 +3219,7 @@ function renderFeedEntry(
     return (
       <AssistantMessageRow
         message={message}
+        arriving={props.arriving}
         followsBotUpdate={entry.followsBotUpdate}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
@@ -3594,6 +3603,7 @@ function useThreadFeedPresentation(
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        botCleanView: props.botCleanView,
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
       },
@@ -3629,11 +3639,17 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
 
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 
+// A row that joins the end of the bot's conversation rises into its place.
+const ROW_ARRIVAL = FadeInDown.duration(260)
+  .easing(Easing.out(Easing.cubic))
+  .withInitialValues({ transform: [{ translateY: 16 }] });
+
 function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
   dimmed: boolean;
+  arriving: boolean;
   children: ReactNode;
 }) {
   const { itemKey, layout } = props;
@@ -3675,6 +3691,7 @@ function DisclosureRow(props: {
   return (
     <Animated.View
       collapsable={false}
+      {...(props.arriving ? { entering: ROW_ARRIVAL } : {})}
       style={
         layout
           ? {
@@ -4633,7 +4650,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     revealedMessageId,
   );
   const presentedFeed = appendGuestPendingMessages(
-    appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+    appendPendingTurn(
+      basePresentedFeed,
+      { zen: props.botCleanView !== undefined || props.toolCallVisibility === "zen" },
+      m,
+    ),
     guestShare,
     m,
   );
@@ -4673,6 +4694,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
+  const [observeFeedArrivals] = useState(createFeedArrivalObserver);
+  const botConversation = isBotThreadId(props.threadId);
+  const isArriving = botConversation ? observeFeedArrivals(groupedFeed) : noFeedArrivals;
+  const messagesOnly = props.botCleanView !== undefined;
+  // The steps of a run come too fast to rise one by one, so outside the messages-only view only
+  // messages do. A sent reply's settled text takes the sent message's place and does not arrive.
+  const rowArrives = (row: GroupedThreadFeedRow) =>
+    !reduceMotion &&
+    isArriving(row.id) &&
+    (row.type === "message"
+      ? row.message.role === "user" || row.message.botMessage === undefined
+      : messagesOnly || row.type === "sent-message");
   const gapSeamsByRow = historyGapSeamsByRow(
     props.historyControls?.gaps,
     groupedFeed,
@@ -5359,6 +5392,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
+      arriving={rowArrives(info.item)}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
@@ -5398,6 +5432,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             m,
             detailRef: props.detailRef,
             userMessageGrouping: info.item.userMessageGrouping,
+            arriving: rowArrives(info.item),
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,

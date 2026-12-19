@@ -44,6 +44,7 @@ import {
   NativeColumnLayoutMetricsContext,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { botCleanViewAtom } from "../../state/bot";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -189,6 +190,8 @@ function BotSheetHeader(props: {
     serverEnvironment.updateSettings.permissionAtom(props.environmentId),
   );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const cleanView = useAtomValue(botCleanViewAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const messages = useMessages();
   const editFolder = () => {
     if (!config) return;
@@ -270,6 +273,13 @@ function BotSheetHeader(props: {
         <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
         <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
       </Pressable>
+      <IconButton
+        icon="bubble.left.and.bubble.right"
+        accessibilityLabel={gt`Messages only`}
+        selected={cleanView}
+        variant={cleanView ? "tonal" : "standard"}
+        onPress={() => void savePreferences({ botCleanView: !cleanView })}
+      />
       <IconButton icon="xmark" accessibilityLabel={gt`Close bot`} onPress={props.onClose} />
     </View>
   );

@@ -70,13 +70,20 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
   RunAttemptId,
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  latestProviderTurnForAttempt,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -150,6 +157,8 @@ export interface ThreadFeedActivity {
   readonly live?: boolean;
   /** Lone calls carry the group header's label and id until a second call joins. */
   readonly groupStandIn?: { readonly groupId: string; readonly label: string };
+  /** How many times in a row the bot's messages-only view met this error, when more than once. */
+  readonly repeatCount?: number;
   readonly projectedItem: ThreadHistoryRow;
 }
 
@@ -2035,6 +2044,9 @@ function presentationRestart(
     !latestRunsEqual(previous.latestRun, latestRun) ||
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
+    // What the messages-only view keeps depends on the whole exchange, so it never resumes.
+    display.botCleanView !== undefined ||
+    previous.display.botCleanView !== undefined ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
@@ -2063,9 +2075,11 @@ function presentationRestart(
   return { ...restart, index };
 }
 
+type ActivityVisibility = ToolCallVisibility | "botCleanView";
+
 const visibleActivityGroups = new WeakMap<
   ThreadFeedActivityGroup,
-  { readonly visibility: ToolCallVisibility; readonly group: ThreadFeedActivityGroup | null }
+  { readonly visibility: ActivityVisibility; readonly group: ThreadFeedActivityGroup | null }
 >();
 
 function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
@@ -2080,18 +2094,40 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
   );
 }
 
+/** What the bot's messages-only view keeps of a run's steps: what the user has to see or answer. */
+function botCleanViewKeepsActivity(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  switch (item.type) {
+    case "proposed_plan":
+    case "secret_request":
+    case "feedback_request":
+    case "handoff_request":
+    case "link_request":
+      return true;
+    case "system_notice":
+      return item.mcpSignIn !== undefined;
+    case "error":
+    case "compaction":
+      return item.status !== "completed";
+    default:
+      return activity.workEntry.questionAnswer !== undefined;
+  }
+}
+
 function activityGroupForVisibility(
   entry: ThreadFeedActivityGroup,
-  visibility: ToolCallVisibility,
+  visibility: ActivityVisibility,
 ): ThreadFeedActivityGroup | null {
   const cached = visibleActivityGroups.get(entry);
   if (cached?.visibility === visibility) return cached.group;
   const activities = entry.activities.filter((activity) =>
-    visibility === "zen"
-      ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        activity.projectedItem.item.deferredWork?.deferredTurn === true,
+    visibility === "botCleanView"
+      ? botCleanViewKeepsActivity(activity)
+      : visibility === "zen"
+        ? zenKeepsActivity(activity)
+        : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
+          // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
+          activity.projectedItem.item.deferredWork?.deferredTurn === true,
   );
   const group =
     activities.length === 0
@@ -2219,6 +2255,115 @@ function zenAnswerMessageIds(
   );
 }
 
+/** A message a person wrote, as bot sync also tells it from a prompt an agent or a task sent. */
+function isWrittenByUser(message: ThreadFeedMessage): boolean {
+  // A message still on its way to the server has no author yet, and only the user sends from here.
+  return (
+    message.projectedItem === undefined ||
+    (message.createdBy === "user" && message.scheduledTaskId === undefined)
+  );
+}
+
+/**
+ * The bot's replies its messages-only view shows as messages: the final ones it sent, and at most
+ * one plain text per exchange, the last after a message the user wrote, when the bot ended that
+ * exchange without sending its reply. History from another machine and from before `send_message`
+ * holds only such replies. A run that did not complete left no reply.
+ */
+function botCleanViewReplyIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  unfinishedRunIds: ReadonlySet<RunId>,
+): ReadonlySet<MessageId> {
+  const ids = new Set<MessageId>();
+  // Loaded history can begin after the message that opened its first exchange.
+  let askedByUser = true;
+  let replySent = false;
+  let lastText: MessageId | null = null;
+  const closeExchange = () => {
+    if (askedByUser && !replySent && lastText !== null) ids.add(lastText);
+    replySent = false;
+    lastText = null;
+  };
+  for (const entry of feed) {
+    if (entry.type === "sent-message") {
+      replySent ||= entry.botMessage?.final === true;
+      continue;
+    }
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "user") {
+      if (isSteerMessage(message)) {
+        askedByUser ||= isWrittenByUser(message);
+      } else {
+        closeExchange();
+        askedByUser = isWrittenByUser(message);
+      }
+    } else if (message.botMessage !== undefined) {
+      ids.add(message.id);
+      replySent = true;
+    } else if (
+      !message.streaming &&
+      message.text.trim().length > 0 &&
+      (message.runId === null || !unfinishedRunIds.has(message.runId))
+    ) {
+      lastText = message.id;
+    }
+  }
+  closeExchange();
+  return ids;
+}
+
+function failedErrorOf(row: ThreadFeedEntry | undefined) {
+  if (row?.type !== "activity-group" || row.activities.length !== 1) return null;
+  const item = row.activities[0]!.projectedItem.item;
+  return item.type === "error" && item.status === "failed" ? item.failure : null;
+}
+
+const repeatedErrorRows = new WeakMap<
+  ThreadFeedEntry,
+  { readonly id: string; readonly count: number; readonly row: ThreadFeedActivityGroup }
+>();
+
+/**
+ * Merges an error that came again, with no other row in between, into the row of its first
+ * arrival: that row keeps its id, so the list updates it in place, and shows the latest arrival
+ * with how many there were.
+ */
+function mergeRepeatedErrorRows(rows: ThreadFeedEntry[]): void {
+  let kept = 0;
+  let count = 1;
+  for (const row of rows) {
+    const failure = failedErrorOf(row);
+    const first = rows[kept - 1];
+    const previous = failure === null ? null : failedErrorOf(first);
+    if (
+      row.type !== "activity-group" ||
+      first === undefined ||
+      failure === null ||
+      previous === null ||
+      previous.message !== failure.message ||
+      previous.class !== failure.class
+    ) {
+      rows[kept] = row;
+      kept += 1;
+      count = 1;
+      continue;
+    }
+    count += 1;
+    let merged = repeatedErrorRows.get(row);
+    if (merged?.id !== first.id || merged.count !== count) {
+      merged = {
+        id: first.id,
+        count,
+        row: { ...row, id: first.id, activities: [{ ...row.activities[0]!, repeatCount: count }] },
+      };
+      repeatedErrorRows.set(row, merged);
+    }
+    rows[kept - 1] = merged.row;
+  }
+  rows.length = kept;
+}
+
 function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
   readonly line: string | null;
   readonly streamingSource?: ThreadFeedStreamingTextSource;
@@ -2291,6 +2436,39 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  /**
+   * The bot's conversation as its messages only: what the user wrote and what the bot sent them,
+   * with the requests and errors the user has to see. A run's other text and steps show as the one
+   * working row. It names the runs that did not complete: still going, stopped, or failed.
+   */
+  readonly botCleanView?: { readonly unfinishedRunIds: ReadonlySet<RunId> } | undefined;
+}
+
+const SETTLING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/**
+ * The runs whose text is no reply, for `ThreadFeedDisplay.botCleanView`. A run whose provider turn
+ * completed is done although the server still settles it: its reply shows when its working row
+ * leaves, not a moment later.
+ */
+export function unfinishedRunIds(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
+): ReadonlySet<RunId> {
+  const ids = new Set<RunId>();
+  for (const run of projection.runs) {
+    const done =
+      run.status === "completed" ||
+      (SETTLING_RUN_STATUSES.has(run.status) &&
+        latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
+          "completed");
+    if (!done) ids.add(run.id);
+  }
+  return ids;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2398,7 +2576,8 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-  const { toolCallVisibility, revealedMessageId } = display;
+  const { botCleanView, revealedMessageId } = display;
+  const toolCallVisibility = botCleanView === undefined ? display.toolCallVisibility : "zen";
   const windowsHost = display.windowsHost ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
@@ -2410,15 +2589,18 @@ export function deriveThreadFeedPresentation(
     separateSubagentWakeRunIds(latestRun),
   );
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
-  const zenAnswerIds = zen
-    ? zenAnswerMessageIds(
-        feed,
-        start,
-        answering,
-        answering ? activeRunId : null,
-        foldRetainedAssistantIds,
-      )
-    : null;
+  const zenAnswerIds =
+    botCleanView !== undefined
+      ? botCleanViewReplyIds(feed, botCleanView.unfinishedRunIds)
+      : zen
+        ? zenAnswerMessageIds(
+            feed,
+            start,
+            answering,
+            answering ? activeRunId : null,
+            foldRetainedAssistantIds,
+          )
+        : null;
   const trailingActivityGroupIds = new Set<string>();
   for (const [runId, group] of groupsByRunId) {
     if (
@@ -2458,9 +2640,19 @@ export function deriveThreadFeedPresentation(
       toolCallVisibility !== "showAll" &&
       !(display.hasSubagents && isAgentGroup(entry))
     ) {
-      const shown = activityGroupForVisibility(entry, toolCallVisibility);
+      const shown = activityGroupForVisibility(
+        entry,
+        botCleanView === undefined ? toolCallVisibility : "botCleanView",
+      );
       if (shown === null) continue;
       entry = shown;
+    } else if (
+      botCleanView !== undefined &&
+      entry.type === "message" &&
+      entry.message.role === "user" &&
+      !isWrittenByUser(entry.message)
+    ) {
+      continue;
     } else if (
       zenAnswerIds !== null &&
       entry.type === "message" &&
@@ -2730,6 +2922,7 @@ export function deriveThreadFeedPresentation(
       );
     }
   }
+  if (botCleanView !== undefined) mergeRepeatedErrorRows(result);
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
   const latestRow = result.at(-1);
@@ -2737,11 +2930,19 @@ export function deriveThreadFeedPresentation(
     latestRow?.type === "message" &&
     latestRow.message.role === "assistant" &&
     latestRow.message.streaming;
+  // After its final reply the bot only repeats that text to end the run.
+  const botReplied =
+    botCleanView !== undefined &&
+    lastContentRow !== undefined &&
+    isFinalBotReplyFeedRow(lastContentRow) &&
+    activeRunId !== null &&
+    feedRowRunId(lastContentRow) === activeRunId;
   if (
     isWorking &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    !botReplied &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>

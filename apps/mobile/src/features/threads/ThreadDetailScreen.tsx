@@ -15,6 +15,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { botCleanViewAtom } from "../../state/bot";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
@@ -93,7 +94,11 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  isBotThreadId,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -202,6 +207,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   threadFeedEntryMatchesSource,
+  unfinishedRunIds,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
@@ -473,6 +479,7 @@ const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
+const NO_RUNS: ReadonlySet<RunId> = new Set();
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
@@ -505,6 +512,11 @@ function ThreadTimelineFeed(
       : environmentThreadDetails.sequenceAtom(feedProps.detailRef),
   );
   const [feedCache] = useState(createThreadFeedCache);
+  const botCleanViewOn = useAtomValue(botCleanViewAtom);
+  const botCleanView =
+    botCleanViewOn && isBotThreadId(feedProps.threadId)
+      ? { unfinishedRunIds: structure ? unfinishedRunIds(structure.projection) : NO_RUNS }
+      : undefined;
   const projectedMessages = structure?.projection.messages;
   const pendingCreation =
     pendingCreationMessage !== null &&
@@ -530,7 +542,7 @@ function ThreadTimelineFeed(
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
-  return <ThreadFeed {...feedProps} feed={feed} />;
+  return <ThreadFeed {...feedProps} botCleanView={botCleanView} feed={feed} />;
 }
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
