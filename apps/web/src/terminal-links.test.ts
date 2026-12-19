@@ -30,6 +30,8 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["cat ", "./my\\ app/src/main.ts", "./my app/src/main.ts"],
+    ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
     ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
