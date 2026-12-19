@@ -162,8 +162,11 @@ export function normalizeReviewGuide(
 
   const placed = new Set(shaped.flatMap((stop) => stop.excerpts.map((excerpt) => excerpt.path)));
   const stops = shaped.map((stop) => {
-    const files = stop.files.filter((file) => !placed.has(file.path));
-    for (const file of files) placed.add(file.path);
+    const files = stop.files.filter((file) => {
+      if (placed.has(file.path)) return false;
+      placed.add(file.path);
+      return true;
+    });
     return { ...stop, files };
   });
   const unplaced = change.files.filter((path) => !placed.has(path));
