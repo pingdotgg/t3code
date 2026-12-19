@@ -552,6 +552,10 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./accountRotation": {
+      "types": "./src/accountRotation.ts",
+      "import": "./src/accountRotation.ts"
+    },
     "./desktopAppControl": {
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"

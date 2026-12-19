@@ -557,6 +557,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     providerQuotaPools: providerQuotaPoolsPatch,
+    accountRotation: accountRotationPatch,
     agentProfiles: agentProfilesPatch,
     mcpPolicy: mcpPolicyPatch,
     threadContinuity: threadContinuityPatch,
@@ -854,6 +855,14 @@ export function applyServerSettingsPatch(
             current.providerQuotaPools,
             providerQuotaPoolsPatch,
           ),
+        }
+      : {}),
+    ...(accountRotationPatch !== undefined
+      ? {
+          accountRotation: {
+            ...current.accountRotation,
+            ...accountRotationPatch,
+          },
         }
       : {}),
     ...(agentProfilesPatch !== undefined

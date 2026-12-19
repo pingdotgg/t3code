@@ -578,8 +578,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       fallbackDefaultSelection: null,
       fallbackModelSelection: { instanceId: codexA, model: codexModel },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [work, personal, codexA, codexB] },
+        enabled: true,
+        instanceIds: [work, personal, codexA, codexB],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       projectDefaultSource: "environment" as const,
       environmentId,
@@ -706,8 +709,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       ...baseInput,
       fallbackModelSelection: { instanceId: work, model: "sonnet" },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [work] },
+        enabled: true,
+        instanceIds: [work],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       providers: [
         account(
@@ -729,8 +735,11 @@ describe("rotating a new thread across accounts of one provider", () => {
         ...baseInput,
         fallbackModelSelection: { instanceId: work, model: "sonnet" },
         rotation: {
-          accountRotationEnabled: true,
-          accountRotationInstances: { [environmentId]: [work] },
+          enabled: true,
+          instanceIds: [work],
+          fallbackChain: [],
+          autoSwitchOnUsageLimit: true,
+          maxAutoSwitchesPerChain: 5,
         },
         providers: [
           account(
@@ -752,8 +761,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       configuredDefaultSelection: { instanceId: cursorA, model: "auto" },
       fallbackModelSelection: { instanceId: codexA, model: codexModel },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [cursorA] },
+        enabled: true,
+        instanceIds: [cursorA],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       providers: [
         account(cursorA, [{ ...window(100), id: "totalPercentUsed", kind: "monthly" }], {
@@ -769,11 +781,11 @@ describe("rotating a new thread across accounts of one provider", () => {
     expect(cursorFallback.selection).toEqual({ instanceId: codexA, model: codexModel });
     expect(cursorFallback.fallback).not.toBeNull();
 
-    // Handles partial/missing client settings without throwing.
+    // Handles missing rotation config without throwing.
     expect(
       resolveRotatedNewThreadSelection({
         ...baseInput,
-        rotation: {},
+        rotation: undefined,
         fallbackModelSelection: null,
       }),
     ).toEqual({ selection: { instanceId: work, model }, fallback: null });
@@ -782,7 +794,7 @@ describe("rotating a new thread across accounts of one provider", () => {
     expect(
       resolveRotatedNewThreadSelection({
         ...baseInput,
-        rotation: { ...baseInput.rotation, accountRotationEnabled: false },
+        rotation: { ...baseInput.rotation, enabled: false },
       }).selection,
     ).toEqual({ instanceId: codexA, model: codexModel });
     expect(
@@ -825,7 +837,6 @@ describe("rotating a new thread across accounts of one provider", () => {
           ...spawned,
           lineage: {
             ...spawned.lineage,
-            parentThreadId: ThreadId.make("parent"),
             relationshipToParent: "subagent" as const,
           },
         },

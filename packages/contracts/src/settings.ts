@@ -386,10 +386,35 @@ export const LoadBalancingWeights = Schema.Record(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
 );
 
-export const AccountRotationInstances = Schema.Record(
-  TrimmedNonEmptyString,
-  Schema.Array(ProviderInstanceId),
-);
+const MAX_ACCOUNT_ROTATION_AUTO_SWITCHES = 12;
+
+export const AccountRotationConfig = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  instanceIds: Schema.Array(ProviderInstanceId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  fallbackChain: Schema.Array(ModelSelection).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  autoSwitchOnUsageLimit: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  maxAutoSwitchesPerChain: Schema.Int.check(
+    Schema.isBetween({ minimum: 1, maximum: MAX_ACCOUNT_ROTATION_AUTO_SWITCHES }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(5))),
+});
+export type AccountRotationConfig = typeof AccountRotationConfig.Type;
+
+export const AccountRotationConfigPatch = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  instanceIds: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  fallbackChain: Schema.optionalKey(Schema.Array(ModelSelection)),
+  autoSwitchOnUsageLimit: Schema.optionalKey(Schema.Boolean),
+  maxAutoSwitchesPerChain: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_ACCOUNT_ROTATION_AUTO_SWITCHES })),
+  ),
+});
+export type AccountRotationConfigPatch = typeof AccountRotationConfigPatch.Type;
+
+export const DEFAULT_ACCOUNT_ROTATION_CONFIG: AccountRotationConfig = Schema.decodeSync(
+  AccountRotationConfig,
+)({});
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
@@ -478,11 +503,6 @@ export const ClientSettingsSchema = Schema.Struct({
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Account rotation: new threads rotate only among the accounts marked for each environment. */
-  accountRotationEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  accountRotationInstances: AccountRotationInstances.pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
@@ -1649,6 +1669,9 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  accountRotation: AccountRotationConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_ACCOUNT_ROTATION_CONFIG)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2488,6 +2511,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  accountRotation: Schema.optionalKey(AccountRotationConfigPatch),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
