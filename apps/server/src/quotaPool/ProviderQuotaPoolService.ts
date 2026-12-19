@@ -6,7 +6,11 @@ import {
   type ProviderQuotaPoolConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { chooseRotatedProviderInstance } from "@t3tools/shared/accountRotation";
+import {
+  chooseRotatedProviderInstance,
+  providerIdentityInput,
+  resolveAccountIdentities,
+} from "@t3tools/shared/accountRotation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -374,7 +378,7 @@ const make = Effect.gen(function* () {
           for (const [instanceId, entry] of state.instances) {
             if (isEntryInCooldown(entry, now)) coolingIds.add(instanceId);
           }
-          return chooseRotatedProviderInstance({
+          const selected = chooseRotatedProviderInstance({
             selection: { instanceId: input.preferredInstanceId, model: input.model },
             environmentId: EnvironmentId.make("local"),
             providers: input.providers,
@@ -384,6 +388,18 @@ const make = Effect.gen(function* () {
             threads: [],
             now,
           });
+          if (coolingIds.size > 0) {
+            const identities = resolveAccountIdentities(input.providers.map(providerIdentityInput));
+            const coolingIdentities = new Set<string>();
+            for (const id of coolingIds) {
+              coolingIdentities.add(identities.get(id) ?? `instance:${id}`);
+            }
+            const selectedIdentity = identities.get(selected) ?? `instance:${selected}`;
+            if (coolingIds.has(selected) || coolingIdentities.has(selectedIdentity)) {
+              return null;
+            }
+          }
+          return selected;
         }
       }
       return input.preferredInstanceId ?? null;

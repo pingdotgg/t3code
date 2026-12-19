@@ -50,15 +50,18 @@ export function limitFailoverCommand(input: {
   readonly toLabel: string;
   readonly hadSideEffects: boolean;
   readonly attempt?: number;
+  readonly nonce?: number;
 }): OrchestrationV2Command {
   const text = input.hadSideEffects
     ? `The previous provider account (${input.fromLabel}) reached its usage limit mid-turn. You are continuing on ${input.toLabel} via context handoff. Some commands, edits, or tool calls may have already executed before the limit hit: inspect current workspace and git state before repeating any side-effecting action, then continue where you left off.`
     : `The previous provider account (${input.fromLabel}) reached its usage limit. Continue where you left off.`;
   const identity = `${input.threadId}:${input.failedRunId}`;
   const commandKey =
-    input.attempt !== undefined && input.attempt > 0
-      ? `limit-failover:${identity}:${input.attempt}`
-      : `limit-failover:${identity}`;
+    input.nonce !== undefined
+      ? `limit-failover:${identity}:${input.nonce}:${input.attempt ?? 0}`
+      : input.attempt !== undefined && input.attempt > 0
+        ? `limit-failover:${identity}:${input.attempt}`
+        : `limit-failover:${identity}`;
   return {
     type: "message.dispatch",
     commandId: CommandId.make(commandKey),

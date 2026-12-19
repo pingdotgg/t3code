@@ -1556,6 +1556,12 @@ describe("automatic account failover", () => {
 
           const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
           assert.equal(parentAfter.subagents[0]!.status, "failed");
+
+          // Re-running the sweep (even after settings change / cooldown expiry) cannot revive a settled subagent.
+          yield* TestClock.adjust("16 minutes");
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+          assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 1);
         }).pipe(Effect.provide(layerTest));
       }),
   );
@@ -1598,7 +1604,7 @@ describe("automatic account failover", () => {
           providerRegistry: ProviderRegistryMock.layer(providers),
           settings: {
             autoResumeLimitedThreads: false,
-            snoozeLimitedThreads: false,
+            snoozeLimitedThreads: true,
             providerInstances: {
               [agyA]: { driver, enabled: true },
               [agyB]: { driver, enabled: true },
@@ -1771,17 +1777,24 @@ describe("automatic account failover", () => {
           assert.lengthOf((yield* orchestrator.getThreadProjection(threadA)).runs, 1);
           assert.lengthOf((yield* orchestrator.getThreadProjection(threadB)).runs, 1);
 
-          // Manually snooze threadA; even after agyB's cooldown expires, threadA stays parked until unsnoozed.
+          // Manually snooze threadA; even with snoozeLimitedThreads=true and after agyB's cooldown expires,
+          // manual snoozedUntil stays intact and threadA stays parked until unsnoozed.
+          const manualSnoozeUntil = DateTime.add(now, { minutes: 5 });
           yield* orchestrator.dispatch({
             type: "thread.snooze",
             commandId: CommandId.make("snooze-edge-a"),
             threadId: threadA,
-            snoozedUntil: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+            snoozedUntil: DateTime.formatIso(manualSnoozeUntil),
           });
           yield* TestClock.adjust("121 seconds");
           yield* sweeps.get("usage-limit-recovery")!;
           yield* worker.drain();
-          assert.lengthOf((yield* orchestrator.getThreadProjection(threadA)).runs, 1);
+          const projASnoozed = yield* orchestrator.getThreadProjection(threadA);
+          assert.lengthOf(projASnoozed.runs, 1);
+          assert.equal(
+            DateTime.formatIso(projASnoozed.thread.snoozedUntil!),
+            DateTime.formatIso(manualSnoozeUntil),
+          );
 
           // Verify agyB is no longer cooling without any registry change.
           const nowAfterCooldown = yield* Clock.currentTimeMillis;

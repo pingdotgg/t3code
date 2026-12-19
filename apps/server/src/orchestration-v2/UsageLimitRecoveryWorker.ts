@@ -1,7 +1,9 @@
 import type {
   OrchestrationV2DomainEvent,
   ProviderInstanceId,
+  RunId,
   ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import { chooseUsageLimitFailoverSelection } from "@t3tools/shared/accountRotation";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -110,6 +112,7 @@ const makeSweep = Effect.gen(function* () {
   const due = DueHint.make();
   const suppressedFailovers = new Map<string, string>();
   const failoverAttempts = new Map<string, number>();
+  const waitingDelegatedFailovers = new Map<ThreadId, RunId>();
   let settingsRevision = 0;
 
   yield* forkParked(
@@ -160,6 +163,25 @@ const makeSweep = Effect.gen(function* () {
         ? yield* providerRegistry.value.getProviders
         : [];
 
+    // Release any delegated subagent previously held for failover if rotation was disabled
+    // or its failover window ended before another sweep could deliver the terminal failure.
+    if (waitingDelegatedFailovers.size > 0) {
+      const candidateById = new Map(candidates.map((row) => [row.id, row]));
+      for (const [threadId, runId] of waitingDelegatedFailovers) {
+        const current = candidateById.get(threadId);
+        const stillEligible =
+          failoverEnabled &&
+          current !== undefined &&
+          current.latestRunId === runId &&
+          DateTime.toEpochMillis(current.latestRunCompletedAt ?? current.updatedAt) >=
+            failoverFailedSinceMs;
+        if (!stillEligible) {
+          waitingDelegatedFailovers.delete(threadId);
+          yield* orchestrator.settleUsageLimitFailover({ threadId, runId }).pipe(Effect.ignore);
+        }
+      }
+    }
+
     // Batch-record cooldowns for every failed candidate before picking any replacement,
     // so simultaneous failures cannot switch onto each other when usage snapshots lag.
     if (Option.isSome(quotaPool)) {
@@ -208,6 +230,11 @@ const makeSweep = Effect.gen(function* () {
           if (isManuallySnoozedForFailover(thread, nowMs)) {
             const snoozeMs = DateTime.toEpochMillis(thread.snoozedUntil!);
             if (snoozeMs <= windowEndMs) recordFailoverWake(snoozeMs);
+            if (thread.lineage.relationshipToParent === "subagent") {
+              waitingDelegatedFailovers.set(thread.id, thread.latestRunId);
+            }
+            // Never fall through to ordinary recovery arming, which would overwrite manual snooze.
+            continue;
           } else if (suppressedFailovers.get(suppressionKey) !== suppressionStamp) {
             const failoverOutcome = yield* Effect.gen(function* () {
               const detail = yield* projections
@@ -218,6 +245,7 @@ const makeSweep = Effect.gen(function* () {
               const chain = usageLimitFailoverChainState(detail.runs, failedRun.id);
               if (chain.switchCount >= preferences.accountRotation.maxAutoSwitchesPerChain) {
                 suppressedFailovers.set(suppressionKey, suppressionStamp);
+                waitingDelegatedFailovers.delete(thread.id);
                 if (thread.lineage.relationshipToParent === "subagent") {
                   yield* orchestrator
                     .settleUsageLimitFailover({
@@ -253,13 +281,19 @@ const makeSweep = Effect.gen(function* () {
                 );
                 if (recoveryWakeMs !== null) {
                   recordFailoverWake(recoveryWakeMs);
-                } else if (thread.lineage.relationshipToParent === "subagent") {
-                  yield* orchestrator
-                    .settleUsageLimitFailover({
-                      threadId: thread.id,
-                      runId: failedRun.id,
-                    })
-                    .pipe(Effect.ignore);
+                  if (thread.lineage.relationshipToParent === "subagent") {
+                    waitingDelegatedFailovers.set(thread.id, failedRun.id);
+                  }
+                } else {
+                  waitingDelegatedFailovers.delete(thread.id);
+                  if (thread.lineage.relationshipToParent === "subagent") {
+                    yield* orchestrator
+                      .settleUsageLimitFailover({
+                        threadId: thread.id,
+                        runId: failedRun.id,
+                      })
+                      .pipe(Effect.ignore);
+                  }
                 }
                 return "none" as const;
               }
@@ -277,8 +311,10 @@ const makeSweep = Effect.gen(function* () {
                 toLabel: providerDisplayLabel(providers, chosen.selection.instanceId),
                 hadSideEffects,
                 attempt,
+                nonce: nowMs,
               });
               yield* threads.dispatch(command);
+              waitingDelegatedFailovers.delete(thread.id);
               return "dispatched" as const;
             }).pipe(
               Effect.catchCause((cause) => {
@@ -296,12 +332,18 @@ const makeSweep = Effect.gen(function* () {
                     !transient &&
                       thread.lineage.relationshipToParent === "subagent" &&
                       thread.latestRunId !== null
-                      ? orchestrator
-                          .settleUsageLimitFailover({
-                            threadId: thread.id,
-                            runId: thread.latestRunId,
-                          })
-                          .pipe(Effect.ignore)
+                      ? Effect.sync(() => {
+                          waitingDelegatedFailovers.delete(thread.id);
+                        }).pipe(
+                          Effect.andThen(
+                            orchestrator
+                              .settleUsageLimitFailover({
+                                threadId: thread.id,
+                                runId: thread.latestRunId,
+                              })
+                              .pipe(Effect.ignore),
+                          ),
+                        )
                       : Effect.void,
                   ),
                   Effect.as("failed" as const),

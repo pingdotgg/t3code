@@ -472,6 +472,26 @@ it.effect(
       });
       assert.equal(selected, codexB);
 
+      // When every marked candidate is cooling or aliases a cooling account, return null.
+      yield* pool.recordUsageLimit({
+        instanceId: codexB,
+        failedAtMs: BASE_NOW_MS,
+        nowMs: BASE_NOW_MS,
+      });
+      const noneHealthy = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        projectId,
+        providers: [
+          makeCodexProvider(codexA, 5, "same@example.com"),
+          makeCodexProvider(codexAlias, 5, "same@example.com"),
+          makeCodexProvider(codexB, 50, "other@example.com"),
+        ],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.isNull(noneHealthy);
+
       // Failed command_execution counts as attempted side effects when includeFailed is true.
       yield* insertTurnItem(sql, {
         turnItemId: "item-failed-only",

@@ -8489,7 +8489,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.thread.settledOverride === "settled" ||
           projection.thread.providerInstanceId !== run.providerInstanceId ||
           stopped ||
-          alreadyContinued;
+          alreadyContinued ||
+          settledUsageLimitFailoverRuns.has(run.id);
         if (permanentBlocker) {
           yield* emit(
             events,
