@@ -1,3 +1,4 @@
+import { HTML_RENDER_COLUMN_WIDTH } from "@t3tools/shared/htmlRender";
 import type { ThemeAppearance } from "@t3tools/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -513,6 +514,22 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       return Math.max(0, Math.ceil(measured.result.value));
     });
 
+    const readText = send(
+      "Runtime.evaluate",
+      {
+        expression: String.raw`(document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 65536)`,
+        returnByValue: true,
+        timeout: 500,
+      },
+      Schema.Struct({
+        result: Schema.Struct({ value: Schema.String.check(Schema.isMaxLength(65_536)) }),
+      }),
+      sessionId,
+    ).pipe(
+      Effect.map(({ result }) => result.value),
+      Effect.orElseSucceed(() => ""),
+    );
+
     const screenshot = (height: number) =>
       send(
         "Page.captureScreenshot",
@@ -541,7 +558,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, readText, screenshot, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -609,7 +626,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
 );
 
 /** Fresh load per width, since pages may lay out only at load. */
-export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")(function* (input: {
+export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(function* (input: {
   readonly executable: string;
   readonly noSandbox: boolean;
   readonly html: string;
@@ -624,15 +641,20 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
     profileDirectory: path.join(directory, "profile"),
   });
   const body = pageBody(input.html);
-  return yield* Effect.forEach(
+  let text = "";
+  const heights = yield* Effect.forEach(
     input.widths,
     (width) =>
       browser.openPage(width, "dark").pipe(
         Effect.flatMap((page) =>
-          page.load(body, input.urlFragment).pipe(Effect.ensuring(page.close)),
+          Effect.gen(function* () {
+            const height = yield* page.load(body, input.urlFragment);
+            if (width === HTML_RENDER_COLUMN_WIDTH) text = yield* page.readText;
+            return [width, height] as const;
+          }).pipe(Effect.ensuring(page.close)),
         ),
-        Effect.map((height) => [width, height] as const),
       ),
     { concurrency: MEASURE_CONCURRENCY },
   );
+  return { heights, text };
 }, Effect.scoped);

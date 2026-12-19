@@ -32,8 +32,8 @@ import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
-import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId } from "../attachmentStore.ts";
+import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -566,8 +566,8 @@ const make = Effect.gen(function* () {
     function* (html: string) {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
-      const heights = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlHeights({
+      const { heights, text } = yield* launching(executable.value, (noSandbox) =>
+        HeadlessChrome.measureHtmlRender({
           executable: executable.value,
           noSandbox,
           html,
@@ -585,7 +585,7 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
-      return heights.toSorted(([left], [right]) => left - right);
+      return { heights: heights.toSorted(([left], [right]) => left - right), text };
     },
     Effect.catch((cause) =>
       Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
@@ -703,10 +703,22 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
       Effect.andThen(measure(html)),
-      Effect.andThen((heights) => {
+      Effect.tap((measured) =>
+        measured?.text
+          ? fileSystem.writeFileString(extractedTextPath(filePath), measured.text).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not save HTML render text for Find.", {
+                  attachmentId,
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.andThen((measured) => {
         const reference: HtmlRenderReference = {
           ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
+          ...(measured === undefined ? {} : { heights: measured.heights }),
         };
         return mcpSessions
           .recordHtmlRender(
@@ -725,7 +737,7 @@ const make = Effect.gen(function* () {
       Effect.onError(() =>
         Effect.all(
           [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+            removeAttachmentFiles(fileSystem, filePath).pipe(Effect.ignore),
             mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
           ],
           { discard: true },
