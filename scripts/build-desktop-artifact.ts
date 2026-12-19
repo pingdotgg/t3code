@@ -7,6 +7,7 @@ import * as NodeModule from "node:module";
 import { macOfficeUnpackPatterns } from "./lib/mac-update-assets.ts";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
+import * as Tar from "tar";
 
 import {
   createPackageWithOptions,
@@ -733,6 +734,14 @@ export class WslRuntimeArchiveMissingError extends Schema.TaggedError<WslRuntime
 ) {
   override get message(): string {
     return `WSL runtime archive not found at ${this.archivePath}.`;
+  }
+}
+
+class WslRuntimePackError extends Schema.TaggedError<WslRuntimePackError>()("WslRuntimePackError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not build the WSL runtime archive from the Linux CLI archive and server.asar.";
   }
 }
 
@@ -3174,9 +3183,23 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 });
 
-// The digest verifies extraction and names the cache; hash the exact archive bytes that ship.
+// The manifest ties the WSL cache key to the client in server.asar, including client-only updates.
+function wslClientChecksums(entry: ReturnType<typeof statFile>, name = "client"): string {
+  if ("files" in entry) {
+    return Object.entries(entry.files)
+      .map(([child, file]) => wslClientChecksums(file, `${name}/${child}`))
+      .join("");
+  }
+  if (!("integrity" in entry) || entry.integrity.algorithm !== "SHA256" || /[\r\n\\]/.test(name)) {
+    throw new Error(`Cannot verify WSL client asset ${name}`);
+  }
+  return `${entry.integrity.hash}  ${name}\n`;
+}
+
 export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(function* (input: {
   readonly sourceArchivePath: string;
+  readonly asarPath: string;
+  readonly stem: string;
   readonly archivePath: string;
   readonly hashPath: string;
 }) {
@@ -3189,7 +3212,34 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
     return yield* new WslRuntimeArchiveMissingError({ archivePath: input.sourceArchivePath });
   }
   yield* fs.makeDirectory(path.dirname(input.archivePath), { recursive: true });
-  yield* fs.copyFile(input.sourceArchivePath, input.archivePath);
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-" });
+  const manifest = `${input.stem}/client.sha256`;
+  const client = path.join("apps", "server", "dist", "client");
+  const checksums = yield* Effect.try({
+    try: () => {
+      statFile(input.asarPath, path.join(client, "index.html"));
+      return wslClientChecksums(statFile(input.asarPath, client));
+    },
+    catch: (cause) => new WslRuntimePackError({ cause }),
+  });
+  yield* fs.makeDirectory(path.join(cwd, input.stem));
+  yield* fs.writeFileString(path.join(cwd, manifest), checksums);
+  // Copy tar entries directly so a Windows build never materializes Linux symlinks or modes.
+  yield* Effect.try({
+    try: () =>
+      Tar.create(
+        {
+          sync: true,
+          cwd,
+          file: input.archivePath,
+          gzip: true,
+          noMtime: true,
+          filter: (name) => !/^(?:\.\/)?[^/]+\/client(?:\/|$)/.test(name),
+        },
+        [`@${path.resolve(input.sourceArchivePath)}`, manifest],
+      ),
+    catch: (cause) => new WslRuntimePackError({ cause }),
+  });
   const hash = NodeCrypto.createHash("sha256");
   yield* fs
     .stream(input.archivePath)
@@ -3667,7 +3717,10 @@ export const validateWindowsPackagedPayload = Effect.fn(
         ),
       );
     }
-    const requiredMembers = [`${stem}/t3`, `${stem}/client`, `${stem}/node_modules`];
+    if (members.some((name) => name === `${stem}/client` || name.startsWith(`${stem}/client/`))) {
+      return yield* invalidWslRuntime(new Error("WSL runtime duplicates the Windows web client"));
+    }
+    const requiredMembers = [`${stem}/t3`, `${stem}/client.sha256`, `${stem}/node_modules`];
     const missingMembers = requiredMembers.filter((member) => !members.includes(member));
     const ptyCandidates = [
       `${stem}/node_modules/node-pty/build/Release/pty.node`,
@@ -4289,11 +4342,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     path.join(stageProdResourcesDir, "cursor-sdk"),
   );
   if (
+    windowsServerAsarPath !== undefined &&
     options.wslRuntime !== undefined &&
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
     yield* stageWslRuntimeArchive({
       sourceArchivePath: options.wslRuntime,
+      asarPath: windowsServerAsarPath,
+      stem: wslRuntimeArchiveStem(appVersion, options.arch),
       archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
       hashPath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from),
     });
@@ -4526,7 +4582,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
-      "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: T3CODE_DESKTOP_WSL_RUNTIME).",
+      "Path to the Linux CLI release archive used to build the Windows WSL runtime (env: T3CODE_DESKTOP_WSL_RUNTIME).",
     ),
     Flag.optional,
   ),
