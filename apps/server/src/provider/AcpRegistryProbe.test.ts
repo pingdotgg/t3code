@@ -380,6 +380,39 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
+  it.live("reopens one health-probe session when the agent cannot delete sessions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-reuse-" });
+      const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      let stored: string | undefined;
+      const probe = (environment: NodeJS.ProcessEnv = {}) =>
+        probeAcpRegistryConfiguration({
+          instanceId,
+          settings: localMockSettings,
+          cwd: process.cwd(),
+          environment: { ...process.env, T3_ACP_REQUEST_LOG_PATH: requestLogPath, ...environment },
+          probeSession: {
+            get: Effect.sync(() => stored),
+            set: (sessionId) => Effect.sync(() => void (stored = sessionId)),
+          },
+        }).pipe(Effect.scoped);
+
+      expect((yield* probe()).probe.ready).toBe(true);
+      expect((yield* probe()).probe.ready).toBe(true);
+      // A stored session the agent no longer has is replaced.
+      expect((yield* probe({ T3_ACP_FAIL_LOAD_SESSION: "1" })).probe.ready).toBe(true);
+
+      const methods = (yield* fs.readFileString(requestLogPath))
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line).method)
+        .filter((method) => method !== "initialize");
+      expect(methods).toEqual(["session/new", "session/resume", "session/resume", "session/new"]);
+      expect(stored).toBe("mock-session-1");
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it.live.each([
     { model: "default", writes: 0 },
     { model: "composer-2", writes: 1 },

@@ -54,6 +54,7 @@ import {
 import type {
   AcpRegistryAvailableCommands,
   AcpRegistryConfigurationProbe,
+  AcpRegistryConfigurationProbeInput,
   AcpRegistryConfigurationProbeResult,
   AcpRegistryLiveConfiguration,
   AcpRegistryModelDiscovery,
@@ -62,6 +63,7 @@ import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
+import { makeAcpRegistryProbeSessionState } from "./probeSessionState.ts";
 import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
@@ -554,6 +556,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
       readonly environment: NodeJS.ProcessEnv;
+      readonly probeSession?: AcpRegistryConfigurationProbeInput["probeSession"];
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
         readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
       };
@@ -591,6 +594,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
         settings: input.settings,
         cwd: input.cwd,
         environment: providerProbeEnvironment(input.environment),
+        ...(input.probeSession === undefined ? {} : { probeSession: input.probeSession }),
         ...(modelDiscovery === undefined
           ? {}
           : {
@@ -737,6 +741,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment,
         processEnvironment,
       });
+    const probeSession = yield* makeAcpRegistryProbeSessionState({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+      settings: effectiveConfig,
+      cwd: host.paths.cwd,
+      environment,
+      processEnvironment,
+    });
     // Refreshes rebuild the snapshot from the probe, so per-model options
     // reported by sessions and probe discovery are kept here and on disk.
     const learnedModelOptions = yield* makeAcpRegistryLearnedModelOptionsStore({
@@ -872,6 +884,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         {
           ...readinessInput,
           cwd: host.paths.cwd,
+          probeSession,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
