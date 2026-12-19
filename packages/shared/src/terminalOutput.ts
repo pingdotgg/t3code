@@ -428,6 +428,7 @@ function applySgr(attributes: Attributes, params: ReadonlyArray<number>): void {
 const STRING_SEQUENCE_INTRODUCERS = new Set(["]", "P", "X", "_", "^"]);
 // C1 DCS, SOS, CSI, OSC, PM and APC, each equal to ESC followed by its code minus 0x40.
 const C1_INTRODUCERS = new Set([0x90, 0x98, 0x9b, 0x9d, 0x9e, 0x9f]);
+const DELETE_CHARACTERS = /\u001b\[(\d*)P/uy;
 
 /** Length of a complete escape sequence whose introducer follows `index`, or -1 if unfinished. */
 function escapeLength(input: string, index: number, next = input[index + 1]): number {
@@ -896,9 +897,21 @@ class Terminal {
           }
           return "";
         }
+        let next = end;
+        if (/^\u001b\[\d*P$/u.test(sequence)) {
+          // DCH leaves the cursor in place, so a run of them is one delete; rebuilding the line per
+          // sequence would make a long redraw quadratic.
+          let count = Number(sequence.slice(2, -1)) || 1;
+          DELETE_CHARACTERS.lastIndex = end;
+          for (let match; (match = DELETE_CHARACTERS.exec(input));) {
+            count = Math.min(Number.MAX_SAFE_INTEGER, count + (Number(match[1]) || 1));
+            next = DELETE_CHARACTERS.lastIndex;
+          }
+          if (next !== end) sequence = `${ESC}[${count}P`;
+        }
         this.escape(sequence);
-        index = end - 1;
-        printable = end;
+        index = next - 1;
+        printable = next;
       } else if (code === 0x85) {
         this.newline(); // NEL is the C1 form of ESC E.
       } else {
