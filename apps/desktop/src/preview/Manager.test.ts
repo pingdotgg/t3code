@@ -239,6 +239,7 @@ const withManager = <A>(
 interface TestCapturedPreviewImage {
   readonly toJPEG: () => Buffer;
   readonly toBitmap?: () => Buffer;
+  readonly getScaleFactors?: () => number[];
   readonly getSize: () => { readonly width: number; readonly height: number };
 }
 
@@ -320,6 +321,7 @@ const makeTestPreviewWebContents = (
 const makeStillImage = (pixels = "fresh-png") => ({
   toPNG: () => Buffer.from(pixels),
   toBitmap: () => Buffer.alloc(0),
+  getScaleFactors: () => [1],
   toJPEG: () => Buffer.from(pixels),
   getSize: () => ({ width: 100, height: 80 }),
 });
@@ -1363,6 +1365,7 @@ describe("PreviewManager", () => {
         const pngImage = (png: Buffer) => ({
           toPNG: () => png,
           toBitmap: () => Buffer.alloc(0),
+          getScaleFactors: () => [1],
           toJPEG: () => png,
           getSize: () => ({ width: 1280, height: 720 }),
         });
@@ -1517,6 +1520,7 @@ describe("PreviewManager", () => {
       const capturePage = vi.fn(async () => ({
         toPNG: () => Buffer.from("png"),
         toBitmap: () => Buffer.alloc(0),
+        getScaleFactors: () => [1],
         toJPEG: () => Buffer.from("jpeg"),
         getSize: () => ({ width: 100, height: 80 }),
       }));
@@ -2280,6 +2284,7 @@ describe("PreviewManager", () => {
         const picked = new Map<number, (event: unknown, ...args: unknown[]) => void>();
         const capturePage = vi.fn(async () => ({
           toBitmap: () => Buffer.alloc(0),
+          getScaleFactors: () => [1],
           toJPEG: () => Buffer.from("annotation"),
           toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
           getSize: () => ({ width: 10, height: 10 }),
@@ -2376,6 +2381,7 @@ describe("PreviewManager", () => {
             getSize: () =>
               emptyImage === "viewport" ? { width: 0, height: 0 } : { width: 2000, height: 1200 },
             toBitmap: () => Buffer.alloc(0),
+            getScaleFactors: () => [1],
             toJPEG: () => Buffer.from("unused"),
             toDataURL: () => (emptyImage === "viewport" ? "data:," : "data:image/png;base64,full"),
             crop,
