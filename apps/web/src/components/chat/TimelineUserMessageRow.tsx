@@ -8,6 +8,7 @@ import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
@@ -20,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironmentLabel, useEnvironmentMachines } from "../../state/environments";
+import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -434,15 +435,13 @@ function ThreadMovedRow(props: {
   readonly toEnvironmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const machines = useEnvironmentMachines();
   const fromLabel = useEnvironmentLabel(props.fromEnvironmentId);
   const toLabel = useEnvironmentLabel(props.toEnvironmentId);
-  const endpoint = (environmentId: EnvironmentId, label: string) => (
+  const fromMachine = useEnvironmentMachine(props.fromEnvironmentId);
+  const toMachine = useEnvironmentMachine(props.toEnvironmentId);
+  const endpoint = (kind: EnvironmentMachineKind, label: string) => (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <EnvironmentMachineIcon
-        kind={machines.get(environmentId) ?? "server"}
-        className="size-3 shrink-0"
-      />
+      <EnvironmentMachineIcon kind={kind} className="size-3 shrink-0" />
       <span className="truncate font-medium">{label}</span>
     </span>
   );
@@ -457,11 +456,11 @@ function ThreadMovedRow(props: {
         <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
           {fromLabel === null || props.fromEnvironmentId === null
             ? gt`from another machine`
-            : endpoint(props.fromEnvironmentId, fromLabel)}
+            : endpoint(fromMachine, fromLabel)}
           {showDestination ? (
             <>
               <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-              {endpoint(props.toEnvironmentId, toLabel)}
+              {endpoint(toMachine, toLabel)}
             </>
           ) : null}
         </span>
