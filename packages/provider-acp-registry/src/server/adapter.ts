@@ -69,6 +69,17 @@ export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const urlAuthMessageGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const truncateUrlAuthMessage = (message: string, maxLength: number): string => {
+  if (message.length <= maxLength) return message;
+  let end = 0;
+  for (const { index, segment } of urlAuthMessageGraphemes.segment(message)) {
+    if (index + segment.length > maxLength) break;
+    end = index + segment.length;
+  }
+  return message.slice(0, end);
+};
 
 export interface AcpRegistryAdapterOptions {
   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
@@ -420,7 +431,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator.requestUrlAuthentication(options.instanceId, {
               elicitationId: elicitationId.trim().slice(0, 256),
               url: normalizedUrl,
-              message: message.trim().slice(0, 1_024),
+              message: truncateUrlAuthMessage(message.trim(), 1_024),
             });
           },
           withRuntimeStartup: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
