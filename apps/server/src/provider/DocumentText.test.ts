@@ -129,6 +129,77 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("preserves ODT Symbol font characters in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "symbols.odt");
+      // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, in a span whose style names the font.
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">' +
+          // A font-face name can differ from its family, as in "Symbol1"; only the family decides.
+          '<office:font-face-decls><style:font-face style:name="Symbol1" svg:font-family="Symbol" style:font-charset="x-symbol"/><style:font-face style:name="Sym Q" svg:font-family="&apos;Symbol&apos;"/><style:font-face style:name="Symbol2" svg:font-family="Arial"/></office:font-face-decls><office:automatic-styles>' +
+          '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="Symbol" style:font-pitch="variable" style:font-charset="x-symbol"/></style:style>' +
+          '<style:style style:name="T2" style:family="text"><style:text-properties style:font-name="Symbol"/></style:style>' +
+          '<style:style style:name="T3" style:family="text"><style:text-properties style:font-name="Wingdings"/></style:style>' +
+          '<style:style style:name="T4" style:family="text"><style:text-properties style:font-name="Symbol1"/></style:style>' +
+          '<style:style style:name="T5" style:family="text"><style:text-properties style:font-name="Sym Q"/></style:style>' +
+          '<style:style style:name="T6" style:family="text"><style:text-properties style:font-name="Symbol2"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Angle <text:span text:style-name="T1">\uf061</text:span> = 5<text:span text:style-name="T2">\uf0b1</text:span>2 <text:span text:style-name="T2"><text:span text:style-name="T3">\uf061</text:span>\uf0ae</text:span> \uf061<text:span text:style-name="T4">\uf0a3</text:span><text:span text:style-name="T5">\uf0b3</text:span><text:span text:style-name="T6">\uf0b1</text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v11.txt";
+      NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12");
+      const expected = "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v12.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+      // A font-face declared only in styles.xml still names the family for content.xml.
+      const aliased = NodePath.join(config.attachmentsDir, "alias.odt");
+      const ns =
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
+      const aliasZip = buildZip({
+        "styles.xml": `<office:document-styles ${ns}><office:font-face-decls><style:font-face style:name="Symbol1" svg:font-family="Symbol"/><style:font-face style:name="OpenSymbol" svg:font-family="OpenSymbol"/></office:font-face-decls></office:document-styles>`,
+        "content.xml": `<office:document-content ${ns}><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:font-name="Symbol1"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:font-name="OpenSymbol"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="T1">\uf061</text:span><text:span text:style-name="T2">\uf061</text:span></text:p></office:text></office:body></office:document-content>`,
+      });
+      NodeFS.writeFileSync(
+        aliased,
+        Buffer.concat([...aliasZip.local, ...aliasZip.central, aliasZip.end]),
+      );
+      expect(yield* Effect.promise(() => extractDocumentText(aliased, ".odt"))).toBe(
+        "\u03b1\uf061",
+      );
+      // Impress and Calc save them the same way.
+      const styles =
+        '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="Symbol"/></style:style></office:automatic-styles>';
+      const root =
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">';
+      const cell = '<text:p>5<text:span text:style-name="T1">\uf0b1</text:span>2</text:p>';
+      for (const [extension, body] of [
+        [
+          ".ods",
+          `<office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell>${cell}</table:table-cell></table:table-row></table:table></office:spreadsheet>`,
+        ],
+        [
+          ".odp",
+          `<office:presentation><draw:page draw:name="P"><draw:frame><draw:text-box>${cell}</draw:text-box></draw:frame></draw:page></office:presentation>`,
+        ],
+      ] as const) {
+        const file = NodePath.join(config.attachmentsDir, `symbols${extension}`);
+        const zip = buildZip({
+          "content.xml": `${root}${styles}<office:body>${body}</office:body></office:document-content>`,
+        });
+        NodeFS.writeFileSync(file, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(file, extension))).toContain(
+          "5\u00b12",
+        );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
@@ -1237,7 +1308,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v11.txt"
+              ? path + "-v12.txt"
               : item.ext === "docx"
                 ? path + "-v28.txt"
                 : item.ext === "pptx"
