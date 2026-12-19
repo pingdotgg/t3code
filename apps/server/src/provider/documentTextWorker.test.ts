@@ -1071,3 +1071,33 @@ it("keeps ODP formulas in document extracts", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps task list checkboxes in EPUB text", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-checkboxes-"));
+  try {
+    const path = NodePath.join(folder, "tasks.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">tasks</dc:identifier><dc:title>Tasks</dc:title><dc:language>en</dc:language></metadata>' +
+          '<manifest><item id="ch" href="text/ch001.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tasks</title></head><body>' +
+          '<ul class="task-list"><li><label><input type="checkbox" />Book the venue</label></li>' +
+          '<li><label><input type="checkbox" checked="" />Send invites</label></li></ul>' +
+          '<p>Agree <input type="text" value="x" /> and <input type="radio" /><input type="checkbox" style="visibility: hidden" /> stay as before.</p></body></html>',
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe(
+      "☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
