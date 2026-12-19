@@ -30,6 +30,7 @@ import { type DeviceAxElement, fetchDeviceAxElements } from "./deviceHubApi.ts";
 import { fitDeviceFrame, screenAspect, screenRotation } from "./deviceLogic.ts";
 import { deviceKeyboard, deviceModel } from "./deviceModels.ts";
 import { bindPhoneTrackpad } from "./phoneTrackpad.ts";
+import { isPressMove } from "../../lib/pressPointer.ts";
 
 export const DeviceOrientation = Schema.Literals([
   "portrait",
@@ -190,14 +191,19 @@ function attachViewer<V extends MountableViewer>(
       y: (event.clientY - rect.top) / rect.height,
     };
   };
+  let press: { readonly pointerId: number; readonly pointerType: string } | null = null;
   const down = (event: PointerEvent) => {
     if (event.button !== 0) return;
     if (!interaction.begin(event.pointerId, point(event), event.altKey)) return;
+    press = { pointerId: event.pointerId, pointerType: event.pointerType };
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
     (canvas.closest('[role="application"]') as HTMLElement | null)?.focus();
   };
-  const move = (event: PointerEvent) => interaction.move(event.pointerId, point(event));
+  const move = (event: PointerEvent) => {
+    if (press !== null && isPressMove(press, event))
+      interaction.move(press.pointerId, point(event));
+  };
   const up = (event: PointerEvent) => {
     interaction.move(event.pointerId, point(event));
     interaction.end(event.pointerId);
@@ -295,7 +301,8 @@ export const StreamDevice = Mount.makeStream(
             let viewer: ActiveViewer | null = null;
             let viewerFiber: Fiber.Fiber<unknown, unknown> | null = null;
             let axFiber: Fiber.Fiber<unknown, unknown> | null = null;
-            let pointer: { id: number; x: number; y: number } | null = null;
+            let pointer: { pointerId: number; pointerType: string; x: number; y: number } | null =
+              null;
 
             const layout = () => {
               const rect = node.getBoundingClientRect();
@@ -645,7 +652,7 @@ export const StreamDevice = Mount.makeStream(
               };
             };
             const endPointer = (event: PointerEvent) => {
-              if (pointer?.id !== event.pointerId) return;
+              if (pointer?.pointerId !== event.pointerId) return;
               const last = pointer;
               pointer = null;
               const { x, y } = event.type === "lostpointercapture" ? last : normalized(event);
@@ -660,7 +667,7 @@ export const StreamDevice = Mount.makeStream(
                   frame.setPointerCapture(event.pointerId);
                   node.focus();
                   const { x, y } = normalized(event);
-                  pointer = { id: event.pointerId, x, y };
+                  pointer = { pointerId: event.pointerId, pointerType: event.pointerType, x, y };
                   client.sendTouch("begin", x, y);
                 },
               ],
@@ -668,9 +675,10 @@ export const StreamDevice = Mount.makeStream(
                 frame,
                 "pointermove",
                 (event: PointerEvent) => {
-                  if (pointer?.id !== event.pointerId) return;
+                  const current = pointer;
+                  if (current === null || !isPressMove(current, event)) return;
                   const { x, y } = normalized(event);
-                  pointer = { id: event.pointerId, x, y };
+                  pointer = { ...current, x, y };
                   client.sendTouch("move", x, y);
                 },
               ],

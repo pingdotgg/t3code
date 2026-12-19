@@ -41,6 +41,7 @@ import {
 import { inputClass } from "./Input.ts";
 import { LucideIcon } from "./Lucide.ts";
 import * as ToggleGroup from "./ToggleGroup.ts";
+import { isPressMove } from "../lib/pressPointer.ts";
 
 // apps/web ImageAnnotationOverlay: drawing over an image in place. The surface covers the image
 // exactly and the toolbar floats above it, so nothing around the image moves while editing.
@@ -71,6 +72,7 @@ const resolveColor = (color: string, node: Element) =>
 interface ActiveStroke {
   readonly kind: "draw" | "arrow";
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly color: string;
   readonly width: number;
   readonly geometry: ReturnType<typeof startStroke>;
@@ -148,6 +150,7 @@ export const DrawOnImage = Mount.makeStream(
           active = {
             kind: tool === "arrow" ? "arrow" : "draw",
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             color: strokeColor,
             width,
             geometry: startStroke({ x, y }),
@@ -158,7 +161,7 @@ export const DrawOnImage = Mount.makeStream(
           emit({ _tag: "Started" });
         };
         const onMove = (event: PointerEvent) => {
-          if (active === null || active.pointerId !== event.pointerId || size === null) return;
+          if (active === null || !isPressMove(active, event) || size === null) return;
           const point = toPoint(event);
           if (active.kind === "arrow") {
             const from = active.geometry.points[0] ?? point;

@@ -12,6 +12,7 @@ import {
   resizeViewportFromRail,
   VIEWPORT_RESIZE_RAIL,
 } from "./browserViewport.ts";
+import { isPressMove } from "../../lib/pressPointer.ts";
 
 const Size = Schema.Struct({ width: Schema.Number, height: Schema.Number });
 
@@ -81,11 +82,11 @@ export const DragViewportEdge = Mount.makeStream(
               event.stopPropagation();
               stop?.();
               const drag = args;
-              const pointerId = event.pointerId;
+              const { pointerId, pointerType } = event;
               const startX = event.clientX;
               const startY = event.clientY;
               const move = (moveEvent: PointerEvent) => {
-                if (moveEvent.pointerId !== pointerId) return;
+                if (!isPressMove({ pointerId, pointerType }, moveEvent)) return;
                 moveEvent.preventDefault();
                 const size = resizeViewportFromRail(
                   drag.start,

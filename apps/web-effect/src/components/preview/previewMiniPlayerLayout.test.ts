@@ -196,7 +196,7 @@ describe("stepPreviewMiniPlayerGesture", () => {
     source,
     moved: false,
   };
-  const pointer = { pointerId: 1, buttons: 1, clientX: 500, clientY: 300 };
+  const pointer = { pointerId: 1, pointerType: "mouse", buttons: 1, clientX: 500, clientY: 300 };
 
   it("drags inside the container once past the tap slop", () => {
     expect(stepPreviewMiniPlayerGesture(gesture, { ...pointer, clientX: 503 }, container)).toEqual({

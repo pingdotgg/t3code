@@ -19,6 +19,7 @@ import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts"
 import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
 import { APP_NAME } from "../../lib/appName.ts";
+import { trackPenPresses } from "../../lib/pressPointer.ts";
 
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
@@ -197,6 +198,7 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       }
       yield* Effect.addFinalizer(() => Effect.sync(() => child.close()));
       makeNodesWithThisDocument(child.document);
+      trackPenPresses(child.document);
       yield* Effect.acquireRelease(
         Effect.sync(() => registerPopoutWindow(child, threadKey(args.view))),
         (unregister) => Effect.sync(unregister),

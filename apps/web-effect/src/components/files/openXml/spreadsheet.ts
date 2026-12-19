@@ -35,6 +35,7 @@ import {
   type Method,
   type WorkerClient,
 } from "./workerClient.ts";
+import { isPressMove } from "../../../lib/pressPointer.ts";
 
 // apps/web's Spreadsheet: its workbook worker paints the visible cells; this window scrolls,
 // selects, copies, follows links, resizes tracks, draws the headers and switches sheets.
@@ -466,6 +467,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "") => 
 type Resizing = {
   readonly axis: "row" | "column";
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly index: number;
   readonly start: number;
   readonly edge: number;
@@ -832,6 +834,7 @@ function mountGrid(
         return {
           axis,
           pointerId: event.pointerId,
+          pointerType: event.pointerType,
           index: trackIndex(start, indices, i - 1),
           start: axis === "column" ? event.clientX : event.clientY,
           delta: 0,
@@ -889,7 +892,7 @@ function mountGrid(
 
   const pointerMove = (event: PointerEvent) => {
     if (resizing) {
-      if (event.pointerId !== resizing.pointerId) return;
+      if (!isPressMove(resizing, event)) return;
       const point = resizing.axis === "column" ? event.clientX : event.clientY;
       resizing.delta = Math.round(point - resizing.start);
       schedule();

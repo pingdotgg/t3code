@@ -56,6 +56,7 @@ import { ShortcutValues, chatShortcutContext } from "../threadShortcutContext.ts
 import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import { AsyncResult } from "effect/reactivity";
+import { isPressMove } from "../../lib/pressPointer.ts";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
 /** On the timeline while it shows find matches; the find `::highlight` rules match only under it. */
@@ -1838,17 +1839,25 @@ export const ResizeCommandOutput = Mount.make(
           }
           describe();
         };
-        let drag: { readonly id: number; readonly offset: number } | null = null;
+        let drag: {
+          readonly pointerId: number;
+          readonly pointerType: string;
+          readonly offset: number;
+        } | null = null;
         const onPointerDown = (event: PointerEvent) => {
           if (event.button !== 0 || drag !== null) return;
           node.setPointerCapture(event.pointerId);
-          drag = { id: event.pointerId, offset: event.clientY - output.offsetHeight };
+          drag = {
+            pointerId: event.pointerId,
+            pointerType: event.pointerType,
+            offset: event.clientY - output.offsetHeight,
+          };
         };
         const onPointerMove = (event: PointerEvent) => {
-          if (drag?.id === event.pointerId) resize(event.clientY - drag.offset);
+          if (drag !== null && isPressMove(drag, event)) resize(event.clientY - drag.offset);
         };
         const onLostCapture = (event: PointerEvent) => {
-          if (drag?.id === event.pointerId) drag = null;
+          if (drag?.pointerId === event.pointerId) drag = null;
         };
         const onDoubleClick = () => resize(null);
         const onKeyDown = (event: KeyboardEvent) => {

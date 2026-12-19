@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { isPressMove } from "../../../lib/pressPointer.ts";
 
 /** What a gesture on the environments map asks for; the map's model applies it. */
 export type MapGesture =
@@ -42,6 +43,7 @@ export const TrackMapGestures = Mount.makeStream(
           Effect.sync(() => {
             let drag: {
               readonly pointerId: number;
+              readonly pointerType: string;
               readonly mode: "pan" | "box";
               readonly x: number;
               readonly y: number;
@@ -62,6 +64,7 @@ export const TrackMapGestures = Mount.makeStream(
               if ((event.target as Element).closest(`[${MAP_ITEM_ATTRIBUTE}]`)) return;
               drag = {
                 pointerId: event.pointerId,
+                pointerType: event.pointerType,
                 mode: event.shiftKey ? "box" : "pan",
                 x: event.clientX,
                 y: event.clientY,
@@ -72,7 +75,7 @@ export const TrackMapGestures = Mount.makeStream(
             };
             const onMove = (event: PointerEvent) => {
               const current = drag;
-              if (current === null || current.pointerId !== event.pointerId) return;
+              if (current === null || !isPressMove(current, event)) return;
               const dx = event.clientX - current.x;
               const dy = event.clientY - current.y;
               if (!current.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;

@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { isPressMove } from "../pressPointer.ts";
 
 // apps/web ZoomableImage, drawn into the node `ImageLightbox`'s `ZoomableImage` mount gives it.
 // Loaded on the first image the lightbox shows.
@@ -129,13 +130,21 @@ export function attachZoomableImage(
     },
     { passive: false },
   );
-  let drag: { id: number; x: number; y: number; left: number; top: number } | null = null;
+  let drag: {
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null = null;
   let dragged = false;
   viewport.addEventListener("pointerdown", (event) => {
     dragged = false;
     if (drag || event.pointerType !== "mouse" || event.button !== 0 || zoom <= 1) return;
     drag = {
-      id: event.pointerId,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
       x: event.clientX,
       y: event.clientY,
       left: viewport.scrollLeft,
@@ -145,13 +154,13 @@ export function attachZoomableImage(
     viewport.style.cursor = "grabbing";
   });
   viewport.addEventListener("pointermove", (event) => {
-    if (drag?.id !== event.pointerId) return;
+    if (drag === null || !isPressMove(drag, event)) return;
     if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) dragged = true;
     viewport.scrollLeft = drag.left - (event.clientX - drag.x);
     viewport.scrollTop = drag.top - (event.clientY - drag.y);
   });
   const endDrag = (event: PointerEvent) => {
-    if (drag?.id !== event.pointerId) return;
+    if (drag?.pointerId !== event.pointerId) return;
     drag = null;
     layout();
   };

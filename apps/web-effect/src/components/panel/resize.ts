@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { isPressMove } from "../../lib/pressPointer.ts";
 
 /**
  * Drags the size of the handle's parent. The size is written to the parent's
@@ -65,7 +66,9 @@ export const TrackResizeDrag = Mount.makeStream(
               // A target whose size animates (the right panel's open/close) follows the pointer
               // without its transition while dragged.
               target.setAttribute("data-resizing", "");
+              const press = { pointerId: event.pointerId, pointerType: event.pointerType };
               const onMove = (move: PointerEvent) => {
+                if (!isPressMove(press, move)) return;
                 const pos = args.axis === "x" ? move.clientX : move.clientY;
                 size = Math.round(
                   Math.min(max, Math.max(args.min, startSize + (pos - startPos) * args.direction)),
