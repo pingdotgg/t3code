@@ -1331,6 +1331,24 @@ function bareFilePath(source: string): string | null {
 const nameStart = (path: string, drive: boolean) =>
   Math.max(path.lastIndexOf("/"), drive ? path.lastIndexOf("\\") : -1) + 1;
 
+// A balanced full-width group before the file extension can be part of the name.
+// A group after the extension with no extension of its own is still prose.
+function bareFilePathWithFullWidthParentheses(source: string, open: number): string | null {
+  if (source[open] !== "（") return null;
+  let depth = 1;
+  for (let i = open + 1; i < source.length; i += 1) {
+    const character = source[i];
+    if (character === "/" || character === "\\") return null;
+    if (character === "（") depth += 1;
+    if (character !== "）" || --depth !== 0) continue;
+    const suffix = source.slice(i + 1);
+    if (!/^\.[a-z0-9_-]/i.test(suffix)) return null;
+    const end = suffix.search(SCRIPT_PUNCTUATION);
+    return bareFilePath(end === -1 ? source : source.slice(0, i + 1 + end));
+  }
+  return null;
+}
+
 /** Bare absolute file paths in prose. Drive paths (`C:\x`) count unless the host cannot open
  * them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
  * separator and not an escape. */
@@ -1344,8 +1362,12 @@ export function absoluteFilePathMatches(
   const paths: Array<{ index: number; path: string }> = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
-    const cut = scriptPunctuationAfterAscii(match[2]!);
-    const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
+    const candidate = match[2]!;
+    const cut = scriptPunctuationAfterAscii(candidate);
+    const source =
+      cut > 0
+        ? (bareFilePathWithFullWidthParentheses(candidate, cut) ?? candidate.slice(0, cut))
+        : candidate;
     // A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
     // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
     // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
