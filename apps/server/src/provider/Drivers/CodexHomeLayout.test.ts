@@ -181,6 +181,49 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    // Windows SQLite names -wal/-shm after the path it opens, not the symlink target, so a
+    // linked database gets a second WAL in the shadow home and two writers corrupt it.
+    it.effect.skipIf(!symlinksSupported)(
+      "does not give the shadow home a second path to a shared SQLite database",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite-wal"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite-shm"), "");
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          const linkedSqliteEntries: Array<string> = [];
+          for (const entryName of yield* fileSystem.readDirectory(shadowHome)) {
+            if (!/\.sqlite(-wal|-shm|-journal)?$/i.test(entryName)) continue;
+            const link = yield* fileSystem
+              .readLink(path.join(shadowHome, entryName))
+              .pipe(Effect.result);
+            if (link._tag === "Success") linkedSqliteEntries.push(entryName);
+          }
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
+          );
+          expect(linkedSqliteEntries.sort()).toEqual([]);
+        }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "accepts Codex-created shadow-local runtime directories",
       () =>
