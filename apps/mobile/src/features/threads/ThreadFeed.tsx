@@ -4558,14 +4558,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positionMemory = useThreadFeedPositionMemory({
     listRef,
     threadKey: feedThreadKey,
     ready: props.feed.length > 0 && loadedListKey === feedThreadKey,
     overridden: !!props.jumpToMessageId,
-    onRestored: () => setLandedListKey(feedThreadKey),
+    onSettled: (restored) => {
+      if (restored) setLandedListKey(feedThreadKey);
+      // Opening at the end after all: land as any feed does, with the fallback onReady skipped.
+      else landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+    },
   });
-  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;

@@ -7,7 +7,11 @@ import { subscribeAppState } from "../../lib/appState";
 import { updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { resolveThreadFeedPosition, type ThreadFeedPosition } from "./thread-feed-scroll-position";
+import {
+  resolveThreadFeedPosition,
+  threadFeedPositionHolds,
+  type ThreadFeedPosition,
+} from "./thread-feed-scroll-position";
 
 const RESTORE_TIMEOUT_MS = 3000;
 
@@ -32,7 +36,8 @@ function saveLeftPosition(threadKey: string, position: ThreadFeedPosition | null
   if (
     previous !== undefined &&
     previous?.rowId === position?.rowId &&
-    previous?.offsetWithinRow === position?.offsetWithinRow
+    previous?.offsetWithinRow === position?.offsetWithinRow &&
+    previous?.endRowId === position?.endRowId
   ) {
     return;
   }
@@ -48,7 +53,7 @@ function saveLeftPosition(threadKey: string, position: ThreadFeedPosition | null
 
 /**
  * Reopens a feed at the row its reader left, and remembers that row as they scroll. The feed
- * stays hidden until `onRestored`, so the restore never shows as a jump.
+ * stays hidden until `onSettled`, so the restore never shows as a jump.
  */
 export function useThreadFeedPositionMemory(input: {
   readonly listRef: RefObject<LegendListRef | null>;
@@ -57,7 +62,8 @@ export function useThreadFeedPositionMemory(input: {
   readonly ready: boolean;
   /** Something else, such as a jump to a message, decides where the feed opens. */
   readonly overridden: boolean;
-  readonly onRestored: () => void;
+  /** `restored` is false when the feed opens at its end after all; see `threadFeedPositionHolds`. */
+  readonly onSettled: (restored: boolean) => void;
 }) {
   const enabled = use(ThreadFeedPositionMemoryContext);
   const { listRef, threadKey, ready, overridden } = input;
@@ -72,30 +78,33 @@ export function useThreadFeedPositionMemory(input: {
     readonly threadKey: string;
     readonly position: ThreadFeedPosition | null;
   } | null>(null);
-  const onRestored = useEffectEvent(input.onRestored);
+  const onSettled = useEffectEvent(input.onSettled);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the remembered row once the list has placed this thread's rows
   useEffect(() => {
     if (target === null || !ready || overridden) return;
     let finished = false;
-    const finish = () => {
+    const finish = (restored: boolean) => {
       if (finished) return;
       finished = true;
       clearTimeout(giveUp);
       setOpening({ threadKey, position: null });
-      onRestored();
+      onSettled(restored);
     };
     // A scroll that never settles must not leave the feed hidden.
-    const giveUp = setTimeout(finish, RESTORE_TIMEOUT_MS);
-    // A row outside the loaded history resolves without scrolling, so the feed opens at its end.
+    const giveUp = setTimeout(() => finish(true), RESTORE_TIMEOUT_MS);
+    const list = listRef.current;
+    const holds = !!list && threadFeedPositionHolds(list.getState().data, target);
     void Promise.resolve(
-      listRef.current?.scrollToKey({
-        key: target.rowId,
-        viewPosition: 0,
-        viewOffset: -target.offsetWithinRow,
-        animated: false,
-      }),
-    ).then(finish);
+      holds
+        ? list.scrollToKey({
+            key: target.rowId,
+            viewPosition: 0,
+            viewOffset: -target.offsetWithinRow,
+            animated: false,
+          })
+        : undefined,
+    ).then(() => finish(holds));
     return () => {
       finished = true;
       clearTimeout(giveUp);
@@ -120,9 +129,10 @@ export function useThreadFeedPositionMemory(input: {
     restoring: target !== null && !overridden,
     /** Call on scroll once the feed is shown. */
     remember: () => {
+      if (!enabled) return;
       const list = listRef.current;
       const state = list?.getState();
-      if (!enabled || !list || state?.dataKey !== threadKey) return;
+      if (!list || state?.dataKey !== threadKey) return;
       const position = resolveThreadFeedPosition(state, list.anchorVisibleContent({ hold: false }));
       if (position !== undefined) left.current = { threadKey, position };
     },

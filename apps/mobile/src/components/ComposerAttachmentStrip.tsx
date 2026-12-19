@@ -15,6 +15,7 @@ import { Image, Pressable, ScrollView, View } from "react-native";
 import Animated, {
   Easing,
   Keyframe,
+  LayoutAnimationConfig,
   LinearTransition,
   ReduceMotion,
 } from "react-native-reanimated";
@@ -87,13 +88,14 @@ const TILE_ENTERING = new Keyframe({
 
 const TILE_EXITING = new Keyframe({
   0: { opacity: 1, transform: [{ scale: 1 }] },
-  100: { opacity: 0, transform: [{ scale: 0.9 }], easing: Easing.in(Easing.quad) },
+  100: { opacity: 0, transform: [{ scale: 0.9 }], easing: TILE_MOTION_EASING },
 })
-  .duration(160)
+  .duration(140)
   .reduceMotion(ReduceMotion.System);
 
-/** The tiles after a removed or added one slide to their new place. */
-const TILE_LAYOUT = LinearTransition.duration(200)
+/** The tiles after a removed one slide into its place once it has mostly faded. */
+const TILE_LAYOUT = LinearTransition.delay(70)
+  .duration(200)
   .easing(TILE_MOTION_EASING)
   .reduceMotion(ReduceMotion.System);
 
@@ -350,7 +352,16 @@ function ComposerVideoAttachment(props: {
   );
 }
 
+/** The strip's own appearance shows the tiles it opens with; only later ones grow in. */
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
+  return (
+    <LayoutAnimationConfig skipEntering>
+      <ComposerAttachmentTiles {...props} />
+    </LayoutAnimationConfig>
+  );
+}
+
+function ComposerAttachmentTiles(props: ComposerAttachmentStripProps) {
   const gt = useGT();
   const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
