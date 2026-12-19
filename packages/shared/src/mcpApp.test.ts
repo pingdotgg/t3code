@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppLocalStorageBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -294,5 +295,66 @@ describe("MCP App cookie bootstrap", () => {
     expect(document.cookie).toBe("");
     expect(() => document.indexedDB).toThrow(blocked);
     expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
+  });
+});
+
+describe("MCP App localStorage bootstrap", () => {
+  const blocked = new DOMException("Opaque origin", "SecurityError");
+  const windowWith = (get: () => unknown) =>
+    Object.defineProperty({} as { localStorage: Storage; root?: string | null }, "localStorage", {
+      configurable: true,
+      get,
+    });
+  const execute = (html: string, window: object) => {
+    for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      NodeVM.runInNewContext(script[1]!, { window });
+    }
+  };
+  const vendor = `<script>window.localStorage.setItem("theme","dark");window.root=window.localStorage.getItem("theme");</script>`;
+
+  it("lets localStorage-reading startup code render with storage private to each document", () => {
+    const html = injectMcpAppLocalStorageBootstrap(
+      injectMcpAppCsp(vendor, { connectDomains: ["https://analytics.example"] }),
+    );
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
+    const [first, second] = [
+      windowWith(() => {
+        throw blocked;
+      }),
+      windowWith(() => {
+        throw blocked;
+      }),
+    ];
+    execute(html, first);
+    expect(first.root).toBe("dark");
+    const storage = first.localStorage;
+    storage.setItem("count", "2");
+    expect([storage.length, storage.key(1), storage.key(2), storage.getItem("toString")]).toEqual([
+      2,
+      "count",
+      null,
+      null,
+    ]);
+    storage.removeItem("theme");
+    expect(storage.getItem("theme")).toBeNull();
+
+    execute(injectMcpAppLocalStorageBootstrap("<p>app</p>"), second);
+    expect(second.localStorage).not.toBe(storage);
+    expect(second.localStorage.getItem("count")).toBeNull();
+  });
+
+  it("leaves working storage and unrelated errors alone", () => {
+    const html = injectMcpAppLocalStorageBootstrap("<p>app</p>");
+    const real = {} as Storage;
+    const working = windowWith(() => real);
+    execute(html, working);
+    expect(working.localStorage).toBe(real);
+
+    const unrelated = new TypeError("storage unavailable");
+    const broken = windowWith(() => {
+      throw unrelated;
+    });
+    execute(html, broken);
+    expect(() => broken.localStorage).toThrow(unrelated);
   });
 });
