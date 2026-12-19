@@ -758,6 +758,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("writes a T3 rename to the native session between turns", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...req("session.update", { sessionID: SESSION, title: "Renamed in T3" }),
+      ]);
+      yield* thread.applyTitle("Renamed in T3");
+    }),
+  );
+
+  it.effect("retitles the thread when OpenCode renames the session", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ev("session.renamed", { sessionID: SESSION, title: "Renamed in OpenCode" }),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("app_thread.created").map((e) => e.appThread.title),
+        ["Renamed in OpenCode"],
+      );
+    }),
+  );
+
   it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
     Effect.gen(function* () {
       const planPaths = [
