@@ -1,4 +1,4 @@
-export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
+export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris", "intent"] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
@@ -918,12 +918,188 @@ export const IRIS_THEME: ThemeDefinition = {
   sidebarArtwork: true,
 };
 
+/** Intent UI default theme (Blue preset, zinc neutrals): https://intentui.com */
+export const INTENT_THEME: ThemeDefinition = {
+  id: "intent",
+  label: "Intent",
+  appearance: "light",
+  colors: {
+    searchMatchBackground: "oklch(0.905 0.182 98.111)",
+    searchMatchForeground: "oklch(0.141 0.005 285.823)",
+    searchMatchActiveBackground: "oklch(0.769 0.188 70.08)",
+    searchMatchActiveForeground: "oklch(0.141 0.005 285.823)",
+    canvas: "oklch(1 0 0)",
+    chrome: "oklch(1 0 0)",
+    toolbar: "oklch(1 0 0)",
+    toolbarForeground: "oklch(0.21 0.006 285.885)",
+    toolbarBorder: "oklch(0.901 0.006 286.286)",
+    toolbarControl: "oklch(0.967 0.001 286.375)",
+    toolbarControlForeground: "oklch(0.21 0.006 285.885)",
+    toolbarControlHover: "oklch(0.92 0.004 286.32)",
+    surface: "oklch(1 0 0)",
+    surfaceRaised: "oklch(1 0 0)",
+    surfaceOverlay: "oklch(1 0 0)",
+    text: "oklch(0.21 0.006 285.885)",
+    textMuted: "oklch(0.552 0.016 285.938)",
+    border: "oklch(0.871 0.006 286.286)",
+    input: "oklch(0.871 0.006 286.286)",
+    focus: "oklch(0.546 0.245 262.881)",
+    accent: "oklch(0.546 0.245 262.881)",
+    accentForeground: "oklch(1 0 0)",
+    secondary: "oklch(0.92 0.004 286.32)",
+    secondaryForeground: "oklch(0.141 0.005 285.823)",
+    muted: "oklch(0.967 0.001 286.375)",
+    mutedForeground: "oklch(0.552 0.016 285.938)",
+    placeholder: "oklch(0.552 0.016 285.938)",
+    secondaryLabel: "oklch(0.552 0.016 285.938)",
+    iconMuted: "oklch(0.552 0.016 285.938)",
+    error: "oklch(0.577 0.245 27.325)",
+    errorForeground: "oklch(0.505 0.213 27.518)",
+    errorSurface: "oklch(0.971 0.013 17.38)",
+    warning: "oklch(0.828 0.189 84.429)",
+    warningForeground: "oklch(0.555 0.163 48.998)",
+    warningSurface: "oklch(0.987 0.022 95.277)",
+    update: "oklch(0.546 0.245 262.881)",
+    updateForeground: "oklch(0.488 0.243 264.376)",
+    updateSurface: "oklch(0.932 0.032 255.585)",
+    accentSurface: "oklch(0.932 0.032 255.585)",
+    accentSurfaceForeground: "oklch(0.488 0.243 264.376)",
+    messageSurface: "oklch(0.92 0.004 286.32)",
+    messageForeground: "oklch(0.21 0.006 285.885)",
+    messageAction: "oklch(0.546 0.245 262.881)",
+    messageActionForeground: "oklch(1 0 0)",
+    messageActionHover: "oklch(0.488 0.243 264.376)",
+    codeBackground: "oklch(0.967 0.001 286.375)",
+    codeForeground: "oklch(0.21 0.006 285.885)",
+    sidebar: "oklch(0.985 0 0)",
+    sidebarForeground: "oklch(0.141 0.005 285.823)",
+    sidebarMutedForeground: "oklch(0.552 0.016 285.938)",
+    sidebarControlSurface: "oklch(0.967 0.001 286.375)",
+    sidebarRowHover: "oklch(0.92 0.004 286.32)",
+    sidebarRowActive: "oklch(0.932 0.032 255.585)",
+    sidebarRowSelected: "oklch(0.932 0.032 255.585)",
+    sidebarBorder: "oklch(0.901 0.006 286.286)",
+    terminalBackground: "oklch(0.985 0 0)",
+    terminalForeground: "oklch(0.21 0.006 285.885)",
+    terminalCursor: "oklch(0.546 0.245 262.881)",
+    terminalSelection: "oklch(0.882 0.059 254.128)",
+    terminalScrollbar: "oklch(0.871 0.006 286.286)",
+    terminalScrollbarHover: "oklch(0.705 0.015 286.067)",
+  },
+  variants: {
+    dark: {
+      searchMatchBackground: "oklch(0.476 0.114 61.907)",
+      searchMatchForeground: "oklch(0.985 0 0)",
+      searchMatchActiveBackground: "oklch(0.769 0.188 70.08)",
+      searchMatchActiveForeground: "oklch(0.141 0.005 285.823)",
+      canvas: "oklch(0 0 0)",
+      chrome: "oklch(0 0 0)",
+      toolbar: "oklch(0 0 0)",
+      toolbarForeground: "oklch(0.985 0 0)",
+      toolbarBorder: "oklch(0.274 0.006 286.033)",
+      toolbarControl: "oklch(0.21 0.006 285.885)",
+      toolbarControlForeground: "oklch(0.985 0 0)",
+      toolbarControlHover: "oklch(0.274 0.006 286.033)",
+      surface: "oklch(0.141 0.005 285.823)",
+      surfaceRaised: "oklch(0.21 0.006 285.885)",
+      surfaceOverlay: "oklch(0.21 0.006 285.885)",
+      text: "oklch(0.985 0 0)",
+      textMuted: "oklch(0.705 0.015 286.067)",
+      border: "oklch(0.342 0.017 285.786)",
+      input: "oklch(0.32 0.013 285.805)",
+      focus: "oklch(0.546 0.245 262.881)",
+      accent: "oklch(0.546 0.245 262.881)",
+      accentForeground: "oklch(1 0 0)",
+      secondary: "oklch(0.244 0.006 286.033)",
+      secondaryForeground: "oklch(0.985 0 0)",
+      muted: "oklch(0.21 0.006 285.885)",
+      mutedForeground: "oklch(0.705 0.015 286.067)",
+      placeholder: "oklch(0.705 0.015 286.067)",
+      secondaryLabel: "oklch(0.705 0.015 286.067)",
+      iconMuted: "oklch(0.705 0.015 286.067)",
+      error: "oklch(0.577 0.245 27.325)",
+      errorForeground: "oklch(0.704 0.191 22.216)",
+      errorSurface: "oklch(0.258 0.092 26.042)",
+      warning: "oklch(0.828 0.189 84.429)",
+      warningForeground: "oklch(0.828 0.189 84.429)",
+      warningSurface: "oklch(0.279 0.077 45.635)",
+      update: "oklch(0.546 0.245 262.881)",
+      updateForeground: "oklch(0.707 0.165 254.624)",
+      updateSurface: "oklch(0.282 0.091 267.935)",
+      accentSurface: "oklch(0.282 0.091 267.935)",
+      accentSurfaceForeground: "oklch(0.707 0.165 254.624)",
+      messageSurface: "oklch(0.244 0.006 286.033)",
+      messageForeground: "oklch(0.985 0 0)",
+      messageAction: "oklch(0.546 0.245 262.881)",
+      messageActionForeground: "oklch(1 0 0)",
+      messageActionHover: "oklch(0.623 0.214 259.815)",
+      codeBackground: "oklch(0.21 0.006 285.885)",
+      codeForeground: "oklch(0.985 0 0)",
+      sidebar: "oklch(0.21 0.006 285.885)",
+      sidebarForeground: "oklch(0.985 0 0)",
+      sidebarMutedForeground: "oklch(0.705 0.015 286.067)",
+      sidebarControlSurface: "oklch(0.244 0.006 286.033)",
+      sidebarRowHover: "oklch(0.274 0.006 286.033)",
+      sidebarRowActive: "oklch(0.282 0.091 267.935)",
+      sidebarRowSelected: "oklch(0.282 0.091 267.935)",
+      sidebarBorder: "oklch(0.274 0.006 286.033)",
+      terminalBackground: "oklch(0.141 0.005 285.823)",
+      terminalForeground: "oklch(0.985 0 0)",
+      terminalCursor: "oklch(0.707 0.165 254.624)",
+      terminalSelection: "oklch(0.379 0.146 265.522)",
+      terminalScrollbar: "oklch(0.37 0.013 285.805)",
+      terminalScrollbarHover: "oklch(0.442 0.017 285.786)",
+    },
+  },
+  css: `/* Appearance writes --font-sans inline on <html>; !important keeps Intent's Inter. */
+:root {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif !important;
+}
+body {
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+}
+[data-chat-composer-main-surface],
+[data-chat-composer-surface] {
+  border-radius: 25px;
+}
+[data-chat-composer-main-surface] {
+  background: color-mix(in oklab, var(--muted) 40%, transparent);
+}
+[data-chat-composer-main-surface]::after {
+  border-color: var(--input);
+}
+[data-chat-provider-model-picker],
+[data-chat-composer-main-surface] button[aria-label="Attach files"] {
+  height: 2rem;
+  border-color: var(--input);
+  border-radius: 9999px;
+  padding-inline: 0.75rem;
+}
+[data-chat-composer-main-surface] button[aria-label="Attach files"] {
+  width: 2rem;
+  padding-inline: 0;
+}
+[data-user-message-bubble] {
+  border-radius: 1rem;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+[data-sidebar="menu-button"][data-active="true"] {
+  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  color: var(--primary);
+}`,
+};
+
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,
   IRIS_THEME,
+  INTENT_THEME,
 ];
 
 export function getThemeColorsForAppearance(
