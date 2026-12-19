@@ -15,6 +15,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -3315,6 +3316,35 @@ export default function ChatView(props: ChatViewProps) {
     setTerminalUiLaunchContext(null);
   }
 
+  // The typing guard holds approvals while the user types, so a chord never answers one unseen.
+  const answerableApproval =
+    activePendingApproval !== null &&
+    activePendingApproval.responseCapability === "live" &&
+    !respondingRequestIds.includes(activePendingApproval.requestId) &&
+    !heldApprovalRequestIds.has(activePendingApproval.requestId)
+      ? activePendingApproval
+      : null;
+  const answerApprovalByShortcut = (event: KeyboardEvent, decision: "accept" | "decline") => {
+    // A provider that lists its own options may not offer this decision.
+    if (
+      !answerableApproval ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      // A dialog or menu may cover the approval; a chord must not answer it unseen.
+      // A side chat in a narrow-layout sheet is covered by nothing but its own sheet.
+      Array.from(ownerDocument.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)).some(
+        (layer) =>
+          !(
+            embedded &&
+            layer.matches('[data-slot="sheet-popup"]') &&
+            layer.contains(ownerDocument.activeElement)
+          ),
+      ) ||
+      answerableApproval.options?.some((option) => option.decision === decision) === false
+    )
+      return false;
+    if (!event.repeat) void onRespondToApprovalStable(answerableApproval.requestId, decision);
+  };
   const getShortcutContext = (target?: EventTarget | null) => {
     // Each window has its own focus: a thread pop-out's terminal and panel are in its window.
     const activeElement = ownerDocument.activeElement;
@@ -3344,6 +3374,7 @@ export default function ChatView(props: ChatViewProps) {
         prompt: promptRef.current,
       }),
       composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
+      approvalPending: answerableApproval !== null,
       isWeb: !isElectron,
       isDesktop: isElectron,
     };
@@ -3433,6 +3464,8 @@ export default function ChatView(props: ChatViewProps) {
         }
         return steerNextQueuedMessage(event.repeat);
       },
+      "approval.accept": ({ event }) => answerApprovalByShortcut(event, "accept"),
+      "approval.decline": ({ event }) => answerApprovalByShortcut(event, "decline"),
       "thread.editQueuedMessage": ({ event }) =>
         routeKind !== "draft" &&
         composerRef.current?.isCaretAtStart() === true &&
