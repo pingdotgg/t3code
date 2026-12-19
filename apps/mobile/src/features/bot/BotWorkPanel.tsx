@@ -1369,17 +1369,17 @@ function ClosedQuestion(props: {
 /** Scrolls the bot's conversation to the message the question came from. */
 function ShowMessageButton(props: { readonly locating: boolean; readonly onPress: () => void }) {
   const gt = useGT();
+  // A 48dp target whose negative margins keep the question's line as tall as its text.
   return props.locating ? (
-    <View className="size-8 items-center justify-center">
+    <View className="-my-3.5 -mr-2 size-12 items-center justify-center">
       <AppActivityIndicator />
     </View>
   ) : (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`Show in conversation`}
-      hitSlop={8}
       onPress={props.onPress}
-      className="size-8 items-center justify-center rounded-full active:opacity-60"
+      className="-my-3.5 -mr-2 size-12 items-center justify-center rounded-full active:opacity-60"
     >
       <SymbolView name="text.bubble" size={16} tintColorClassName="accent-icon-muted" />
     </Pressable>
