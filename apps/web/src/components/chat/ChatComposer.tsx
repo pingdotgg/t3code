@@ -1178,60 +1178,53 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const navigate = useNavigate();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved voice recording bytes from IndexedDB after reload or environment switch
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts or releases server attachment uploads as upload capability, limits and draft attachments change
   useEffect(() => {
-    const missing = composerFiles.filter(composerFileNeedsReattach);
-    if (missing.length === 0) {
-      return;
-    }
     let cancelled = false;
-    void Promise.all(
-      missing.map(async (file) => {
-        const recovered = await readVoiceRecording(file);
-        if (!cancelled && recovered) {
-          restoreComposerDraftFileBytes(attachmentDraftTarget, file.id, recovered);
+    const missingFiles = composerFiles.filter(composerFileNeedsReattach);
+    if (missingFiles.length > 0) {
+      void Promise.all(
+        missingFiles.map(async (file) => {
+          const recovered = await readVoiceRecording(file);
+          if (!cancelled && recovered) {
+            restoreComposerDraftFileBytes(attachmentDraftTarget, file.id, recovered);
+          }
+        }),
+      );
+    }
+    if (attachmentUploadsCapabilityKnown) {
+      if (!supportsAttachmentUploads) {
+        // Reconnect or version skew can hide upload support; retain hydrated uploads.
+        for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss([
+          ...composerImages,
+          ...composerFiles,
+        ])) {
+          releaseAttachmentUpload(attachment.id);
         }
-      }),
-    );
+      } else if (canOperateThread) {
+        const fitsLimit = (file: ComposerFileAttachment) =>
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
+        const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
+        for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
+          releaseAttachmentUpload(attachment.id);
+        }
+        const uploadableFiles = composerFiles.filter(fitsLimit);
+        const uploadableAttachments = [...composerImages, ...uploadableFiles];
+        for (const attachment of uploadableAttachments) {
+          if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
+            continue;
+          }
+          startAttachmentUpload({
+            environmentId,
+            image: attachment,
+            draftTarget: attachmentDraftTarget,
+          });
+        }
+      }
+    }
     return () => {
       cancelled = true;
     };
-  }, [attachmentDraftTarget, composerFiles, restoreComposerDraftFileBytes]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts or releases server attachment uploads as upload capability, limits and draft attachments change
-  useEffect(() => {
-    if (!attachmentUploadsCapabilityKnown) {
-      return;
-    }
-    if (!supportsAttachmentUploads) {
-      // Reconnect or version skew can hide upload support; retain hydrated uploads.
-      for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss([
-        ...composerImages,
-        ...composerFiles,
-      ])) {
-        releaseAttachmentUpload(attachment.id);
-      }
-      return;
-    }
-    if (!canOperateThread) return;
-    const fitsLimit = (file: ComposerFileAttachment) =>
-      fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
-    const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
-    for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
-      releaseAttachmentUpload(attachment.id);
-    }
-    const uploadableFiles = composerFiles.filter(fitsLimit);
-    const uploadableAttachments = [...composerImages, ...uploadableFiles];
-    for (const attachment of uploadableAttachments) {
-      if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
-        continue;
-      }
-      startAttachmentUpload({
-        environmentId,
-        image: attachment,
-        draftTarget: attachmentDraftTarget,
-      });
-    }
   }, [
     attachmentUploadsCapabilityKnown,
     attachmentDraftTarget,
@@ -1240,6 +1233,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerImages,
     environmentId,
     maxFileAttachmentBytes,
+    restoreComposerDraftFileBytes,
     supportsAttachmentUploads,
   ]);
 
