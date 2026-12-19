@@ -135,7 +135,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
-// The final step is the current prompt's own; whether the model answered spans the whole turn.
+// The last answer or error is the current prompt's own; queued task notices after it do not clear it.
 const lastStepAfter =
   (index: number, turnStartIndex: number, steered: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
@@ -152,7 +152,9 @@ const lastStepAfter =
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            ${hasFormat ? "step_format" : "NULL"} AS format,
            substr(step_payload, 1, ?) AS payload
-         FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
+         FROM steps
+         WHERE idx > ? AND step_type IN (${PLANNER_RESPONSE_STEP_TYPE}, ${ERROR_STEP_TYPE})
+         ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
     if (typeof row?.type !== "number") return undefined;
