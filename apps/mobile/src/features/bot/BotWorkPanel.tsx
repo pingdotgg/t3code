@@ -3,7 +3,7 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   BOT_TODO_FILE,
-  botAgentGroup,
+  botThreadAgent,
   isBotLaunchedThread,
   parseBotTodoGroups,
   type BotAgentGroup,
@@ -15,7 +15,6 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
   deriveThreadSubagentsOverview,
   subagentThreadTarget,
@@ -286,11 +285,7 @@ function useBotAgents(
   const agents: Agent[] = [];
   for (const shell of shells) {
     if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
-    const group = botAgentGroup({
-      status: resolveThreadListRowStatus(shell),
-      openPullRequest:
-        resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
-    });
+    const { group } = botThreadAgent(shell);
     agents.push({
       kind: "thread",
       key: `thread:${shell.environmentId}:${shell.id}`,
@@ -393,11 +388,7 @@ function BotWorkContent(props: {
       agentRows,
       agent.key,
       agent.kind === "thread" ? (
-        <ThreadAgentRow
-          shell={agent.shell}
-          group={agent.group}
-          machine={machineOf(agent.shell.environmentId)}
-        />
+        <ThreadAgentRow shell={agent.shell} machine={machineOf(agent.shell.environmentId)} />
       ) : (
         <TaskAgentRow
           row={agent.row}
@@ -716,6 +707,7 @@ function AgentRow(props: {
   readonly meta: ReadonlyArray<string | null>;
   readonly time: ReactNode;
   readonly badge?: string;
+  readonly failure?: { readonly reason: string; readonly className: string } | null;
   readonly hint: string;
   readonly onOpen: (() => void) | null;
 }) {
@@ -750,6 +742,11 @@ function AgentRow(props: {
           </Text>
           {props.time}
         </View>
+        {props.failure ? (
+          <Text numberOfLines={1} className={cn("text-xs", props.failure.className)}>
+            {props.failure.reason}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -764,7 +761,6 @@ function ElapsedLabel(props: { readonly children: string }) {
 /** A thread the bot started with `t3_thread_launch`, here or on a linked machine. */
 function ThreadAgentRow(props: {
   readonly shell: EnvironmentThreadShell;
-  readonly group: BotAgentGroup;
   readonly machine: string | null;
 }) {
   const { shell } = props;
@@ -772,15 +768,25 @@ function ThreadAgentRow(props: {
   const navigation = useNavigation();
   const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
   const pullRequest = resolveThreadCurrentPullRequestLink(shell.pullRequests);
+  const agent = botThreadAgent(shell);
   return (
     <AgentRow
-      dot={props.group}
+      dot={agent.status === "failed" ? "failed" : agent.group}
       title={shell.title}
       meta={[project?.title ?? null, props.machine, modelName(shell.modelSelection.model)]}
       time={
-        props.group === "running" ? (
+        agent.group === "running" ? (
           <WorkingFor startedAt={resolveThreadWorkingStartedAt(shell)} />
         ) : null
+      }
+      failure={
+        agent.failure === null
+          ? null
+          : {
+              reason: agent.failure,
+              className:
+                agent.status === "limited" ? "text-warning-foreground" : "text-danger-foreground",
+            }
       }
       {...(pullRequest === null ? {} : { badge: `#${pullRequest.number}` })}
       hint={gt`Opens this agent's thread`}

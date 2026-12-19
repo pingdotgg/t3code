@@ -3,7 +3,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_TODO_FILE,
-  botAgentGroup,
+  botThreadAgent,
   botTodoRunsFile,
   isBotLaunchedThread,
   BotWorkTab,
@@ -17,7 +17,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   deriveThreadSubagentsOverview,
   type ThreadSubagentOverviewRow,
@@ -65,7 +65,7 @@ import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
 import {
   RelativeTimeLabel,
-  resolveSidebarThreadStatus,
+  resolveThreadStatusPresentation,
   TopStatusIcon,
   WorkingDuration,
 } from "./sidebar/SidebarThreadRow";
@@ -212,11 +212,7 @@ function BotWorkBoard({
   for (const shell of shells) {
     if (!threadsById.has(shell.id)) threadsById.set(shell.id, shell);
     if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
-    const group = botAgentGroup({
-      status: resolveThreadListRowStatus(shell),
-      openPullRequest:
-        resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
-    });
+    const { group } = botThreadAgent(shell);
     agents.push({
       kind: "thread",
       key: `${shell.environmentId}:${shell.id}`,
@@ -519,6 +515,7 @@ function AgentRow(props: {
   readonly meta: ReadonlyArray<string | null>;
   readonly time: ReactNode;
   readonly badge?: ReactNode;
+  readonly failure?: { readonly reason: string; readonly className: string } | null;
   readonly onOpen: (() => void) | null;
 }) {
   if (props.compact) {
@@ -556,6 +553,16 @@ function AgentRow(props: {
             <span className="min-w-0 flex-1 truncate">{meta}</span>
             <span className="shrink-0 tabular-nums">{props.time}</span>
           </span>
+          {props.failure ? (
+            <SharedTooltipTrigger
+              render={
+                <span className={cn("min-w-0 truncate text-2xs", props.failure.className)}>
+                  {props.failure.reason}
+                </span>
+              }
+              label={props.failure.reason}
+            />
+          ) : null}
         </span>
       </button>
     </li>
@@ -574,14 +581,18 @@ function ThreadAgentRow({
   const gt = useGT();
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
-  const { status, topStatus } = resolveSidebarThreadStatus(
-    shell,
-    shell.lastVisitedAt ?? undefined,
-    null,
-    gt,
-  );
+  const agent = botThreadAgent(shell);
+  const topStatus =
+    agent.status === "connecting" || agent.status === "reconnecting" || agent.status === "offline"
+      ? { icon: "connection" as const, className: "text-muted-foreground" }
+      : resolveThreadStatusPresentation(gt, {
+          status: agent.status,
+          goal: shell.goal?.status === "active",
+          woke: false,
+          unread: hasUnseenCompletion(shell),
+        });
   const pullRequest = resolveThreadCurrentPullRequestLink(shell.pullRequests);
-  const working = botAgentGroup({ status, openPullRequest: false }) === "running";
+  const working = agent.group === "running";
   return (
     <AgentRow
       compact={compact}
@@ -593,6 +604,11 @@ function ThreadAgentRow({
       }
       title={shell.title}
       meta={[project?.title ?? null, machine, modelName(shell.modelSelection.model)]}
+      failure={
+        agent.failure === null || topStatus === null
+          ? null
+          : { reason: agent.failure, className: topStatus.className }
+      }
       time={
         working ? (
           <WorkingDuration
