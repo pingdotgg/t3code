@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
+import {
+  VoiceInputController,
+  VoiceTranscriptionError,
+  type LiveVoiceOptions,
+} from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
 const mocks = vi.hoisted(() => ({
@@ -15,14 +19,28 @@ vi.mock("gt-react-native", async (importOriginal) => ({
   getNativeLocales: () => mocks.preferredLanguages,
 }));
 
-vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({
-    isAppleSpeechAvailable: mocks.isAvailable,
-    prepareAppleSpeech: mocks.prepare,
-    transcribeWithAppleSpeech: mocks.transcribe,
-  }),
+const native = vi.hoisted(() => ({
+  isAvailable: vi.fn(),
+  prepare: vi.fn(),
+  start: vi.fn(),
+  stop: vi.fn(),
+  cancel: vi.fn(),
+  addListener: vi.fn(),
+  remove: vi.fn(),
 }));
 
+vi.mock("expo", () => ({
+  requireOptionalNativeModule: (name: string) =>
+    name === "T3VoiceInput"
+      ? native
+      : {
+          isAppleSpeechAvailable: mocks.isAvailable,
+          prepareAppleSpeech: mocks.prepare,
+          transcribeWithAppleSpeech: mocks.transcribe,
+        },
+}));
+
+import { prepareVoiceStreaming, startVoiceStreaming } from "./voiceStreaming.ios";
 import { getLocalVoiceTranscriber } from "./voiceTranscription.ios";
 
 function useLanguages(preferred: ReadonlyArray<string>, appLocale: string) {
@@ -84,6 +102,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   resetVoiceInputGlobalsForTests();
   useLanguages([], "sv-SE");
+  native.isAvailable.mockReturnValue(false);
+  native.prepare.mockResolvedValue("sv-SE");
   mocks.isAvailable.mockReturnValue(true);
   mocks.prepare.mockResolvedValue("sv-SE");
   mocks.transcribe.mockResolvedValue("Hej världen.");
@@ -182,4 +202,209 @@ describe("getLocalVoiceTranscriber", () => {
       );
     },
   );
+  it("prefers live capture and keeps file transcription as its fallback", async () => {
+    native.isAvailable.mockReturnValue(true);
+    const options = { signal: new AbortController().signal };
+
+    const prepared = await (await getLocalVoiceTranscriber())!.prepare(options);
+
+    expect(native.prepare).toHaveBeenCalledOnce();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(prepared.locale).toBe("sv-SE");
+    expect(prepared.startStreaming).toBeTypeOf("function");
+    const fallback = await prepared.prepareFileFallback!(options);
+    expect(fallback.startStreaming).toBeUndefined();
+    await expect(fallback.transcribe("file:///voice.m4a", options)).resolves.toBe("Hej världen.");
+  });
+
+  it("uses file transcription when live preparation fails", async () => {
+    native.isAvailable.mockReturnValue(true);
+    native.prepare.mockRejectedValueOnce(new Error("assets unavailable"));
+    const options = { signal: new AbortController().signal };
+
+    const prepared = await (await getLocalVoiceTranscriber())!.prepare(options);
+
+    expect(mocks.prepare).toHaveBeenCalledOnce();
+    expect(prepared.startStreaming).toBeUndefined();
+  });
+
+  it("reports the live failure when there is no file fallback", async () => {
+    native.isAvailable.mockReturnValue(true);
+    mocks.isAvailable.mockReturnValue(false);
+    native.prepare.mockRejectedValueOnce(
+      new VoiceTranscriptionError({
+        code: "unavailable",
+        message: "Live voice transcription is unavailable.",
+      }),
+    );
+
+    const error = await (await getLocalVoiceTranscriber())!
+      .prepare({ signal: new AbortController().signal })
+      .catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(VoiceTranscriptionError);
+    expect(error).toMatchObject({ code: "unavailable" });
+  });
+
+  it("is unavailable when neither capture path is", async () => {
+    mocks.isAvailable.mockReturnValue(false);
+
+    await expect(getLocalVoiceTranscriber()).resolves.toBeNull();
+  });
+});
+
+describe("live Apple Speech capture", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((next, fail) => {
+      resolve = next;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function options(signal = new AbortController().signal): LiveVoiceOptions {
+    return { signal, onTranscript: vi.fn(), onError: vi.fn(), onEnd: vi.fn() };
+  }
+
+  /** Starts a session and returns its native event emitter. */
+  async function started(callbacks = options()) {
+    const session = await startVoiceStreaming("en-AU", 300, callbacks);
+    const sessionId = native.start.mock.calls[0]![0];
+    const listener = native.addListener.mock.calls[0]![1];
+    return { session, callbacks, emit: (event: object) => listener({ sessionId, ...event }) };
+  }
+
+  beforeEach(() => {
+    native.isAvailable.mockReturnValue(true);
+    native.prepare.mockResolvedValue("en-AU");
+    native.start.mockResolvedValue(undefined);
+    native.stop.mockResolvedValue("Final words.");
+    native.cancel.mockResolvedValue(undefined);
+    native.addListener.mockReturnValue({ remove: native.remove });
+  });
+
+  it("streams this session's words, levels, limit and interruptions until stop", async () => {
+    const { session, callbacks, emit } = await started();
+    native.addListener.mock.calls[0]![1]({ sessionId: "old", transcript: "Old words" });
+    emit({ transcript: "New words" });
+    emit({ durationMillis: 1800, metering: -20 });
+    emit({ ended: true });
+    emit({ error: "Interrupted" });
+
+    expect(callbacks.onTranscript).toHaveBeenCalledExactlyOnceWith("New words");
+    expect(session.getStatus()).toEqual({ durationMillis: 1800, metering: -20 });
+    expect(callbacks.onEnd).toHaveBeenCalledOnce();
+    expect(callbacks.onError).toHaveBeenCalledWith("Interrupted");
+    await expect(session.stop()).resolves.toBe("Final words.");
+    emit({ transcript: "Late words" });
+    await session.cancel();
+    expect(callbacks.onTranscript).toHaveBeenCalledOnce();
+    expect(native.remove).toHaveBeenCalled();
+    expect(native.cancel).not.toHaveBeenCalled();
+  });
+
+  it("settles a cancelled startup only after native capture has stopped", async () => {
+    const start = deferred<void>();
+    const cancelEntered = deferred<void>();
+    const cancelled = deferred<void>();
+    native.start.mockReturnValue(start.promise);
+    native.cancel.mockImplementation(() => {
+      cancelEntered.resolve();
+      return cancelled.promise;
+    });
+    const abort = new AbortController();
+    const settled = vi.fn();
+    const result = startVoiceStreaming("en-AU", 300, options(abort.signal)).catch((error) => {
+      settled();
+      return error;
+    });
+
+    abort.abort();
+    expect(native.cancel).not.toHaveBeenCalled();
+    start.resolve();
+    await cancelEntered.promise;
+    expect(settled).not.toHaveBeenCalled();
+    cancelled.resolve();
+    await expect(result).resolves.toMatchObject({ code: "cancelled" });
+  });
+
+  it("turns an error during startup into a rejection after native cleanup", async () => {
+    const start = deferred<void>();
+    native.start.mockReturnValue(start.promise);
+    const callbacks = options();
+    const result = startVoiceStreaming("en-AU", 300, callbacks).catch((error: unknown) => error);
+    native.addListener.mock.calls[0]![1]({
+      sessionId: native.start.mock.calls[0]![0],
+      error: "Live dictation was interrupted.",
+    });
+    start.resolve();
+
+    await expect(result).resolves.toMatchObject({
+      code: "transcription-failed",
+      message: "Live dictation was interrupted.",
+    });
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(native.cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["ERR_VOICE_UNAVAILABLE", "unavailable", "unavailable"],
+    ["ERR_VOICE_BUSY", "transcription-failed", "already active"],
+    ["ERR_VOICE_AUDIO_FORMAT", "transcription-failed", "configure audio capture"],
+  ] as const)(
+    "cancels capture and maps native startup error %s",
+    async (nativeCode, code, text) => {
+      native.start.mockRejectedValueOnce({ code: nativeCode });
+
+      const error = await startVoiceStreaming("en-AU", 300, options()).catch(
+        (cause: unknown) => cause,
+      );
+
+      expect(error).toBeInstanceOf(VoiceTranscriptionError);
+      expect(error).toMatchObject({ code, message: expect.stringContaining(text) });
+      expect(native.cancel).toHaveBeenCalledOnce();
+      expect(native.remove).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("cancels native capture once on abort and drops late events", async () => {
+    const abort = new AbortController();
+    const { session, callbacks, emit } = await started(options(abort.signal));
+    abort.abort();
+    emit({ transcript: "Late" });
+    await session.cancel();
+    expect(native.cancel).toHaveBeenCalledOnce();
+    expect(callbacks.onTranscript).not.toHaveBeenCalled();
+  });
+
+  it("prepares the language and reports unsupported or unavailable engines", async () => {
+    await expect(prepareVoiceStreaming("en-AU", options())).resolves.toBe("en-AU");
+    native.prepare.mockResolvedValueOnce(null);
+    await expect(prepareVoiceStreaming("xx", options())).rejects.toMatchObject({
+      code: "unsupported-locale",
+    });
+    native.prepare.mockRejectedValueOnce({ code: "ERR_VOICE_UNAVAILABLE" });
+    await expect(prepareVoiceStreaming("en-AU", options())).rejects.toMatchObject({
+      code: "unavailable",
+    });
+  });
+
+  it("stops waiting for a model on abort, and a late native failure does not reach the retry", async () => {
+    const abandoned = deferred<string | null>();
+    native.prepare.mockReturnValueOnce(abandoned.promise);
+    const abort = new AbortController();
+    const result = prepareVoiceStreaming("en-AU", options(abort.signal));
+
+    abort.abort();
+    await expect(result).rejects.toMatchObject({ code: "cancelled" });
+
+    const next = deferred<string | null>();
+    native.prepare.mockReturnValueOnce(next.promise);
+    const retry = prepareVoiceStreaming("en-AU", options());
+    abandoned.reject({ code: "ERR_VOICE_UNAVAILABLE" });
+    next.resolve("en-AU");
+    await expect(retry).resolves.toBe("en-AU");
+  });
 });

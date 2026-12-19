@@ -72,6 +72,7 @@ export function createVoiceInputTarget(
   commitDraft: VoiceInputTarget["commitDraft"],
   selection: VoiceDraftSnapshot["selection"] | (() => VoiceDraftSnapshot["selection"]),
 ): VoiceInputTarget {
+  let currentSelection = selection;
   return {
     ownerKey,
     readDraft: () => {
@@ -80,10 +81,13 @@ export function createVoiceInputTarget(
       return {
         ownerKey,
         text,
-        selection: typeof selection === "function" ? selection() : selection,
+        selection: typeof currentSelection === "function" ? currentSelection() : currentSelection,
       };
     },
-    commitDraft,
+    commitDraft: (text, nextSelection, rebase) => {
+      commitDraft(text, nextSelection, rebase);
+      if (typeof currentSelection !== "function") currentSelection = nextSelection;
+    },
   };
 }
 
@@ -142,6 +146,7 @@ export class VoiceInputSession {
           this.transcript = { id: ++this.nextTranscriptId, text, rebase };
         }
         this.target?.commitDraft(text, selection, rebase);
+        if (!this.target?.readResetGeneration) this.startRevision = text;
       },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
@@ -338,7 +343,7 @@ export class VoiceInputSession {
 
   private sampleRecording(): void {
     if (this.controller.currentState.phase !== "recording") return;
-    const sample = this.dependencies.sampleRecording();
+    const sample = this.controller.streamingStatus ?? this.dependencies.sampleRecording();
     if (!sample) return;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
