@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Não foi possível determinar a visibilidade dos comentários. Atualize a tarefa e tente novamente.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
@@ -17453,6 +17454,7 @@
   ],
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
   "08cbda46f4044edb": "Não vinculado",
+  "b4954cddb49bfa0f": "Tipo de conexão",
   "de1ce76602af2a2d": "Outra conta",
   "27bc969b35a90c51": ["Conecte um segundo espaço de trabalho ou usuário do ", ["tracker"], "."],
   "88800e359e197493": ["Para a nova conta do ", ["tracker"], "."],

@@ -117,6 +117,7 @@ export function issueTrackerSummary(
   resolve: M = mSource,
 ): string {
   if (!tracker.connected) {
+    if (tracker.credential.modes) return resolve(msg("Not connected"));
     // Mid-sentence case, keeping an acronym: "personal API key", "API token".
     const credential = tracker.credential.label
       .split(" ")

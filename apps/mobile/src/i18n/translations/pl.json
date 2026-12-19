@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Nie można ustalić widoczności komentarzy. Odśwież zgłoszenie i spróbuj ponownie.",
   "50b334d6f70f8d11": "Oryginalne audio",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
@@ -3194,6 +3195,7 @@
   "de1ce76602af2a2d": "Inne konto",
   "27bc969b35a90c51": ["Połącz drugi obszar roboczy lub użytkownika ", ["tracker"], "."],
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
+  "b4954cddb49bfa0f": "Typ połączenia",
   "cae1855877242c2a": "Replacing…",
   "2972f2817ea47c52": "Łączenie…",
   "eeb8a7b783677172": "Zastąp",

@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Die Sichtbarkeit der Kommentare ist unbekannt. Aktualisiere den Vorgang und versuche es erneut.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
@@ -17505,6 +17506,7 @@
   ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
   "08cbda46f4044edb": "Nicht zugeordnet",
+  "b4954cddb49bfa0f": "Verbindungstyp",
   "de1ce76602af2a2d": "Weiteres Konto",
   "27bc969b35a90c51": ["Verbinde einen zweiten ", ["tracker"], "-Workspace oder -Nutzer."],
   "88800e359e197493": ["Für das neue ", ["tracker"], "-Konto."],

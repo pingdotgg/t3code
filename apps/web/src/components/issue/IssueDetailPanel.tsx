@@ -3,15 +3,17 @@ import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/is
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
-  issueAssigneeHeld,
-  issueAssigneeSearchView,
+  issueAssigneeIds,
   issueAssigneesAfterPicks,
+  issueAssigneeSearchView,
+  issueAssigneeSelected,
   issueLabelsAfterPicks,
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
   matchingIssueLabels,
   noIssuePicks,
+  toggleIssueAssignee,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -286,7 +288,7 @@ function IssueAssigneePicker({
     }
     const assignees = issueWriteAfterPicks(
       issueAssigneesAfterPicks(detail, draft),
-      detail.assignees.map((actor) => actor.login),
+      issueAssigneeIds(detail),
       current.written,
     );
     if (assignees === null) return;
@@ -331,19 +333,17 @@ function IssueAssigneePicker({
       onSelect={(candidate) =>
         setPicks({
           ...current,
-          draft: toggleSelection(
-            draft,
-            candidate.id,
-            candidate,
-            issueAssigneeHeld(detail, candidate),
-          ),
+          draft: toggleIssueAssignee(detail, draft, candidate),
         })
       }
     >
       {(candidate) => (
         <>
           <PullRequestActorLabel actor={candidate} tooltip={false} className="min-w-0 flex-1" />
-          {isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate)) ? (
+          {candidate.login === candidate.name && candidate.id !== candidate.login ? (
+            <span className="truncate text-xs text-muted-foreground">{candidate.id}</span>
+          ) : null}
+          {issueAssigneeSelected(detail, draft, candidate) ? (
             <CheckIcon
               aria-label={gt({ context: "person is assigned to the issue" })`Assigned`}
               className="size-3.5 shrink-0"
@@ -937,7 +937,7 @@ export function IssueDetailPanel({
                 </span>
               ) : (
                 detail.assignees.map((actor) => (
-                  <PullRequestActorLabel key={actor.login} actor={actor} />
+                  <PullRequestActorLabel key={actor.id ?? actor.login} actor={actor} />
                 ))
               )}
               {detail.capabilities.assignees ? (
@@ -1094,7 +1094,9 @@ export function IssueDetailPanel({
           environmentId={environmentId}
           reference={reference}
           issueUrl={detail.url}
-          blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+          blocked={
+            canComment ? null : (access.commentBlocked ?? blocked ?? gt`You cannot comment here.`)
+          }
           audiences={detail.commentAudiences === true}
         />
       ) : null}

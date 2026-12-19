@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Comment visibility is unknown. Refresh the issue and try again.",
   "50b334d6f70f8d11": "Raw audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
@@ -3047,6 +3048,7 @@
   "de1ce76602af2a2d": "Another account",
   "27bc969b35a90c51": ["Connect a second ", ["tracker"], " workspace or user."],
   "4a2528bddfc4b083": "The request failed.",
+  "b4954cddb49bfa0f": "Connection type",
   "cae1855877242c2a": "Replacing…",
   "2972f2817ea47c52": "Connecting…",
   "eeb8a7b783677172": "Replace",

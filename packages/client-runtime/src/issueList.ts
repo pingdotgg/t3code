@@ -46,6 +46,13 @@ export interface HeldIssuePage {
   readonly rereading: IssueListResult | null;
 }
 
+export function issueTrackerHostLabel(
+  tracker: Pick<IssueTrackerSummary, "tracker" | "host">,
+): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- Jira is a product name.
+  return tracker.tracker === "jira" ? "Jira" : tracker.host;
+}
+
 export function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "host">): string {
   return `${tracker.tracker} ${tracker.host.toLowerCase()}`;
 }

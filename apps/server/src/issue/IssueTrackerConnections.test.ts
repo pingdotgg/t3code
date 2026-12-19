@@ -8,7 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import { IssueTrackerKind, type ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
@@ -22,6 +22,7 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
+const JIRA = IssueTrackerKind.make("jira");
 
 const unexpectedTrackerCall = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
@@ -89,6 +90,38 @@ describe("IssueTrackerConnections", () => {
               { account: `user-${token}`, scopes: [] },
             ),
     };
+    const jira: StandaloneIssueTrackerApi = {
+      ...tracker,
+      kind: JIRA,
+      standalone: {
+        tracker: JIRA,
+        displayName: "Jira",
+        host: "atlassian.net",
+        scopeNoun: "project",
+        credential: {
+          label: "API token",
+          helpUrl: null,
+          fields: [{ key: "email", label: "Account email", placeholder: null }],
+          modes: {
+            defaultTitle: "Jira Cloud",
+            alternatives: [
+              {
+                key: "data-center",
+                title: "Jira Data Center",
+                label: "Personal access token",
+                helpUrl: null,
+                fields: [{ key: "server", label: "Server URL", placeholder: null }],
+              },
+            ],
+          },
+        },
+      },
+      probeCredential: ({ fields }) =>
+        Effect.sync(() => {
+          expect(fields).toEqual({ mode: "data-center", server: "https://jira.example.test" });
+          return { account: "jira-user", scopes: [{ key: "OPS", name: "Operations" }] };
+        }),
+    };
     const configLayer = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-issue-tracker-connections-test-",
     });
@@ -101,7 +134,7 @@ describe("IssueTrackerConnections", () => {
           configLayer,
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            IssueTrackerRegistry.fromTrackers([tracker, jira]),
           ),
         ),
       ),
@@ -109,6 +142,29 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const connected = yield* connections.connect({
+        tracker: JIRA,
+        token: "fixture",
+        fields: {
+          mode: "data-center",
+          server: "https://jira.example.test",
+          email: "stale@example.test",
+        },
+      });
+      expect(connected.fields).toEqual({
+        mode: "data-center",
+        server: "https://jira.example.test",
+      });
+      const projectId = ProjectId.make("jira-project");
+      yield* connections.bindProject({
+        projectId,
+        binding: { tracker: JIRA, scope: "OPS" },
+      });
+      expect((yield* connections.list).bindings[projectId]).toMatchObject({
+        tracker: JIRA,
+        scope: "OPS",
+      });
+      yield* connections.connect({ tracker: JIRA, token: null });
       yield* connections.connect({ tracker: LINEAR, token: "work" });
       const { accountId } = yield* connections.connect({
         tracker: LINEAR,
