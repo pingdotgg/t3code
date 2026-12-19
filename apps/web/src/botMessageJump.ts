@@ -22,19 +22,20 @@ export function finishBotMessageJump(jump: BotMessageJump): void {
     useBotMessageJumpStore.setState({ jump: null });
 }
 
-const RING = "0 0 0 3px color-mix(in srgb, var(--ring) 60%, transparent)";
-const NO_RING = "0 0 0 3px transparent";
+const RING = "color-mix(in srgb, var(--ring) 70%, transparent)";
 
-/** Rings the message for a moment over its own shadow, so the reader sees where the jump landed. */
+/** Rings the message for a moment, so the reader sees where the jump landed. */
 export function flashBotMessage(element: Element): void {
-  const own = element.ownerDocument.defaultView?.getComputedStyle(element).boxShadow ?? "none";
-  const under = own === "none" ? "" : `, ${own}`;
-  element.animate(
-    [
-      { boxShadow: `${RING}${under}` },
-      { boxShadow: `${RING}${under}`, offset: 0.6 },
-      { boxShadow: `${NO_RING}${under}` },
-    ],
-    { duration: 1800, easing: "ease-out" },
-  );
+  // A bubble keeps its own corners; a timeline message has none, so the ring gets some.
+  const square =
+    element.ownerDocument.defaultView?.getComputedStyle(element).borderTopLeftRadius === "0px";
+  const ring = (color: string) => ({
+    outline: `2px solid ${color}`,
+    outlineOffset: "4px",
+    ...(square ? { borderRadius: "6px" } : {}),
+  });
+  element.animate([ring(RING), { ...ring(RING), offset: 0.6 }, ring("transparent")], {
+    duration: 1800,
+    easing: "ease-out",
+  });
 }
