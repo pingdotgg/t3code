@@ -155,18 +155,18 @@ it("captures exact-window metadata for accessibility and focuses only through th
   ]);
   const captureDirectory = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });
-  expect(await result.verifyWindow?.()).toBe(true);
+  const verifyController = new AbortController();
+  expect(await result.verifyWindow?.(verifyController.signal)).toBe(true);
   expect(stdinWrites).toEqual([JSON.stringify(windowIdentity)]);
   const verifySignal = (
     execute.mock.calls.find(([, args]) => args[0] === "verify")?.[2] as
       | { signal?: AbortSignal }
       | undefined
   )?.signal;
-  expect(verifySignal?.aborted).toBe(false);
+  expect(verifySignal).toBe(verifyController.signal);
   await result.feedback?.complete();
+  result.feedback?.close();
   expect(verifySignal?.aborted).toBe(false);
   verifyReply = '{"valid":false}';
-  expect(await result.verifyWindow?.()).toBe(false);
-  result.feedback?.close();
-  expect(verifySignal?.aborted).toBe(true);
+  expect(await result.verifyWindow?.(verifyController.signal)).toBe(false);
 });

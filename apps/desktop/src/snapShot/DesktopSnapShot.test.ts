@@ -1062,7 +1062,11 @@ it.effect("drops Linux accessibility context when post-read window verification 
     processId: 123,
     bounds: { x: 0, y: 0, width: 700, height: 520 },
   };
-  const verifyWindow = vi.fn(async () => false);
+  const verifyWindow = vi.fn(async (signal?: AbortSignal) => {
+    assert.isDefined(signal);
+    assert.isFalse(signal.aborted);
+    return false;
+  });
   linuxCaptureMock.mockResolvedValueOnce({
     png: Buffer.from([1, 2, 3]),
     window,
