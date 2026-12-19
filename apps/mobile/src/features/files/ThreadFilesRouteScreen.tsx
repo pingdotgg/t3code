@@ -27,6 +27,7 @@ import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat"
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   filePreviewKind,
+  hostPreviewMimeTypeFromExtension,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
@@ -135,6 +136,7 @@ function FileHeader(props: {
     readonly title: string;
     readonly icon: string;
     readonly inline: boolean;
+    readonly disabled?: boolean;
     readonly onPress: () => unknown;
   }>;
 }) {
@@ -220,6 +222,17 @@ function normalizeRouteLine(value: string | null): number | null {
   }
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function shareMimeType(name: string, hasText: boolean) {
+  const delimiter = filePreviewDelimiter({ name });
+  if (delimiter === ",") return "text/csv";
+  if (delimiter === "\t") return "text/tab-separated-values";
+  if (isMarkdownPreviewFile(name)) return "text/markdown";
+  return (
+    hostPreviewMimeTypeFromExtension(name.slice(name.lastIndexOf("."))) ??
+    (hasText ? "text/plain" : "application/octet-stream")
+  );
 }
 
 function defaultViewMode(path: string | null): FileViewMode {
@@ -767,19 +780,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     draftCwd: threadId === null ? cwd : null,
   });
   const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
-  // The server reads only UTF-8. Like web, a file it rejects is decoded from its downloaded bytes,
-  // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
-  const needsDecodedText =
-    isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
-  const decodedTextResource = useMemo<AssetResource | null>(() => {
-    if (!needsDecodedText || targetPath === null || relativePath === null) return null;
+  const downloadResource = useMemo<AssetResource | null>(() => {
+    if (targetPath === null || relativePath === null) return null;
     if (threadId !== null) {
       return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
     }
     return cwd === null
       ? null
       : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
-  }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
+  }, [targetPath, relativePath, threadId, cwd]);
+  // The server reads only UTF-8. Decode legacy encodings such as GBK/GB18030 for display only.
+  const needsDecodedText =
+    isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
+  const decodedTextResource = needsDecodedText ? downloadResource : null;
   const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
   const decodedTextUrl =
     AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
@@ -825,7 +838,20 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: assetPreview.resource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource);
+  const fileSource: MediaActionsSource | undefined =
+    !mediaSource &&
+    environmentId !== null &&
+    relativePath !== null &&
+    downloadResource !== null &&
+    metadata.data?.kind === "file"
+      ? {
+          environmentId,
+          resource: downloadResource,
+          name: basename(relativePath),
+          mimeType: metadata.data.mimeType ?? shareMimeType(relativePath, fileContents !== null),
+        }
+      : undefined;
+  const mediaActions = useMediaActions(mediaSource ?? fileSource);
   const videoSource: MediaVideoPreviewSource | null =
     environmentId !== null &&
     relativePath !== null &&
@@ -1004,36 +1030,21 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
           } as const)
         : null,
-      ...(mediaSource
-        ? mediaActions.actions
-            .filter(({ id }) => id !== "open-file")
-            .map((action) => ({
-              id: action.id,
-              title: action.title,
-              icon:
-                action.id === "save"
-                  ? ("square.and.arrow.up" as const)
-                  : action.id === "save-to-library"
-                    ? ("tray.and.arrow.down" as const)
-                    : ("doc.on.doc" as const),
-              inline: false,
-              onPress: action.run,
-            }))
-        : [
-            {
-              id: "copy-path",
-              title: gt`Copy path`,
-              icon: "doc.on.doc",
-              inline: false,
-              onPress: () =>
-                copyTextWithHaptic(
-                  formatFilePathForClipboard(
-                    relativePath,
-                    resolvePathLinkTarget(relativePath, cwd ?? ""),
-                  ),
+      mediaSource
+        ? null
+        : ({
+            id: "copy-path",
+            title: gt`Copy path`,
+            icon: "doc.on.doc",
+            inline: false,
+            onPress: () =>
+              copyTextWithHaptic(
+                formatFilePathForClipboard(
+                  relativePath,
+                  resolvePathLinkTarget(relativePath, cwd ?? ""),
                 ),
-            } as const,
-          ]),
+              ),
+          } as const),
       fileContents !== null
         ? ({
             id: "copy-contents",
@@ -1043,6 +1054,21 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onPress: () => copyTextWithHaptic(fileContents),
           } as const)
         : null,
+      ...mediaActions.actions
+        .filter(({ id }) => id !== "open-file")
+        .map((action) => ({
+          id: action.id,
+          title: action.title,
+          icon:
+            action.id === "save"
+              ? "square.and.arrow.up"
+              : action.id === "save-to-library"
+                ? "tray.and.arrow.down"
+                : "doc.on.doc",
+          inline: false,
+          disabled: action.disabled === true,
+          onPress: action.run,
+        })),
       // A workspace path is literal: # and ? belong to the file name, not to a URL.
       filePreviewKind({ name: relativePath }) === "pdf" && previewUri !== null
         ? ({
