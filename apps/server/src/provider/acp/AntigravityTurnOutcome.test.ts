@@ -90,13 +90,6 @@ const STATUS_NOT_FOUND_ERROR = Buffer.concat([
     'NOT_FOUND (code 404): Requested entity was not found.\u001a\u0080\u0001HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
   ),
 ]);
-// Antigravity 1.5 states the quota reset only as a Go duration in its message.
-const STATUS_QUOTA_ERROR = Buffer.concat([
-  Buffer.from([0x12, 0x6e]),
-  Buffer.from(
-    "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
-  ),
-]);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -120,6 +113,46 @@ const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
     `RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.\u001aHTTP 429 Too Many Requests\n\n${body}\n`,
   );
 };
+const varint = (value: number) => {
+  const bytes: number[] = [];
+  let remaining = value;
+  do {
+    let byte = remaining & 0x7f;
+    remaining >>>= 7;
+    if (remaining > 0) byte |= 0x80;
+    bytes.push(byte);
+  } while (remaining > 0);
+  return Buffer.from(bytes);
+};
+const protoField = (field: number, body: Uint8Array) =>
+  Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
+// Step field 24 contains the error message. Its field 3 holds the individual strings.
+const statusStep = (status: string, nextField = Buffer.alloc(0)) =>
+  Buffer.concat([
+    Buffer.from([0x08, ERROR_MESSAGE, 0x20, 3]),
+    protoField(
+      24,
+      Buffer.concat([
+        protoField(
+          3,
+          Buffer.concat([
+            protoField(1, Buffer.from("Agent execution terminated due to error.")),
+            protoField(2, Buffer.from(status)),
+            nextField,
+          ]),
+        ),
+        Buffer.from([0x28, 0x01]),
+      ]),
+    ),
+  ]);
+// Field 6 starts with "2", which looks like part of the reset duration after the period.
+const STATUS_QUOTA_ERROR = statusStep(
+  "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
+  protoField(6, Buffer.from("request-id")),
+);
+// The length byte before this status is "B". The next outer field starts with "(".
+const INVALID_ARGUMENT_STATUS =
+  "INVALID_ARGUMENT (code 400): Request contains an invalid argument.";
 // Transport errors trimmed from Antigravity 1.5.27 when a network switch or drop breaks SSE.
 // Protobuf field tag 0x32 ('2') follows the message string directly in the native step blob.
 const NETWORK_BANNER_EOF_ERROR = Buffer.from(
@@ -268,18 +301,28 @@ describe("watchAntigravityPromptOutcome", () => {
           resetAt: "1970-01-01T00:00:42.000Z",
         }),
       );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, INVALID_ARGUMENT_ERROR],
-        ]),
-        reusable({
-          class: "provider_error",
-          message: "Request contains an invalid argument.",
-          code: "INVALID_ARGUMENT",
-          retryable: false,
-        }),
-      );
+      // Keep the older API error and check both complete and truncated protobuf steps.
+      for (const error of [
+        INVALID_ARGUMENT_ERROR,
+        statusStep(INVALID_ARGUMENT_STATUS),
+        statusStep(
+          INVALID_ARGUMENT_STATUS,
+          protoField(3, Buffer.from(`HTTP 400 Bad Request\n${"x".repeat(20_000)}`)),
+        ),
+      ]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, error],
+          ]),
+          reusable({
+            class: "provider_error",
+            message: "Request contains an invalid argument.",
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+          }),
+        );
+      }
       assert.deepInclude(
         (yield* turn([
           [USER_INPUT, input],
@@ -556,19 +599,6 @@ describe("watchAntigravityPromptOutcome", () => {
         const sessionId = "b8c4a0d2-3d17-42b0-9a14-0e7d6c5b4a32";
         const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
         yield* fs.makeDirectory(conversations, { recursive: true });
-        const varint = (value: number) => {
-          const bytes: number[] = [];
-          let remaining = value;
-          do {
-            let byte = remaining & 0x7f;
-            remaining >>>= 7;
-            if (remaining > 0) byte |= 0x80;
-            bytes.push(byte);
-          } while (remaining > 0);
-          return Buffer.from(bytes);
-        };
-        const protoField = (field: number, body: Uint8Array) =>
-          Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
         const finalPlannerPayload = protoField(20, protoField(1, Buffer.from("All done.")));
         const toolCallPlannerPayload = protoField(
           20,
@@ -614,6 +644,13 @@ describe("watchAntigravityPromptOutcome", () => {
             [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
           ]),
           "completed",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Continue")],
+            [PLANNER_RESPONSE, 3, 0, finalPlannerPayload.subarray(0, -1)],
+          ]),
+          "a truncated planner response cannot prove that the turn finished",
         );
         assert.isUndefined(
           yield* runRetired([

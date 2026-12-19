@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
+import { protoFields } from "./AntigravityConfig.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -26,6 +27,10 @@ const DONE_STEP_STATUS = 3;
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 // Match AntigravityChildWork's per-step cap when inspecting a planner response for tool calls.
 const MAX_PLANNER_PAYLOAD_BYTES = 1024 * 1024;
+// Field numbers from the runtime's trajectory protos (exa.cortex_pb).
+const STEP_ERROR_MESSAGE = 24;
+const ERROR_MESSAGE_ERROR = 3;
+const utf8 = new TextDecoder();
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -208,6 +213,20 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
   return delayMs > 0 ? DateTime.formatIso(DateTime.add(now, { milliseconds: delayMs })) : undefined;
 }
 
+const fieldsAt = (bytes: Uint8Array, field: number) =>
+  protoFields(bytes, { partial: true }).flatMap(([number, value]) =>
+    number === field ? [value] : [],
+  );
+
+// A printable length or tag beside a status string can look like part of the code or message.
+function statusText(payload: Uint8Array, raw: string) {
+  const strings = fieldsAt(payload, STEP_ERROR_MESSAGE)
+    .flatMap((message) => fieldsAt(message, ERROR_MESSAGE_ERROR))
+    .flatMap((error) => protoFields(error, { partial: true }))
+    .map(([, value]) => utf8.decode(value));
+  return strings.length > 0 ? strings.join("\n") : raw;
+}
+
 // Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name.
 function statusError(text: string) {
   const match = STATUS_ERROR.exec(text);
@@ -267,14 +286,12 @@ function turnFailure(
       readonly resumeWith?: string;
     }
   | undefined {
-  const errorText =
-    step?.type === ERROR_STEP_TYPE
-      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
-      : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
-  if (errorText === undefined && stopReason !== "refusal") return undefined;
-  const text = errorText ?? "";
-  const apiError = API_ERROR.exec(text) ?? statusError(text);
+  if (step?.type !== ERROR_STEP_TYPE && stopReason !== "refusal") return undefined;
+  const payload = (step?.type === ERROR_STEP_TYPE ? step.payload : null) ?? new Uint8Array();
+  const text = utf8.decode(payload);
+  const errorDetails = statusText(payload, text);
+  const apiError = API_ERROR.exec(text) ?? statusError(errorDetails);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
@@ -284,7 +301,7 @@ function turnFailure(
         message: "You have reached your Antigravity quota for this period.",
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
+        resetAt: resetAtFrom(errorDetails, now) ?? null,
       }),
     );
   }
@@ -355,7 +372,7 @@ function turnFailure(
     message: message!.trim(),
     code: status ?? null,
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
-    resetAt: resetAtFrom(text, now) ?? null,
+    resetAt: resetAtFrom(errorDetails, now) ?? null,
   });
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
