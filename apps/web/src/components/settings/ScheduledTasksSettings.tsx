@@ -437,6 +437,7 @@ export function ScheduledTasksSettings(target: {
   readonly taskId?: ScheduledTaskId | undefined;
 }) {
   const setting = useSearchableSetting();
+  const section = setting("scheduled-tasks");
   const gt = useGT();
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
   const [editor, setEditor] = useState<{
@@ -491,7 +492,10 @@ export function ScheduledTasksSettings(target: {
       replace: true,
     });
     // The thread link is behind Settings. Focus the row after navigation so it scrolls into view.
-    if (linkedActionsId) document.getElementById(linkedActionsId)?.focus();
+    if (!linkedActionsId) return;
+    const actions = document.getElementById(linkedActionsId);
+    if (actions && !actions.matches(":disabled")) actions.focus();
+    else document.getElementById(section.id)?.focus();
   };
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
@@ -512,7 +516,7 @@ export function ScheduledTasksSettings(target: {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        {...setting("scheduled-tasks")}
+        {...section}
         variant="plain"
         headerAction={
           <Button
