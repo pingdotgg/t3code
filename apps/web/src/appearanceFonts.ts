@@ -311,20 +311,14 @@ export interface InstalledFontFamiliesResult {
   readonly status: "granted" | "denied" | "unsupported";
 }
 
-let installedFamiliesCache: InstalledFontFamiliesResult | null = null;
-
 /** Call from a user gesture; the first call prompts for local-fonts permission. */
 export async function queryInstalledFontFamilies(): Promise<InstalledFontFamiliesResult> {
-  if (installedFamiliesCache !== null) return installedFamiliesCache;
   const query = (
     window as Window & {
       queryLocalFonts?: () => Promise<ReadonlyArray<{ readonly family: string }>>;
     }
   ).queryLocalFonts;
-  if (typeof query !== "function") {
-    installedFamiliesCache = { families: [], status: "unsupported" };
-    return installedFamiliesCache;
-  }
+  if (typeof query !== "function") return { families: [], status: "unsupported" };
   try {
     const fonts = await query.call(window);
     const families = [...new Set(fonts.map((font) => font.family))]
@@ -333,8 +327,7 @@ export async function queryInstalledFontFamilies(): Promise<InstalledFontFamilie
       .sort((left, right) => left.localeCompare(right));
     // Denied access can return an empty list instead of throwing.
     if (families.length === 0) return { families: [], status: "denied" };
-    installedFamiliesCache = { families, status: "granted" };
-    return installedFamiliesCache;
+    return { families, status: "granted" };
   } catch {
     return { families: [], status: "denied" };
   }
