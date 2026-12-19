@@ -6,6 +6,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadSnapshotSequence,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
@@ -379,7 +380,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             : Option.none(),
       }),
     ),
-    saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
+    saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot, options) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
@@ -393,9 +394,14 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           );
           if (!isLatest()) return;
           const path = paths.thread(environmentId, threadId);
+          if (options?.replaceOlderOnly === true) {
+            const saved = storedThreadSnapshotSequence(yield* read(path, "save-thread"));
+            if (!isLatest() || (saved ?? Infinity) >= snapshot.snapshotSequence) return;
+          }
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
-            onNone: () => remove(path, "save-thread"),
+            onNone: () =>
+              options?.replaceOlderOnly === true ? Effect.void : remove(path, "save-thread"),
             onSome: (payload) => write(path, payload, "save-thread"),
           });
         }),

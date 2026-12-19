@@ -128,6 +128,13 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
+      options?: {
+        /**
+         * Write only over a saved copy with a lower sequence, checked atomically with the write.
+         * Other tabs share the web store, so only the store can see their newer copy or clear.
+         */
+        readonly replaceOlderOnly?: true;
+      },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,

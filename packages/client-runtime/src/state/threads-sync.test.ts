@@ -140,8 +140,6 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
-  /** `loadThread` answers with the last saved copy, like a real store. */
-  readonly loadsSavedThreads?: true;
   /** Runs before each HTTP snapshot load, so a test can hold one back. */
   readonly beforeLoad?: () => Effect.Effect<void>;
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
@@ -244,15 +242,6 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     saveShell: () => Effect.void,
     loadThread: (_environmentId, threadId) =>
       options?.loadCached ??
-      (options?.loadsSavedThreads
-        ? Ref.get(savedThreads).pipe(
-            Effect.map((saved) =>
-              Option.fromUndefinedOr(
-                saved.findLast((thread) => thread.projection.thread.id === threadId),
-              ),
-            ),
-          )
-        : undefined) ??
       Effect.succeed(
         threadId === THREAD_ID && options?.cached !== undefined
           ? Option.some({
@@ -272,10 +261,19 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
             })
           : Option.none(),
       ),
-    saveThread: (environmentId, thread) =>
-      Ref.update(savedThreads, (current) => [...current, thread]).pipe(
-        Effect.andThen(options?.saveThread?.(environmentId, thread) ?? Effect.void),
-      ),
+    saveThread: (environmentId, thread, saveOptions) =>
+      Effect.gen(function* () {
+        if (saveOptions?.replaceOlderOnly === true) {
+          const saved =
+            (yield* Ref.get(savedThreads)).findLast(
+              (current) => current.projection.thread.id === thread.projection.thread.id,
+            )?.snapshotSequence ??
+            (options?.cached === undefined ? Infinity : CACHED_SNAPSHOT_SEQUENCE);
+          if (saved >= thread.snapshotSequence) return;
+        }
+        yield* Ref.update(savedThreads, (current) => [...current, thread]);
+        yield* options?.saveThread?.(environmentId, thread) ?? Effect.void;
+      }),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removedThreads, (current) => [...current, threadId]),
     loadServerConfig: () => Effect.succeedNone,
@@ -2264,7 +2262,11 @@ describe("EnvironmentThreads", () => {
         },
         history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
       };
-      const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        httpSnapshot: latestPage,
+        cached: BASE_PROJECTION,
+      });
       yield* awaitSubscriptionCount(harness, 1);
 
       yield* harness.saveLatestPage();
@@ -2369,7 +2371,7 @@ describe("EnvironmentThreads", () => {
     );
 
     it.effect(
-      "reopens a recently closed thread from the saved page, not the reader's older state",
+      "reopens a recently closed thread at the fetched page before its write is readable",
       () =>
         Effect.gen(function* () {
           const readerPage = page(5, "Reader page");
@@ -2378,9 +2380,9 @@ describe("EnvironmentThreads", () => {
             snapshot(readerPage.snapshot.projection, 5),
             synchronized(),
           );
+          // `loadThread` finds nothing, as on Nitro while the write still waits to encode.
           const harness = yield* makeHarness({
             socketSnapshots: true,
-            loadsSavedThreads: true,
             httpSnapshot: page(11, "Latest page"),
             streamFor: () => socket,
           });
@@ -2392,7 +2394,7 @@ describe("EnvironmentThreads", () => {
           yield* threads.saveLatestPage(REF);
           expect(savedAt(yield* Ref.get(harness.savedThreads), 11)).toBe(true);
 
-          // The server sends nothing now, so only the device's copy can paint.
+          // The server sends nothing now, so only the warm copy can paint.
           socket = Stream.never;
           const reopened = yield* open(threads);
           const painted = yield* awaitThreadState(reopened.states, (state) =>

@@ -22,6 +22,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadSnapshotSequence,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { getMessages, msg } from "gt-react";
@@ -314,6 +315,8 @@ function writeDatabaseValueOnConnection(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  /** Decides inside the write's transaction, so no other tab can write between the two. */
+  replaces?: (current: unknown) => boolean,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
@@ -325,7 +328,15 @@ function writeDatabaseValueOnConnection(
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
       });
-      transaction.objectStore(storeName).put(value, key);
+      const store = transaction.objectStore(storeName);
+      if (replaces === undefined) {
+        store.put(value, key);
+      } else {
+        const current = store.get(key);
+        current.addEventListener("success", () => {
+          if (replaces(current.result)) store.put(value, key);
+        });
+      }
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }
@@ -465,9 +476,10 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  replaces?: (current: unknown) => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    writeDatabaseValueOnConnection(opened, storeName, key, value, replaces),
   );
 }
 
@@ -1033,9 +1045,14 @@ export const layer = Layer.effectContext(
         },
       ),
       saveThread: Effect.fn("storage.saveThread")(
-        function* (environmentId, snapshot) {
+        function* (environmentId, snapshot, options) {
           const threadId = snapshot.projection.thread.id;
           const key = threadCacheKey(environmentId, threadId);
+          const replaces =
+            options?.replaceOlderOnly === true
+              ? (current: unknown) =>
+                  (storedThreadSnapshotSequence(current) ?? Infinity) < snapshot.snapshotSequence
+              : undefined;
           yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
             Effect.gen(function* () {
               const encoded = yield* encodeStoredThreadSnapshot({
@@ -1046,8 +1063,12 @@ export const layer = Layer.effectContext(
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {
-                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+                onNone: () =>
+                  replaces === undefined
+                    ? removeDatabaseValue(database, THREAD_STORE_NAME, key)
+                    : Effect.void,
+                onSome: (payload) =>
+                  writeDatabaseValue(database, THREAD_STORE_NAME, key, payload, replaces),
               });
             }),
           );

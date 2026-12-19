@@ -423,10 +423,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               return Option.fromNullishOr(threadCache.get(threadKey(environmentId, threadId)));
             },
           ),
-          saveThread: (environmentId, snapshot) =>
+          saveThread: (environmentId, snapshot, options) =>
             Effect.sync(() => {
               counters.threadSaves += 1;
-              threadCache.set(threadKey(environmentId, snapshot.projection.thread.id), snapshot);
+              const key = threadKey(environmentId, snapshot.projection.thread.id);
+              const saved = threadCache.get(key)?.snapshotSequence ?? Infinity;
+              if (options?.replaceOlderOnly === true && saved >= snapshot.snapshotSequence) return;
+              threadCache.set(key, snapshot);
             }),
           removeThread: (environmentId, threadId) =>
             Effect.sync(() => {

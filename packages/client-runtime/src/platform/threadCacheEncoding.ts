@@ -112,6 +112,22 @@ interface EncodedRow {
   readonly length: number;
 }
 
+/** A saved thread copy's sequence without decoding its rows; undefined when unreadable. */
+export function storedThreadSnapshotSequence(raw: unknown): number | undefined {
+  if (typeof raw !== "string") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || !("snapshot" in parsed)) return undefined;
+  const { snapshot } = parsed;
+  if (typeof snapshot !== "object" || snapshot === null || !("snapshotSequence" in snapshot))
+    return undefined;
+  return typeof snapshot.snapshotSequence === "number" ? snapshot.snapshotSequence : undefined;
+}
+
 /**
  * Thread saves yield while encoding, so they can finish after a later save, a
  * removal, or an environment clear. Those supersede any save still in flight

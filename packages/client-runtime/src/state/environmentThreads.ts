@@ -243,6 +243,23 @@ export interface ThreadResumeCache {
   owner: object | undefined;
 }
 
+/** What a reader would hold after opening from this saved copy. */
+function resumeFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadResumeSnapshot {
+  const data = Option.some(restoreCachedProjectionVisibility(snapshot.projection));
+  return {
+    state: {
+      data,
+      status: statusWithoutLiveData(data),
+      error: Option.none(),
+      history: historyMetaFromSnapshot(snapshot),
+      sequence: snapshot.snapshotSequence,
+    },
+    sequence: snapshot.snapshotSequence,
+    persisted: false,
+    acceptsBoundedSnapshots: true,
+  };
+}
+
 function matchesThreadSnapshot(
   current: ThreadResumeSnapshot,
   projection: OrchestrationV2ThreadProjection | null,
@@ -319,7 +336,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
    * Called right before the write, with no await in between, so nothing that supersedes the
    * write can slip past it. False once a reader opened the thread or the environment went.
    */
-  claim: (snapshotSequence: number) => boolean,
+  claim: (snapshot: OrchestrationV2ThreadDetailSnapshot) => boolean,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -341,11 +358,17 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  if (!claim(result.snapshot.snapshotSequence)) return;
-  yield* services.cache.saveThread(
-    supervisor.target.environmentId,
-    snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
+  const snapshot = snapshotToPersist(
+    result.snapshot.snapshotSequence,
+    result.snapshot.projection,
+    history,
+    true,
   );
+  if (!claim(snapshot)) return;
+  // Only over an older saved copy: never a newer one, nor a record another tab cleared.
+  yield* services.cache.saveThread(supervisor.target.environmentId, snapshot, {
+    replaceOlderOnly: true,
+  });
 });
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
@@ -2097,14 +2120,18 @@ const make = Effect.gen(function* () {
       if (Option.isNone(historyController) || activeStateKeys.has(key)) return;
       const lease = {};
       latestPageLeases.set(key, lease);
-      const claim = (sequence: number) => {
+      const claim = (snapshot: OrchestrationV2ThreadDetailSnapshot) => {
         if (latestPageLeases.get(key) !== lease) return false;
         // The registry drops the entry before it clears the environment's cache.
         if (!SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId)) return false;
-        // A recently closed reader's older state would otherwise reopen instead of this page.
+        // A recently closed reader's older state would otherwise reopen instead of this page,
+        // and the saved copy may not be readable yet.
         const resume = activeResumes.get(ref.environmentId)?.get(key);
-        if (resume?.snapshot !== undefined && resume.snapshot.sequence < sequence) {
-          resume.snapshot = undefined;
+        if (
+          resume?.snapshot !== undefined &&
+          resume.snapshot.sequence < snapshot.snapshotSequence
+        ) {
+          resume.snapshot = resumeFromSnapshot(snapshot);
         }
         return true;
       };
