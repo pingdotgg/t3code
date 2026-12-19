@@ -172,9 +172,16 @@ export function resolveNewThreadModelSelection(input: {
       ))
   )
     return unchanged;
+  const recovery = (provider.usageLimits?.windows ?? [])
+    .flatMap((candidate) => {
+      const at = resetMillis(candidate);
+      return at !== null && at > input.now ? [{ at, resetsAt: candidate.resetsAt }] : [];
+    })
+    .sort((a, b) => a.at - b.at)
+    .find(({ at }) => !exhaustedUsageWindow(provider, at, selection.model));
   return {
     selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
+    fallback: { provider, resetsAt: recovery?.resetsAt ?? null },
   };
 }
 
