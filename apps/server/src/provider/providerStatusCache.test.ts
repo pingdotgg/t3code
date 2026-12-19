@@ -34,11 +34,13 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
   it("hydrates cached provider status while preserving current settings-derived models", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",
+      auth: { status: "authenticated", subscriptionSharing: true },
       models: [
         {
           slug: "gpt-5-mini",
           name: "GPT-5 Mini",
           isCustom: false,
+          supportsAudioInput: true,
           capabilities: emptyCapabilities,
         },
       ],
@@ -77,6 +79,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
             slug: "gpt-5-mini",
             name: "GPT-5 Mini",
             isCustom: false,
+            supportsAudioInput: false,
             capabilities: emptyCapabilities,
           },
         ],
