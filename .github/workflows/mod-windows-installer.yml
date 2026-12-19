@@ -2,14 +2,23 @@ name: Mod Windows Installer
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish installer and SHA256SUMS.txt to GitHub Releases"
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: "Optional Release tag (leave empty to auto-generate mod-v<desktop-version>-<YYYYMMDD>-<short-sha>)"
+        required: false
+        type: string
+        default: ""
   push:
-    branches:
-      - feat/remote-worker-hub
-    paths:
-      - .github/workflows/mod-windows-installer.yml
+    tags:
+      - "mod-v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build_windows_x64:
@@ -91,23 +100,167 @@ jobs:
           vp run dist:desktop:artifact --platform win --target nsis --arch x64 --skip-build --verbose
 
       - name: Collect installer artifact
+        id: collect_artifact
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
+          $desktopPackage = Get-Content -Raw -Path apps/desktop/package.json | ConvertFrom-Json
+          $desktopVersion = [string]$desktopPackage.version
+          if ([string]::IsNullOrWhiteSpace($desktopVersion)) {
+            throw "Failed to read version from apps/desktop/package.json"
+          }
+
+          $shortSha = $env:COMMIT_SHA.Substring(0, [Math]::Min(7, $env:COMMIT_SHA.Length))
+          $dateStamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd")
+
+          if ($env:EVENT_NAME -eq "push") {
+            $releaseTag = $env:REF_NAME.Trim()
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
+            $releaseTag = $env:INPUT_RELEASE_TAG.Trim()
+          } else {
+            $releaseTag = "mod-v$desktopVersion-$dateStamp-$shortSha"
+          }
+
+          if ($releaseTag -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$' -or $releaseTag.Contains('..')) {
+            throw "Invalid release_tag: '$releaseTag'"
+          }
+
+          "desktop_version=$desktopVersion" >> $env:GITHUB_OUTPUT
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+
           New-Item -ItemType Directory -Force -Path release-publish | Out-Null
-          $installers = Get-ChildItem -Path release -Filter '*.exe' -File
-          if (-not $installers) {
+          $installers = @(Get-ChildItem -Path release -Filter '*.exe' -File | Sort-Object Name)
+          if ($installers.Count -eq 0) {
             throw "No .exe installer found in release/"
           }
+
+          $checksumLines = New-Object System.Collections.Generic.List[string]
           foreach ($file in $installers) {
-            Copy-Item $file.FullName -Destination release-publish/ -Force
-            $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
+            Copy-Item -LiteralPath $file.FullName -Destination release-publish/ -Force
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+            $checksumLines.Add("$hash  $($file.Name)")
             Write-Host ("Installer: {0} ({1:N2} MiB, SHA256={2})" -f $file.Name, ($file.Length / 1MB), $hash)
           }
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $checksumPath = Join-Path (Resolve-Path release-publish).Path "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllText($checksumPath, (($checksumLines -join "`n") + "`n"), $utf8NoBom)
+          Write-Host "Release tag: $releaseTag (desktop v$desktopVersion)"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: t3-code-mod-windows-x64
-          path: release-publish/*.exe
+          path: |
+            release-publish/*.exe
+            release-publish/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release != false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.collect_artifact.outputs.release_tag }}
+          DESKTOP_VERSION: ${{ steps.collect_artifact.outputs.desktop_version }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $repo = $env:REPOSITORY
+          $shortSha = $env:COMMIT_SHA.Substring(0, [Math]::Min(7, $env:COMMIT_SHA.Length))
+          $bt = '`'
+          $fence = '```'
+
+          $installers = @(Get-ChildItem -Path release-publish -Filter '*.exe' -File | Sort-Object Name)
+          if ($installers.Count -eq 0) {
+            throw "No .exe installer found in release-publish/"
+          }
+          $checksumPath = (Resolve-Path release-publish/SHA256SUMS.txt).Path
+          $checksumContent = (Get-Content -Raw -Path $checksumPath).TrimEnd()
+
+          $fileRows = @(
+            foreach ($file in $installers) {
+              "- {0}{1}{0} ({2:N2} MiB)" -f $bt, $file.Name, ($file.Length / 1MB)
+            }
+          )
+          $fileRows += "- ${bt}SHA256SUMS.txt${bt}"
+
+          $notes = @(
+            "## T3 Code Mod Windows x64 Installer",
+            "",
+            "- **Release Tag**: ${bt}$tag${bt}",
+            "- **Desktop Version**: ${bt}$($env:DESKTOP_VERSION)${bt}",
+            "- **Commit**: ${bt}$($env:COMMIT_SHA)${bt} (${bt}$shortSha${bt})",
+            "",
+            "### Assets",
+            ($fileRows -join "`n"),
+            "",
+            "### SHA256 Checksums",
+            "${fence}text",
+            $checksumContent,
+            $fence,
+            "",
+            "> **Windows SmartScreen Notice**: This Mod installer is unsigned (auto-update disabled). If Windows Defender SmartScreen shows a warning, verify the SHA256 checksum above and choose **More info** -> **Run anyway**."
+          ) -join "`n"
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $notesPath = Join-Path (Resolve-Path release-publish).Path "RELEASE_NOTES.md"
+          [System.IO.File]::WriteAllText($notesPath, ($notes + "`n"), $utf8NoBom)
+
+          $assetPaths = @($installers | ForEach-Object { $_.FullName }) + @($checksumPath)
+
+          $releaseExists = $false
+          $prevNativePref = $PSNativeCommandUseErrorActionPreference
+          $PSNativeCommandUseErrorActionPreference = $false
+          try {
+            & gh release view $tag --repo $repo *> $null
+            $releaseExists = ($LASTEXITCODE -eq 0)
+          } finally {
+            $PSNativeCommandUseErrorActionPreference = $prevNativePref
+          }
+
+          if ($releaseExists) {
+            Write-Host "Updating existing GitHub Release '$tag'..."
+            & gh release upload $tag @assetPaths --clobber --repo $repo
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release upload failed with exit code $LASTEXITCODE"
+            }
+            & gh release edit $tag --title "T3 Code Mod $tag" --notes-file $notesPath --latest --repo $repo
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release edit failed with exit code $LASTEXITCODE"
+            }
+          } else {
+            Write-Host "Creating GitHub Release '$tag'..."
+            $createArgs = @($tag) + $assetPaths + @("--title", "T3 Code Mod $tag", "--notes-file", $notesPath, "--latest", "--repo", $repo)
+            if ($env:EVENT_NAME -ne "push") {
+              $createArgs += @("--target", $env:COMMIT_SHA)
+            }
+            & gh release create @createArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed with exit code $LASTEXITCODE"
+            }
+          }
+
+          $tagUrl = "https://github.com/$repo/releases/tag/$tag"
+          $latestUrl = "https://github.com/$repo/releases/latest"
+
+          @(
+            "### Mod Windows Installer Release",
+            "",
+            "- **Tag Release**: $tagUrl",
+            "- **Latest Release (Fixed URL)**: $latestUrl",
+            "- **Desktop Version**: ${bt}$($env:DESKTOP_VERSION)${bt}",
+            "- **Commit**: ${bt}$shortSha${bt}",
+            "",
+            "#### SHA256SUMS.txt",
+            "${fence}text",
+            $checksumContent,
+            $fence
+          ) -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
