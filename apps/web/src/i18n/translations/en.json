@@ -23759,6 +23759,8 @@
   "c22d3229153d5b67": "Ping",
   "22d3c39d5006fc84": "New ping",
   "6491e66a959f8831": "owner/repository",
+  "e4fdf7d52857dcd2": "Organizations",
+  "9322350663ff1535": "People",
   "1074e5827d4c3bd6": ["Edit ", ["condition"], " (", ["values"], ")"],
   "0302ef458e89e770": ["New: ", ["values"]],
   "2b1427958ca864df": ["Remove ", ["condition"]],

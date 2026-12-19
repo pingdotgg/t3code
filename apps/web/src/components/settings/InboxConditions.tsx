@@ -18,6 +18,7 @@ import {
   AutocompleteInput,
   AutocompleteItem,
   AutocompleteList,
+  AutocompleteListHeading,
 } from "../ui/autocomplete";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -118,6 +119,9 @@ function SuggestedValues({
       />
       {matches.length > 0 && (
         <AutocompleteList scrollAreaClassName="max-h-40">
+          <AutocompleteListHeading>
+            {kind === "repo" ? gt`Repositories` : kind === "org" ? gt`Organizations` : gt`People`}
+          </AutocompleteListHeading>
           {matches.map((value) => (
             <AutocompleteItem
               key={value}
