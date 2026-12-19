@@ -251,13 +251,22 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   using _bridge = stubGlobal("desktopBridge", bridge);
   const routeReveal = { observedKey: null, pendingKey: null };
   const sidebarSwipe = new ProjectSwipeSession();
-  await using screen = await render(
-    <SidebarProvider data-app-sidebar="" className="h-96 min-h-0 w-[420px] flex-col">
-      <Sidebar sidebarSwipe={sidebarSwipe} routeReveal={routeReveal} />
-      <HistorySwipeNavigation sidebarSwipe={sidebarSwipe} />
-    </SidebarProvider>,
-    { router: "/remote/thread-1" },
-  );
+  const root = createRootRoute({
+    component: () => (
+      <SidebarProvider data-app-sidebar="" className="h-96 min-h-0 w-[420px] flex-col">
+        <Sidebar sidebarSwipe={sidebarSwipe} routeReveal={routeReveal} />
+        <HistorySwipeNavigation sidebarSwipe={sidebarSwipe} />
+      </SidebarProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/remote/thread-1"] }),
+  });
+  // Traversal needs the live route params during a swipe.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
   const [begin] = bridge.onTrackpadScrollBegin.mock.lastCall!;
   const [end] = bridge.onTrackpadScrollEnd.mock.lastCall!;
   const list = screen.container.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!;
@@ -384,14 +393,16 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   const tail = list.querySelectorAll<HTMLElement>("[data-thread-item]").item(30);
   expect(tail.getAnimations()).toHaveLength(0);
   await userEvent.click(tail.querySelector("[data-sidebar-row]")!);
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-229"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-229"));
   list.scrollTop = 0;
   begin();
   wheel(60);
   await userEvent.keyboard("{Control>}{Tab}{/Control}");
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-0"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-230"));
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-231"));
   await userEvent.keyboard("{Meta>}2{/Meta}");
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-200"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-200"));
   await swipe(-200, 0);
   await swipe(140, 1);
   await screen.getByRole("combobox", { name: "Projects: web" }).click();
@@ -474,7 +485,7 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     await settled(expected);
     if (action) return end();
     const path = expected ? "/remote/thread-1" : "/local/thread-0";
-    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(path));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(path));
     end();
   };
   await press(124, "outgoing", "settling", "select");

@@ -146,9 +146,14 @@ export class ProjectSwipeSession {
       for (const node of layers) node.inert = false;
       const hit = !reduced && press && document.elementFromPoint(press.clientX, press.clientY);
       const side = hit && [list, copies[0]].find((node) => node?.contains(hit));
-      const key = hit && side && hit.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+      const item =
+        hit && side
+          ? hit.closest<HTMLElement>("[data-sidebar-row], [data-sidebar-action-for]")
+          : null;
+      const action = item?.dataset.sidebarActionFor;
+      const key = action ?? item?.dataset.sidebarRow;
       const button =
-        hit && key && hit.closest("button:not([data-sidebar-row])")?.getAttribute("aria-label");
+        hit && hit.closest("button:not([data-sidebar-row])")?.getAttribute("aria-label");
       for (const animation of animations) animation.cancel();
       for (const node of copies) node.remove();
       for (const node of live) node.style.translate = "";
@@ -175,10 +180,11 @@ export class ProjectSwipeSession {
       const rowFor = (id: string) =>
         list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(id)}"]`);
       if (key && press?.isTrusted && !press.button) {
-        const row = rowFor(key);
-        const control = button
-          ? row?.querySelector(`button[aria-label="${CSS.escape(button)}"]`)
-          : row;
+        const control = action
+          ? list.querySelector(`[data-sidebar-action-for="${CSS.escape(action)}"]`)
+          : button
+            ? rowFor(key)?.querySelector(`button[aria-label="${CSS.escape(button)}"]`)
+            : rowFor(key);
         control?.setPointerCapture(press.pointerId);
       } else if (!press && focusKey && document.activeElement === document.body)
         rowFor(focusKey)?.focus({ preventScroll: true });

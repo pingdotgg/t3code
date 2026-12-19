@@ -1684,8 +1684,7 @@ export default function Sidebar({
   const listedDraftIds = showThreadList ? draftIds : EMPTY_DRAFT_IDS;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
-  const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
-  const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
+  const previewing = preview && !sameProjectScope(preview.keys, projectScopeKeys);
 
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
@@ -2247,6 +2246,8 @@ export default function Sidebar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
+    // Shortcuts and advance-after-settle follow the committed list until a swipe finishes.
+    if (previewing) return;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
@@ -3652,9 +3653,8 @@ export default function Sidebar({
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
-  const shortcutRows = { draftIdByRowKey, orderedRowKeys, routeRowKey, threadByKey };
+  const shortcutRows = { draftIdByRowKey, orderedRowKeys, threadByKey };
   const committedRows = useRef(shortcutRows);
-  const previewing = preview && !sameProjectScope(preview.keys, projectScopeKeys);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window shortcuts must not navigate through a swipe preview
   useLayoutEffect(() => {
     if (!previewing) committedRows.current = shortcutRows;
@@ -3695,10 +3695,11 @@ export default function Sidebar({
       if (traversalDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
       if (traversalDirection !== null) {
+        const draftKey = `draft:${routeDraftIdForRows}`;
         navigateToRowKey(
           resolveAdjacentThreadId({
             threadIds: rows.orderedRowKeys,
-            currentThreadId: rows.routeRowKey,
+            currentThreadId: rows.draftIdByRowKey.has(draftKey) ? draftKey : routeRowThreadKey,
             direction: traversalDirection,
           }),
         );
@@ -3715,7 +3716,15 @@ export default function Sidebar({
       window.removeEventListener("keydown", onCaptureKeyDown, true);
       window.removeEventListener("keydown", onBubbleKeyDown);
     };
-  }, [committedRows, keybindings, navigateToDraft, navigateToThread, routeThreadRef]);
+  }, [
+    committedRows,
+    keybindings,
+    navigateToDraft,
+    navigateToThread,
+    routeThreadRef,
+    routeDraftIdForRows,
+    routeRowThreadKey,
+  ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
   const draftJumpLabelById = showJumpHints
