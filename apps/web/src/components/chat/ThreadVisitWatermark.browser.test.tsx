@@ -27,6 +27,7 @@ vi.mock(import("../../state/threads"), async (original) => {
   };
 });
 
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
@@ -45,10 +46,15 @@ function setShell(ref: ScopedThreadRef, updatedAt: string) {
   });
 }
 
-function visitedThreadIds() {
+function visitInputs() {
   return mocks.visitRun.mock.calls.map(
-    ([, input]) => (input as { input: { threadId: string } }).input.threadId,
+    ([, value]) =>
+      (value as { input: { threadId: string; visitedAt: string; opened?: true } }).input,
   );
+}
+
+function visitedThreadIds() {
+  return visitInputs().map((input) => input.threadId);
 }
 
 it("does not mark a run that finishes in a background window as seen", async () => {
@@ -96,4 +102,86 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
+});
+
+it("does not mark a thread kept out of sight under the bot pane or Settings as seen", async () => {
+  mocks.visitRun.mockReset();
+  mocks.visitRun.mockReturnValue(Effect.void);
+  const threadD: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("d") };
+  const shownAt = "2026-01-02T00:00:00.000Z";
+  setShell(threadD, shownAt);
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
+  const page = (hidden: boolean) => (
+    <AppAtomRegistryProvider>
+      <HiddenThreadContext value={hidden}>
+        <ThreadVisitWatermark threadRef={threadD} />
+      </HiddenThreadContext>
+    </AppAtomRegistryProvider>
+  );
+
+  // Settings was open before the page mounted under it: nothing counts until the user sees it.
+  await using screen = await render(page(true));
+  vi.advanceTimersByTime(60_000);
+  expect(visitInputs()).toEqual([]);
+
+  await screen.rerender(page(false));
+  expect(visitInputs()).toEqual([{ threadId: "d", visitedAt: shownAt, opened: true }]);
+
+  // The bot pane covers the page while its run fails.
+  await screen.rerender(page(true));
+  const failedAt = "2026-01-03T00:00:00.000Z";
+  appAtomRegistry.set(shellAtom(shellKey(threadD)), {
+    environmentId: threadD.environmentId,
+    id: threadD.threadId,
+    updatedAt: failedAt,
+    lastVisitedAt: shownAt,
+    latestRun: { completedAt: failedAt },
+  });
+  vi.advanceTimersByTime(60_000);
+  expect(visitInputs()).toHaveLength(1);
+
+  // Closing the pane shows the failure: a visit, not another open.
+  await screen.rerender(page(false));
+  expect(visitInputs()).toEqual([
+    { threadId: "d", visitedAt: shownAt, opened: true },
+    { threadId: "d", visitedAt: failedAt },
+  ]);
+});
+
+it("counts a thread as viewed while any of its views is in sight", async () => {
+  mocks.visitRun.mockReset();
+  mocks.visitRun.mockReturnValue(Effect.void);
+  const threadE: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("e") };
+  const shownAt = "2026-01-02T00:00:00.000Z";
+  setShell(threadE, shownAt);
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
+
+  // The covered view reports after the shown one, as a covered screen does when another opens.
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadVisitWatermark threadRef={threadE} />
+      <HiddenThreadContext value>
+        <ThreadVisitWatermark threadRef={threadE} />
+      </HiddenThreadContext>
+    </AppAtomRegistryProvider>,
+  );
+  const doneAt = "2026-01-03T00:00:00.000Z";
+  appAtomRegistry.set(shellAtom(shellKey(threadE)), {
+    environmentId: threadE.environmentId,
+    id: threadE.threadId,
+    updatedAt: doneAt,
+    lastVisitedAt: shownAt,
+    latestRun: { completedAt: doneAt },
+  });
+
+  expect(visitInputs()).toEqual([
+    { threadId: "e", visitedAt: shownAt, opened: true },
+    { threadId: "e", visitedAt: doneAt },
+  ]);
 });
