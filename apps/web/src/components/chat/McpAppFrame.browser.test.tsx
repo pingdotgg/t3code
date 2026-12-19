@@ -241,6 +241,88 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       open.mockRestore();
     }
   });
+
+  it("docks full screen above the composer without reloading the app", async () => {
+    // `window.name` survives a reload of the frame, so it counts document loads.
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+window.name = String(Number(window.name || 0) + 1);
+addEventListener("message", (event) => {
+  const data = event.data;
+  if (data === "expand") parent.postMessage({ jsonrpc: "2.0", id: "expand", method: "ui/request-display-mode", params: { mode: "fullscreen" } }, "*");
+  else if (data?.id === "init") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+    ${sizeChanged(200)}
+  } else if (data?.method === "ui/notifications/host-context-changed") {
+    parent.postMessage({ context: data.params, loads: window.name }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const contexts: Array<{ context: Record<string, unknown>; loads: string }> = [];
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.context) contexts.push(event.data);
+    };
+    addEventListener("message", onMessage);
+    await using screen = await render(
+      <div data-chat-column style={{ position: "relative", width: 500, height: 600 }}>
+        <McpAppFrame
+          environmentId={EnvironmentId.make("environment")}
+          threadId={ThreadId.make("thread")}
+          conversationThreadId={ThreadId.make("thread")}
+          itemId={TurnItemId.make("item")}
+          revision="1"
+          app={{
+            attachmentId: "attachment",
+            server: "Demo",
+            tool: "show",
+            resourceUri: "ui://demo/app",
+          }}
+          onSendMessage={undefined}
+        />
+        <div data-mcp-app-dock style={{ position: "absolute", inset: "0 0 100px 0" }} />
+        <textarea aria-label="Composer" />
+      </div>,
+    );
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const row = frame.parentElement!.parentElement!;
+    const dock = row.parentElement!.querySelector<HTMLElement>("[data-mcp-app-dock]")!;
+    await expect.element(row).toHaveStyle({ height: "200px" });
+
+    // The app's own expand button: the frame has focus and the page has user activation.
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    try {
+      frame.contentWindow!.postMessage("expand", "*");
+      await vi.waitFor(() => expect(contexts[0]?.context.displayMode).toBe("fullscreen"));
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+    }
+    expect(dock.contains(frame)).toBe(true);
+    // From its first full-screen frame, the app is sized to the dock (less the header), not the window.
+    expect(contexts[0]?.context.containerDimensions).toEqual({ width: 500, height: 460 });
+    // The row keeps its height, so the timeline does not jump.
+    expect(row.style.height).toBe("200px");
+
+    // Typing to the agent leaves the app docked. Blur is a discrete event, so
+    // React would have put the app back before `focus()` returns.
+    (screen.getByLabelText("Composer").element() as HTMLTextAreaElement).focus();
+    expect(dock.contains(frame)).toBe(true);
+    expect(contexts.some(({ context }) => context.displayMode === "inline")).toBe(false);
+
+    await screen.getByRole("button", { name: "Exit full screen" }).click();
+    await vi.waitFor(() => expect(contexts.at(-1)?.context.displayMode).toBe("inline"));
+    expect(row.contains(frame)).toBe(true);
+    expect(contexts.at(-1)?.loads).toBe("1");
+    removeEventListener("message", onMessage);
+  });
 });
 
 describe("McpApp document link", () => {
