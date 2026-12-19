@@ -114,6 +114,19 @@ overrides:
   "ws@7": 7.5.15
   "tar@7": 7.5.24
   "dompurify@3": 3.5.1
+  "astro@7": 7.5.2
+  "css-what@>=2 <8.1.0": 8.1.0
+  "fast-xml-parser@5": 5.12.1
+  "glob@>=13 <14.0.6": 14.0.9
+  "katex@>=0.11 <0.18.2": 0.18.10
+  "minimatch@>=7 <11.0.8": 11.0.11
+  "node-forge@1": 1.4.5
+  "postcss-selector-parser@<6.1.5": 6.1.6
+  "semver@5": 5.7.3
+  "semver@6": 6.3.2
+  "semver@7": 7.8.6
+  "terser@5": 5.51.4
+  "xml2js@<0.5.0": 0.5.0
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2

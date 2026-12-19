@@ -103,6 +103,7 @@ jobs:
             "gen-expo|vp run --filter t3 generate --check"
             "gen-linear|vp run --filter @t3tools/issue-tracker-linear generate --check"
             "i18n|vp run i18n:check"
+            "tla|node scripts/verify-tla.ts"
           )
           pids=()
           names=()
@@ -376,6 +377,13 @@ jobs:
           test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
+      - name: Restore Vitest module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-packages-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: vitest-modules-packages-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
       # `changes` lists the affected packages, or nothing when all of them are.
       - name: Test
         env:
@@ -395,6 +403,13 @@ jobs:
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+
+      - name: Save Vitest module cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-packages-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
       - name: Detect client wire benchmark report
         id: client_wire_benchmark

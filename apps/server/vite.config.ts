@@ -1,6 +1,9 @@
 import "vite-plus/test/config";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path and test classification reads test headers at config time.
+import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
+import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import { DEFAULT_OPENCONNECT_RELAY_URL } from "@t3tools/shared/relayUrl";
@@ -71,9 +74,76 @@ const packExecutableTargets = packExecutableTarget
     ]
   : undefined;
 
+const STATEFUL_TEST_PATTERN =
+  /Sqlite|SqlClient|DatabaseSync|createServer|NodeHttp|listen\(|mkdtemp|child_process|spawn\(|execFile|gitInit|makeGit|GitCore|Worktree|process\.env|process\.chdir|LiveServer|Adapter|integration\.test|fs\.write|writeFile|writeFileString|mkdir|rmSync|Playwright|playwright|chromium|PtyAdapter|NodeOS\.tmpdir|tmpdir\(/;
+
+function classifyServerTestFiles(rootDir: string): {
+  readonly pure: string[];
+  readonly serial: string[];
+} {
+  const pure: string[] = [];
+  const serial: string[] = [];
+  const skipDirs = new Set(["node_modules", "dist", "dist-exe", ".vite-plus"]);
+  const walk = (dir: string) => {
+    for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const full = NodePath.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(entry.name)) {
+        const rel = NodePath.relative(rootDir, full).replaceAll("\\", "/");
+        if (rel.startsWith("src/")) {
+          const content = NodeFS.readFileSync(full, "utf8");
+          if (!STATEFUL_TEST_PATTERN.test(content)) {
+            pure.push(rel);
+            continue;
+          }
+        }
+        serial.push(rel);
+      }
+    }
+  };
+  walk(rootDir);
+  return { pure: pure.toSorted(), serial: serial.toSorted() };
+}
+
+const { pure: pureUnitTestFiles, serial: serialTestFiles } = classifyServerTestFiles(
+  import.meta.dirname,
+);
+const serverTestShared = {
+  setupFiles: ["./src/testUtils/gitConfig.setup.ts", "./src/testUtils/managedServiceEnv.setup.ts"],
+  hookTimeout: 120_000,
+  testTimeout: 120_000,
+};
+
+const unitTestProject = {
+  extends: true,
+  test: {
+    name: "t3:unit",
+    include: pureUnitTestFiles,
+    fileParallelism: true,
+    ...serverTestShared,
+  },
+} satisfies TestProjectInlineConfiguration;
+
+const serialTestProject = {
+  extends: true,
+  test: {
+    name: "t3:serial",
+    include: serialTestFiles,
+    fileParallelism: false,
+    ...serverTestShared,
+  },
+} satisfies TestProjectInlineConfiguration;
+
 // The root config's `projects` route repo-root runs to package configs,
-// including this one. Inheriting them would make this config a container.
-const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
+// including this one. Inheriting them would make this config a container;
+// stripping `include` stops child projects from concatenating the root glob.
+const {
+  projects: _rootTestProjects,
+  include: _rootTestInclude,
+  ...baseTestConfig
+} = baseConfig.test ?? {};
 // Workspace cache configuration is invalid on a package config.
 const { run: _rootRunConfig, ...basePackageConfig } = baseConfig;
 
@@ -167,15 +237,11 @@ export default mergeConfig(
       },
     },
     test: {
-      // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
+      // Stateful sqlite/git/worktree/orchestration tests stay serialized; stateless unit tests run in parallel.
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
-      setupFiles: [
-        "./src/testUtils/gitConfig.setup.ts",
-        "./src/testUtils/managedServiceEnv.setup.ts",
-      ],
-      hookTimeout: 120_000,
-      testTimeout: 120_000,
+      ...serverTestShared,
+      projects: [defineProject(unitTestProject), defineProject(serialTestProject)],
     },
   }),
 );
