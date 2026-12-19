@@ -32,6 +32,7 @@ import {
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  shouldAutoFocusPageSearch,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
@@ -460,6 +461,8 @@ export function ArchivedThreadsPanel() {
               {/* Native search inputs clear on Escape even during IME composition. */}
               <InputGroupInput
                 ref={searchInputRef}
+                data-settings-page-search=""
+                autoFocus={shouldAutoFocusPageSearch()}
                 type="text"
                 role="searchbox"
                 enterKeyHint="search"
