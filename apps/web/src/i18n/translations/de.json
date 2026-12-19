@@ -15410,7 +15410,7 @@
   "89db2c7440f09a28": "Befunde in diesem Thread beheben",
   "de362c885cc0eb94": "Befunde in einem Thread beheben",
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
-  "e4949ab179249db6": [["waiting"], " von ", ["total"], " warten"],
+  "e4949ab179249db6": [["waiting"], " von ", ["total"], " wartend"],
   "d9d94f6262580527": [["actionRequired"], " von ", ["total"], " warten auf Aktion"],
   "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
