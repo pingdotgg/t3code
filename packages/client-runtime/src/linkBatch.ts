@@ -124,7 +124,7 @@ export const linkBackOffer = (input: {
   if (target === null || !target.connected || !source.connected) return { kind: "hidden" };
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
-  // Already there: do not offer it or report source blockers.
+  // Already linked back: nothing is in the way, so no source blocker either.
   if (
     target.links?.some(
       (link) => link.environmentId === source.environmentId && link.status !== "expired",
@@ -134,6 +134,7 @@ export const linkBackOffer = (input: {
   }
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
   if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+  // Unknown: offering it could replace a working token.
   if (target.links === null) return { kind: "hidden" };
   return { kind: "offered" };
 };

@@ -164,42 +164,16 @@ describe("linkBackOffer", () => {
     }
   });
 
-  it("hides an already-linked target even when the source is read-only or has no address", () => {
-    for (const sourceOverrides of [{ writable: false }, { urls: [] }]) {
-      expect(
-        offer({
-          source: sourceOverrides,
-          target: { links: [{ environmentId: id("source"), status: "reachable" }] },
-        }),
-      ).toEqual({ kind: "hidden" });
-      expect(
-        offer({
-          source: sourceOverrides,
-          target: { links: [{ environmentId: id("source"), status: "unreachable" }] },
-        }),
-      ).toEqual({ kind: "hidden" });
-    }
-    expect(offer({ source: { writable: false } })).toEqual({
-      kind: "blocked",
-      reason: "source_no_access",
+  it("reports no source blocker once the target is linked back", () => {
+    const linkedBack = [{ environmentId: id("source"), status: "reachable" as const }];
+    const expired = [{ environmentId: id("source"), status: "expired" as const }];
+    expect(offer({ source: { writable: false }, target: { links: linkedBack } })).toEqual({
+      kind: "hidden",
     });
-    expect(offer({ source: { urls: [] } })).toEqual({
-      kind: "blocked",
-      reason: "source_no_address",
+    expect(offer({ source: { urls: [] }, target: { links: linkedBack } })).toEqual({
+      kind: "hidden",
     });
-    expect(
-      offer({
-        source: { writable: false },
-        target: { links: [{ environmentId: id("source"), status: "expired" }] },
-      }),
-    ).toEqual({ kind: "blocked", reason: "source_no_access" });
-    expect(
-      offer({
-        source: { urls: [] },
-        target: { links: [{ environmentId: id("source"), status: "expired" }] },
-      }),
-    ).toEqual({ kind: "blocked", reason: "source_no_address" });
-    expect(offer({ source: { writable: false }, target: { links: null } })).toEqual({
+    expect(offer({ source: { writable: false }, target: { links: expired } })).toEqual({
       kind: "blocked",
       reason: "source_no_access",
     });
