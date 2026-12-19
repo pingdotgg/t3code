@@ -528,6 +528,10 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./lucide-icon": {
+      "types": "./src/lucideIcon.ts",
+      "default": "./src/lucideIcon.ts"
+    },
     "./thread-group-editor": {
       "types": "./src/threadGroupEditor.ts",
       "default": "./src/threadGroupEditor.ts"
