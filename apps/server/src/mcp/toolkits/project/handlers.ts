@@ -869,11 +869,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               error._tag === "OrchestratorMcpFailure"
                 ? error
                 : new OrchestratorMcpFailure({
-                    code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
-                        ? "invalid_request"
-                        : "orchestration_error",
+                    code: "orchestration_error",
                     message: error.message,
                   }),
             ),
