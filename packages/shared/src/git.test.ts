@@ -561,6 +561,8 @@ describe("resolveAutoFeatureBranchName", () => {
     ["fix/name", ["fix"], "fix-2/name"],
     ["fix/name", ["fix/name/child"], "fix/name-2"],
     ["fix/name", ["fixes", "fix/name-extra/child"], "fix/name"],
+    ["fix/name", ["fix/name/sub", "FIX/name-2/sub", "fix/name-3-extra/sub"], "fix/name-3"],
+    ["fix/name", ["fix", "fix-2/name/sub"], "fix-2/name-2"],
   ])("resolves %s against namespace blockers %j", (preferredBranch, existingNames, expected) => {
     expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
   });
