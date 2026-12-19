@@ -56,7 +56,12 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  COMPOSER_IMAGE_FILE_DIGEST_PREFIX,
+  type DraftComposerAttachment,
+  type DraftComposerImageAttachment,
+  type FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -1506,13 +1511,17 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 // Pastes share one name and a share extension names each copy anew, so an image's bytes decide
 // whether it is a repeat. The name only matters for images saved before they were hashed.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  if (
-    a.type === "image" &&
-    b.type === "image" &&
-    a.contentDigest !== undefined &&
-    b.contentDigest !== undefined
-  ) {
-    return a.contentDigest === b.contentDigest;
+  if (a.type === "image" && b.type === "image") {
+    const fileDigest = (image: DraftComposerImageAttachment) =>
+      image.contentDigest?.startsWith(COMPOSER_IMAGE_FILE_DIGEST_PREFIX)
+        ? image.contentDigest
+        : undefined;
+    const [fileA, fileB] = [fileDigest(a), fileDigest(b)];
+    if (fileA !== undefined && fileB !== undefined) return fileA === fileB;
+    // A paste saved before files were hashed holds only a hash of its base64 text.
+    const pasteA = a.pasteDigest ?? (fileA === undefined ? a.contentDigest : undefined);
+    const pasteB = b.pasteDigest ?? (fileB === undefined ? b.contentDigest : undefined);
+    if (pasteA !== undefined && pasteB !== undefined) return pasteA === pasteB;
   }
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
   if (a.type !== "image" || b.type !== "image") return true;

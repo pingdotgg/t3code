@@ -948,7 +948,12 @@ describe("mobile composer drafts", () => {
 
     // Every image is stored under a new file name, and a share extension names each copy anew, so
     // only the content digest catches a repeat.
-    const makeStoredPaste = (id: string, contentDigest?: string, name = "pasted-image.png") => ({
+    const makeStoredPaste = (
+      id: string,
+      contentDigest?: string,
+      name = "pasted-image.png",
+      pasteDigest?: string,
+    ) => ({
       id,
       type: "image" as const,
       name,
@@ -957,9 +962,15 @@ describe("mobile composer drafts", () => {
       fileUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
       previewUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
       ...(contentDigest === undefined ? {} : { contentDigest }),
+      ...(pasteDigest === undefined ? {} : { pasteDigest }),
     });
     const storedKey = "new-task:environment-1:project-stored-pastes";
-    appendComposerDraftAttachments(storedKey, [makeStoredPaste("red", "digest-red")]);
+    // A draft saved before files were hashed holds a bare hash of the paste's base64 text.
+    const savedPasteDigest = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
+    appendComposerDraftAttachments(storedKey, [
+      makeStoredPaste("red", "sha256:red"),
+      makeStoredPaste("saved", savedPasteDigest),
+    ]);
     const repeatCleanup = Promise.withResolvers<void>();
     onTestFinished(() => {
       composerAttachmentCleanupMocks.remove.mockImplementation(async () => undefined);
@@ -969,14 +980,15 @@ describe("mobile composer drafts", () => {
       return undefined;
     });
     appendComposerDraftAttachments(storedKey, [
-      makeStoredPaste("green", "digest-green"),
-      makeStoredPaste("red-2", "digest-red"),
-      makeStoredPaste("red-renamed", "digest-red", "0B1F.png"),
+      makeStoredPaste("green", "sha256:green"),
+      makeStoredPaste("red-2", "sha256:red"),
+      makeStoredPaste("red-renamed", "sha256:red", "0B1F.png"),
+      makeStoredPaste("saved-again", "sha256:saved", undefined, savedPasteDigest),
       makeStoredPaste("legacy"),
     ]);
     expect(
       appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
-    ).toEqual(["red", "green", "legacy"]);
+    ).toEqual(["red", "saved", "green", "legacy"]);
     await repeatCleanup.promise;
   });
 
@@ -1688,24 +1700,24 @@ describe("mobile composer drafts", () => {
       previewUri: `file:///documents/t3-composer-attachments/${id}-${name}`,
       contentDigest,
     });
-    const first = photo("share-1-image-0", "5E0C.png", "digest-red");
-    const other = photo("share-1-image-2", "A771.png", "digest-blue");
+    const first = photo("share-1-image-0", "5E0C.png", "sha256:red");
+    const other = photo("share-1-image-2", "A771.png", "sha256:blue");
     const merged = mergeComposerDraftContentState({}, draftKey, {
       text: "",
-      attachments: [first, photo("share-1-image-1", "9D42.png", "digest-red"), other],
+      attachments: [first, photo("share-1-image-1", "9D42.png", "sha256:red"), other],
       sourceShareId: "share-1",
     });
     expect(merged[draftKey]?.attachments).toEqual([first, other]);
 
     const again = mergeComposerDraftContentState(merged, draftKey, {
       text: "",
-      attachments: [photo("share-2-image-0", "C3B8.png", "digest-red")],
+      attachments: [photo("share-2-image-0", "C3B8.png", "sha256:red")],
       sourceShareId: "share-2",
     });
     expect(again[draftKey]?.attachments).toEqual([first, other]);
 
     // A restore's text and context refer to its attachments by id, so it keeps every one.
-    const restored = photo("restored", "IMG_1.png", "digest-red");
+    const restored = photo("restored", "IMG_1.png", "sha256:red");
     expect(
       mergeComposerDraftContentState(merged, draftKey, { text: "", attachments: [restored] })[
         draftKey
