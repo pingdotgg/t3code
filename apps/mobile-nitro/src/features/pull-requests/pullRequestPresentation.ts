@@ -160,7 +160,9 @@ export function pullRequestChecksSummary(
     } as const;
   if (pending)
     return {
-      title: resolve(msg("Checks running")),
+      title: checks.some((check) => check.status === "pending" && check.waiting !== true)
+        ? resolve(msg("Checks running"))
+        : resolve(msg("Checks waiting")),
       count: resolve(
         msg`${plural({ count: pending }, { one: part`${{ count: pending }} pending`, other: part`${{ count: pending }} pending` })}`,
       ),
