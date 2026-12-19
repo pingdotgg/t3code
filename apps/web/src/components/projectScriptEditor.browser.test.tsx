@@ -53,14 +53,15 @@ describe("project action editor keybinding capture", () => {
     await field.click();
     await expect.element(field).toHaveFocus();
 
-    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? "Meta" : "Control";
     await userEvent.keyboard(`{${mod}>}{Backspace}{/${mod}}`);
-    await expect.element(field).toHaveValue("mod+backspace");
+    await expect.element(field).toHaveValue(isMac ? "⌘Backspace" : "Ctrl+Backspace");
     await userEvent.keyboard("{Backspace}");
     await expect.element(field).toHaveValue("");
 
     await userEvent.keyboard("{Alt>}{Delete}{/Alt}");
-    await expect.element(field).toHaveValue("alt+delete");
+    await expect.element(field).toHaveValue(isMac ? "⌥Delete" : "Alt+Delete");
     await userEvent.keyboard("{Delete}");
     await expect.element(field).toHaveValue("");
 
@@ -83,7 +84,7 @@ describe("project action editor keybinding capture", () => {
     }
 
     await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
-    await expect.element(field).toHaveValue("shift+esc");
+    await expect.element(field).toHaveValue(isMac ? "⇧Esc" : "Shift+Esc");
     expect(onClose).not.toHaveBeenCalled();
 
     for (const composition of [
@@ -99,11 +100,11 @@ describe("project action editor keybinding capture", () => {
         field.element().dispatchEvent(keydown);
       });
       expect(keydown.defaultPrevented).toBe(false);
-      await expect.element(field).toHaveValue("shift+esc");
+      await expect.element(field).toHaveValue(isMac ? "⇧Esc" : "Shift+Esc");
     }
 
     await userEvent.keyboard("{Escape}");
-    await expect.element(field).toHaveValue("shift+esc");
+    await expect.element(field).toHaveValue(isMac ? "⇧Esc" : "Shift+Esc");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

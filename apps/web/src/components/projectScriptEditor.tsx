@@ -27,7 +27,10 @@ import {
   keybindingValueForCommand,
   decodeProjectScriptKeybindingRule,
 } from "~/lib/projectScriptKeybindings";
-import { keybindingFromKeyboardEvent } from "~/components/settings/KeybindingsSettings.logic";
+import {
+  keybindingFromKeyboardEvent,
+  keybindingInputLabel,
+} from "~/components/settings/KeybindingsSettings.logic";
 import { commandForProjectScript, nextProjectScriptId } from "~/projectScripts";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
@@ -531,7 +534,7 @@ function ProjectScriptEditorForm({
                 disabled={!canWriteSettings}
                 id="script-keybinding"
                 placeholder={gt`Press shortcut`}
-                value={keybinding}
+                value={keybindingInputLabel(keybinding)}
                 readOnly
                 onKeyDown={captureKeybinding}
               />
