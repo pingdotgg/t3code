@@ -12,6 +12,18 @@ import type {
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
 
+export interface SourceControlListedRepository extends SourceControlRepositoryCloneUrls {
+  readonly description?: string | null;
+  readonly visibility?: SourceControlRepositoryVisibility;
+  readonly updatedAt?: string | null;
+}
+
+export interface SourceControlListedRepositoriesPage {
+  readonly repositories: ReadonlyArray<SourceControlListedRepository>;
+  readonly account?: string | null;
+  readonly host?: string | null;
+}
+
 export interface SourceControlLinkSubject {
   readonly title: string;
   readonly body: string | null;
@@ -243,6 +255,15 @@ export class SourceControlProvider extends Context.Service<
       /** The host the repository is on. Without it, the checkout's host. */
       readonly host?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    readonly listRepositories?: (input: {
+      readonly cwd: string;
+      readonly limit?: number;
+    }) => Effect.Effect<SourceControlListedRepositoriesPage, SourceControlProviderError>;
+    readonly searchRepositories?: (input: {
+      readonly cwd: string;
+      readonly query: string;
+      readonly limit?: number;
+    }) => Effect.Effect<ReadonlyArray<SourceControlListedRepository>, SourceControlProviderError>;
     readonly createRepository: (input: {
       readonly cwd: string;
       readonly repository: string;

@@ -59,12 +59,61 @@ export const SourceControlRepositoryInfo = Schema.Struct({
 });
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
+export const SourceControlRepositorySummary = Schema.Struct({
+  provider: SourceControlProviderKind,
+  nameWithOwner: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  sshUrl: TrimmedNonEmptyString,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  visibility: Schema.optional(SourceControlRepositoryVisibility),
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SourceControlRepositorySummary = typeof SourceControlRepositorySummary.Type;
+
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   cwd: Schema.optional(TrimmedNonEmptyString),
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
+
+export const SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT = 100;
+export const SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH = 256;
+
+export const SourceControlRepositoryListInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT)),
+  ),
+});
+export type SourceControlRepositoryListInput = typeof SourceControlRepositoryListInput.Type;
+
+export const SourceControlRepositoryListResult = Schema.Struct({
+  supported: Schema.Boolean,
+  repositories: Schema.Array(SourceControlRepositorySummary),
+  account: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  host: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type SourceControlRepositoryListResult = typeof SourceControlRepositoryListResult.Type;
+
+export const SourceControlRepositorySearchInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  query: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH),
+  ),
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT)),
+  ),
+});
+export type SourceControlRepositorySearchInput = typeof SourceControlRepositorySearchInput.Type;
+
+export const SourceControlRepositorySearchResult = Schema.Struct({
+  supported: Schema.Boolean,
+  repositories: Schema.Array(SourceControlRepositorySummary),
+});
+export type SourceControlRepositorySearchResult = typeof SourceControlRepositorySearchResult.Type;
 
 export const SourceControlCloneRepositoryInput = Schema.Struct({
   provider: Schema.optional(SourceControlProviderKind),

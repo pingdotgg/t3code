@@ -465,12 +465,43 @@ const RawRepositorySchema = Schema.Struct({
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
+const RawListedRepositorySchema = Schema.Struct({
+  full_name: TrimmedNonEmptyString,
+  html_url: TrimmedNonEmptyString,
+  ssh_url: TrimmedNonEmptyString,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  private: Schema.optional(Schema.Boolean),
+  pushed_at: Schema.optional(Schema.NullOr(Schema.String)),
+  updated_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeRawListedRepository = Schema.decodeUnknownOption(RawListedRepositorySchema);
+const decodeRawRepositoryArray = decodeJsonResult(Schema.Array(Schema.Unknown));
+const decodeRawSearchRepositories = decodeJsonResult(
+  Schema.Struct({
+    items: Schema.Array(Schema.Unknown),
+  }),
+);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
   raw: typeof RawRepositorySchema.Type,
 ): SourceControlRepositoryCloneUrls {
   return { nameWithOwner: raw.full_name, url: raw.html_url, sshUrl: raw.ssh_url };
+}
+
+function toListedRepository(
+  raw: typeof RawListedRepositorySchema.Type,
+): SourceControlProvider.SourceControlListedRepository {
+  const description = raw.description?.trim() || null;
+  const updatedAt = raw.pushed_at?.trim() || raw.updated_at?.trim() || null;
+  return {
+    nameWithOwner: raw.full_name,
+    url: raw.html_url,
+    sshUrl: raw.ssh_url,
+    ...(description === null ? {} : { description }),
+    ...(raw.private === undefined ? {} : { visibility: raw.private ? "private" : "public" }),
+    ...(updatedAt === null ? {} : { updatedAt }),
+  };
 }
 
 const decodeViewerLogin = decodeJsonResult(Schema.Struct({ login: TrimmedNonEmptyString }));
@@ -542,6 +573,9 @@ const GRAPHQL_STATES: Record<
 };
 const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
+const REPOSITORY_LIST_TTL = Duration.minutes(2);
+const DEFAULT_LIST_REPOSITORIES_LIMIT = 100;
+const DEFAULT_SEARCH_REPOSITORIES_LIMIT = 30;
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -913,6 +947,76 @@ export const make = Effect.gen(function* () {
     }
     return decoded.success.login;
   });
+
+  const resolveCatalogHost = Effect.fn("GitHubSourceControlProvider.resolveCatalogHost")(
+    function* () {
+      const envHost = environment.GH_HOST?.trim().toLowerCase();
+      if (envHost) return envHost;
+      const current = yield* sourceControlHost.settings.get.pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const settings = readSourceControlHostSettings(
+        GitHubClient.settings,
+        current?.sourceControlHosts[GitHubClient.definition.kind],
+      );
+      if (settings.hosts["github.com"]?.enabled !== false) return "github.com";
+      const enabledHost = Object.entries(settings.hosts).find(
+        ([, entry]) => entry.enabled !== false,
+      )?.[0];
+      return enabledHost?.toLowerCase() ?? "github.com";
+    },
+  );
+
+  // Keyed by host + credential fingerprint + limit so switching accounts or tokens never shares cache.
+  const repositoryListCache = yield* Cache.makeWith(
+    (key: string) => {
+      const [host = "github.com", _fingerprint = "", rawLimit = "100"] = key.split("\u0000");
+      const limit = Math.min(Math.max(Number(rawLimit) || DEFAULT_LIST_REPOSITORIES_LIMIT, 1), 100);
+      const params = new URLSearchParams({
+        affiliation: "owner,collaborator,organization_member",
+        sort: "pushed",
+        direction: "desc",
+        per_page: String(limit),
+      });
+      return rest({
+        host,
+        operation: "listRepositories",
+        path: `user/repos?${params}`,
+        allowReserve: true,
+      }).pipe(
+        Effect.flatMap((response) => {
+          const decoded = decodeRawRepositoryArray(response.body);
+          if (Result.isFailure(decoded)) {
+            return Effect.fail(
+              failure("GitHub returned an invalid repository list.", decoded.failure),
+            );
+          }
+          return Effect.succeed(
+            decoded.success.flatMap((entry) => {
+              const raw = Option.getOrNull(decodeRawListedRepository(entry));
+              return raw === null ? [] : [toListedRepository(raw)];
+            }),
+          );
+        }),
+      );
+    },
+    {
+      capacity: 16,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? REPOSITORY_LIST_TTL : Duration.zero),
+    },
+  );
+
+  const safeCatalogFailure = (error: GitHubFailure): GitHubFailure =>
+    error.reason === "missing-tool" ||
+    error.reason === "unauthenticated" ||
+    error.reason === "rate-limited" ||
+    error.reason === "unreachable"
+      ? failure(
+          error.detail,
+          new GitHubRepositoryLookupError({ userFacingDetail: error.detail, cause: error.cause }),
+          error.reason,
+        )
+      : error;
 
   // Keep paths, argv and stderr in cause; expose only a fixed checkout error to clients.
   const gitFailure = (cause: unknown) =>
@@ -1333,6 +1437,66 @@ export const make = Effect.gen(function* () {
           Effect.mapError(
             providerError("getRepositoryCloneUrls", input.cwd, {
               repository: input.repository,
+            }),
+          ),
+        ),
+    ),
+    listRepositories: Effect.fn("GitHubSourceControlProvider.listRepositories")(
+      function* (input) {
+        const host = yield* resolveCatalogHost();
+        const held = yield* api
+          .credential(host)
+          .pipe(Effect.mapError((error) => safeCatalogFailure(fromGitHubApiError(error))));
+        const limit = Math.min(
+          Math.max(Math.trunc(input.limit ?? DEFAULT_LIST_REPOSITORIES_LIMIT), 1),
+          100,
+        );
+        const repositories = yield* Cache.get(
+          repositoryListCache,
+          `${host}\u0000${held.fingerprint}\u0000${limit}`,
+        ).pipe(Effect.mapError(safeCatalogFailure));
+        return {
+          repositories,
+          account: held.account ?? null,
+          host,
+        };
+      },
+      (effect, input) => effect.pipe(Effect.mapError(providerError("listRepositories", input.cwd))),
+    ),
+    searchRepositories: Effect.fn("GitHubSourceControlProvider.searchRepositories")(
+      function* (input) {
+        const normalizedQuery = input.query.trim();
+        if (normalizedQuery.length === 0) return [];
+        const host = yield* resolveCatalogHost();
+        const limit = Math.min(
+          Math.max(Math.trunc(input.limit ?? DEFAULT_SEARCH_REPOSITORIES_LIMIT), 1),
+          100,
+        );
+        const params = new URLSearchParams({
+          q: normalizedQuery,
+          per_page: String(limit),
+        });
+        const response = yield* rest({
+          host,
+          operation: "searchRepositories",
+          resource: "search",
+          path: `search/repositories?${params}`,
+          allowReserve: true,
+        }).pipe(Effect.mapError(safeCatalogFailure));
+        const decoded = decodeRawSearchRepositories(response.body);
+        if (Result.isFailure(decoded)) {
+          return yield* failure("GitHub returned an invalid repository search.", decoded.failure);
+        }
+        return decoded.success.items.flatMap((entry) => {
+          const raw = Option.getOrNull(decodeRawListedRepository(entry));
+          return raw === null ? [] : [toListedRepository(raw)];
+        });
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.mapError(
+            providerError("searchRepositories", input.cwd, {
+              repository: input.query,
             }),
           ),
         ),

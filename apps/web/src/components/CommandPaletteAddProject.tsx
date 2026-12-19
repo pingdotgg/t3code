@@ -4,11 +4,13 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { SourceControlProviderKind } from "@t3tools/contracts";
-import { FolderGit2Icon, LinkIcon } from "lucide-react";
+import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
+import { FolderGit2Icon, LinkIcon, LockIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import { sourceControlIcon } from "~/sourceControlPresentation";
+import { textDirection } from "~/textDirection";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { Button } from "./ui/button";
 import { Kbd, KbdGroup } from "./ui/kbd";
@@ -177,5 +179,36 @@ export function RemoteRepositorySummary(props: {
         />
       </div>
     </div>
+  );
+}
+
+export function HighlightedRepositoryName(props: {
+  readonly nameWithOwner: string;
+  readonly ranges: ReadonlyArray<SearchRange>;
+}) {
+  if (props.ranges.length === 0) {
+    return <bdi dir={textDirection(props.nameWithOwner)}>{props.nameWithOwner}</bdi>;
+  }
+  return (
+    <bdi dir={textDirection(props.nameWithOwner)}>
+      {splitSearchText(props.nameWithOwner, props.ranges).map((part) =>
+        part.highlighted ? (
+          <mark className="bg-transparent font-semibold text-foreground" key={part.start}>
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </bdi>
+  );
+}
+
+export function PrivateRepositoryBadge() {
+  return (
+    <span className="ms-auto inline-flex shrink-0 items-center gap-1 rounded border border-border/70 px-1.5 py-0.5 text-2xs text-muted-foreground">
+      <LockIcon className="size-3" />
+      <T>Private</T>
+    </span>
   );
 }

@@ -726,3 +726,96 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+it.effect(
+  "gracefully reports unsupported for providers without listRepositories/searchRepositories",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const listed = yield* service.listRepositories({
+        provider: SourceControlProviderKind.make("gitlab"),
+      });
+      const searched = yield* service.searchRepositories({
+        provider: SourceControlProviderKind.make("gitlab"),
+        query: "plan puzzle",
+      });
+
+      assert.deepStrictEqual(listed, { supported: false, repositories: [] });
+      assert.deepStrictEqual(searched, { supported: false, repositories: [] });
+    }).pipe(
+      Effect.provide(
+        layer({ provider: makeProvider({ kind: SourceControlProviderKind.make("gitlab") }) }),
+      ),
+    ),
+);
+
+it.effect(
+  "forwards listRepositories and searchRepositories when the provider implements them",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const listed = yield* service.listRepositories({
+        provider: SourceControlProviderKind.make("github"),
+        limit: 50,
+      });
+      const searched = yield* service.searchRepositories({
+        provider: SourceControlProviderKind.make("github"),
+        query: "plan puzzle",
+        limit: 10,
+      });
+
+      assert.deepStrictEqual(listed, {
+        supported: true,
+        account: "SHKinsem",
+        host: "github.com",
+        repositories: [
+          {
+            provider: SourceControlProviderKind.make("github"),
+            ...CLONE_URLS,
+            description: "Recent repo",
+            visibility: "private",
+            updatedAt: "2026-12-19T00:00:00Z",
+          },
+        ],
+      });
+      assert.deepStrictEqual(searched, {
+        supported: true,
+        repositories: [
+          {
+            provider: SourceControlProviderKind.make("github"),
+            nameWithOwner: "SHKinsem/plan-puzzle",
+            url: "https://github.com/SHKinsem/plan-puzzle",
+            sshUrl: "git@github.com:SHKinsem/plan-puzzle.git",
+          },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        layer({
+          provider: makeProvider({
+            listRepositories: () =>
+              Effect.succeed({
+                account: "SHKinsem",
+                host: "github.com",
+                repositories: [
+                  {
+                    ...CLONE_URLS,
+                    description: "Recent repo",
+                    visibility: "private",
+                    updatedAt: "2026-12-19T00:00:00Z",
+                  },
+                ],
+              }),
+            searchRepositories: () =>
+              Effect.succeed([
+                {
+                  nameWithOwner: "SHKinsem/plan-puzzle",
+                  url: "https://github.com/SHKinsem/plan-puzzle",
+                  sshUrl: "git@github.com:SHKinsem/plan-puzzle.git",
+                },
+              ]),
+          }),
+        }),
+      ),
+    ),
+);

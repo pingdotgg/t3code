@@ -42,6 +42,20 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:repository",
       tag: WS_METHODS.sourceControlLookupRepository,
     }),
+    // Server caches per (host, credential fingerprint), so client skips stale cache to prevent
+    // leaking a prior account's repositories after switching accounts in Settings.
+    repositories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:repositories",
+      tag: WS_METHODS.sourceControlListRepositories,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    searchRepositories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:search-repositories",
+      tag: WS_METHODS.sourceControlSearchRepositories,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     // Creation resolves its host when it runs, so a reopened dialog must not show an older one.
     publishHost: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:publish-host",
