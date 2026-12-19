@@ -462,6 +462,7 @@ const migrationEntries = [
     () => import("./Migrations/152_ProjectionProjectsCreatedAsNewProject.ts"),
   ],
   [153, "WorkflowStepMessage", () => import("./Migrations/153_WorkflowStepMessage.ts")],
+  [154, "ProviderTurnUsageIndex", () => import("./Migrations/154_ProviderTurnUsageIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
