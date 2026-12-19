@@ -11,7 +11,6 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isStandaloneIssueLink } from "@t3tools/client-runtime/issue-links";
 import {
   clampMcpAppHeight,
@@ -211,7 +210,7 @@ export function McpAppFrame(props: {
 
   const navigate = useNavigate();
   const view = useOwnerWindow();
-  const openLink = useOpenLink(scopeThreadRef(props.environmentId, props.conversationThreadId));
+  const openLink = useOpenLink(conversationRef);
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
     navigate,
