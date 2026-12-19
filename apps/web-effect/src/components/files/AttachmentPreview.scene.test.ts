@@ -161,3 +161,57 @@ it.effect(
         .toHaveAttribute("dir", "rtl");
     }),
 );
+
+it.effect("stays in HTML source mode when the file cannot be decoded, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(AttachmentPreviewNoDeps, {
+      attachment: {
+        attachmentId: "att-bad",
+        name: "page.html",
+        mimeType: "text/html",
+        sizeBytes: 13,
+      },
+      theme: "dark",
+      localUrl: "blob:page",
+    });
+    s.click(HtmlLocator.role("button", { name: "Show HTML source" }))
+      .resolve(
+        ReadAttachmentText,
+        AttachmentPreviewMessage.FoundNoText({ reason: ["This file contains binary data."] }),
+      )
+      .expect(Locator.text("No preview for this file"))
+      .toExist()
+      .expect(Locator.text("This file contains binary data."))
+      .toExist()
+      .expect(Locator.tag("iframe"))
+      .toBeAbsent()
+      .click(HtmlLocator.role("button", { name: "Show rendered page" }))
+      .expect(Locator.tag("iframe"))
+      .toExist();
+  }),
+);
+
+it.effect("keeps a binary .doc out of the text viewer, without copy or retry, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(AttachmentPreviewNoDeps, {
+      attachment: {
+        attachmentId: "att-doc",
+        name: "NOTICE.doc",
+        mimeType: "application/octet-stream",
+        sizeBytes: 12,
+      },
+      theme: "dark",
+      localUrl: "blob:doc",
+    });
+    s.resolve(
+      ReadAttachmentText,
+      AttachmentPreviewMessage.FoundNoText({ reason: ["This file contains binary data."] }),
+    )
+      .expect(Locator.text("No preview for this file"))
+      .toExist()
+      .expect(HtmlLocator.role("button", { name: "Copy contents" }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role("button", { name: "Try again" }))
+      .toBeAbsent();
+  }),
+);

@@ -5,7 +5,7 @@ import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contr
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind, isFilePreviewDecodeError } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -49,7 +49,7 @@ import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { PreviewComposerInbox } from "../preview/PreviewComposerInbox.ts";
 import { browserCanPlayAudio } from "./audioPlayback.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
-import { PreviewText, readPreviewText } from "./previewText.ts";
+import { decodeErrorText, PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 import { FontPreview, PdfPage, usesBrowserPdfViewer } from "./richPreview.ts";
@@ -104,6 +104,8 @@ export const AttachmentPreviewModel = Schema.Struct({
   error: Schema.NullOr(MarkedText),
   /** The first 1 MB of a text file. */
   content: Schema.NullOr(TextContent),
+  /** Why a file read for text has none to show: binary bytes or an unknown encoding. */
+  unsupported: Schema.NullOr(MarkedText),
   rendered: Schema.Boolean,
   wordWrap: Schema.Boolean,
   wrapOverride: Schema.NullOr(Schema.Boolean),
@@ -122,6 +124,7 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   MintedUrl: { url: Schema.String },
   LoadedText: { content: TextContent },
   Failed: { error: MarkedText },
+  FoundNoText: { reason: MarkedText },
   PressedRetry: {},
   ToggledRendered: {},
   ToggledWrap: {},
@@ -253,7 +256,10 @@ export class ReadAttachmentText extends Command.Service<ReadAttachmentText>()(
             Effect.provideService(HttpClient.HttpClient, client),
             Effect.match({
               onSuccess: (content) => AttachmentPreviewMessage.LoadedText({ content }),
-              onFailure: (error) => AttachmentPreviewMessage.Failed({ error }),
+              onFailure: (error) =>
+                isFilePreviewDecodeError(error)
+                  ? AttachmentPreviewMessage.FoundNoText({ reason: decodeErrorText(error) })
+                  : AttachmentPreviewMessage.Failed({ error }),
             }),
           ),
     ),
@@ -382,6 +388,7 @@ export const AttachmentPreviewNoDeps = Html.component({
       url: $.props.localUrl ?? null,
       error: null,
       content: null,
+      unsupported: null,
       rendered: true,
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
@@ -395,22 +402,31 @@ export const AttachmentPreviewNoDeps = Html.component({
   update: {
     MintedUrl: ($, { url }) => {
       const step = $.evolve({ url, error: null });
-      return needsText($.props.attachment, $.model.rendered) && $.model.content === null
+      return needsText($.props.attachment, $.model.rendered) &&
+        $.model.content === null &&
+        $.model.unsupported === null
         ? step.run(ReadAttachmentText.make({ url, sizeBytes: $.props.attachment.sizeBytes }))
         : step;
     },
     LoadedText: ($, { content }) => $.evolve({ content }),
     Failed: ($, { error }) => $.evolve({ error }),
+    FoundNoText: ($, { reason }) => $.evolve({ unsupported: reason }),
     PressedRetry: ($) =>
-      $.evolve({ url: $.props.localUrl ?? null, error: null, content: null }).run(
-        ...loadCommands($.props, $.model.rendered),
-      ),
+      $.evolve({
+        url: $.props.localUrl ?? null,
+        error: null,
+        content: null,
+        unsupported: null,
+      }).run(...loadCommands($.props, $.model.rendered)),
     // An HTML page's source loads the first time it is asked for.
     ToggledRendered: ($) => {
       const rendered = !$.model.rendered;
       const step = $.evolve({ rendered });
       const url = $.model.url;
-      return url !== null && $.model.content === null && needsText($.props.attachment, rendered)
+      return url !== null &&
+        $.model.content === null &&
+        $.model.unsupported === null &&
+        needsText($.props.attachment, rendered)
         ? step.run(ReadAttachmentText.make({ url, sizeBytes: $.props.attachment.sizeBytes }))
         : step;
     },
@@ -507,6 +523,7 @@ export const AttachmentPreviewNoDeps = Html.component({
     const textNeeded = needsText(attachment, model.rendered);
     // A rendered HTML page keeps its loaded source, which must not leave its notice or copy behind.
     const content = textNeeded ? model.content : null;
+    const unsupported = textNeeded ? model.unsupported : null;
     // Past 1 MB a text file shows in full from its URL, as apps/web's large text viewer.
     const largeText = kind === "text" && content?.truncated === true;
     const showsRawText =
@@ -603,7 +620,7 @@ export const AttachmentPreviewNoDeps = Html.component({
             resolveMarkedText(model.error, m),
             AttachmentPreviewMessage.PressedRetry(),
           )
-        : url === null || (textNeeded && content === null)
+        : url === null || (textNeeded && content === null && unsupported === null)
           ? SurfaceLoading(h, m)
           : largeText && content !== null
             ? LargeTextPreview(h, {
@@ -656,7 +673,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                                 keybindings: keybindingsOf(h.queries.config),
                               },
                             })
-                        : kind === "html"
+                        : kind === "html" && model.rendered
                           ? // An opaque origin keeps the page away from the app's session and storage.
                             h.iframe
                               .attr("src", url)
@@ -716,15 +733,17 @@ export const AttachmentPreviewNoDeps = Html.component({
                                           "max-w-sm text-xs leading-relaxed text-muted-foreground",
                                         )
                                         .children(
-                                          extension === null
-                                            ? m(
-                                                msg(
-                                                  "Save it to open in an app that supports this format.",
+                                          unsupported !== null
+                                            ? resolveMarkedText(unsupported, m)
+                                            : extension === null
+                                              ? m(
+                                                  msg(
+                                                    "Save it to open in an app that supports this format.",
+                                                  ),
+                                                )
+                                              : m(
+                                                  msg`Save it to open in an app that supports ${{ extension }} files.`,
                                                 ),
-                                              )
-                                            : m(
-                                                msg`Save it to open in an app that supports ${{ extension }} files.`,
-                                              ),
                                         ),
                                     );
 
