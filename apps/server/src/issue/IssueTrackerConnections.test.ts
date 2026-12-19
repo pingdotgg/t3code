@@ -22,6 +22,7 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
+const JIRA = IssueTrackerKind.make("jira");
 
 const unexpectedTrackerCall = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
@@ -89,6 +90,30 @@ describe("IssueTrackerConnections", () => {
               { account: `user-${token}`, scopes: [] },
             ),
     };
+    const probed: Array<Readonly<Record<string, string>>> = [];
+    const jira: StandaloneIssueTrackerApi = {
+      ...tracker,
+      kind: JIRA,
+      standalone: {
+        tracker: JIRA,
+        displayName: "Jira",
+        host: "atlassian.net",
+        scopeNoun: "project",
+        credential: {
+          label: "API token",
+          helpUrl: null,
+          fields: [
+            { key: "site", label: "Site", placeholder: null },
+            { key: "email", label: "Account email", placeholder: null, optional: true },
+          ],
+        },
+      },
+      probeCredential: ({ fields }) =>
+        Effect.sync(() => {
+          probed.push(fields);
+          return { account: "jira-user", scopes: [] };
+        }),
+    };
     const configLayer = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-issue-tracker-connections-test-",
     });
@@ -101,7 +126,7 @@ describe("IssueTrackerConnections", () => {
           configLayer,
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            IssueTrackerRegistry.fromTrackers([tracker, jira]),
           ),
         ),
       ),
@@ -109,6 +134,15 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      // A blank optional field is left out; a blank required one refuses the credential.
+      yield* connections.connect({ tracker: JIRA, token: "pat", fields: { site: "jira.test" } });
+      expect(probed).toEqual([{ site: "jira.test" }]);
+      expect(
+        yield* Effect.flip(
+          connections.connect({ tracker: JIRA, token: "pat", fields: { email: "j@a.test" } }),
+        ),
+      ).toMatchObject({ reason: "rejected", detail: "Jira needs its site too." });
+      yield* connections.connect({ tracker: JIRA, token: null });
       yield* connections.connect({ tracker: LINEAR, token: "work" });
       const { accountId } = yield* connections.connect({
         tracker: LINEAR,
