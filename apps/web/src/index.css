@@ -3202,4 +3202,15 @@ html[data-floating-bot-window="true"] body {
   .floating-bot-feed:hover {
     scrollbar-color: var(--app-scrollbar-thumb) transparent;
   }
+
+  /*
+   * FloatingBotFeed draws arriving bubbles below their place and glides them up. Moved bubbles
+   * would lengthen the feed's scroll range; this box, which spans what the feed shows anyway,
+   * clips them instead.
+   */
+  .floating-bot-feed-glide-clip {
+    margin-block: calc(var(--floating-bot-feed-overscan) * -1);
+    padding-block: var(--floating-bot-feed-overscan);
+    overflow-y: clip;
+  }
 }
