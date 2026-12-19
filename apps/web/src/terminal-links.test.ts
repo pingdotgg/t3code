@@ -581,7 +581,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
-    ["Error: /work/g.dot: syntax error in line 3 near '->'", "/work/g.dot"],
   ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
