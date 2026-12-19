@@ -465,6 +465,8 @@ export interface ProjectionCheckpointCaptureContext {
   readonly repositoryScopesWithBaseline: ReadonlyArray<CheckpointScopeId>;
   /** Distinct turn-item types recorded for the target run. */
   readonly runTurnItemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+  /** Distinct types of the thread's other items still live or updated since the run was requested. */
+  readonly concurrentTurnItemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   /** True when the root scope's baseline checkpoint for this run was already recorded as missing. */
   readonly baselineRootMissing: boolean;
 }
@@ -8528,6 +8530,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               repositoryScopeRows,
               repositoryBaselineRows,
               runTurnItemTypeRows,
+              concurrentTurnItemTypeRows,
             ] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND node_id = ${run?.rootNodeId ?? null}`,
@@ -8562,6 +8565,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql<{ readonly type: OrchestrationV2TurnItem["type"] }>`SELECT DISTINCT type
             FROM orchestration_v2_projection_turn_items
             WHERE run_id = ${target.runId}`,
+              sql<{ readonly type: OrchestrationV2TurnItem["type"] }>`SELECT DISTINCT type
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND run_id IS NOT ${target.runId}
+              AND (status IN ('pending', 'running', 'waiting')
+                OR julianday(updated_at) >= julianday(${run === undefined ? null : DateTime.formatIso(run.requestedAt)}))`,
             ]);
             return {
               run,
@@ -8589,6 +8597,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )(repositoryScopeRows),
               repositoryScopesWithBaseline: repositoryBaselineRows.map((row) => row.scope_id),
               runTurnItemTypes: runTurnItemTypeRows.map(({ type }) => type),
+              concurrentTurnItemTypes: concurrentTurnItemTypeRows.map(({ type }) => type),
               baselineRootMissing: preservedRows.some(
                 (row) => row.ordinal === baselineOrdinal && row.status === "missing",
               ),

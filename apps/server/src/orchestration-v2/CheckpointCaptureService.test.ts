@@ -1172,7 +1172,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     ),
   );
 
-  it.effect("skips tracked repository git probes on completed turns without tool activity", () =>
+  it.effect("skips tracked repository git probes on turns that only talked", () =>
     withTrackedRepositories("capture-non-mutating-turn", (thread) =>
       Effect.gen(function* () {
         const { root } = thread;
@@ -1180,86 +1180,78 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const repoPath = `${root}/sub`;
         yield* thread.initRepository(repoPath);
         yield* Ref.set(thread.folders, [{ name: "sub", path: repoPath, isGitRepository: true }]);
+        const completedRun = (
+          ordinal: number,
+          item:
+            | { readonly type: "assistant_message" }
+            | { readonly type: "command_execution"; readonly status: "running" | "completed" },
+        ) =>
+          Effect.gen(function* () {
+            const runId = RunId.make(`run:capture-non-mutating-turn:${ordinal}`);
+            const nodeId = NodeId.make(`node:capture-non-mutating-turn:${ordinal}`);
+            yield* thread.seedRun(ordinal, "completed");
+            const base = {
+              id: TurnItemId.make(`turn-item:capture-non-mutating-turn:${ordinal}`),
+              threadId: thread.threadId,
+              runId,
+              nodeId,
+              providerThreadId: thread.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            };
+            yield* thread.projections.apply({
+              id: EventId.make(`event:capture-non-mutating-turn:item:${ordinal}`),
+              type: "turn-item.updated",
+              threadId: thread.threadId,
+              runId,
+              nodeId,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload:
+                item.type === "assistant_message"
+                  ? {
+                      ...base,
+                      status: "completed",
+                      type: "assistant_message",
+                      messageId: MessageId.make(`message:capture-non-mutating-turn:${ordinal}`),
+                      text: "Nothing to change.",
+                      streaming: false,
+                    }
+                  : {
+                      ...base,
+                      status: item.status,
+                      type: "command_execution",
+                      input: "./watch.sh",
+                      output: "",
+                    },
+            });
+          });
 
-        // Turn 1 establishes the ordinal-0 baseline on the non-git root and tracked sub-repo.
         yield* thread.turn(1, thread.write(`${repoPath}/README.md`, "# one\n"));
         yield* thread.takeGitCommands;
 
-        // Turn 2 completes with only an assistant message: zero git commands should run.
-        const run2Id = RunId.make("run:capture-non-mutating-turn:2");
-        const node2Id = NodeId.make("node:capture-non-mutating-turn:2");
-        yield* thread.seedRun(2, "completed");
-        yield* thread.projections.apply({
-          id: EventId.make("event:capture-non-mutating-turn:item:2"),
-          type: "turn-item.updated",
-          threadId: thread.threadId,
-          runId: run2Id,
-          nodeId: node2Id,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make("turn-item:capture-non-mutating-turn:2:assistant"),
-            threadId: thread.threadId,
-            runId: run2Id,
-            nodeId: node2Id,
-            providerThreadId: thread.providerThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "assistant_message",
-            messageId: MessageId.make("message:capture-non-mutating-turn:2:assistant"),
-            text: "All subagents are still running.",
-            streaming: false,
-          },
-        });
+        yield* completedRun(2, { type: "assistant_message" });
         yield* thread.capture(2);
         assert.deepEqual(yield* thread.takeGitCommands, []);
 
-        // Turn 3 includes a command_execution item and modifies the tracked repo: it must capture.
-        const run3Id = RunId.make("run:capture-non-mutating-turn:3");
-        const node3Id = NodeId.make("node:capture-non-mutating-turn:3");
-        yield* thread.seedRun(3, "completed");
-        yield* thread.projections.apply({
-          id: EventId.make("event:capture-non-mutating-turn:item:3"),
-          type: "turn-item.updated",
-          threadId: thread.threadId,
-          runId: run3Id,
-          nodeId: node3Id,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make("turn-item:capture-non-mutating-turn:3:cmd"),
-            threadId: thread.threadId,
-            runId: run3Id,
-            nodeId: node3Id,
-            providerThreadId: thread.providerThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "command_execution",
-            input: "echo two > README.md",
-            exitCode: 0,
-            output: "",
-          },
-        });
+        // A command this turn, still running in the background once it completes.
+        yield* completedRun(3, { type: "command_execution", status: "running" });
         yield* thread.write(`${repoPath}/README.md`, "# three\n");
         yield* thread.capture(3);
-        const turn3Commands = yield* thread.takeGitCommands;
-        assert.isAbove(turn3Commands.length, 0);
+        assert.isNotEmpty(yield* thread.takeGitCommands);
+
+        // Only talk, but the background command may still be writing.
+        yield* completedRun(4, { type: "assistant_message" });
+        yield* thread.write(`${repoPath}/README.md`, "# four\n");
+        yield* thread.capture(4);
+        assert.isNotEmpty(yield* thread.takeGitCommands);
       }),
     ),
   );
