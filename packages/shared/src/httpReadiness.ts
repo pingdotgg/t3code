@@ -57,13 +57,12 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
   let answered = false;
   const retryPolicy = Schedule.spaced(Duration.millis(intervalMs)).pipe(
-    // The slower spacing still leaves one probe an interval before the deadline.
+    // The last probe timeout before the deadline keeps the normal spacing, so a late ready answer
+    // still has time to arrive.
     Schedule.modifyDelay(({ duration, now }) =>
       Effect.succeed(
-        answered
-          ? Duration.millis(
-              Math.min(answeredIntervalMs, Math.max(intervalMs, deadline - now - intervalMs)),
-            )
+        answered && deadline - now > answeredIntervalMs + probeTimeoutMs
+          ? Duration.millis(answeredIntervalMs)
           : duration,
       ),
     ),

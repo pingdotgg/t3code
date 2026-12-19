@@ -1042,9 +1042,16 @@ describe("DesktopBackendManager", () => {
             ),
           ),
         ),
+        // Once serving, the ready answer takes 150 ms, so the last probe must leave it that long.
         httpClientLayer: layerHttpClient((request) =>
           Ref.get(serving).pipe(
-            Effect.map((isServing) => responseForRequest(request, isServing ? 200 : 503)),
+            Effect.flatMap((isServing) =>
+              isServing
+                ? Effect.sleep(Duration.millis(150)).pipe(
+                    Effect.as(responseForRequest(request, 200)),
+                  )
+                : Effect.succeed(responseForRequest(request, 503)),
+            ),
           ),
         ),
       });
