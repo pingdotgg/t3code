@@ -348,13 +348,14 @@ export default function DiffPanel({
       : null,
   );
   const activeCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
-  const serverConfig = useAtomValue(
+  const availableEditors = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
+    (config) => config?.availableEditors,
   );
   const onFileContextMenu = useFileContextMenuHandler(activeThread?.environmentId ?? null);
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeThread?.environmentId ?? null,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
   );
   const getDiffFileContents = useAtomCommand(reviewEnvironment.diffFileContents);
   const atomRegistry = useContext(RegistryContext);
@@ -1622,7 +1623,12 @@ export default function DiffPanel({
               </TooltipPopup>
             </Tooltip>
             <SharedTooltipTrigger
-              render={<span aria-hidden className="hidden @max-[20rem]/diff-refs:inline" />}
+              render={
+                <span
+                  aria-hidden
+                  className="hidden whitespace-nowrap @max-[20rem]/diff-refs:inline"
+                />
+              }
               label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
             >
               <T>vs</T>
@@ -1643,7 +1649,7 @@ export default function DiffPanel({
             >
               <ComboboxTrigger
                 render={<Button variant="ghost-muted" size="xs" />}
-                className="min-w-9 max-w-48 shrink-0"
+                className="min-w-9 max-w-48 @max-[20rem]/diff-refs:shrink"
                 aria-label={gt`Change comparison target. Currently ${{ base: comparisonBaseRef }}`}
               >
                 <span className="min-w-0 truncate">{comparisonBaseRef}</span>
@@ -1777,7 +1783,7 @@ export default function DiffPanel({
             <RefreshIcon size="sm" refreshing={isRefreshingDiff} />
           </SharedTooltipTrigger>
         )}
-        {diffFileKeys.length > 0 && (
+        {shownFileKeys.length > 0 && (
           <SharedTooltipTrigger
             render={
               <Button
@@ -1878,7 +1884,7 @@ export default function DiffPanel({
             <FlaskConicalOffIcon className="size-3.5" />
           </SharedTooltipTrigger>
         )}
-        {diffFileKeys.length > 0 && (
+        {shownFileKeys.length > 0 && (
           <SharedTooltipTrigger
             render={
               <Toggle

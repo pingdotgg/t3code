@@ -1,7 +1,9 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { threadGroupEditTargets } from "./threadGroups.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
   buildThreadListItems,
@@ -10,6 +12,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadSwipeButtons,
+  threadGroupHeadingsEqual,
   threadTitleActions,
 } from "./threadList.ts";
 
@@ -128,9 +131,22 @@ describe("buildThreadListItems", () => {
 
   it("lays out collapsible group headings and shares snooze wake labels", () => {
     const groupA = { id: "group-a", name: "Alpha" };
+    const icon = { kind: "lucide", name: "bug", color: "red" } as const;
     const groupB = { id: "group-b", name: "Beta" };
     const wakeAt = "2026-06-03T09:00:00.000Z";
     const threads = [
+      {
+        ...settledOther!,
+        id: ThreadId.make("archived"),
+        archivedAt: NOW,
+        group: { ...groupA, icon: { ...icon, name: "star" } },
+      },
+      {
+        ...settledOther!,
+        id: ThreadId.make("hidden"),
+        environmentId: EnvironmentId.make("hidden"),
+        group: { ...groupA, icon },
+      },
       { ...active!, group: groupA, pullRequests: working!.pullRequests },
       {
         ...working!,
@@ -153,7 +169,7 @@ describe("buildThreadListItems", () => {
     const selectedKey = `${settledOpen!.environmentId}:${settledOpen!.id}`;
     const layout = buildThreadListItems({
       threads,
-      environmentId: null,
+      environmentId: active!.environmentId,
       searchQuery: "",
       now: NOW,
       snoozedShelfExpanded: true,
@@ -168,6 +184,28 @@ describe("buildThreadListItems", () => {
       snoozeLabelNow: NOW,
     });
 
+    const heading = layout.groupHeadings![0]!.heading;
+
+    expect(heading.group.icon).toEqual(icon);
+    expect(threadGroupEditTargets(threads, groupA.id).map((thread) => thread.id)).toEqual([
+      "hidden",
+      active!.id,
+      working!.id,
+    ]);
+    const draft = groupDraft(groupA, threads);
+    expect(editedThreadGroup({ ...draft, name: "Renamed" })?.icon).toEqual(icon);
+    expect(editedThreadGroup({ ...draft, iconName: undefined })).toEqual(groupA);
+    const live = { ...groupA, name: "Remote", icon: { ...icon, name: "star" } };
+    const members = [{ ...active!, group: live }];
+    expect(threadGroupEdits({ ...draft, name: "Local" }, members)[0]?.group).toEqual({
+      ...live,
+      name: "Local",
+    });
+    expect(threadGroupEdits({ ...draft, iconName: undefined }, members)[0]?.group).toEqual({
+      id: groupA.id,
+      name: live.name,
+    });
+    expect(threadGroupHeadingsEqual(heading, { ...heading, group: groupA })).toBe(false);
     expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
     // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
