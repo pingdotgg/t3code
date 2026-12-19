@@ -15,7 +15,9 @@ A fix to the launcher's deadline never reaches a service stuck behind it, so the
 preflight refuses a remote update that is likely to outlast it and points at `t3 update --yes`. A
 local `t3 update` passes the same arguments, but must never be refused this way: it has no deadline
 and is the way out. Only the server's own request runs the preflight with the launcher's context
-and no agent thread id; terminals and agent shells inherit the context but set the thread id.
+and no agent thread id. T3 terminals and the Claude, Codex, Pi and Muse Code agents inherit the
+context but set the thread id; other agents' shells do not, so `t3 update` run from one can be
+refused, and the message says to use a terminal outside T3 Code.
 
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.

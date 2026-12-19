@@ -17,8 +17,8 @@ import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 // Remote and local updates pass the same arguments. Only the server's own request runs here
-// with its launcher's context and no agent thread; a terminal or agent shell inherits the
-// context but names its thread.
+// with its launcher's context and no agent thread. T3 terminals and the Claude, Codex, Pi and
+// Muse Code agents name their thread; other agents' shells do not, so they look like the server.
 const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
   databasePath: string,
   launcherProtocol: number,
@@ -34,7 +34,7 @@ const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
         : undefined,
     lastUpdate: decodeServiceLauncherContext(context)?.update,
     liveBytes: databaseLiveBytes(databasePath),
-    prefetchBytes: migrationPrefetchBytes(available()),
+    cacheBytes: migrationPrefetchBytes(available()),
   };
 });
 

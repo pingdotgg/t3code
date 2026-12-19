@@ -53,7 +53,7 @@ Turn on **Automatically update provider CLIs** in **Settings → Providers → A
 
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the T3 home directory.
-- **Update refused: run `t3 update --yes` on the server machine**: An update from the app must finish upgrading the database within 30 minutes, or it rolls back. When a large database or an earlier timeout makes that unlikely, the server refuses the update and keeps running. Update on the host instead; it has no time limit but makes no backup, and the server is down until the upgrade ends. On Linux:
+- **Update refused: run `t3 update --yes` on the server machine**: An update from the app must finish upgrading the database within 30 minutes, or it rolls back. When a large database or an earlier timeout makes that unlikely, the server refuses the update and keeps running. Update on the host instead, in a terminal outside T3 Code, since stopping the service closes T3 Code's terminals. It has no time limit but makes no backup, and the server is down until the upgrade ends. On Linux:
   1. Stop the service: `systemctl --user stop t3code`.
   2. Copy the database with its `-wal` and `-shm` files, for example `mkdir -p ~/t3-backup && cp ~/.t3/userdata/statev2.sqlite* ~/t3-backup/`.
   3. Run `t3 update --yes`. It returns right away and the service finishes the upgrade; follow "Upgrading database (N of M)" in `~/.t3/userdata/logs/boot-service.log`. If the upgrade is interrupted, finished steps are kept and only the interrupted one starts over.

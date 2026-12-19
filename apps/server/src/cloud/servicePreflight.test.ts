@@ -78,19 +78,19 @@ it.each([
     "a large database that does not fit in memory",
     "blocked",
     4,
-    { liveBytes: 40 * GiB, prefetchBytes: 30 * GiB },
+    { liveBytes: 40 * GiB, cacheBytes: 30 * GiB },
   ],
   [
     "a large database that fits in memory",
     "ready",
     4,
-    { liveBytes: 40 * GiB, prefetchBytes: 48 * GiB },
+    { liveBytes: 40 * GiB, cacheBytes: 48 * GiB },
   ],
 ] as const)("a trial that migrates after %s is %s", (_, status, launcherProtocol, trial) => {
   const result = runServicePreflight({
     databasePath: "/missing/state.sqlite",
     launcherProtocol,
-    trial: { prefetchBytes: 0, ...trial },
+    trial: { cacheBytes: 0, ...trial },
     version: "9.8.7",
   });
 
@@ -121,7 +121,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         runServicePreflight({
           databasePath,
           launcherProtocol: 3,
-          trial: { launcherVersion: "0.0.45", liveBytes: 64 * GiB, prefetchBytes: 0 },
+          trial: { launcherVersion: "0.0.45", liveBytes: 64 * GiB, cacheBytes: 0 },
         }).status,
       ).toBe("ready");
 
@@ -131,7 +131,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         return runServicePreflight({
           databasePath,
           launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-          trial: { liveBytes: 64 * GiB, prefetchBytes: 0 },
+          trial: { liveBytes: 64 * GiB, cacheBytes: 0 },
         }).status;
       };
       expect(largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID)).toBe("ready");

@@ -58,8 +58,9 @@ export interface ServicePreflightTrial {
   readonly lastUpdate?: ServiceUpdateRecord | undefined;
   /** Pages in use times page size; undefined when the database cannot be measured. */
   readonly liveBytes?: number | undefined;
-  /** What the migration prefetch can hold in memory. */
-  readonly prefetchBytes: number;
+  /** How much of the database stays cached during the trial: the Linux prefetch's budget. The
+      macOS prefetch reads less up front, but the first scan caches the rest if it fits. */
+  readonly cacheBytes: number;
 }
 
 // The one measured trial outside memory ran over 36 s per GiB and was killed unfinished, so at
@@ -107,6 +108,11 @@ export function runServicePreflight(input: {
     return { status: "ready", version, launcherProtocol };
   }
   const { launcherVersion, lastUpdate, liveBytes } = trial;
+  const runLocally = [
+    "Nothing was stopped or changed.",
+    `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} with its -wal and -shm files (this way makes no backup), then run \`t3 update --yes\`.`,
+    "It has no time limit, and the server is down until the upgrade ends.",
+  ];
   if (
     launcherProtocol === 3 &&
     launcherVersion !== undefined &&
@@ -119,16 +125,11 @@ export function runServicePreflight(input: {
       reason: [
         `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
         `t3@${version} has database migrations to run, and they can take longer than that.`,
-        "On the server machine, run `t3 update --yes` once: it restarts the service on a current launcher, and later updates from the app get 30 minutes.",
+        ...runLocally,
+        "It also moves the service to a current launcher, so later updates from the app get 30 minutes.",
       ].join(" "),
     };
   }
-
-  const runLocally = [
-    "Nothing was stopped or changed.",
-    "On the server machine, run `t3 update --yes`: it has no time limit, and the server is down until the upgrade ends.",
-    `It makes no backup, so first stop the service and copy ${input.databasePath} with its -wal and -shm files.`,
-  ];
   if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
     return {
       status: "blocked",
@@ -143,7 +144,7 @@ export function runServicePreflight(input: {
     latest < LATEST_DEADLINE_BREAKING_MIGRATION_ID &&
     liveBytes !== undefined &&
     liveBytes > LARGE_DATABASE_BYTES &&
-    liveBytes > trial.prefetchBytes
+    liveBytes > trial.cacheBytes
   ) {
     return {
       status: "blocked",
