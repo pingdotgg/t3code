@@ -93,6 +93,29 @@ import {
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
+const EARLIER_SUBAGENTS_PAGE_SIZE = 20;
+
+function EarlierAgentsLoadMoreSentinel(props: { readonly onLoadMore: () => void }) {
+  const { onLoadMore } = props;
+  const attachObserver = (node: HTMLDivElement | null) => {
+    if (node === null || typeof IntersectionObserver === "undefined") return;
+    const root = node.closest<HTMLElement>("[data-slot='scroll-area-viewport']");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          onLoadMore();
+        }
+      },
+      { root, rootMargin: "200px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  };
+
+  return <div ref={attachObserver} aria-hidden className="h-1 shrink-0" />;
+}
+
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
 const HOVER_HIDE_CLASS =
@@ -843,6 +866,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
   );
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [earlierLimit, setEarlierLimit] = useState(EARLIER_SUBAGENTS_PAGE_SIZE);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
@@ -869,6 +894,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     childShellsComplete: familyReadState === "settled",
+    includeEarlier: showEarlier,
+    earlierLimit,
     resolve: m,
   });
 
@@ -905,7 +932,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  if (overview.rows.length === 0) {
+  if (overview.primaryRows.length === 0 && overview.earlierCount === 0) {
     const loadingEmpty =
       familyReadState === "pending" ||
       (familyReadState !== "failed" &&
@@ -983,13 +1010,69 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
+          <ScrollArea scrollFade observeContent className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
+              {overview.primaryRows.length > 0 ? (
+                <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
+                  {overview.primaryRows.map((row) => (
+                    <SubagentRowItem key={row.key} row={row} />
+                  ))}
+                </ul>
+              ) : null}
+              {overview.earlierCount > 0 ? (
+                <div
+                  className={cn(
+                    "flex flex-col",
+                    overview.primaryRows.length > 0 && "mt-1.5 border-t border-border/60 pt-1.5",
+                  )}
+                >
+                  <Button
+                    size="compact"
+                    variant="ghost-muted"
+                    aria-expanded={showEarlier}
+                    onClick={() => setShowEarlier((current) => !current)}
+                  >
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform",
+                        !showEarlier && "-rotate-90",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {showEarlier
+                        ? gt`Hide earlier agents`
+                        : gt`${plural(
+                            { count: overview.earlierCount },
+                            {
+                              one: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                              other: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                            },
+                          )}`}
+                    </span>
+                  </Button>
+                  {showEarlier ? (
+                    <>
+                      <ul
+                        aria-label={gt`Earlier agents`}
+                        className="m-0 mt-0.5 flex list-none flex-col p-0"
+                      >
+                        {overview.earlierRows.map((row) => (
+                          <SubagentRowItem key={row.key} row={row} />
+                        ))}
+                      </ul>
+                      {overview.remainingEarlierCount > 0 ? (
+                        <EarlierAgentsLoadMoreSentinel
+                          key={earlierLimit}
+                          onLoadMore={() =>
+                            setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
+                          }
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
               {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
