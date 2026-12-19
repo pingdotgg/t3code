@@ -203,7 +203,7 @@ export function persistableCodexMcpTool(
 const ONE_TIME_APPROVAL_CHOICE =
   /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
 const ONE_TIME_CONFIRMATION_CHOICE = /^(?:yes|confirm|proceed|continue|ok(?:ay)?)$/i;
-const REMEMBER_CHOICE_HINT = /remember|future|persist|ask[_\s-]*again/i;
+const REMEMBER_CHOICE_HINT = /remember|future|persist|ask(?:[_\s-]+me)?[_\s-]*again/i;
 const CONFIRMATION_QUESTION = /confirm/i;
 
 // A bare "Yes" carries no scope of its own, so neither the field nor the label may ask to persist it.

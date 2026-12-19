@@ -4645,9 +4645,16 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     );
 
     for (const rejected of [
-      form({ skipPrompt: { type: "string", title: "Don't ask again?", enum: ["Yes", "No"] } }, [
-        "skipPrompt",
-      ]),
+      form(
+        {
+          confirmation: {
+            type: "string",
+            title: "Confirm: do not ask me again?",
+            enum: ["Yes", "No"],
+          },
+        },
+        ["confirmation"],
+      ),
       form({ confirmation: { type: "string", enum: ["No", "Cancel"], default: "No" } }, [
         "confirmation",
       ]),
