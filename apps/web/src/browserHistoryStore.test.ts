@@ -173,7 +173,7 @@ describe("thread project resolution", () => {
     settle("http://localhost:5173/", "Dev App");
 
     expect(useBrowserHistoryStore.getState().byProjectKey).toEqual({
-      "env-1:/repo": [{ url: "http://localhost:5173/", lastVisitedAt: 1, title: "Dev App" }],
+      "path:/repo": [{ url: "http://localhost:5173/", lastVisitedAt: 1, title: "Dev App" }],
     });
     expect(useBrowserHistoryStore.getState().pendingVisitsByThreadKey).toEqual({});
   });

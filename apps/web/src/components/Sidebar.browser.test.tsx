@@ -493,7 +493,7 @@ describe("sidebar render isolation", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
     expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-      "local:/projects/project-095",
+      "path:/projects/project-095",
     ]);
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
@@ -511,8 +511,8 @@ describe("sidebar render isolation", () => {
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
       expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-        "local:/projects/project-095",
-        "local:/projects/project-096",
+        "path:/projects/project-095",
+        "path:/projects/project-096",
       ]),
     );
     await expect.element(reopenedSearch).toBeVisible();

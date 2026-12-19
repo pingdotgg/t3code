@@ -198,6 +198,11 @@ function deriveLogicalProjectKey(
   if (groupingMode === "separate") {
     return derivePhysicalProjectKey(project);
   }
+  // Without a repository, a folder's path is its identity, so the same path on two machines is
+  // one project. Scratch homes are left out: machines with the same home path share theirs.
+  if (project.repositoryIdentity == null && !project.isScratch) {
+    return `path:${normalizeProjectPathForComparison(project.workspaceRoot)}`;
+  }
 
   return (
     deriveRepositoryScopedKey(project, groupingMode) ??
