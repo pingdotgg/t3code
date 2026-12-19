@@ -422,6 +422,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Software compositing redraws every backdrop-filter on the CPU each frame, and reduced
+   transparency asks for none; this also covers direct backdrop-blur-* uses. */
+:root[data-backdrop-filter-off] *,
+:root[data-backdrop-filter-off] *::before,
+:root[data-backdrop-filter-off] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   @apply glass-backdrop;

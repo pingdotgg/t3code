@@ -73,6 +73,10 @@ function startClientAppearance(): void {
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
+  // Read once per window: Chromium settles its compositing mode before the page loads.
+  const softwareCompositing = window.desktopBridge?.getSoftwareCompositing?.() === true;
+  const reducedTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
+  let appliedBackdropFilterOff: boolean | null = null;
   const apply = () => {
     const settings = getClientSettings();
     const previous = applied;
@@ -96,9 +100,18 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity === 100) {
+    const backdropFilterOff = softwareCompositing || reducedTransparency.matches;
+    const previousBackdropFilterOff = appliedBackdropFilterOff;
+    appliedBackdropFilterOff = backdropFilterOff;
+    if (
+      previous?.glassOpacity !== settings.glassOpacity ||
+      previousBackdropFilterOff !== backdropFilterOff
+    ) {
+      // Without blur, glass falls back to opaque like Glass opacity 100%.
+      const glassOpacity = backdropFilterOff ? 100 : settings.glassOpacity;
+      root.toggleAttribute("data-backdrop-filter-off", backdropFilterOff);
+      root.style.setProperty("--glass-opacity", `${glassOpacity}%`);
+      if (glassOpacity === 100) {
         root.style.setProperty("--glass-blur", "0px");
         root.style.setProperty("--glass-backdrop-filter", "none");
       } else {
@@ -130,6 +143,7 @@ function startClientAppearance(): void {
   };
   subscribeClientSettings(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
+  reducedTransparency.addEventListener("change", apply);
   apply();
 }
 

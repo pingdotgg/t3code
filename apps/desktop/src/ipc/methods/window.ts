@@ -181,6 +181,15 @@ export const getPrimaryPasteEnabled = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+export const getSoftwareCompositing = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_SOFTWARE_COMPOSITING_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.getSoftwareCompositing")(function* () {
+    const electronApp = yield* ElectronApp.ElectronApp;
+    return yield* electronApp.softwareCompositing;
+  }),
+});
+
 export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
   result: Schema.Array(Schema.String),

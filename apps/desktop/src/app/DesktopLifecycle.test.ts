@@ -41,6 +41,7 @@ function layerElectronApp(
     name: Effect.succeed("T3 Code"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
+    softwareCompositing: Effect.succeed(false),
     whenReady: Effect.void,
     requestSingleInstanceLock: () => Effect.succeed(true),
     quit,

@@ -47,6 +47,8 @@ export class ElectronApp extends Context.Service<
     /** Packaged builds ship only en-US; app.getLocale() and Intl defaults do not reflect the OS locale. */
     readonly systemLocale: Effect.Effect<string>;
     readonly preferredSystemLanguages: Effect.Effect<ReadonlyArray<string>>;
+    /** True when Chromium composites on the CPU (GPU blocklisted, crashed, or disabled). */
+    readonly softwareCompositing: Effect.Effect<boolean>;
     readonly whenReady: Effect.Effect<void, ElectronAppWhenReadyError>;
     readonly requestSingleInstanceLock: (
       additionalData: Record<string, unknown>,
@@ -159,6 +161,9 @@ export const make = ElectronApp.of({
     return toSystemLocaleTag(identifier, hourCycle);
   }),
   preferredSystemLanguages: Effect.sync(() => Electron.app.getPreferredSystemLanguages()),
+  softwareCompositing: Effect.sync(
+    () => !Electron.app.getGPUFeatureStatus().gpu_compositing.startsWith("enabled"),
+  ),
   whenReady: Effect.gen(function* () {
     const isPackaged = Electron.app.isPackaged;
     yield* Effect.tryPromise({
