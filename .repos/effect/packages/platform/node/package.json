@@ -1,7 +1,7 @@
 {
   "name": "@effect/platform-node",
   "type": "module",
-  "version": "4.1.6",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "Platform specific implementations for the Node.js runtime",
   "homepage": "https://effect.website",
@@ -67,7 +67,7 @@
   },
   "dependencies": {
     "@effect/platform-node-shared": "workspace:*",
-    "undici": "^8.13.1"
+    "undici": "^8.14.0"
   },
   "peerDependencies": {
     "effect": "workspace:^",
@@ -78,9 +78,9 @@
     "@testcontainers/mysql": "^12.2.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@testcontainers/redis": "^12.2.2",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^",
-    "redis": "^6.3.1",
+    "redis": "^6.4.0",
     "testcontainers": "^12.2.2"
   }
 }

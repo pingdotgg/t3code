@@ -46,7 +46,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { makeManualActions } from "./ProjectManualActions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import {
   buildCoordinatorRolloverSeed,
   deduplicateMemoryCandidates,
@@ -63,7 +63,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const projectId = ProjectId.make("project-coord");
 const threadId = ThreadId.make("thread-coord");
@@ -832,16 +832,16 @@ describe("CoordinatorRollover", () => {
     let nativeThreadCounter = 0;
     let turnCounter = 0;
 
-    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const fakeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: coordInstanceId,
       driver: coordDriver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: Effect.fn("CoordinatorRolloverTest.openSession")(function* (session) {
         const openedAt = yield* DateTime.now;
         const events = yield* Queue.unbounded<
-          ProviderAdapter.ProviderAdapterV2Event,
-          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          ProviderAdapter.ProviderAdapterEvent,
+          ProviderAdapter.ProviderAdapterError | Cause.Done
         >();
         return {
           instanceId: coordInstanceId,
@@ -854,7 +854,7 @@ describe("CoordinatorRollover", () => {
             status: "ready",
             cwd: session.runtimePolicy.cwd ?? "/test",
             model: session.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: openedAt,
             updatedAt: openedAt,
             lastError: null,
@@ -1279,16 +1279,16 @@ describe("CoordinatorRollover", () => {
     const turn2Started = Deferred.makeUnsafe<void>();
     const releaseTurn2 = Deferred.makeUnsafe<void>();
 
-    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const fakeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: coordInstanceId,
       driver: coordDriver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: Effect.fn("CoordinatorRolloverQueuedTest.openSession")(function* (session) {
         const openedAt = yield* DateTime.now;
         const events = yield* Queue.unbounded<
-          ProviderAdapter.ProviderAdapterV2Event,
-          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          ProviderAdapter.ProviderAdapterEvent,
+          ProviderAdapter.ProviderAdapterError | Cause.Done
         >();
         return {
           instanceId: coordInstanceId,
@@ -1301,7 +1301,7 @@ describe("CoordinatorRollover", () => {
             status: "ready",
             cwd: session.runtimePolicy.cwd ?? "/test",
             model: session.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: openedAt,
             updatedAt: openedAt,
             lastError: null,
@@ -1672,17 +1672,17 @@ describe("CoordinatorRollover", () => {
     const turn2Started = Deferred.makeUnsafe<void>();
     const releaseTurn2 = Deferred.makeUnsafe<void>();
 
-    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const fakeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: coordInstanceId,
       driver: coordDriver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: Effect.fn("CoordinatorProjectContextWatermarkTest.openSession")(
         function* (session) {
           const openedAt = yield* DateTime.now;
           const events = yield* Queue.unbounded<
-            ProviderAdapter.ProviderAdapterV2Event,
-            ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+            ProviderAdapter.ProviderAdapterEvent,
+            ProviderAdapter.ProviderAdapterError | Cause.Done
           >();
           return {
             instanceId: coordInstanceId,
@@ -1695,7 +1695,7 @@ describe("CoordinatorRollover", () => {
               status: "ready",
               cwd: session.runtimePolicy.cwd ?? "/test",
               model: session.modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               createdAt: openedAt,
               updatedAt: openedAt,
               lastError: null,
@@ -2234,16 +2234,16 @@ describe("CoordinatorRollover", () => {
     let nativeThreadCounter = 0;
     let turnCounter = 0;
 
-    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const fakeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: ordinaryInstanceId,
       driver: ordinaryDriver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: Effect.fn("AttachInitialProjectContextTest.openSession")(function* (session) {
         const openedAt = yield* DateTime.now;
         const events = yield* Queue.unbounded<
-          ProviderAdapter.ProviderAdapterV2Event,
-          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          ProviderAdapter.ProviderAdapterEvent,
+          ProviderAdapter.ProviderAdapterError | Cause.Done
         >();
         return {
           instanceId: ordinaryInstanceId,
@@ -2256,7 +2256,7 @@ describe("CoordinatorRollover", () => {
             status: "ready",
             cwd: session.runtimePolicy.cwd ?? "/test",
             model: session.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: openedAt,
             updatedAt: openedAt,
             lastError: null,

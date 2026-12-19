@@ -44,14 +44,17 @@ function contextBefore(prefix: string) {
   const flat = prefix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
   const cut = flat.slice(-CONTEXT_CHARS);
-  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+  // A space only at the quote's edge marks no partial word to drop.
+  const start = cut.indexOf(" ") + 1;
+  return `…${cut.slice(start < cut.length ? start : 0)}`;
 }
 
 function contextAfter(suffix: string) {
   const flat = suffix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
   const cut = flat.slice(0, CONTEXT_CHARS);
-  return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+  const end = cut.lastIndexOf(" ");
+  return `${cut.slice(0, end > 0 ? end : -1)}…`;
 }
 
 type CitationSheetTarget =
@@ -339,6 +342,7 @@ function AssistantCitationSheetContent(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={20}
       paddingTop={16}
       paddingBottom={24}
@@ -496,6 +500,7 @@ function QuoteAssistantMessageContent(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={16}
       paddingTop={16}
       paddingBottom={24}
