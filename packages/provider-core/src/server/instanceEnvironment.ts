@@ -69,3 +69,55 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   }
   return next;
 });
+
+/**
+ * Append after inherited entries without changing argv or the user's config.
+ * Windows env keys ignore case: read the last spelling of the count so command overrides win,
+ * then update every spelling because Node may keep any one.
+ * Leave invalid counts untouched so Git reports them.
+ */
+export const gitConfigEntriesEnv = (
+  env: NodeJS.ProcessEnv,
+  entries: ReadonlyArray<readonly [string, string]>,
+  platform: NodeJS.Platform,
+): Record<string, string> => {
+  if (entries.length === 0) return {};
+  const isWin = platform === "win32";
+  const countKey = isWin
+    ? Object.keys(env).findLast((name) => name.toUpperCase() === "GIT_CONFIG_COUNT")
+    : "GIT_CONFIG_COUNT";
+  const inherited = countKey === undefined ? undefined : env[countKey];
+  if (
+    inherited !== undefined &&
+    inherited !== "" &&
+    // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
+    /^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited
+  ) {
+    return {};
+  }
+  const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
+  if (count > 0x7fff_ffff - entries.length) return {};
+  const result: Record<string, string> = { GIT_CONFIG_COUNT: String(count + entries.length) };
+  for (let i = 0; i < entries.length; i++) {
+    const [key, value] = entries[i]!;
+    result[`GIT_CONFIG_KEY_${count + i}`] = key;
+    result[`GIT_CONFIG_VALUE_${count + i}`] = value;
+  }
+  if (isWin) {
+    for (const name of Object.keys(env)) {
+      const canonical = name.toUpperCase();
+      if (Object.hasOwn(result, canonical)) result[name] = result[canonical]!;
+    }
+  }
+  return result;
+};
+
+// A lazy fetch during commit-graph maintenance can start another detached maintenance run.
+// Guard the whole process tree: a shell can change repositories and servers can serve many.
+export const GIT_MAINTENANCE_CONFIG = [
+  ["maintenance.auto", "false"],
+  ["gc.auto", "0"],
+] as const;
+
+export const gitMaintenanceEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  gitConfigEntriesEnv(env, GIT_MAINTENANCE_CONFIG, platform);

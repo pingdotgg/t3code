@@ -35,6 +35,7 @@ import {
   AgentScopeThreadId,
   RAISE_OOM_SCORE_LINE,
 } from "@t3tools/shared/AgentScope";
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
@@ -1484,7 +1485,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     .spawn(
       ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(spawnEnvironment ? { env: spawnEnvironment } : {}),
+        env: { ...spawnEnvironment, ...gitMaintenanceEnv(commandLookupEnv, hostPlatform) },
         extendEnv: spawnExtendsEnv(options.spawn),
         // Windows `detached` gives the child its own console, which breaks stdio pipes through
         // `.cmd` shims; taskkill /T cleans up the tree there without it.

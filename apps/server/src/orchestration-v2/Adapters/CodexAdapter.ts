@@ -172,6 +172,7 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
+  gitMaintenanceEnv,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -2224,10 +2225,19 @@ export const openCodexAppServerClient: (
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  // Codex can filter the tool shell's env. Pin a complete list only: a count without the
+  // inherited entries breaks Git, and those entries may contain secrets we can't put in argv.
+  const gitEnv = gitMaintenanceEnv(environment, yield* HostProcess.Platform);
+  const shellConfig = Object.hasOwn(gitEnv, "GIT_CONFIG_KEY_0")
+    ? Object.entries(gitEnv).flatMap(([name, value]) => [
+        "-c",
+        `shell_environment_policy.set.${name}='${value}'`,
+      ])
+    : [];
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args,
-    env: environment,
+    args: [...args, ...shellConfig],
+    env: { ...environment, ...gitEnv },
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
   // Finalizers run in reverse order: reap detached work after terminating the app-server.

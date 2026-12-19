@@ -108,6 +108,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -1803,11 +1804,26 @@ export const makeClaudeQueryRunner = (
         endsOnFailedRequest = claudeHistoryEndsOnFailedRequest(history);
         resumeSessionAt = claudeResumeSessionAt(history) ?? resumeSessionAt;
       }
+      const environment = sdkOptions.env ?? hostEnvironment;
+      const settings = sdkOptions.settings;
+      // Claude applies --settings env after the SDK environment. Append to each layer's count.
       const queryOptions = {
         ...sdkOptions,
+        ...(typeof settings === "string"
+          ? {}
+          : {
+              settings: {
+                ...settings,
+                env: {
+                  ...settings?.env,
+                  ...gitMaintenanceEnv({ ...environment, ...settings?.env }, platform),
+                },
+              },
+            }),
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
-          ...(sdkOptions.env ?? hostEnvironment),
+          ...environment,
+          ...gitMaintenanceEnv(environment, platform),
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {
@@ -1817,10 +1833,7 @@ export const makeClaudeQueryRunner = (
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
           // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
+          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(environment, input.threadId),
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.

@@ -160,7 +160,10 @@ describe("VcsProcess.run", () => {
 
   it("appends server Git config after inherited entries and updates every count spelling", () => {
     expect(
-      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
+      VcsProcess.serverGitConfigEnv(
+        { GIT_CONFIG_COUNT: "0", Git_Config_Count: "1", Git_Config_Value_2: "true" },
+        "win32",
+      ),
     ).toEqual({
       GIT_CONFIG_COUNT: "4",
       Git_Config_Count: "4",
@@ -168,10 +171,13 @@ describe("VcsProcess.run", () => {
       GIT_CONFIG_VALUE_1: "explicit",
       GIT_CONFIG_KEY_2: "maintenance.auto",
       GIT_CONFIG_VALUE_2: "false",
+      Git_Config_Value_2: "false",
       GIT_CONFIG_KEY_3: "gc.auto",
       GIT_CONFIG_VALUE_3: "0",
     });
-    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+    for (const count of ["x", "-1", "2147483648", "99999999999999999999"]) {
+      expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: count }, "linux")).toEqual({});
+    }
   });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.

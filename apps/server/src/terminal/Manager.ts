@@ -81,6 +81,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
+  gitMaintenanceEnv,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -2036,6 +2037,7 @@ function createTerminalSpawnEnv(
       );
     }
   }
+  Object.assign(spawnEnv, gitMaintenanceEnv(spawnEnv, platform));
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
   // A BROWSER the user or provider set, even an empty one, wins over T3's browser,
   // and so does a provider instance that removes BROWSER.
