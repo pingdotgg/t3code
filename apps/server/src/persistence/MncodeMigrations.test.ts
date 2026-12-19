@@ -143,6 +143,7 @@ describe("MncodeMigrations", () => {
           [9, "StretchDelegateLeases"],
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
+          [12, "ThreadSupervisor"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -162,6 +163,7 @@ describe("MncodeMigrations", () => {
           [9, "StretchDelegateLeases"],
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
+          [12, "ThreadSupervisor"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`

@@ -7,6 +7,7 @@ import * as ThreadContinuityService from "../../../continuity/ThreadContinuitySe
 import * as McpApprovalService from "../../../mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "../../../mcpGovernance/McpAuditStore.ts";
 import * as AgentMemoryService from "../../../memory/AgentMemoryService.ts";
+import * as ThreadSupervisorService from "../../../supervisor/ThreadSupervisorService.ts";
 import * as TreeObservatoryService from "../../../usage/TreeObservatoryService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -141,6 +142,17 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
           agentProfileId: scope.thread?.agentProfileId ?? null,
           sourceThreadId: scope.thread?.threadId ?? null,
         })
+        .pipe(Effect.mapError(toMcpFailure));
+    }),
+  ),
+  mn_supervisor_sweep: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const supervisor = yield* requireOptionalService(
+        ThreadSupervisorService.ThreadSupervisorService,
+        "Thread supervisor",
+      );
+      return yield* supervisor
+        .sweep({ dryRun: input.dryRun !== false })
         .pipe(Effect.mapError(toMcpFailure));
     }),
   ),
