@@ -934,9 +934,9 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.flushFrame();
     expect(surface.scrollbar.hidden).toBe(false);
     const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
-    const wheel = (x: number) =>
+    const wheel = (x: number, deltaY = -48) =>
       Object.assign(new Event("wheel", { cancelable: true }), {
-        deltaY: -48,
+        deltaY,
         deltaMode: 0,
         clientX: x,
         clientY: 38,
@@ -949,30 +949,15 @@ describe("GhosttyTerminalSurface visibility", () => {
 
     harness.canvas.dispatchEvent(wheel(21));
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
+
+    harness.onData.mockClear();
+    surface.scrollbar.dispatchEvent(wheel(165, -8));
+    harness.canvas.dispatchEvent(wheel(21, -8));
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([]);
+
+    harness.canvas.dispatchEvent(wheel(21, -8));
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<64;3;3M"]]);
   });
-
-  it.each(["without", "with"])(
-    "keeps a half-row canvas scroll below one mouse report %s a prior half-row on the scrollbar",
-    async (prior) => {
-      const harness = createHarness();
-      const surface = await harness.create();
-      surface.write("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
-      harness.flushFrame();
-      expect(surface.scrollbar.hidden).toBe(false);
-      const wheel = (clientX: number) =>
-        Object.assign(new Event("wheel", { cancelable: true }), {
-          deltaY: -8,
-          deltaMode: 0,
-          clientX,
-          clientY: 38,
-          buttons: 0,
-        });
-
-      if (prior === "with") surface.scrollbar.dispatchEvent(wheel(165));
-      harness.canvas.dispatchEvent(wheel(21));
-      expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([]);
-    },
-  );
 
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
