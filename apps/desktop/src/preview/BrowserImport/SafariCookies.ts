@@ -83,6 +83,17 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
         throw new SafariCookieReadError({ reason: "readFailed" });
       }
       records.push([cookieStart, cookieEnd]);
+    }
+    // Validate every range before decoding; once sorted by start, any overlap shows up between neighbours.
+    let previousEnd = 0;
+    for (const [start, end] of [...records].sort((a, b) => a[0] - b[0])) {
+      if (start < previousEnd) {
+        throw new SafariCookieReadError({ reason: "readFailed" });
+      }
+      previousEnd = end;
+    }
+
+    for (const [cookieStart, cookieEnd] of records) {
       const cookie = page.subarray(cookieStart, cookieEnd);
 
       const flags = cookie.readUInt32LE(8);
@@ -120,15 +131,6 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
         // Safari's SameSite flag encoding is undocumented; guessing None would widen cookie scope.
         sameSite: "lax",
       });
-    }
-    // Once sorted by start, any overlap shows up between neighbours.
-    records.sort((a, b) => a[0] - b[0]);
-    let previousEnd = 0;
-    for (const [start, end] of records) {
-      if (start < previousEnd) {
-        throw new SafariCookieReadError({ reason: "readFailed" });
-      }
-      previousEnd = end;
     }
   }
 
