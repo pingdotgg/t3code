@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- The Node socket client owns its response deadline and clears it on every completion path.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect stat follows symlinks; IPC ownership validation requires lstat.
+// oxlint-disable effecttsgo/global-timers -- The Node socket client owns its response deadline and clears it on every completion path.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect stat follows symlinks; IPC ownership validation requires lstat.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -12,6 +12,7 @@ import {
   type DesktopAppActivationRequest,
 } from "@t3tools/contracts";
 import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
   resolveDesktopAppControlAddress,
   type DesktopAppControlAddress,
 } from "@t3tools/shared/desktopAppControl";
@@ -29,6 +30,7 @@ import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag } from "./config.ts";
 
 const CLI_RESPONSE_TIMEOUT_MS = 17_000;
+const SOCKET_RETRY_MS = 200;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const isDesktopAppActivationResponse = Schema.is(DesktopAppActivationResponse);
 
@@ -82,15 +84,37 @@ function isDesktopPlatform(platform: NodeJS.Platform): platform is DesktopAppAct
   return platform === "darwin" || platform === "linux" || platform === "win32";
 }
 
-async function sendDesktopAppActivationRequest(input: {
-  readonly address: DesktopAppControlAddress;
-  readonly fallbackAddress?: DesktopAppControlAddress;
-  readonly userId: number | undefined;
-  readonly request: DesktopAppActivationRequest;
-  readonly timeoutMs?: number;
-}): Promise<DesktopAppActivationResponse> {
+async function sendDesktopAppActivationRequest(
+  input: {
+    readonly address: DesktopAppControlAddress;
+    readonly fallbackAddress?: DesktopAppControlAddress;
+    readonly userId: number | undefined;
+    readonly request: DesktopAppActivationRequest;
+  },
+  retryMs = input.request.platform === "darwin"
+    ? MACOS_SOCKET_RECLAIM_INTERVAL_MS + SOCKET_RETRY_MS
+    : 0,
+): Promise<DesktopAppActivationResponse> {
+  // An older desktop may need one poll to reclaim the socket. Never replay a sent request.
+  const unavailable = async (error: Error) => {
+    if (retryMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, SOCKET_RETRY_MS));
+      return sendDesktopAppActivationRequest(input, retryMs - SOCKET_RETRY_MS);
+    }
+    const { fallbackAddress, userId, request } = input;
+    if (fallbackAddress === undefined) throw error;
+    return sendDesktopAppActivationRequest({ address: fallbackAddress, userId, request }, 0);
+  };
   if (input.address.directory !== null) {
-    const stat = await NodeFSP.lstat(input.address.directory);
+    let stat;
+    try {
+      stat = await NodeFSP.lstat(input.address.directory);
+    } catch (error) {
+      if (retryMs > 0 && error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return unavailable(error);
+      }
+      throw error;
+    }
     if (
       !stat.isDirectory() ||
       input.userId === undefined ||
@@ -125,7 +149,7 @@ async function sendDesktopAppActivationRequest(input: {
         type: "failure",
         error: new Error("The desktop app did not respond in time."),
       });
-    }, input.timeoutMs ?? CLI_RESPONSE_TIMEOUT_MS);
+    }, CLI_RESPONSE_TIMEOUT_MS);
 
     socket.once("connect", () => {
       connected = true;
@@ -164,23 +188,11 @@ async function sendDesktopAppActivationRequest(input: {
       finish({ type: "success", response: parsed });
     });
     socket.once("error", (error: NodeJS.ErrnoException) => {
-      if (
-        !settled &&
-        !connected &&
-        input.fallbackAddress !== undefined &&
-        (error.code === "ENOENT" || error.code === "ECONNREFUSED")
-      ) {
+      if (!settled && !connected && (error.code === "ENOENT" || error.code === "ECONNREFUSED")) {
         settled = true;
         clearTimeout(timeout);
         socket.destroy();
-        resolve(
-          sendDesktopAppActivationRequest({
-            address: input.fallbackAddress,
-            userId: input.userId,
-            request: input.request,
-            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-          }),
-        );
+        resolve(unavailable(error));
         return;
       }
       finish({ type: "failure", error });

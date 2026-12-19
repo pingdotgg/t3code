@@ -1,3 +1,4 @@
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
   MessageId,
@@ -18,6 +19,7 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -25,6 +27,8 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -35,6 +39,8 @@ const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
 const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
+// Same link shape clients strip from subagent card text.
+const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
@@ -54,7 +60,6 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
-  let truncated = false;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
     if (/\s/u.test(ch)) {
@@ -62,28 +67,13 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
       continue;
     }
     if (pendingSpace) {
-      if (out.length >= maxChars) {
-        truncated = true;
-        break;
-      }
       out += " ";
       pendingSpace = false;
     }
-    if (out.length >= maxChars) {
-      truncated = true;
-      break;
-    }
     out += ch;
+    if (out.length > maxChars) break;
   }
-  if (!truncated) return out;
-  let end = Math.min(out.length, Math.max(0, maxChars - 1));
-  if (end > 0) {
-    const prev = out.charCodeAt(end - 1);
-    if (prev >= 0xd800 && prev <= 0xdbff) {
-      end -= 1;
-    }
-  }
-  return `${out.slice(0, end).trimEnd()}…`;
+  return out.length <= maxChars ? out : `${graphemePrefix(out, maxChars - 1).trimEnd()}…`;
 }
 
 // Preserve a leading `**Heading**\n` boundary so `liveThoughtLine` still extracts the heading.
@@ -148,7 +138,11 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
     value.result !== null &&
     value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
   ) {
-    nextResult = compactSingleLinePreview(value.result, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS);
+    // A long link destination would otherwise fill the preview and cut the text after it.
+    nextResult = compactSingleLinePreview(
+      value.result.replace(MARKDOWN_LINK, "$1"),
+      COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
+    );
     nextResultOmitted = true;
   }
 
@@ -173,6 +167,27 @@ function compactSubagentRecordForWire(subagent: OrchestrationV2Subagent): Orches
   return compactSettledSubagentBodies(subagent);
 }
 
+function omitCheckpointRecordFiles(
+  checkpoint: OrchestrationV2Checkpoint,
+): OrchestrationV2Checkpoint {
+  if (checkpoint.files.length === 0) return checkpoint;
+  return {
+    ...checkpoint,
+    files: [],
+    filesTotal: checkpoint.filesTotal ?? computeCheckpointFilesTotal(checkpoint.files),
+  };
+}
+
+function omitCheckpointTurnItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "checkpoint" || item.files.length === 0) return item;
+  return {
+    ...item,
+    files: [],
+    filesTotal: item.filesTotal ?? computeCheckpointFilesTotal(item.files),
+    filesOmitted: true,
+  };
+}
+
 function compactTurnItemBodyForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "reasoning": {
@@ -195,18 +210,46 @@ function compactTurnItemBodyForWire(item: OrchestrationV2TurnItem): Orchestratio
     }
     case "subagent":
       return compactSettledSubagentBodies(item);
-    case "checkpoint": {
-      if (item.files.length === 0) return item;
-      return {
-        ...item,
-        files: [],
-        filesTotal: item.filesTotal ?? computeCheckpointFilesTotal(item.files),
-        filesOmitted: true,
-      };
-    }
+    case "checkpoint":
+      return omitCheckpointTurnItemFiles(item);
     default:
       return item;
   }
+}
+
+export function omitProjectionCheckpointFilesForWire(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  let checkpointsChanged = false;
+  const checkpoints = projection.checkpoints.map((checkpoint) => {
+    const next = omitCheckpointRecordFiles(checkpoint);
+    if (next !== checkpoint) checkpointsChanged = true;
+    return next;
+  });
+
+  const mapped = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
+  let itemsChanged = false;
+  const once = (item: OrchestrationV2TurnItem) => {
+    let next = mapped.get(item);
+    if (next === undefined) {
+      next = omitCheckpointTurnItemFiles(item);
+      mapped.set(item, next);
+      if (next !== item) itemsChanged = true;
+    }
+    return next;
+  };
+  const visibleTurnItems = projection.visibleTurnItems.map((row) => {
+    const item = once(row.item);
+    return item === row.item ? row : { ...row, item };
+  });
+  const turnItems = projection.turnItems.map(once);
+
+  if (!checkpointsChanged && !itemsChanged) return projection;
+  return {
+    ...projection,
+    ...(checkpointsChanged ? { checkpoints } : {}),
+    ...(itemsChanged ? { turnItems, visibleTurnItems } : {}),
+  };
 }
 
 /** Keeps shared `turnItems`/`visibleTurnItems` object identity so snapshot compaction still applies. */
@@ -359,10 +402,8 @@ function summarizeDynamicValue(value: unknown): unknown {
     pendingSpace = false;
     if (firstLine.length > 160) break;
   }
-  const last = firstLine.charCodeAt(158);
-  const end = last >= 0xd800 && last <= 0xdbff ? 158 : 159;
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, end).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
   };
 }
@@ -387,11 +428,28 @@ function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
   return capped;
 }
 
+// Older servers interpret every runless checkpoint as ordinal zero. Only advertise a
+// positive baseline to clients when this server honors its conversation boundary.
+function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
+  const capped = capCheckpointFiles(checkpoint);
+  return isIntermediateCheckpointBaseline(capped) && !capped.conversationOnly
+    ? { ...capped, conversationOnly: true as const }
+    : capped;
+}
+
 /** Idempotent; bounded snapshots that skip `projectThreadProjectionForWire` still need it. */
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const checkpoints = projection.checkpoints.map(capCheckpointFiles);
+  // A fork can inherit a checkpoint through visible rows without a local checkpoint record.
+  if (
+    projection.checkpoints.length === 0 &&
+    !projection.turnItems.some((item) => item.type === "checkpoint") &&
+    !projection.visibleTurnItems.some((row) => row.item.type === "checkpoint")
+  ) {
+    return projection;
+  }
+  const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
     const item = capCheckpointItemFiles(row.item);
@@ -512,12 +570,60 @@ function boundToolOutput(output: unknown): unknown {
   const app =
     MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
   if (app === undefined) return boundToolResult(output);
-  // The app receives this result, so its image data stays unless it is too large to send.
-  const fits = boundDynamicValue(output.result) === output.result;
-  return {
-    [MCP_APP_OUTPUT_KEY]: app,
-    result: fits ? output.result : boundToolResult(output.result),
-  };
+  return { [MCP_APP_OUTPUT_KEY]: app, result: boundMcpAppResult(output.result) };
+}
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+
+/** The app receives this result, so it stays an object: only the model-facing text is cut. */
+function boundMcpAppResult(result: unknown): unknown {
+  if (boundDynamicValue(result) === result) return result;
+  if (!Predicate.isObject(result) || !Array.isArray(result.content)) {
+    return boundToolResult(result);
+  }
+  const { content, ...rest } = result;
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
+  if (remaining < 0) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Tool result is too large to show here (over ${MAX_ON_DEMAND_BYTES} bytes).`,
+        },
+      ],
+      isError: true,
+    };
+  }
+  const bounded: unknown[] = [];
+  for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+    // A comma separates every block after the first.
+    if (bounded.length > 0) remaining -= 1;
+    const bytes = jsonBytes(block);
+    if (bytes <= remaining) {
+      bounded.push(block);
+      remaining -= bytes;
+      continue;
+    }
+    if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
+      // JSON escaping can grow text up to sixfold: find the longest cut whose encoding fits.
+      let low = TRUNCATION_MARKER_BYTES;
+      let high = Math.min(remaining, Buffer.byteLength(block.text, "utf8"));
+      let fitting: unknown;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const truncated = { ...block, text: truncateDetail(block.text, middle) };
+        if (jsonBytes(truncated) <= remaining) {
+          fitting = truncated;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      if (fitting !== undefined) bounded.push(fitting);
+    }
+    break;
+  }
+  return { ...rest, content: bounded };
 }
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -581,8 +687,21 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery: _delivery, ...projected } = handoff;
-  return { ...projected, summaryText: "" };
+  const { history: _history, delivery, ...projected } = handoff;
+  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  return {
+    ...projected,
+    summaryText: "",
+    ...(delivery === undefined
+      ? {}
+      : {
+          delivery: {
+            nativeThreadId: delivery.nativeThreadId,
+            status: delivery.status,
+            itemIds: [],
+          },
+        }),
+  };
 }
 
 export function projectThreadProjectionForWire(
@@ -600,7 +719,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
-    checkpoints: projection.checkpoints.map(capCheckpointFiles),
+    checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
@@ -621,7 +740,7 @@ export function projectDomainEventForWire(
     : event.type === "context-handoff.updated"
       ? { ...event, payload: projectContextHandoffForWire(event.payload) }
       : event.type === "checkpoint.captured"
-        ? { ...event, payload: capCheckpointFiles(event.payload) }
+        ? { ...event, payload: projectRewindCheckpoint(event.payload) }
         : event;
 }
 

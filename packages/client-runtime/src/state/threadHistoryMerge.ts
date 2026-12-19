@@ -8,10 +8,19 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Result from "effect/Result";
+
+export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
+  /** The disclosure still owns its loaded rows after the last page clears the cursor. */
+  readonly workAnchorId?: string;
+};
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
+  /** Both ends lie in this run, so its collapsed fold stands for the gap. */
+  readonly runId?: string;
 };
 
 /** The skipped rows strictly between `afterOrdinal` and the seam, loaded from the newest back. */
@@ -126,10 +135,34 @@ function interleavePage(
   return merged;
 }
 
+export function deferredWorkRequiresDeferredTurnPage(
+  deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
+): boolean {
+  if (deferred.deferredTurn === true) return true;
+  // Checkpoint-only folds set `dt: true` on the cursor without setting `deferredTurn: true`.
+  const decoded = Base64Url.decodeString(deferred.cursor);
+  if (Result.isFailure(decoded)) return false;
+  try {
+    const parsed: unknown = JSON.parse(decoded.success);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "dt" in parsed &&
+      (parsed as { readonly dt?: unknown }).dt === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function mergeOlderHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  work?: { readonly anchorId: string; readonly nextCursor: string | null },
+  work?: {
+    readonly anchorId: string;
+    readonly nextCursor: string | null;
+    readonly deferredTurn?: boolean | undefined;
+  },
   /** The page may sit between rows already held, as one beside a gap does. */
   detached = false,
 ): OrchestrationV2ThreadProjection {
@@ -144,6 +177,14 @@ export function mergeOlderHistoryIntoProjection(
   const anchor = projection.visibleTurnItems[start];
   const deferred = anchor?.item.deferredWork;
   if (work !== undefined && deferred === undefined) return projection;
+  if (
+    work !== undefined &&
+    deferred !== undefined &&
+    deferredWorkRequiresDeferredTurnPage(deferred) &&
+    work.deferredTurn !== true
+  ) {
+    return projection;
+  }
   const currentByKey = new Map(
     projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
   );
@@ -152,7 +193,14 @@ export function mergeOlderHistoryIntoProjection(
   );
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
-  const page: OrchestrationV2ProjectedTurnItem[] = [];
+  const page: ThreadHistoryRow[] = [];
+  let overlapsCurrent = false;
+  const earlierWork =
+    work &&
+    !work.deferredTurn &&
+    !projection.runs.find((run) => run.id === anchor?.item.runId)?.completedAt
+      ? { workAnchorId: work.anchorId }
+      : undefined;
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -192,7 +240,8 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
-    page.push(row);
+    if (currentByKey.has(key)) overlapsCurrent = true;
+    page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
       !turnItemById.has(String(row.sourceItemId))
@@ -216,7 +265,7 @@ export function mergeOlderHistoryIntoProjection(
     const item = { ...anchor.item };
     if (work.nextCursor === null) delete item.deferredWork;
     else item.deferredWork = { ...deferred, cursor: work.nextCursor };
-    const updated = { ...anchor, item };
+    const updated = { ...anchor, item, ...earlierWork };
     const section = [
       ...page,
       ...projection.visibleTurnItems
@@ -235,7 +284,10 @@ export function mergeOlderHistoryIntoProjection(
   } else {
     visible = detached
       ? placeByOrdinal(projection.visibleTurnItems, page)
-      : interleavePage(projection.visibleTurnItems, page, pageKeys);
+      : overlapsCurrent
+        ? interleavePage(projection.visibleTurnItems, page, pageKeys)
+        : // With no shared row to place it by, interleavePage puts the whole page first.
+          [...page, ...projection.visibleTurnItems];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
@@ -296,6 +348,7 @@ function messageFromHistoryTurnItem(
       role: "assistant",
       text: item.text,
       attachments: item.attachments ?? [],
+      ...(item.mediaSizes === undefined ? {} : { mediaSizes: item.mediaSizes }),
       streaming: item.streaming,
       createdBy: "agent",
       creationSource: "provider",
@@ -429,6 +482,129 @@ export function mergeRestoredHistoryMessagesIntoProjection(
   return { ...projection, messages: merged };
 }
 
+/** Adds deferred/older messages in turn-item ordinal order; a record already held stays. */
+export function mergeOlderMessagesIntoProjection(
+  projection: OrchestrationV2ThreadProjection,
+  olderMessages: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined,
+): OrchestrationV2ThreadProjection {
+  if (olderMessages === undefined || olderMessages.length === 0) return projection;
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const held = new Set(projection.messages.map((message) => message.id));
+  const added: OrchestrationV2ConversationMessage[] = [];
+  for (const message of olderMessages) {
+    if (held.has(message.id)) continue;
+    if (message.runId !== null && rolledBackRuns.has(message.runId)) continue;
+    held.add(message.id);
+    added.push(message);
+  }
+  if (added.length === 0) return projection;
+  const ordinalByMessageId = new Map<string, number>();
+  for (const row of projection.visibleTurnItems) {
+    if (row.item.type === "user_message" || row.item.type === "assistant_message") {
+      const existing = ordinalByMessageId.get(row.item.messageId);
+      if (existing === undefined || row.item.ordinal < existing) {
+        ordinalByMessageId.set(row.item.messageId, row.item.ordinal);
+      }
+    }
+  }
+  for (const item of projection.turnItems) {
+    if (
+      (item.type === "user_message" || item.type === "assistant_message") &&
+      (item.runId === null || !rolledBackRuns.has(item.runId))
+    ) {
+      const existing = ordinalByMessageId.get(item.messageId);
+      if (existing === undefined || item.ordinal < existing) {
+        ordinalByMessageId.set(item.messageId, item.ordinal);
+      }
+    }
+  }
+  const runOrdinalById = new Map<string, number>();
+  const unstartedRunIds = new Set<string>();
+  const unstartedUserMessageIds = new Set<string>();
+  for (const run of projection.runs) {
+    runOrdinalById.set(run.id, run.ordinal);
+    if (run.status === "queued" || (run.startedAt === null && run.status !== "rolled_back")) {
+      unstartedRunIds.add(run.id);
+      unstartedUserMessageIds.add(run.userMessageId);
+    }
+  }
+  const isUnstartedMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+    unstartedUserMessageIds.has(message.id) ||
+    (message.runId !== null && unstartedRunIds.has(message.runId));
+  const withoutOrdinal: OrchestrationV2ConversationMessage[] = [];
+  const withOrdinal: Array<{
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly ordinal: number;
+  }> = [];
+  for (const message of added) {
+    const ordinal = ordinalByMessageId.get(message.id);
+    if (ordinal === undefined) withoutOrdinal.push(message);
+    else withOrdinal.push({ message, ordinal });
+  }
+  withOrdinal.sort((left, right) => {
+    if (left.ordinal !== right.ordinal) return left.ordinal - right.ordinal;
+    const createdDelta =
+      DateTime.toEpochMillis(left.message.createdAt) -
+      DateTime.toEpochMillis(right.message.createdAt);
+    if (createdDelta !== 0) return createdDelta;
+    return left.message.id < right.message.id ? -1 : left.message.id > right.message.id ? 1 : 0;
+  });
+  const shouldFlushBefore = (
+    candidate: { readonly message: OrchestrationV2ConversationMessage; readonly ordinal: number },
+    existing: OrchestrationV2ConversationMessage,
+    existingOrdinal: number | undefined,
+  ): boolean => {
+    if (existingOrdinal !== undefined) {
+      if (candidate.ordinal !== existingOrdinal) return candidate.ordinal < existingOrdinal;
+      const createdDelta =
+        DateTime.toEpochMillis(candidate.message.createdAt) -
+        DateTime.toEpochMillis(existing.createdAt);
+      if (createdDelta !== 0) return createdDelta < 0;
+      return candidate.message.id < existing.id;
+    }
+    if (existing.workflowScript === true && candidate.message.workflowScript !== true) {
+      return false;
+    }
+    if (candidate.message.workflowScript === true && existing.workflowScript !== true) {
+      return true;
+    }
+    if (isUnstartedMessage(existing)) return true;
+    const existingRunOrdinal =
+      existing.runId === null ? undefined : runOrdinalById.get(existing.runId);
+    const candidateRunOrdinal =
+      candidate.message.runId === null ? undefined : runOrdinalById.get(candidate.message.runId);
+    if (
+      existingRunOrdinal !== undefined &&
+      candidateRunOrdinal !== undefined &&
+      candidateRunOrdinal !== existingRunOrdinal
+    ) {
+      return candidateRunOrdinal < existingRunOrdinal;
+    }
+    return (
+      DateTime.toEpochMillis(candidate.message.createdAt) <=
+      DateTime.toEpochMillis(existing.createdAt)
+    );
+  };
+  const merged: OrchestrationV2ConversationMessage[] = [...withoutOrdinal];
+  let next = 0;
+  for (const existing of projection.messages) {
+    const existingOrdinal = ordinalByMessageId.get(existing.id);
+    while (
+      next < withOrdinal.length &&
+      shouldFlushBefore(withOrdinal[next]!, existing, existingOrdinal)
+    ) {
+      merged.push(withOrdinal[next++]!.message);
+    }
+    merged.push(existing);
+  }
+  while (next < withOrdinal.length) {
+    merged.push(withOrdinal[next++]!.message);
+  }
+  return { ...projection, messages: merged };
+}
+
 export function applyHistoryPageMeta(
   current: ThreadHistoryMeta,
   page: {
@@ -489,7 +665,11 @@ export function applyHistoryRangeMeta(
       : []),
     ...(current.gaps ?? []).map((gap) => ({ ...gap, top: false })),
   ];
-  for (const { top, cursor, seamItemId, ordinal, afterOrdinal } of stretches) {
+  for (const stretch of stretches) {
+    const { top, cursor, seamItemId, ordinal, afterOrdinal } = stretch;
+    // Any part of a gap inside one run stays inside it.
+    const sameRun =
+      "runId" in stretch && stretch.runId !== undefined ? { runId: stretch.runId } : {};
     const inside = (row: OrchestrationV2ProjectedTurnItem) =>
       row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
     const firstCovered = range.find(inside);
@@ -514,6 +694,7 @@ export function applyHistoryRangeMeta(
           seamItemId: firstCovered.sourceItemId,
           ordinal: firstCovered.item.ordinal,
           afterOrdinal,
+          ...sameRun,
         });
       }
     } else if (!coversStart || !coversEnd) {
@@ -523,6 +704,7 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal,
+        ...sameRun,
       });
     }
     if (!coversEnd && lastCovered !== undefined) {
@@ -531,6 +713,7 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal: lastCovered.item.ordinal,
+        ...sameRun,
       });
     }
   }
@@ -546,18 +729,37 @@ export function applyHistoryRangeMeta(
   };
 }
 
-/** A folded row can cover multiple seams. A seam past the last rendered item goes in the footer. */
+/**
+ * A folded row can cover multiple seams. A seam past the last rendered item goes in the footer.
+ * A gap inside one run stays hidden while `collapsedRun` reports that run's fold collapsed.
+ */
 export function historyGapSeamsByRow<Row extends { readonly id: string }>(
   seams: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
   rows: ReadonlyArray<Row>,
   endOrdinal: (row: Row) => number | undefined,
+  collapsedRun?: (row: Row) => string | undefined,
 ): ReadonlyMap<string | null, ReadonlyArray<string>> {
   const byRow = new Map<string | null, string[]>();
   if (!seams?.length) return byRow;
-  const ordinals = rows.map(endOrdinal);
+  // Seams come in timeline order, so each search resumes at the last match: no earlier
+  // row matched the previous seam, so none can match a later one. A seam out of order
+  // starts over, reading the ordinals already computed.
+  const ordinals: Array<number | undefined> = [];
+  let index = 0;
+  let previous = -Infinity;
   for (const seam of seams) {
-    const index = ordinals.findIndex((ordinal) => ordinal !== undefined && ordinal >= seam.ordinal);
-    const key = rows[index]?.id ?? null;
+    if (!(seam.ordinal >= previous)) index = 0;
+    previous = seam.ordinal;
+    for (; index < rows.length; index++) {
+      if (index === ordinals.length) ordinals.push(endOrdinal(rows[index]!));
+      const ordinal = ordinals[index];
+      if (ordinal !== undefined && ordinal >= seam.ordinal) break;
+    }
+    const row = rows[index];
+    if (seam.runId !== undefined && row !== undefined && collapsedRun?.(row) === seam.runId) {
+      continue;
+    }
+    const key = row?.id ?? null;
     const existing = byRow.get(key);
     if (existing) existing.push(seam.seamItemId);
     else byRow.set(key, [seam.seamItemId]);

@@ -18,8 +18,9 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
 
-// Keep the full format for web/desktop; older clients discard compact records.
-export const COMPACT_THREAD_CACHE_SCHEMA_VERSION = 6 as const;
+// Keep the full format for web/desktop; older clients discard compact records. 8 can hold
+// deferred-turn folds, which a client that reads only 6 would open as work-only folds.
+export const COMPACT_THREAD_CACHE_SCHEMA_VERSION = 8 as const;
 
 /**
  * A thread followed live keeps every item it streams, so its projection can grow
@@ -32,7 +33,8 @@ const WORK_SLICE_MS = 2;
 
 const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
   ...fields,
-  schemaVersion: Schema.Literal(COMPACT_THREAD_CACHE_SCHEMA_VERSION),
+  // 6 predates deferred-turn folds, so it still reads.
+  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
   snapshot: fields.snapshot.mapFields((snapshotFields) => ({
     ...snapshotFields,
     // Required metadata prevents partial compact records from masquerading as full ones.
@@ -111,27 +113,59 @@ interface EncodedRow {
 }
 
 /**
+ * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
+ * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
+ * the first match is that field. A record with no readable sequence is not older: a reader
+ * discards it.
+ */
+export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
+  return stored !== null && Number(stored[1]) < sequence;
+}
+
+/**
  * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
  */
 export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
+  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
   const threadKey = (environmentId: string, threadId: string) =>
     `${environmentId}\u0000${threadId}`;
+  const supersede = (key: string) => {
+    const save = inFlight.get(key);
+    if (save === undefined) return;
+    save.current = false;
+    inFlight.delete(key);
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
-    },
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const key = threadKey(environmentId, threadId);
+        supersede(key);
+        const save = { environmentId, current: true };
+        inFlight.set(key, save);
+        return run(() => save.current).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlight.get(key) === save) inFlight.delete(key);
+            }),
+          ),
+        );
+      }),
     removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
+      supersede(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) supersede(key);
+      }
     },
   };
 }
@@ -290,7 +324,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
   const stored = yield* decodeCompatible(raw);
-  if (stored.schemaVersion !== COMPACT_THREAD_CACHE_SCHEMA_VERSION) return stored;
+  if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;
   const { projection } = snapshot;

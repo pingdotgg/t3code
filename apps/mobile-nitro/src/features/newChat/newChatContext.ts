@@ -12,6 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
@@ -117,10 +118,6 @@ export function useNewChatContext(draft: NewChatDraft) {
   const environmentAllProjects = allProjects.filter(
     (project) => project.environmentId === environmentId,
   );
-  const scratchProject =
-    environmentAllProjects.find((project) =>
-      isScratchProject(project, config?.scratchWorkspaceRoot),
-    ) ?? null;
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
@@ -130,11 +127,16 @@ export function useNewChatContext(draft: NewChatDraft) {
     : projects.length === 1
       ? (projects[0] ?? null)
       : null;
+  const hasSavedProject = useAtomValue(
+    composerDraftsAtom,
+    (drafts) =>
+      drafts[`${draft.environmentId}:${draft.threadId}`]?.newChat?.projectId === draft.projectId,
+  );
   const explicitProject =
-    draft.projectId === null
+    draft.projectId === null || (hasSavedProject && draft.environmentId !== environmentId)
       ? null
       : (environmentAllProjects.find((entry) => entry.id === draft.projectId) ?? null);
-  const project = explicitProject ?? fallbackProject;
+  const project = explicitProject ?? (hasSavedProject ? null : fallbackProject);
   const isScratchDraft =
     project !== null && isScratchProject(project, config?.scratchWorkspaceRoot);
   // The project's name as the thread list groups it (its repository), like apps/mobile's heading.
@@ -194,7 +196,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId,
     config,
     projects,
-    scratchProject,
     scratchOffered,
     scratchReady,
     isScratchDraft,

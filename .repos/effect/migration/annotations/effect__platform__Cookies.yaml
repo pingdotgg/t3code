@@ -1,3 +1,7 @@
+"@effect/platform/Cookies#Cookies":
+  include: true
+  replacement: "Cookies.Cookies"
+  note: "`cookies` is now a `ReadonlyArray<Cookie>` instead of a record keyed by name. Cookies are identified by name, domain and path, so setting a cookie with the same name but a different domain or path keeps both. Use `Cookies.get` to look one up by name, or iterate the array."
 "@effect/platform/Cookies#CookieTypeId":
   replacement: "Cookies.isCookie"
   note: "The cookie brand is private in v4; use the public refinement instead of reading the type-id symbol."
