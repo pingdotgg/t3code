@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Socket from "effect/socket/Socket";
 
-import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
+import { makeConstructor, usesNitroNetworking, type NativeSocket } from "./webSocketConnection.ts";
 
 class FakeNativeSocket implements NativeSocket {
   readonly sent: Array<string | ArrayBuffer> = [];
@@ -203,4 +203,11 @@ it("still closes cleanly when native close throws", () => {
   socket.close(1000);
   assert.strictEqual(socket.readyState, 3);
   assert.strictEqual(closedCode, 1000);
+});
+
+// Ticket-authorized sockets (DPoP, T3 Connect) carry no headers.
+it("keeps iOS sockets without headers off nitro-networking", () => {
+  assert.isFalse(usesNitroNetworking("ios", {}));
+  assert.isTrue(usesNitroNetworking("android", {}));
+  assert.isFalse(usesNitroNetworking("android", { authorization: "Bearer token" }));
 });
