@@ -584,39 +584,44 @@ describe("merge request reads", () => {
     }),
   );
 
-  it.effect("reports a merge request the host answers 404 for as not found", () =>
-    Effect.gen(function* () {
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
-            getMergeRequestDetail: () =>
-              Effect.fail(
-                new GitLabCli.GitLabCliCommandError({
-                  operation: "execute",
-                  command: "glab",
-                  cwd: "/w",
-                  cause: new VcsProcessExitError({
-                    operation: "GitLabCli.execute",
+  it.effect.each([
+    { status: 404, failureKind: "not-found" },
+    { status: 403, failureKind: "forbidden" },
+  ] as const)(
+    "reports a merge request the host answers $status for as $failureKind",
+    ({ status, failureKind }) =>
+      Effect.gen(function* () {
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+              getMergeRequestDetail: () =>
+                Effect.fail(
+                  new GitLabCli.GitLabCliCommandError({
+                    operation: "execute",
                     command: "glab",
                     cwd: "/w",
-                    exitCode: 1,
-                    detail: "glab: 404 Not Found (HTTP 404)",
-                    failureKind: "not-found",
+                    cause: new VcsProcessExitError({
+                      operation: "GitLabCli.execute",
+                      command: "glab",
+                      cwd: "/w",
+                      exitCode: 1,
+                      detail: `glab: (HTTP ${status})`,
+                      failureKind,
+                    }),
                   }),
-                }),
-              ),
-            getProjectMergeCapabilities: () =>
-              Effect.succeed({ merge: true, squash: true, rebase: true }),
-            listMergeRequestStats: () => Effect.succeed([]),
-          }),
-        ),
-      );
+                ),
+              getProjectMergeCapabilities: () =>
+                Effect.succeed({ merge: true, squash: true, rebase: true }),
+              listMergeRequestStats: () => Effect.succeed([]),
+            }),
+          ),
+        );
 
-      expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
-        _tag: "Failure",
-        failure: { operation: "getChangeRequest", reason: "not-found" },
-      });
-    }),
+        expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
+          _tag: "Failure",
+          failure: { operation: "getChangeRequest", reason: failureKind },
+        });
+      }),
   );
 });
 

@@ -3,8 +3,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { VcsProcessExitError } from "@t3tools/contracts";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 
+import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
@@ -201,6 +203,36 @@ describe("policy checks", () => {
         }),
       ),
     );
+
+  it.effect("reports a pull request the identity may not read as forbidden", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.fail(
+                new AzureDevOpsCli.AzureDevOpsCommandFailedError({
+                  operation: "execute",
+                  command: "az",
+                  cwd: "/w",
+                  argumentCount: 1,
+                  cause: new VcsProcessExitError({
+                    operation: "AzureDevOpsCli.execute",
+                    command: "az",
+                    cwd: "/w",
+                    exitCode: 1,
+                    detail: "Permission denied.",
+                    failureKind: "forbidden",
+                  }),
+                }),
+              ),
+          }),
+        ),
+      );
+      const error = yield* provider.getChangeRequest(REPOSITORY).pipe(Effect.flip);
+      expect(error.reason).toBe("forbidden");
+    }),
+  );
 
   it.effect("keeps the detail readable when the policies are not", () =>
     Effect.gen(function* () {

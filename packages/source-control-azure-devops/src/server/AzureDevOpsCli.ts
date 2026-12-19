@@ -501,6 +501,8 @@ const classifyAzFailure = (stderr: string): VcsProcessExitFailureKind | null => 
   }
   // Azure DevOps reports usage-limit throttling as TF400733, often without an HTTP status.
   if (normalized.includes("tf400733")) return "rate-limited";
+  // TF401027: "You need the Git '<permission>' permission to perform this action."
+  if (normalized.includes("tf401027")) return "forbidden";
   return normalized.includes("pull request") &&
     (normalized.includes("not found") || normalized.includes("does not exist"))
     ? "not-found"

@@ -157,6 +157,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
           case "rate-limited":
             return new GitLabCliRateLimitError({ ...context, cause });
           case "not-found":
+          case "forbidden":
           case "command-failed":
           case undefined:
             return new GitLabCliCommandError({ ...context, cause });
@@ -495,6 +496,8 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   if (normalized.includes("not found") || normalized.includes("(http 404)")) {
     return "not-found";
   }
+
+  if (normalized.includes("(http 403)")) return "forbidden";
 
   return null;
 };

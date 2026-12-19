@@ -101,6 +101,12 @@ describe("AzureDevOpsCli.layer", () => {
         ),
         "rate-limited",
       );
+      assert.strictEqual(
+        classifyFailure?.(
+          "ERROR: TF401027: You need the Git 'GenericRead' permission to perform this action.",
+        ),
+        "forbidden",
+      );
       assert.deepStrictEqual(call, {
         operation: "AzureDevOpsCli.execute",
         command: "az",
