@@ -87,7 +87,10 @@ export function groupOnboardingProjects<
   return { repositories, other };
 }
 
-/** Use the server's project match before the client snapshot, which can lag behind the scan. */
+/**
+ * Prefer the live project at the candidate's root: the scan's match goes stale when the project is
+ * removed and re-added. Fall back to it while the client snapshot lags behind the scan.
+ */
 export function resolveOnboardingProjectId(
   projects: ReadonlyArray<{
     readonly id: ProjectId;
@@ -97,11 +100,9 @@ export function resolveOnboardingProjectId(
   environmentId: EnvironmentId,
   candidate: Pick<AgentSessionProjectCandidate, "path" | "projectId">,
 ): ProjectId | null {
-  if (candidate.projectId !== undefined) return candidate.projectId;
   const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
   const currentRootMatch = findProjectByPath(environmentProjects, candidate.path);
-  if (currentRootMatch !== undefined) return currentRootMatch.id;
-  return null;
+  return currentRootMatch?.id ?? candidate.projectId ?? null;
 }
 
 /**

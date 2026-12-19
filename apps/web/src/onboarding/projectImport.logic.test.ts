@@ -124,6 +124,19 @@ describe("resolveOnboardingProjectId", () => {
     );
   });
 
+  it("prefers a project re-added at the root over the scan's stale match", () => {
+    const projects = [
+      { id: localProjectId, environmentId: localEnvironmentId, workspaceRoot: "/projects/repo" },
+    ];
+    expect(
+      resolveOnboardingProjectId(
+        projects,
+        localEnvironmentId,
+        candidate("/projects/repo", { projectId: ProjectId.make("removed-project") }),
+      ),
+    ).toBe(localProjectId);
+  });
+
   it("does not reuse a project from another environment", () => {
     const projects = [
       {
