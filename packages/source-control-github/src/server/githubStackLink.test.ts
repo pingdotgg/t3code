@@ -89,7 +89,10 @@ const fakeRepository = (
     }
     if (route === "pulls") {
       const head = params.get("head")!.replace("acme:", "");
-      return pullRequests.filter((pr) => pr.head === head).map(toPull);
+      return pullRequests
+        .filter((pr) => pr.head === head)
+        .slice(0, Number(params.get("per_page")))
+        .map(toPull);
     }
     return toPull(pullRequests.find((pr) => `pulls/${pr.number}` === route)!);
   };
@@ -161,5 +164,29 @@ it.effect("refuses to branch a stack whose layer below already has one above it"
     const error = yield* Effect.flip(link(4, repository));
     expect(error._tag).toBe("GitHubStackBranchedError");
     expect(repository.posts).toEqual([]);
+  }),
+);
+
+it.effect("leaves the stack untouched when a base branch has two open pull requests", () =>
+  Effect.gen(function* () {
+    const repository = fakeRepository(
+      [
+        { number: 2, head: "feature", base: "release" },
+        { number: 1, head: "feature", base: "main" },
+        { number: 3, head: "follow-up", base: "feature" },
+      ],
+      [],
+    );
+
+    const result = yield* Effect.result(link(3, repository));
+
+    expect(repository.posts).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "GitHubStackAmbiguousParentError",
+        message: expect.stringContaining("feature"),
+      },
+    });
   }),
 );
