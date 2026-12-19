@@ -51,7 +51,6 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
-  type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
   type ReviewCommentContextRecord,
   type RunId,
@@ -63,10 +62,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -107,7 +103,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { userMessageMarkdown } from "./userMessageText.ts";
+import { inlineReferencedAttachmentIds, userMessageMarkdown } from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -454,24 +450,6 @@ export const CopyButton = memo(function CopyButton(props: {
     </Pressable>
   );
 });
-
-/** Attachments the message's text references as inline chips, which apps/mobile leaves out of its bubble. */
-function inlineReferencedAttachmentIds(message: {
-  readonly text: string;
-  readonly context?: OrchestrationMessageContext | undefined;
-}): ReadonlySet<string> {
-  const records = message.context?.records ?? [];
-  if (records.length === 0) return EMPTY_IDS;
-  const referenced = new Set(
-    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
-  );
-  return new Set(
-    records.flatMap((record) =>
-      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
-    ),
-  );
-}
-const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
