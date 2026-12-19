@@ -274,7 +274,7 @@ describe("ACP Registry probe", () => {
   });
 
   it.each(["config option", "session model state"] as const)(
-    "retains the current model beyond the catalog cap from %s",
+    "keeps the current model at the end of a large catalog from %s",
     (source) => {
       const models = Array.from({ length: 257 }, (_, index) => ({
         modelId: `model-${index}`,
@@ -303,7 +303,7 @@ describe("ACP Registry probe", () => {
         modelConfigId: source === "config option" ? "model" : undefined,
       } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
 
-      expect(result.models).toHaveLength(256);
+      expect(result.models).toHaveLength(257);
       expect(result.models[0]?.id).toBe("model-0");
       expect(result.models.at(-1)?.id).toBe("model-256");
       expect(result.currentModelId).toBe("model-256");
@@ -336,6 +336,33 @@ describe("ACP Registry probe", () => {
       commands.slashCommands.filter((command) => command.name.toLowerCase() === "create_plan"),
     ).toHaveLength(1);
     expect(commands.skills.map((skill) => skill.name)).toEqual(["late-skill"]);
+  });
+
+  it("keeps every model a large catalog advertises", () => {
+    const options = Array.from({ length: 435 }, (_, index) => ({
+      value: `kilo/model-${index}`,
+      name: `Model ${index}`,
+    }));
+    const result = acpRegistryProbeResult(instanceId, {
+      sessionId: "probe-session",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: {
+        sessionId: "probe-session",
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "kilo/model-0",
+            options,
+          },
+        ],
+      },
+      modelConfigId: "model",
+    } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
+
+    expect(result.models.map((model) => model.id)).toEqual(options.map((option) => option.value));
   });
 
   it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
