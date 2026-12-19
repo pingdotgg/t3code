@@ -61,6 +61,7 @@ import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
+import { BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 
 const OPEN_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
 const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
@@ -85,12 +86,25 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const workDrawer = useBotWorkDrawer();
 
-  const close = () => navigation.goBack();
+  const closingSheet = useRef(false);
+  const close = () => {
+    closingSheet.current = true;
+    navigation.goBack();
+  };
   const requestClose = useEffectEvent(close);
   const leave = useEffectEvent((action: Parameters<typeof navigation.dispatch>[0]) =>
     navigation.dispatch(action),
   );
+  // Android Back removes this route whichever handler takes it, the thread screen's included,
+  // so an open drawer is closed here instead. The sheet's own close controls still close it.
+  const closeDrawerInstead = useEffectEvent((action: { readonly type: string }) => {
+    if (!workDrawer.shown || closingSheet.current) return false;
+    if (action.type !== "GO_BACK" && action.type !== "POP") return false;
+    workDrawer.close();
+    return true;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-shot slide up on the UI thread when the sheet mounts
   useEffect(() => {
     offset.value = withTiming(0, OPEN_TIMING);
@@ -101,6 +115,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       navigation.addListener("beforeRemove", (event) => {
         if (leaving.current) return;
         event.preventDefault();
+        if (closeDrawerInstead(event.data.action)) return;
         leaving.current = true;
         Keyboard.dismiss();
         const action = event.data.action;
@@ -155,21 +170,38 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
             <BotSheetHeader
               environmentId={environmentId}
               onSelectMachine={selectMachine}
+              workShown={workDrawer.shown}
+              onToggleWork={workDrawer.toggle}
               onClose={close}
             />
           </View>
         </GestureDetector>
-        <BelowSheetHeader>
-          <InspectorContentScope>
-            <ComposerAutoFocusContext value>
-              <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
-                <ThreadFeedPositionMemoryContext value>
-                  <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
-                </ThreadFeedPositionMemoryContext>
-              </BotThreadGate>
-            </ComposerAutoFocusContext>
-          </InspectorContentScope>
-        </BelowSheetHeader>
+        <GestureDetector gesture={workDrawer.gestures.open}>
+          <View collapsable={false} className="flex-1">
+            <View
+              className="flex-1"
+              accessibilityElementsHidden={workDrawer.shown}
+              importantForAccessibility={workDrawer.shown ? "no-hide-descendants" : "auto"}
+            >
+              <BelowSheetHeader>
+                <InspectorContentScope>
+                  <ComposerAutoFocusContext value>
+                    <BotThreadGate
+                      key={environmentId}
+                      environmentId={environmentId}
+                      threadId={threadId}
+                    >
+                      <ThreadFeedPositionMemoryContext value>
+                        <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                      </ThreadFeedPositionMemoryContext>
+                    </BotThreadGate>
+                  </ComposerAutoFocusContext>
+                </InspectorContentScope>
+              </BelowSheetHeader>
+            </View>
+            <BotWorkPanel drawer={workDrawer} environmentId={environmentId} threadId={threadId} />
+          </View>
+        </GestureDetector>
       </Animated.View>
     </View>
   );
@@ -178,6 +210,8 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
 function BotSheetHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly workShown: boolean;
+  readonly onToggleWork: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -276,6 +310,13 @@ function BotSheetHeader(props: {
         <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
         <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
       </Pressable>
+      <IconButton
+        icon="sidebar.right"
+        accessibilityLabel={gt`Agents and to-dos`}
+        selected={props.workShown}
+        variant={props.workShown ? "tonal" : "standard"}
+        onPress={props.onToggleWork}
+      />
       <IconButton
         icon="bubble.left.and.bubble.right"
         accessibilityLabel={gt`Messages only`}
