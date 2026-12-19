@@ -26,21 +26,12 @@ export const SPECTROGRAM_ROWS = [0, 1, 2, 3, 4, 5] as const;
 const BEAT_COUNT = 9;
 const LAST = BEAT_COUNT - 1;
 
-const GRAIN_URL =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0' intercept='1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E\")";
-
 export const HZ_CSS = `
-@property --hz-c{syntax:"<color>";inherits:false;initial-value:rgba(0,0,0,0)}
-
 .hz-root{position:fixed;inset:0;z-index:50;overflow:hidden;background:#07080B;color:#F5F6F8;font-family:${SANS};font-optical-sizing:auto;font-feature-settings:"cv09" 1,"cv11" 1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .hz-root button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
 .hz-root svg{display:block}
 
 .hz-canvas{position:absolute;inset:0;width:100vw;height:100vh;height:100dvh;container:hz / size;overflow:hidden;touch-action:pan-y;--hz-m:clamp(24px,4.4cqw,88px);background:radial-gradient(120% 80% at 50% 0%,#0D0F14 0%,#07080B 62%)}
-.hz-rig,.hz-vig,.hz-grain{position:absolute;inset:0;pointer-events:none}
-.hz-light{position:absolute;left:0;top:0;border-radius:50%;background:radial-gradient(closest-side,var(--hz-c) 0%,color-mix(in oklab,var(--hz-c) 58%,transparent) 30%,color-mix(in oklab,var(--hz-c) 24%,transparent) 58%,color-mix(in oklab,var(--hz-c) 6%,transparent) 82%,transparent 100%);transition:transform 850ms ${EASE},opacity 850ms ${EASE},--hz-c 850ms ${EASE};will-change:transform,opacity}
-.hz-vig{background:radial-gradient(120% 100% at 50% 45%,transparent 52%,rgba(0,0,0,.42) 100%)}
-.hz-grain{background-image:${GRAIN_URL};background-size:240px 240px;opacity:.035;mix-blend-mode:overlay;z-index:30}
 .hz-horizon{position:absolute;left:0;top:0;width:100%;height:1px;background:#fff;pointer-events:none;transition:transform 850ms ${EASE},opacity 850ms ${EASE};will-change:transform}
 
 .hz-beat{position:absolute;inset:0;contain:layout style paint;transform:translateZ(0)}
@@ -115,7 +106,7 @@ export const HZ_CSS = `
 }
 
 .hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20}
-.hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
+.hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
 @container hz (max-width: 360px){.hz-transport{gap:6px}.hz-root .hz-tbtn{height:40px;padding:0 13px;font-size:13px;gap:5px}}
 @keyframes hzPillProg{from{transform:scale3d(0,1,1)}to{transform:scale3d(1,1,1)}}
 .hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scale3d(0,1,1);opacity:.16;pointer-events:none;will-change:transform}
@@ -151,11 +142,11 @@ export const HZ_CSS = `
 .hz-ctl-grid{position:absolute;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;box-sizing:border-box}
 .hz-ctl-grid .hz-ctl,.hz-ctl-grid .hz-themes{width:100%;height:40px;padding:0 10px;border-radius:12px}
 .hz-ctl-grid .hz-themes{padding:3px}
-.hz-root .hz-ctl{height:38px;padding:0 13px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:rgba(245,246,248,.9);background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease}
-.hz-root .hz-ctl:hover{background:rgba(38,40,48,.72)}
+.hz-root .hz-ctl{height:38px;padding:0 13px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:rgba(245,246,248,.9);background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);transition:background-color 160ms ease,transform 160ms ease}
+.hz-root .hz-ctl:hover{background:rgba(38,40,48,.86)}
 .hz-root .hz-ctl:active{transform:scale(.97)}
 .hz-root .hz-ctl[aria-pressed="true"]{background:rgba(245,246,248,.92);color:#0B0C10;border-color:transparent}
-.hz-themes{display:flex;height:38px;padding:3px;gap:2px;border-radius:12px;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
+.hz-themes{display:flex;height:38px;padding:3px;gap:2px;border-radius:12px;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7)}
 .hz-root .hz-themes button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
 .hz-root .hz-themes button[aria-pressed="true"]{background:rgba(255,255,255,.14);color:#fff}
 .hz-swatch{width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}

@@ -482,7 +482,7 @@ export function WrappedPage() {
     }
     const timer = window.setTimeout(() => {
       void navigate({ to: exitingTo });
-    }, 440);
+    }, 340);
     return () => window.clearTimeout(timer);
   }, [exitingTo, navigate]);
 

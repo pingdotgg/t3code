@@ -15,6 +15,7 @@ import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { mSource } from "gt-react";
+import { ensureHorizonFonts } from "../components/wrapped/horizonCard";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
@@ -22,8 +23,13 @@ import { environmentSession } from "./session";
 
 export const WRAPPED_YEAR = 2026;
 
+let cachedWrappedTimeZone: string | null = null;
+
 export function resolveWrappedTimeZone(): string {
-  return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  if (cachedWrappedTimeZone === null) {
+    cachedWrappedTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  }
+  return cachedWrappedTimeZone;
 }
 
 export interface EnvironmentWrappedStatus {
@@ -136,6 +142,7 @@ export function prefetchWrapped(
   year: number = WRAPPED_YEAR,
   timeZone: string = resolveWrappedTimeZone(),
 ): void {
+  void ensureHorizonFonts();
   const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
   if (mountedPrefetchKeys.has(key)) return;
   mountedPrefetchKeys.add(key);

@@ -522,6 +522,9 @@ function fontOf(size: number, weight: number, mono: boolean): string {
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
+let fontCacheEpoch = 0;
+const measureCache = new Map<string, number>();
+const MAX_MEASURE_CACHE = 512;
 
 export function measure(
   s: string,
@@ -531,10 +534,16 @@ export function measure(
   track: number,
 ): number {
   if (typeof document === "undefined") return s.length * size * (mono ? 0.6 : 0.54 + track);
+  const key = `${fontCacheEpoch}\0${weight}\0${size}\0${mono ? 1 : 0}\0${track}\0${s}`;
+  const hit = measureCache.get(key);
+  if (hit !== undefined) return hit;
   if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
   if (!measureCtx) return s.length * size * 0.55;
   measureCtx.font = fontOf(size, weight, mono);
-  return measureCtx.measureText(s).width + track * size * s.length;
+  const width = measureCtx.measureText(s).width + track * size * s.length;
+  if (measureCache.size >= MAX_MEASURE_CACHE) measureCache.clear();
+  measureCache.set(key, width);
+  return width;
 }
 
 export interface InkBounds {
@@ -740,8 +749,11 @@ function drawGrain(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.restore();
 }
 
-export async function ensureHorizonFonts(): Promise<void> {
-  if (typeof document === "undefined" || !document.fonts) return;
+let horizonFontsPromise: Promise<void> | null = null;
+
+export function ensureHorizonFonts(): Promise<void> {
+  if (typeof document === "undefined" || !document.fonts) return Promise.resolve();
+  if (horizonFontsPromise !== null) return horizonFontsPromise;
   const wanted = [
     '500 32px "Inter Variable"',
     '600 32px "Inter Variable"',
@@ -752,8 +764,13 @@ export async function ensureHorizonFonts(): Promise<void> {
     '500 16px "JetBrains Mono"',
     '600 16px "JetBrains Mono"',
   ];
-  await Promise.all(wanted.map((f) => document.fonts.load(f).catch(() => [])));
-  await document.fonts.ready;
+  horizonFontsPromise = Promise.all(wanted.map((f) => document.fonts.load(f).catch(() => [])))
+    .then(() => document.fonts.ready)
+    .then(() => {
+      fontCacheEpoch += 1;
+      measureCache.clear();
+    });
+  return horizonFontsPromise;
 }
 
 const EXPORT_W = 3200;
