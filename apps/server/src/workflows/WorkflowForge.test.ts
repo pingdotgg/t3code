@@ -234,21 +234,19 @@ it.effect("what a step does through the forge is kept against it, one key per th
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it("a wait for checks the host will not list stays open", () => {
-  const standing = WorkflowForge.standingOf({
-    state: "open",
-    mergeability: "mergeable",
-    url: "https://github.com/me/app/pull/7",
-    checks: [
-      {
-        name: "Overall check status",
-        status: "action-required",
-        description: null,
-        url: null,
-        placeholder: true,
-      },
-    ],
-  });
-  assert.equal(standing.checks, "pending");
-  assert.isFalse(WorkflowForge.isSettled("checks", standing, 60 * 60_000));
+it("a wait for checks stays open only while the host hides checks that may be running", () => {
+  const standingWith = (name: string, status: "pending" | "action-required") =>
+    WorkflowForge.standingOf({
+      state: "open",
+      mergeability: "mergeable",
+      url: "https://github.com/me/app/pull/7",
+      checks: [{ name, status, description: null, url: null, placeholder: true }],
+    });
+  const hidden = standingWith("Overall check status", "pending");
+  assert.equal(hidden.checks, "pending");
+  assert.isFalse(WorkflowForge.isSettled("checks", hidden, 60 * 60_000));
+  // An unread approval lookup on a PR with no CI still settles as having none.
+  const approval = standingWith("Workflow approval status", "action-required");
+  assert.equal(approval.checks, "none");
+  assert.isTrue(WorkflowForge.isSettled("checks", approval, 2 * 60_000));
 });

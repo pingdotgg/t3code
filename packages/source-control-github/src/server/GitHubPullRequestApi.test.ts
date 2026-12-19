@@ -3449,7 +3449,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           checks: [
             {
               name: "Overall check status",
-              status: "action-required",
+              status: "pending",
               description: "Checks are unavailable with the current GitHub credential.",
               url: "https://github.com/acme/web/pull/7/checks",
               placeholder: true,

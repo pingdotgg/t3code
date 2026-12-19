@@ -1226,7 +1226,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
           ? [
               {
                 context: "Overall check status",
-                state: "ACTION_REQUIRED",
+                // Unlike the approval placeholder, this one may hide checks that are still running.
+                state: "PENDING",
                 description: "Checks are unavailable with the current GitHub credential.",
                 targetUrl: `${pr.url}/checks`,
                 placeholder: true,
