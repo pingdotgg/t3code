@@ -38,7 +38,9 @@ class T3VoiceTranscriptionModule : Module() {
         withContext(Dispatchers.IO) {
           val context = requireNotNull(appContext.reactContext)
           val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-          isGoogleVoiceTranscriptionSupported { MlKitSpeechClient(context, locale, it) }
+          isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
+            MlKitSpeechClient(context, candidate, mode)
+          }
         }
       }
     }
@@ -53,8 +55,10 @@ class T3VoiceTranscriptionModule : Module() {
         }
         val context = requireNotNull(appContext.reactContext)
         val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-        val mode = prepareGoogleVoiceTranscription { MlKitSpeechClient(context, locale, it) }
-        mapOf("locale" to locale.toLanguageTag(), "mode" to mode)
+        val (selectedLocale, mode) = prepareGoogleVoiceTranscription(locale) { candidate, mode ->
+          MlKitSpeechClient(context, candidate, mode)
+        }
+        mapOf("locale" to selectedLocale.toLanguageTag(), "mode" to mode)
       }
     }
 
