@@ -28,18 +28,8 @@
     " está disponible. Puede incluir una corrección."
   ],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Descargando ",
-    ["version"],
-    ". T3 Code se reiniciará cuando termine la descarga."
-  ],
-  "0bd4046617777107": [
-    "Descargando ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). T3 Code se reiniciará cuando termine la descarga."
-  ],
+  "6c20f0e321c37953": ["Descargando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
   "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "d9798df2bfdb7606": "La política gestionada de tu organización impidió que T3 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
@@ -60,21 +50,30 @@
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "c3833e8fb4e7d79b": "Se usa el backend de Windows para que T3 Code pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
   "f2fcf18e12c0e62e": "Otro servidor de T3 Code, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `--base-dir` con el directorio de T3 del servicio a cada comando. Después vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "f8a451b31416092a": [
+  "f0c0472d40ded9c8": [
+    "Otro servidor de T3 Code, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `",
+    ["flag"],
+    "` a cada comando. Después vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+  ],
+  "da633553704329ef": [
     "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
     ", versión ",
     ["version"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "d330689bf4d09b3c": [
+  "8d2a42527fff502b": [
     "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
-    "). Detenlo con `t3 service uninstall`, pasando `--base-dir` con este directorio de T3, y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+    "). Detenlo con `",
+    ["command"],
+    "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
   "57a607f86f2e172e": [
     "Otro servidor de T3 Code (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
@@ -138,6 +137,7 @@
   "5fc83e63e028cfed": "Vista previa del navegador",
   "9a977b37cce7d9ea": "Llave de acceso sin nombre",
   "8cfcc2b2943aae3e": "Elige una llave de acceso",
+  "1cf3eda3c00343a1": "Si extrajiste una AppImage, cambia el acceso directo para que abra la AppImage original o instala el paquete .deb en Ubuntu o Debian. Si usaste un gestor de paquetes, actualiza desde él.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estable",
   "401d077e95c45668": "¡Estás al día!",
@@ -233,5 +233,8 @@
   "699e785bd8e7ccee": "Copiar dirección de correo",
   "7b82ecc522028dbb": "Copiar imagen",
   "a99041bf11de0677": "Configuración de escritorio",
-  "4188ef53a7b02ef1": "Imágenes"
+  "4188ef53a7b02ef1": "Imágenes",
+  "c38ec1ad5100c82e": "Se requiere una actualización manual",
+  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
+  "9836bb67559ddebc": "Abrir descargas"
 }

@@ -178,6 +178,11 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
+  it("leaves a trailing preview_annotation block with no annotation fields as prose", () => {
+    const text = "Example:\n<preview_annotation>\nJust prose, no fields.\n</preview_annotation>";
+    expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
+  });
+
   it("replaces inline review comments in place and neutralizes forged closers", () => {
     const text = [
       "Before",
@@ -216,7 +221,7 @@ describe("upgradeLegacyContextMessage", () => {
     const review =
       '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
     const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
-    for (const mention of ["<review_comment>", longPath]) {
+    for (const mention of ["<review_comment>", "<review_comment", longPath]) {
       const upgraded = upgradeLegacyContextMessage(`Handle ${mention} tags:\n\n${review}`);
       expect(upgraded.text).toBe(
         `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
