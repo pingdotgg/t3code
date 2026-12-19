@@ -268,6 +268,8 @@ describe("attachment preview classification", () => {
     ["go.mod", "audio/x-mod", "text"],
     ["go.sum", "", "text"],
     ["tracker.mod", "audio/x-mod", "audio"],
+    ["radio.pls", "audio/x-scpls", "text"],
+    ["station.PLS", "audio/x-scpls; charset=utf-8", "text"],
     ["Vagrantfile", "application/octet-stream", "text"],
     ["LICENSE-MIT", "", "text"],
     ["LICENCE", "", "text"],
