@@ -99,6 +99,22 @@ describe("mergeUsage", () => {
     expect(merged.contributingEnvironments).toEqual(["env-a"]);
   });
 
+  it("reports cache savings as unknown only when no cached input has a rate", () => {
+    const claude = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
+    const unknown = bucket({
+      cacheSavingsUsd: 0,
+      cacheSavingsUnknownTokens: 1000,
+      costSource: "providerReported",
+    });
+    const merge = (buckets: UsageBucket[]) =>
+      mergeUsage([environment("env-a", summary(buckets, [claude]))], USAGE_CONTRACT_VERSION)
+        .costQuality.cacheSavingsUsd;
+
+    expect(merge([unknown])).toBeNull();
+    expect(merge([bucket({ cacheSavingsUsd: 0 })])).toBe(0);
+    expect(merge([unknown, bucket({ model: "claude-opus-5-5" })])).toBe(2);
+  });
+
   it("drops only the duplicated provider, keeping the environment's other one", () => {
     const sharedClaude = {
       provider: "claude" as const,

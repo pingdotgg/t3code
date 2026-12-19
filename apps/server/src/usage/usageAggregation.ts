@@ -102,6 +102,7 @@ interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   cacheSavingsUsd: number;
+  cacheSavingsUnknownTokens: number;
   categoryCostUsd: UsageCategoryCost | null;
   fastCostUsd: number;
   ultrafastCostUsd: number;
@@ -209,6 +210,7 @@ export interface PreAggregatedDayBucket {
   readonly totals: UsageTokenTotals;
   readonly costUsd: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsUnknownTokens: number;
   readonly categoryCostUsd: UsageCategoryCost | null;
   readonly fastCostUsd: number;
   readonly ultrafastCostUsd: number;
@@ -287,6 +289,7 @@ export function preAggregateFileRecords(
             totals: { ...EMPTY_TOTALS },
             costUsd: 0,
             cacheSavingsUsd: 0,
+            cacheSavingsUnknownTokens: 0,
             categoryCostUsd: null,
             fastCostUsd: 0,
             ultrafastCostUsd: 0,
@@ -314,6 +317,7 @@ export function preAggregateFileRecords(
       totals: { ...bucket.totals },
       costUsd: bucket.costUsd,
       cacheSavingsUsd: bucket.cacheSavingsUsd,
+      cacheSavingsUnknownTokens: bucket.cacheSavingsUnknownTokens,
       categoryCostUsd: bucket.categoryCostUsd,
       fastCostUsd: bucket.fastCostUsd,
       ultrafastCostUsd: bucket.ultrafastCostUsd,
@@ -363,7 +367,11 @@ function accumulateRecord(
   if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
   if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
   bucket.speedPremiumUsd += priced.speedPremiumUsd;
-  bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+  if (priced.cacheSavingsUsd === null) {
+    bucket.cacheSavingsUnknownTokens += record.totals.cachedInputTokens;
+  } else {
+    bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+  }
   bucket.records += 1;
   if (priced.costSource === "unpriced") {
     bucket.unpricedRecords += 1;
@@ -558,6 +566,7 @@ export class UsageAggregator {
     bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
     bucket.speedPremiumUsd += entry.speedPremiumUsd;
     bucket.cacheSavingsUsd += entry.cacheSavingsUsd;
+    bucket.cacheSavingsUnknownTokens += entry.cacheSavingsUnknownTokens;
     bucket.records += entry.records;
     bucket.unpricedRecords += entry.unpricedRecords;
     bucket.unpricedTokens += entry.unpricedTokens;
@@ -636,6 +645,7 @@ export class UsageAggregator {
         totals: { ...EMPTY_TOTALS },
         costUsd: 0,
         cacheSavingsUsd: 0,
+        cacheSavingsUnknownTokens: 0,
         categoryCostUsd: null,
         fastCostUsd: 0,
         ultrafastCostUsd: 0,
@@ -677,6 +687,9 @@ export class UsageAggregator {
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
+        ...(bucket.cacheSavingsUnknownTokens === 0
+          ? {}
+          : { cacheSavingsUnknownTokens: bucket.cacheSavingsUnknownTokens }),
         ...(category === null
           ? {}
           : {

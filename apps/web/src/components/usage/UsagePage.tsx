@@ -879,7 +879,11 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label={gt`Cache savings`}
-            value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+            value={
+              merged.costQuality.cacheSavingsUsd === null
+                ? gt`Unavailable`
+                : formatUsd(merged.costQuality.cacheSavingsUsd, locale)
+            }
           />
         </dl>
       </section>

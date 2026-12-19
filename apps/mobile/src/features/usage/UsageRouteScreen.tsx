@@ -740,6 +740,7 @@ function TotalsSection(props: {
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
   const { thinking } = splitOutputTokens(merged);
+  const { cacheSavingsUsd } = merged.costQuality;
 
   return (
     <SettingsSection title={gt`Totals`}>
@@ -757,18 +758,21 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Cache savings`}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+          value={cacheSavingsUsd === null ? gt`Unavailable` : formatUsd(cacheSavingsUsd, locale)}
           detail={
-            merged.costUsd > 0
-              ? gt`${{
-                  ratio: new Intl.NumberFormat(locale, {
-                    minimumFractionDigits: 1,
-                    maximumFractionDigits: 1,
-                  }).format(merged.costQuality.cacheSavingsUsd / merged.costUsd),
-                }}x the raw cost`
-              : gt({
-                  context: "detail under the cache savings amount, compared with full input prices",
-                })`vs full input rates`
+            cacheSavingsUsd === null
+              ? null
+              : merged.costUsd > 0
+                ? gt`${{
+                    ratio: new Intl.NumberFormat(locale, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }).format(cacheSavingsUsd / merged.costUsd),
+                  }}x the raw cost`
+                : gt({
+                    context:
+                      "detail under the cache savings amount, compared with full input prices",
+                  })`vs full input rates`
           }
         />
         <MetricCell

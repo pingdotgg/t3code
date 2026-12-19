@@ -415,7 +415,8 @@ export interface PricedUsage {
 }
 
 export interface PricedUsageWithSavings extends PricedUsage {
-  readonly cacheSavingsUsd: number;
+  /** Null when no rate is known for the model, so the cache-read discount cannot be calculated. */
+  readonly cacheSavingsUsd: number | null;
 }
 
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
@@ -453,7 +454,7 @@ export function priceUsageWithCacheSavings(
   const unsplit = (
     costUsd: number,
     costSource: UsageCostSource,
-    savings: number,
+    savings: number | null,
   ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
@@ -463,7 +464,9 @@ export function priceUsageWithCacheSavings(
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
   }
 
   const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
@@ -511,9 +514,9 @@ export function cacheSavingsUsd(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
-): number {
+): number | null {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
-  if (rate === null) return 0;
+  if (rate === null) return null;
   const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

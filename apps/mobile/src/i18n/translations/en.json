@@ -4066,6 +4066,7 @@
   "09babaefe414c995": [["tokens"], " per active hour"],
   "e21525aaf4d46f6c": [["tokens"], " per active day"],
   "3871b65032981a52": "Cache savings",
+  "15166c1be00d83be": "Unavailable",
   "06cb7c90db590aa7": [["ratio"], "x the raw cost"],
   "f26408ec993a0ee4": "vs full input rates",
   "30337227be32fc13": "Cached input",

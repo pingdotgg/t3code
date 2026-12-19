@@ -67,7 +67,8 @@ export interface CostQuality {
   readonly providerReportedShare: number;
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
-  readonly cacheSavingsUsd: number;
+  /** Null when no cached input has a known rate, so the savings are unknown rather than zero. */
+  readonly cacheSavingsUsd: number | null;
 }
 
 export interface CategoryCost {
@@ -377,6 +378,7 @@ export function mergeUsage(
   let records = 0;
   let sessions = 0;
   let cacheSavingsUsd = 0;
+  let cacheSavingsUnknownTokens = 0;
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -446,6 +448,7 @@ export function mergeUsage(
 
       costUsd += bucket.costUsd;
       cacheSavingsUsd += bucket.cacheSavingsUsd;
+      cacheSavingsUnknownTokens += bucket.cacheSavingsUnknownTokens ?? 0;
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -605,7 +608,10 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd:
+        cachedInputTokens > 0 && cacheSavingsUnknownTokens >= cachedInputTokens
+          ? null
+          : cacheSavingsUsd,
     },
     categoryCost: {
       ...categoryCost,
