@@ -42,6 +42,115 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 
+## Milestone event webhooks
+
+MCP Events (`io.modelcontextprotocol/events`, SEP-3415) delivers milestone
+events — thread turns, run settlements, input requests, PR watch and workflow
+events — three ways: `events/poll` (pull), `events/stream` (push over the MCP
+connection), and HTTPS webhooks. Webhooks suit clients that cannot hold a
+connection open or poll, such as serverless bots.
+
+Events are only served to clients that speak protocol version `2026-07-28`
+and advertise the events extension. Every events request carries:
+
+- `Mcp-Method` and `Mcp-Name` headers (for example `events/subscribe` and
+  `thread.run_settled`),
+- `Mcp-Protocol-Version: 2026-07-28`,
+- per-request `_meta` with `io.modelcontextprotocol/protocolVersion`,
+  `io.modelcontextprotocol/clientInfo`, and
+  `io.modelcontextprotocol/clientCapabilities` advertising
+  `io.modelcontextprotocol/events`.
+
+Call `server/discover` to list the event types and delivery modes the server
+offers.
+
+### Subscribe
+
+Send `events/subscribe` with the event name and a webhook delivery:
+
+```json
+{
+  "name": "thread.run_settled",
+  "delivery": {
+    "mode": "webhook",
+    "url": "https://example.com/t3-events",
+    "secret": "whsec_<base64-encoded secret>"
+  },
+  "cursor": null,
+  "ttlMs": 900000
+}
+```
+
+- `cursor` resumes from a previous position; `null` starts from now. Buffered
+  events (the latest 1,000 milestones) replay from an older cursor.
+- `arguments` optionally filters the event (for example
+  `{ "projectIds": ["…"] }`); the shape depends on the event type.
+- Only the outside client's own OAuth session can subscribe — threads and
+  host scripts cannot. One client may hold at most 100 subscriptions.
+
+Before the first event, the server verifies the endpoint: it POSTs
+`{ "type": "verification", "challenge": "…" }`, signed like any other
+delivery, and the endpoint must answer `200` with
+`{ "challenge": "<same value>" }`. A failed check is remembered for
+5 minutes.
+
+The result is the subscription: `{ "id": "sub_…", "cursor": "…", "truncated": false }`.
+
+### Refresh and unsubscribe
+
+Subscriptions live in memory with a lease of 1 minute to 1 hour (`ttlMs`;
+15 minutes by default). They do not survive a server restart. Refresh by
+sending the same `events/subscribe` again before the lease expires — it
+returns the same `id`, the current `cursor`, and a `deliveryStatus`
+(`active`, `lastError`, `lastDeliveryAt`). To end a subscription, send
+`events/unsubscribe` with the same `name` and `delivery`. Revoking or
+expiring the client's sign-in ends its subscriptions with a final
+`terminated` delivery.
+
+### Receiving events
+
+Each delivery is one event, POSTed in order; the next goes out only after the
+current one resolves:
+
+```json
+{
+  "eventId": "evt_…",
+  "name": "thread.run_settled",
+  "cursor": "…",
+  "data": { "id": "…", "threadId": "…", "outcome": "completed" }
+}
+```
+
+Headers include `webhook-id` (the event's ID), `webhook-timestamp`,
+`webhook-signature`, and `x-mcp-subscription-id`. Failures retry up to
+5 times over about 7.5 minutes (0 s, +30 s, +1 m, +2 m, +4 m); `410` and
+`413` responses are not retried. Answer `2xx` once the event is stored.
+
+### Verify signatures
+
+Deliveries are signed with
+[Standard Webhooks](https://www.standardwebhooks.com/). The signing key is
+the base64-decoded secret with the `whsec_` prefix removed. A delivery is
+authentic when any `v1,` entry in `webhook-signature` equals the base64
+HMAC-SHA256 of:
+
+```
+<webhook-id>.<webhook-timestamp>.<raw request body>
+```
+
+Compare in constant time, and check the timestamp is recent. Rotating the
+secret (refresh with a new one) signs with both secrets for 5 minutes.
+
+### Endpoint requirements
+
+- The URL must be `https` and resolve only to globally routable addresses;
+  the server checks every resolved address before connecting and does not
+  follow redirects. Plain HTTP and private addresses are refused.
+- For local development, allowlist hosts on the server with
+  `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1`.
+- Keep responses small and fast: verification reads at most 8 KiB, event
+  response bodies are ignored, and each request times out after 10 s.
+
 ## Host scripts (`t3 thread`)
 
 On the server machine itself, drive threads directly without OAuth:
