@@ -788,11 +788,19 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   };
   const target = { host: route.localHost, port: route.localPort };
 
+  const platform = yield* HostProcess.Platform;
+  // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
+  let mayOwnRoute = false;
+  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
+    Effect.tap((holder) =>
+      Effect.sync(() => {
+        if (holder !== "other") mayOwnRoute = true;
+      }),
+    ),
+  );
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const holder = yield* readTailscaleServeRootHolder(route.servePort, target).pipe(
-        Effect.orElseSucceed(() => "unreadable" as const),
-      );
+      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
       if (holder === "other" || holder === "unreadable") {
         yield* Effect.logWarning(
           holder === "other"
@@ -815,6 +823,11 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
           }),
         ),
         Effect.catch((cause) => {
+          // A route an earlier run left on this port already reaches this server. Setting it
+          // again can fail, e.g. without a Tailscale operator, while the route still serves.
+          if (holder === "ours") {
+            return Effect.succeed({ route, published: true });
+          }
           // Only an install that cannot proxy to this host fails the same way every time.
           const permanent =
             cause._tag === "TailscaleCommandExitError" &&
@@ -829,7 +842,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
       );
     }),
     (active) =>
-      active
+      active && mayOwnRoute
         ? Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
             concurrency: 2,
           }).pipe(
@@ -862,6 +875,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
                     },
                   ),
             ),
+            // Bound the entire macOS cleanup, including "off". Windows needs longer to start the CLI.
+            platform === "darwin"
+              ? (cleanup) => cleanup.pipe(Effect.interruptible, Effect.timeout("750 millis"))
+              : (cleanup) => cleanup,
             Effect.catch((cause) =>
               Effect.logWarning("Failed to disable Tailscale Serve", {
                 cause,
@@ -877,7 +894,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
   // empty or held by a dead port takes it.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
-    Effect.andThen(readTailscaleServeRootHolder(configured.route.servePort, target)),
+    Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
       holder === "none" || holder === "dead"
         ? ensureTailscaleServe({

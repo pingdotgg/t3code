@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 
 /** A file's Markdown: a pair of single `~` strikes through, as GitHub renders a README. */
@@ -10,7 +11,10 @@ export const FILE_MARKDOWN: MarkdownExtensions = { singleTilde: true };
 
 /** The folder a Markdown file's relative links and images resolve from. */
 export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
-  const lastSeparator = Math.max(relativePath.lastIndexOf("/"), relativePath.lastIndexOf("\\"));
+  const slash = relativePath.lastIndexOf("/");
+  const lastSeparator = isWindowsAbsolutePath(cwd)
+    ? Math.max(slash, relativePath.lastIndexOf("\\"))
+    : slash;
   return lastSeparator >= 0
     ? resolvePathLinkTarget(relativePath.slice(0, lastSeparator + 1), cwd)
     : cwd;
