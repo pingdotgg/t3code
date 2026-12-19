@@ -1174,6 +1174,32 @@ describe("terminalLinkAtPositionWithRange", () => {
       },
     });
   });
+
+  it.each([
+    [
+      "my app/bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a",
+      "my app/bad.xml:3",
+      14,
+    ],
+    [
+      "/tmp/my app/x.xml:5: namespace error : Namespace prefix a is not defined",
+      "/tmp/my app/x.xml:5",
+      14,
+    ],
+  ])("links the whole spaced xmllint document path of %j", (line, text, column) => {
+    const rows: GhosttyRow[] = [
+      {
+        cells: Array.from(line, (character) => cell(character)),
+        text: line,
+        isWrapContinuation: false,
+        wrapsToNext: false,
+      },
+    ];
+    expect(terminalLinkAtPositionWithRange(rows, 0, column, "/work")).toEqual({
+      text,
+      range: { start: { x: 0, y: 0 }, end: { x: text.length - 1, y: 0 } },
+    });
+  });
 });
 
 describe("isTerminalCopyShortcut", () => {
