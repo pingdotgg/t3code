@@ -8,6 +8,7 @@ import {
   type PanelWidgetTarget,
   type ProjectId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Cause from "effect/Cause";
@@ -21,6 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -36,6 +39,12 @@ const MAX_WIDGETS_PER_PROJECT = 10;
 
 /** A save emits several events, and the first can arrive before the content is written. */
 const SETTLE_DELAY = "200 millis";
+
+/**
+ * Windows can refuse or hide a file for a moment after a rename, as while Defender scans it.
+ * ESTALE is a contained read that found the file replaced under it.
+ */
+const BRIEF_READ_ERRORS = new Set<string | undefined>(["EBUSY", "EPERM", "ENOENT", "ESTALE"]);
 
 export class PanelWidgetService extends Context.Service<
   PanelWidgetService,
@@ -92,6 +101,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -135,6 +145,9 @@ const make = Effect.gen(function* () {
     return path.resolve(project.value.workspaceRoot);
   });
 
+  // Windows ignores the case of a name, and reports whichever one the last save used.
+  const foldCase = (name: string) => (platform === "win32" ? name.toLowerCase() : name);
+
   // The file can become a link, or its folder can, so every read checks again where it leads.
   const readData = Effect.fn("PanelWidgetService.readData")(function* (
     root: string,
@@ -144,6 +157,19 @@ const make = Effect.gen(function* () {
     const file = yield* workspaceFiles
       .readFile({ cwd: root, relativePath, allowMissing: true, contained: true })
       .pipe(
+        Effect.result,
+        Effect.repeat({
+          // A path that leads out of the project is never tried again.
+          while: Result.match({
+            onSuccess: (read) => read.exists === false,
+            onFailure: (error) =>
+              error._tag === "WorkspaceFileSystemOperationError" &&
+              BRIEF_READ_ERRORS.has((error.cause as NodeJS.ErrnoException).code),
+          }),
+          times: 2,
+          schedule: Schedule.spaced("75 millis"),
+        }),
+        Effect.flatMap(Effect.fromResult),
         Effect.catchTags({
           WorkspacePathOutsideRootError: () => Effect.fail(outsideProject(relativePath, root)),
           WorkspaceFilePathEscapeError: () => Effect.fail(outsideProject(relativePath, root)),
@@ -168,13 +194,13 @@ const make = Effect.gen(function* () {
   /** Watches the folder, not the file: a save that renames a new file into place ends a file watch. */
   const fileChanges = (file: string) => {
     const directory = path.dirname(file);
-    const name = path.basename(file);
+    const name = foldCase(path.basename(file));
     const watchFolder = Stream.unwrap(
       Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
         const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
         const events = fs.watch(directory, { onReady: markReady }).pipe(
-          Stream.filter((event) => path.basename(event.path) === name),
+          Stream.filter((event) => foldCase(path.basename(event.path)) === name),
           Stream.as(undefined),
           Stream.catchIf(
             (error) => error.reason._tag === "NotFound",

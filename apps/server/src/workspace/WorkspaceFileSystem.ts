@@ -260,7 +260,7 @@ export const make = Effect.gen(function* () {
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
 
-  /** Both paths must already be real paths. */
+  /** Both paths must already be real paths. Windows' `path.relative` ignores their case. */
   const isInsideRealRoot = (realWorkspaceRoot: string, realPath: string) => {
     const relative = path.relative(realWorkspaceRoot, realPath);
     return !(

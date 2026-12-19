@@ -450,6 +450,69 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect("ignores the case of a contained path on Windows only", () =>
+      Effect.gen(function* () {
+        const outside = "WorkspaceFilePathEscapeError";
+        const refused = "WorkspacePathOutsideRootError";
+        const hosts = [
+          {
+            platform: "win32",
+            paths: NodePath.layerWin32,
+            cwd: "C:\\Work\\App",
+            realRoot: "c:\\work\\app",
+            // The requested path, where it really is, and what a read comes to.
+            reads: [
+              ["status.json", "C:\\WORK\\App\\Status.json", "missing"],
+              ["..\\app\\status.json", "C:\\WORK\\App\\Status.json", "missing"],
+              ["sibling.json", "C:\\WORK\\APP2\\secret.json", outside],
+              ["parent.json", "C:\\WORK\\secret.json", outside],
+              ["drive.json", "D:\\WORK\\APP\\secret.json", outside],
+              ["../APP2/secret.json", "", refused],
+              ["..\\SECRET.json", "", refused],
+              ["C:..\\secret.json", "", refused],
+              ["c:\\work\\app\\status.json", "", refused],
+              ["~/secret.json", "", refused],
+            ],
+          },
+          {
+            platform: "linux",
+            paths: NodePath.layerPosix,
+            cwd: "/nowhere/App",
+            realRoot: "/nowhere/App",
+            reads: [
+              ["status.json", "/nowhere/App/Status.json", "missing"],
+              ["link.json", "/nowhere/app/status.json", outside],
+              ["../app/status.json", "", refused],
+            ],
+          },
+        ] as const;
+        for (const { platform, paths, cwd, realRoot, reads } of hosts) {
+          const workspaceFileSystem = yield* WorkspaceFileSystem.make.pipe(
+            Effect.provide(
+              Layer.merge(
+                layerKnownWorkspacesTest,
+                Layer.fresh(WorkspacePaths.layer).pipe(Layer.provideMerge(paths)),
+              ),
+            ),
+          );
+          for (const [relativePath, realPath, expected] of reads) {
+            const result = yield* workspaceFileSystem
+              .readFile({ cwd, relativePath, contained: true, allowMissing: true })
+              .pipe(
+                // None of these files exist, so a path that is let through reads as missing.
+                Effect.map((file) => (file.exists === false ? "missing" : "read")),
+                Effect.catch((error) => Effect.succeed(error._tag)),
+                Effect.provideService(HostProcess.Platform, platform),
+                Effect.provideService(WorkspaceFileSystem.Realpath, (target) =>
+                  Promise.resolve(target === cwd ? realRoot : realPath),
+                ),
+              );
+            expect([platform, relativePath, result]).toEqual([platform, relativePath, expected]);
+          }
+        }
+      }),
+    );
+
     it.effect("drops a multibyte character split by the read limit", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

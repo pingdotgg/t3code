@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, type PanelWidgetDataEvent, ProjectId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -72,41 +74,56 @@ const makeProject = Effect.gen(function* () {
 const page = { id: "build", title: "Build", html: "<p></p>" };
 const following = (path: string) => ({ ...page, refresh: { type: "file", path } }) as const;
 
-/** The widget's events, what each read of its file came to, and the folders it watches. */
-const follow = Effect.fn("follow")(function* (projectId: ProjectId) {
+interface Replacements {
+  readonly platform?: NodeJS.Platform;
+  readonly watch?: FileSystem.FileSystem["watch"];
+  readonly readFile?: WorkspaceFileSystem.WorkspaceFileSystem["Service"]["readFile"];
+}
+
+/** A service of its own, with parts of the host replaced. */
+const serviceWith = Effect.fn("serviceWith")(function* ({
+  platform,
+  watch,
+  readFile,
+}: Replacements) {
   const fs = yield* FileSystem.FileSystem;
   const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+  const host = Layer.mergeAll(
+    Layer.succeed(HostProcess.Platform, platform ?? (yield* HostProcess.Platform)),
+    Layer.succeed(FileSystem.FileSystem, { ...fs, watch: watch ?? fs.watch }),
+    Layer.succeed(WorkspaceFileSystem.WorkspaceFileSystem, {
+      ...files,
+      readFile: readFile ?? files.readFile,
+    }),
+  );
+  const context = yield* Layer.build(Layer.fresh(PanelWidgets.layer).pipe(Layer.provide(host)));
+  return yield* PanelWidgets.PanelWidgetService.pipe(Effect.provideContext(context));
+});
+
+/** The widget's events, what each read of its file came to, and the folders it watches. */
+const follow = Effect.fn("follow")(function* (
+  projectId: ProjectId,
+  replacements: Replacements = {},
+) {
+  const { watch } = yield* FileSystem.FileSystem;
+  const { readFile } = yield* WorkspaceFileSystem.WorkspaceFileSystem;
   const reads = yield* Queue.unbounded<string>();
   const unwatched = yield* Queue.unbounded<string>();
   const everWatched = new Set<string>();
   const events = yield* Queue.unbounded<PanelWidgetDataEvent>();
-  const watched = Layer.fresh(PanelWidgets.layer).pipe(
-    Layer.provide(
-      Layer.succeed(WorkspaceFileSystem.WorkspaceFileSystem, {
-        ...files,
-        readFile: (input) =>
-          files.readFile(input).pipe(
-            Effect.tap((file) => Queue.offer(reads, file.contents)),
-            Effect.tapError((error) => Queue.offer(reads, error._tag)),
-          ),
-      }),
-    ),
-    Layer.provide(
-      Layer.succeed(FileSystem.FileSystem, {
-        ...fs,
-        watch: (folder, options) =>
-          Stream.suspend(() => {
-            everWatched.add(folder);
-            return fs.watch(folder, options);
-          }).pipe(Stream.ensuring(Queue.offer(unwatched, folder))),
-      }),
-    ),
-  );
-  const widgets = yield* Layer.build(watched).pipe(
-    Effect.flatMap((context) =>
-      PanelWidgets.PanelWidgetService.pipe(Effect.provideContext(context)),
-    ),
-  );
+  const widgets = yield* serviceWith({
+    ...replacements,
+    readFile: (input) =>
+      (replacements.readFile ?? readFile)(input).pipe(
+        Effect.tap((file) => Queue.offer(reads, file.contents)),
+        Effect.tapError((error) => Queue.offer(reads, error._tag)),
+      ),
+    watch: (folder, options) =>
+      Stream.suspend(() => {
+        everWatched.add(folder);
+        return (replacements.watch ?? watch)(folder, options);
+      }).pipe(Stream.ensuring(Queue.offer(unwatched, folder))),
+  });
   yield* widgets.subscribeData({ projectId, id: page.id }).pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
@@ -302,6 +319,39 @@ it.layer(layer, { excludeTestServices: true })("PanelWidgetService", (it) => {
         );
       }),
   );
+
+  it.effect("notices a file the system reports in another case, on Windows only", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const platform of ["win32", "linux"] as const) {
+        const { root, projectId } = yield* makeProject;
+        const file = path.join(root, "status.json");
+        const { widgets, next, awaitRead } = yield* follow(projectId, {
+          platform,
+          watch: (folder, options) =>
+            fs.watch(folder, options).pipe(
+              Stream.map((event) => ({
+                ...event,
+                path: path.join(folder, path.basename(event.path).toUpperCase()),
+              })),
+            ),
+        });
+        yield* fs.writeFileString(file, "0");
+        yield* widgets.set({ ...following("status.json"), projectId });
+        // Accepting the widget, opening it and arming its watch read once each. Then only events do.
+        yield* Effect.repeat(awaitRead("0"), { times: 2 });
+        assert.deepStrictEqual(yield* next, { _tag: "data", json: "0" });
+
+        yield* fs.writeFileString(file, "1");
+        const seen = yield* next.pipe(Effect.timeoutOption("1 second"));
+        assert.deepStrictEqual(
+          [platform, Option.getOrUndefined(seen)],
+          [platform, platform === "win32" ? { _tag: "data", json: "1" } : undefined],
+        );
+      }
+    }),
+  );
 });
 
 // Frozen time shows that a burst is waited out: nothing is read until the clock moves.
@@ -327,6 +377,109 @@ it.layer(layer)("PanelWidgetService bursts", (it) => {
 
       for (let count = 2; count <= 20; count += 1) yield* write(count);
       assert.deepStrictEqual(yield* nextOnceClockMoves, data(20));
+    }),
+  );
+
+  // Stands in for the codes Windows gives while a virus scanner holds a file just renamed into place.
+  const readOutcome = (
+    outcome: string,
+    { cwd: workspaceRoot, relativePath }: { readonly cwd: string; readonly relativePath: string },
+  ): ReturnType<WorkspaceFileSystem.WorkspaceFileSystem["Service"]["readFile"]> => {
+    const file = { relativePath, truncated: false };
+    const at = { workspaceRoot, relativePath, resolvedPath: relativePath };
+    switch (outcome) {
+      case "ok":
+        return Effect.succeed({ ...file, contents: "1", byteLength: 1 });
+      // The workspace service answers a missing file this way instead of failing.
+      case "missing":
+        return Effect.succeed({ ...file, contents: "", byteLength: 0, exists: false });
+      case "refused":
+        return Effect.fail(
+          new WorkspaceFileSystem.WorkspaceFilePathEscapeError({
+            ...at,
+            resolvedWorkspaceRoot: workspaceRoot,
+          }),
+        );
+      default:
+        return Effect.fail(
+          new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
+            ...at,
+            operationPath: relativePath,
+            operation: "open",
+            cause: Object.assign(new Error(outcome), { code: outcome }),
+          }),
+        );
+    }
+  };
+  const whileClockMoves = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.raceFirst(effect, Effect.forever(TestClock.adjust("75 millis")));
+
+  it.effect("reads again when the file is briefly busy or missing, and soon gives up", () =>
+    Effect.gen(function* () {
+      const { projectId } = yield* makeProject;
+      const busy = "status.json cannot be read.";
+      const missing = "status.json does not exist yet.";
+      const outside = /outside the project/;
+      for (const [outcomes, result, expectedReads] of [
+        [["EBUSY", "ok"], undefined, 2],
+        [["EPERM", "ok"], undefined, 2],
+        [["ENOENT", "ok"], undefined, 2],
+        [["ESTALE", "ok"], undefined, 2],
+        [["missing", "ok"], undefined, 2],
+        [["missing", "EBUSY", "ok"], undefined, 3],
+        [["EBUSY"], busy, 3],
+        [["missing"], missing, 3],
+        [["EACCES", "ok"], busy, 1],
+        [["refused", "ok"], outside, 1],
+        [["EBUSY", "refused", "ok"], outside, 2],
+      ] as const) {
+        let reads = 0;
+        const widgets = yield* serviceWith({
+          // Each read takes the next outcome, and the last one lasts.
+          readFile: (input) =>
+            Effect.suspend(() =>
+              readOutcome(outcomes[Math.min(reads++, outcomes.length - 1)]!, input),
+            ),
+        });
+        const answer = yield* whileClockMoves(
+          widgets.set({ ...following("status.json"), projectId }).pipe(
+            Effect.map(({ waiting }) => waiting),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          ),
+        );
+        if (result instanceof RegExp) assert.match(answer ?? "", result, outcomes.join());
+        else assert.strictEqual(answer, result, outcomes.join());
+        assert.deepStrictEqual([outcomes, reads], [outcomes, expectedReads]);
+      }
+    }),
+  );
+
+  it.effect("keeps the last good data when a busy file stays busy", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { readFile } = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const { root, projectId } = yield* makeProject;
+      const file = path.join(root, "status.json");
+      let outcome: string | undefined;
+      const { widgets, next, awaitRead } = yield* follow(projectId, {
+        readFile: (input) =>
+          Effect.suspend(() =>
+            outcome === undefined ? readFile(input) : readOutcome(outcome, input),
+          ),
+      });
+      yield* fs.writeFileString(file, "1");
+      yield* widgets.set({ ...following("status.json"), projectId });
+      assert.deepStrictEqual(yield* whileClockMoves(next), { _tag: "data", json: "1" });
+
+      outcome = "EBUSY";
+      yield* fs.writeFileString(file, "2");
+      yield* whileClockMoves(
+        Effect.repeat(awaitRead("WorkspaceFileSystemOperationError"), { times: 2 }),
+      );
+      outcome = undefined;
+      yield* fs.writeFileString(file, "3");
+      assert.deepStrictEqual(yield* whileClockMoves(next), { _tag: "data", json: "3" });
     }),
   );
 });
