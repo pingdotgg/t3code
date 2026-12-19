@@ -35,6 +35,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -141,7 +142,9 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
 );
 
 const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
-  Layer.provide(Layer.merge(IdAllocator.layer, layerWorkspaceFoldersProvided)),
+  Layer.provide(
+    Layer.mergeAll(IdAllocator.layer, layerWorkspaceFoldersProvided, CheckpointDeferredRefs.layer),
+  ),
 );
 const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),

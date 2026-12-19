@@ -41,6 +41,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -117,6 +118,7 @@ const layerFor = (state: State) => {
     Layer.provide(layerNode),
   );
   const layerCheckpoints = Layer.fresh(CheckpointService.layer).pipe(
+    Layer.provide(CheckpointDeferredRefs.layerMemory),
     Layer.provide(
       Layer.mergeAll(
         IdAllocator.layer,

@@ -24,6 +24,13 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointService from "./CheckpointService.ts";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   checkpointStoreTestLayer,
@@ -72,6 +79,7 @@ it.effect(
         }),
       ]) {
         const layerTest = CheckpointService.layer.pipe(
+          Layer.provide(CheckpointDeferredRefs.layerMemory),
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
@@ -134,6 +142,7 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
     const prepare = Ref.update(attempts, (n) => n + 1).pipe(Effect.andThen(Effect.fail(timeout)));
     let canStage = false;
     const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(CheckpointDeferredRefs.layerMemory),
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
@@ -198,6 +207,7 @@ it.effect(
       const snapshots = yield* Ref.make(0);
       const firstSnapshotStarted = yield* Deferred.make<void>();
       const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(CheckpointDeferredRefs.layerMemory),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -272,6 +282,7 @@ it.effect.each([
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
     const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(CheckpointDeferredRefs.layerMemory),
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
@@ -317,6 +328,7 @@ it.effect(
       const slowStarted = yield* Deferred.make<void>();
       const othersSeen = yield* Deferred.make<void>();
       const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(CheckpointDeferredRefs.layerMemory),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -477,6 +489,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
     const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
     const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(CheckpointDeferredRefs.layerMemory),
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
@@ -522,4 +535,114 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+// Each turn used to flush one ref per repository it left alone, which stalls turns on a busy disk.
+it.effect(
+  "writes no ref for a repository left alone, and still has its baseline after a restart",
+  () => {
+    const layerNode = Layer.merge(NodeServices.layer, NodeCrypto.layer);
+    const layerProcess = VcsProcess.layer.pipe(Layer.provide(layerNode));
+    const layerStore = CheckpointStore.layer.pipe(
+      Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerProcess))),
+      Layer.provide(layerNode),
+    );
+    // What outlives a server process: the repository and the database.
+    const layerDurable = Layer.mergeAll(
+      layerStore,
+      layerProcess,
+      layerNoTrackedFolders,
+      NodeCrypto.layer,
+      CheckpointDeferredRefs.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(layerNode),
+      ),
+    );
+    const inServerProcess = Effect.provide(
+      Layer.fresh(CheckpointService.layer).pipe(Layer.provide(IdAllocator.layer)),
+    );
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const store = yield* CheckpointStore.CheckpointStore;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deferred-ref-" });
+      const process = yield* VcsProcess.VcsProcess;
+      const git = (...args: ReadonlyArray<string>) =>
+        process
+          .run({ operation: "test", command: "git", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const write = (content: string) =>
+        fileSystem.writeFileString(path.join(cwd, "file.txt"), content);
+      yield* git("init");
+      yield* git("config", "user.name", "Test");
+      yield* git("config", "user.email", "test@test.com");
+      yield* write("committed\n");
+      yield* git("add", ".");
+      yield* git("commit", "-m", "initial");
+      yield* write("uncommitted\n");
+
+      const repository = scopeFor("deferred", cwd, {
+        kind: "manual",
+        ordinalWithinParent: 1,
+        advancesAppRunCount: false,
+      });
+      const ref = (ordinalWithinScope: number) =>
+        CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId: repository.id,
+          ordinalWithinScope,
+        });
+      const refs = git("for-each-ref", "--format=%(refname)", "refs/t3").pipe(
+        Effect.map((stdout) => stdout.split("\n")),
+      );
+      const captureTurn = (ordinalWithinScope: number) =>
+        CheckpointService.CheckpointServiceV2.pipe(
+          Effect.flatMap((checkpoints) =>
+            checkpoints.captureRepository({
+              scope: repository,
+              runId: repository.runId!,
+              nodeId: repository.nodeId!,
+              ordinalWithinScope,
+              capturedAt: repository.createdAt,
+              baselineCapturedAt: repository.createdAt,
+              baselineRecorded: false,
+            }),
+          ),
+        );
+
+      yield* store.captureCheckpoint({ cwd, checkpointRef: yield* ref(1) });
+      yield* Effect.gen(function* () {
+        assert.isTrue(Option.isNone(yield* captureTurn(2)));
+        assert.isTrue(Option.isNone(yield* captureTurn(3)));
+      }).pipe(inServerProcess);
+      assert.deepStrictEqual(yield* refs, [yield* ref(1)]);
+
+      // The server stops before turn 3's capture commits, and the file is edited meanwhile.
+      yield* write("edited\n");
+      const replayed = Option.getOrThrow(yield* captureTurn(3).pipe(inServerProcess));
+      assert.strictEqual(replayed.baseline?.status, "ready");
+      assert.strictEqual(replayed.baseline?.ordinalWithinScope, 2);
+      assert.deepStrictEqual(
+        replayed.checkpoint.files.map((file) => file.path),
+        ["file.txt"],
+      );
+      assert.strictEqual(
+        yield* git("rev-parse", yield* ref(2)),
+        yield* git("rev-parse", yield* ref(1)),
+      );
+      assert.deepStrictEqual(yield* refs, [yield* ref(1), yield* ref(2), yield* ref(3)]);
+
+      // Left alone again, turn 4 holds turn 3's own snapshot, not the one turns 2 and 3 shared.
+      assert.isTrue(Option.isNone(yield* captureTurn(4).pipe(inServerProcess)));
+      yield* write("edited again\n");
+      const next = Option.getOrThrow(yield* captureTurn(5).pipe(inServerProcess));
+      assert.strictEqual(
+        yield* git("rev-parse", yield* ref(4)),
+        yield* git("rev-parse", yield* ref(3)),
+      );
+      assert.deepStrictEqual(
+        next.checkpoint.files.map((file) => file.path),
+        ["file.txt"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerDurable));
+  },
 );

@@ -35,6 +35,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -118,6 +119,7 @@ const decoratedCheckpointServiceLayer = (
   ).pipe(
     Layer.provide(
       Layer.fresh(CheckpointService.layer).pipe(
+        Layer.provide(CheckpointDeferredRefs.layerMemory),
         Layer.provide(
           Layer.mergeAll(IdAllocator.layer, layerNoTrackedFolders, checkpointStoreTestLayer()),
         ),
@@ -498,6 +500,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           Layer.mergeAll(
             IdAllocator.layer,
             Layer.fresh(CheckpointService.layer).pipe(
+              Layer.provide(CheckpointDeferredRefs.layerMemory),
               Layer.provide(
                 Layer.mergeAll(
                   IdAllocator.layer,
@@ -704,6 +707,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const realEventSink = yield* EventSink.EventSinkV2;
       const realThreads = yield* ThreadManagement.ThreadManagementService;
       const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
+        Layer.provide(CheckpointDeferredRefs.layerMemory),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,

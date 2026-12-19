@@ -2745,6 +2745,10 @@ const make = Effect.gen(function* () {
             DELETE FROM orchestration_v2_projection_checkpoint_scopes
             WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
           `;
+          yield* sql`
+            DELETE FROM orchestration_v2_checkpoint_deferred_refs
+            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+          `;
         }),
       );
       yield* Effect.yieldNow;

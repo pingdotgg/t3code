@@ -15,8 +15,6 @@ import * as VcsProcess from "./VcsProcess.ts";
  * or modified file. The index lives in the common Git directory, never in the worktree.
  */
 const DIRECTORY = "t3-checkpoint-indexes";
-// Outside the index store, whose idle entries are pruned, and outside refs/, which Git itself reads.
-const DEFERRED_REF_DIRECTORY = "t3-checkpoint-deferred-refs";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
@@ -61,24 +59,16 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
     gitCommonDir: string,
     scopeRefPrefixes: Iterable<string>,
   ) {
+    const root = storeRoot(path, gitCommonDir);
     const prefixes = [...scopeRefPrefixes].map(scopeDirectoryPrefix);
+    const entries = yield* fileSystem.readDirectory(root);
     yield* Effect.forEach(
-      [storeRoot(path, gitCommonDir), path.join(gitCommonDir, DEFERRED_REF_DIRECTORY)],
-      (root) =>
-        fileSystem.readDirectory(root).pipe(
-          Effect.flatMap((entries) =>
-            Effect.forEach(
-              entries.filter((entry) => prefixes.some((prefix) => entry.startsWith(prefix))),
-              (entry) =>
-                fileSystem.remove(path.join(root, entry), { recursive: true, force: true }),
-              { discard: true },
-            ),
-          ),
-          Effect.ignore,
-        ),
+      entries.filter((entry) => prefixes.some((prefix) => entry.startsWith(prefix))),
+      (entry) => fileSystem.remove(path.join(root, entry), { recursive: true, force: true }),
       { discard: true },
     );
   },
+  (effect) => Effect.ignore(effect),
 );
 
 /**
@@ -737,49 +727,5 @@ export const make = (
       ),
   );
 
-  // The checkpoint a scope's newest ordinal would hold had its ref been written: a turn that left
-  // the folder alone names the snapshot it started from here, and the ref is written once read.
-  const deferredRefFile = (location: Location) =>
-    path.join(
-      path.dirname(path.dirname(location.directory)),
-      DEFERRED_REF_DIRECTORY,
-      path.basename(location.directory),
-    );
-  const readDeferredRef = (location: Location) =>
-    fileSystem.readFileString(deferredRefFile(location)).pipe(
-      Effect.map((raw) => {
-        const [checkpointRef = "", commit = "", tree = "", head = ""] = raw.split("\n");
-        return [commit, tree, head].every((oid) => /^[0-9a-f]{40,64}$/.test(oid))
-          ? { checkpointRef, commit, tree, head }
-          : null;
-      }),
-      Effect.orElseSucceed(() => null),
-    );
-  const writeDeferredRef = Effect.fn("GitVcsDriver.checkpoints.writeDeferredRef")(function* (
-    location: Location,
-    record: NonNullable<Effect.Success<ReturnType<typeof readDeferredRef>>>,
-  ) {
-    const file = deferredRefFile(location);
-    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
-    yield* fileSystem.writeFileString(
-      `${file}.tmp`,
-      `${record.checkpointRef}\n${record.commit}\n${record.tree}\n${record.head}\n`,
-    );
-    yield* fileSystem.rename(`${file}.tmp`, file);
-  });
-  const removeDeferredRef = (location: Location) =>
-    fileSystem.remove(deferredRefFile(location), { force: true }).pipe(Effect.ignore);
-
-  return {
-    locate,
-    checksum,
-    fingerprint,
-    claim,
-    unchanged,
-    attributesChanged,
-    save,
-    readDeferredRef,
-    writeDeferredRef,
-    removeDeferredRef,
-  };
+  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
 };

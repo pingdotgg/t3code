@@ -34,6 +34,7 @@ import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Dif
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -381,6 +382,7 @@ export const layer: Layer.Layer<
   CheckpointServiceV2,
   never,
   | CheckpointStore.CheckpointStore
+  | CheckpointDeferredRefs.CheckpointDeferredRefs
   | Digest.Digest
   | IdAllocator.IdAllocatorV2
   | WorkspaceFolders.WorkspaceFolders
@@ -390,6 +392,7 @@ export const layer: Layer.Layer<
   CheckpointServiceV2,
   Effect.gen(function* () {
     const checkpointStore = yield* CheckpointStore.CheckpointStore;
+    const deferredRefs = yield* CheckpointDeferredRefs.CheckpointDeferredRefs;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -529,6 +532,43 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
+    // A turn that leaves uncommitted work alone writes no ref: flushing one per repository per
+    // turn stalls turns on a busy disk. Its ordinal is recorded as holding an earlier ref's
+    // snapshot, and that ref is copied to it when a later turn needs it as a baseline.
+    const deferredSourceOrdinal = Effect.fnUntraced(function* (
+      scopeId: CheckpointScopeId,
+      ordinalWithinScope: number,
+    ) {
+      const deferred = Option.getOrUndefined(
+        yield* deferredRefs.get(scopeId).pipe(Effect.orElseSucceed(() => Option.none())),
+      );
+      return deferred !== undefined &&
+        deferred.sourceOrdinal < ordinalWithinScope &&
+        ordinalWithinScope <= deferred.lastOrdinal
+        ? deferred.sourceOrdinal
+        : undefined;
+    });
+    const publishDeferredRef = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly ordinalWithinScope: number;
+      readonly sourceOrdinal: number;
+    }) {
+      const { cwd, id } = input.scope;
+      return yield* checkpointStore
+        .copyCheckpointRef({
+          cwd,
+          fromCheckpointRef: yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.sourceOrdinal,
+          }),
+          toCheckpointRef: yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          }),
+        })
+        .pipe(Effect.orElseSucceed(() => false));
+    });
+
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -644,6 +684,10 @@ export const layer: Layer.Layer<
               ordinalWithinScope: input.ordinalWithinScope,
             });
             if (yield* FiberMap.has(preparations, cwd)) return;
+            const sourceOrdinal = yield* deferredSourceOrdinal(id, input.ordinalWithinScope);
+            if (sourceOrdinal !== undefined) {
+              yield* publishDeferredRef({ ...input, sourceOrdinal });
+            }
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore.captureCheckpoint({
                 cwd,
@@ -1004,6 +1048,7 @@ export const layer: Layer.Layer<
                 snapshots.push({ ...folder, checkpointRef: preRewindRef });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
+                yield* Effect.ignore(deferredRefs.remove(target.scope.id));
                 const restored = yield* checkpointStore.restoreCheckpoint({
                   ...folder,
                   checkpointRef: target.checkpoint.ref,
@@ -1169,25 +1214,55 @@ export const layer: Layer.Layer<
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
-          // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
-          // copied instead of every file being staged: most repositories of a turn are untouched.
-          if (
-            cleanHead === null &&
-            cleanAtStart === null &&
-            (yield* checkpointStore
+          const deferredSource = yield* deferredSourceOrdinal(id, baselineOrdinal);
+          const sourceOrdinal = deferredSource ?? baselineOrdinal;
+          // Uncommitted work the turn left alone is the baseline's snapshot again, so the turn is
+          // recorded as holding it instead of every file being staged: most are untouched.
+          if (cleanHead === null && cleanAtStart === null) {
+            const toCheckpointRef = yield* checkpointRefFor({
+              scopeId: id,
+              ordinalWithinScope: input.ordinalWithinScope,
+            });
+            const copy = {
+              cwd,
+              fromCheckpointRef:
+                deferredSource === undefined
+                  ? baselineRef
+                  : yield* checkpointRefFor({ scopeId: id, ordinalWithinScope: sourceOrdinal }),
+              toCheckpointRef,
+            };
+            const copied = yield* checkpointStore
               .copyCheckpointRefIfUnchanged({
-                cwd,
-                fromCheckpointRef: baselineRef,
-                toCheckpointRef: yield* checkpointRefFor({
-                  scopeId: id,
-                  ordinalWithinScope: input.ordinalWithinScope,
-                }),
+                ...copy,
+                defer: true,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
-              .pipe(Effect.orElseSucceed(() => false)))
-          ) {
-            return unchanged;
+              .pipe(Effect.orElseSucceed(() => false));
+            if (copied === "deferred") {
+              yield* (
+                deferredRefs
+                  .set({
+                    scopeId: id,
+                    threadId: input.scope.threadId,
+                    sourceOrdinal,
+                    lastOrdinal: input.ordinalWithinScope,
+                  })
+                  // Unrecorded, the next turn would find no baseline: write the ref after all.
+                  .pipe(Effect.catch(() => Effect.ignore(checkpointStore.copyCheckpointRef(copy))))
+              );
+            }
+            if (copied !== false) return unchanged;
           }
+          // The turn changed the folder, or a replay finds it changed since: the baseline it is
+          // compared with and rewound to needs its ref, and this ordinal gets one of its own.
+          if (deferredSource !== undefined) {
+            yield* publishDeferredRef({
+              scope: input.scope,
+              ordinalWithinScope: baselineOrdinal,
+              sourceOrdinal,
+            });
+          }
+          yield* Effect.ignore(deferredRefs.remove(id));
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));
@@ -1261,6 +1336,7 @@ export const layer: Layer.Layer<
               scope.cwd,
               Effect.gen(function* () {
                 repositoryStates.delete(scope.id);
+                yield* Effect.ignore(deferredRefs.remove(scope.id));
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
                   checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>

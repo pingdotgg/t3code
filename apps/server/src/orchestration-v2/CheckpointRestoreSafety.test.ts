@@ -37,6 +37,7 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as CheckpointDeferredRefs from "../persistence/CheckpointDeferredRefs.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -200,6 +201,7 @@ const makeRealGitRollbackLayer = (options: {
     Layer.provide(Layer.merge(NodeCrypto.layer, NodeServices.layer)),
   );
   const checkpointsLayer = Layer.fresh(CheckpointService.layer).pipe(
+    Layer.provide(CheckpointDeferredRefs.layerMemory),
     Layer.provide(
       Layer.mergeAll(
         IdAllocator.layer,

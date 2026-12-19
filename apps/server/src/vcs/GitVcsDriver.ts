@@ -1289,36 +1289,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
 
-  // A turn that leaves uncommitted work alone records its snapshot without writing a ref. The
-  // first reader of that ref writes it, flushed like any other, before anything depends on it.
-  const publishDeferredCheckpointRef = Effect.fn(
-    "GitVcsDriver.checkpoints.publishDeferredCheckpointRef",
-  )(function* (cwd: string, checkpointRef: string) {
-    const gitCommonDir = yield* resolveGitCommonDir(cwd);
-    const deferred = yield* captureIndexes.readDeferredRef(
-      captureIndexes.locate({ gitCommonDir, checkpointRef, cwd }),
-    );
-    if (deferred?.checkpointRef !== checkpointRef) return null;
-    return yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
-      cwd,
-      // An empty old value creates the ref only if it is absent.
-      args: [...durableWrite, "update-ref", checkpointRef, deferred.commit, ""],
-    }).pipe(
-      Effect.as<string | null>(deferred.commit),
-      Effect.catch(() => resolveCheckpointCommit(cwd, checkpointRef)),
-    );
-  });
-  const resolveOrPublishCheckpointCommit = Effect.fnUntraced(function* (
-    cwd: string,
-    checkpointRef: string,
-  ) {
-    return (
-      (yield* resolveCheckpointCommit(cwd, checkpointRef)) ??
-      (yield* publishDeferredCheckpointRef(cwd, checkpointRef))
-    );
-  });
-
   // Index files known to hold no assume-unchanged or skip-worktree entry, by the checksum Git
   // writes at the end of the index over its whole content, flags included. A stat can match a
   // rewritten index (recycled inode, coarse mtime); the checksum cannot.
@@ -2463,118 +2433,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }, Effect.scoped),
   };
 
-  const copyCheckpointIfUnchanged: (
-    input: Parameters<VcsDriver.VcsCheckpointOps["copyCheckpointRefIfUnchanged"]>[0],
-    writeRef: boolean,
-  ) => ReturnType<VcsDriver.VcsCheckpointOps["copyCheckpointRefIfUnchanged"]> = Effect.fn(
-    "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
-  )(function* (input, writeRef) {
-    const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-    const from = input.fromCheckpointRef;
-    const to = input.toCheckpointRef;
-    const resolved = yield* execute({
-      operation,
-      cwd: input.cwd,
-      args: [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-        "--show-toplevel",
-        "--show-prefix",
-      ],
-      allowNonZeroExit: true,
-    });
-    // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
-    const lines = resolved.stdout.split("\n");
-    if (resolved.exitCode !== 0 || lines.length !== 4) return false;
-    const [gitCommonDir = "", topLevel = "", prefix = ""] = lines;
-    const refs = yield* execute({
-      operation,
-      cwd: input.cwd,
-      args: [
-        "for-each-ref",
-        "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(tree)%00%(parent)",
-        from,
-        to,
-      ],
-      allowNonZeroExit: true,
-    });
-    if (refs.exitCode !== 0) return false;
-    const snapshotOf = (checkpointRef: string) => {
-      for (const line of refs.stdout.split("\n")) {
-        const [name, type, commit = "", tree = "", parents = ""] = line.split("\0");
-        // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
-        const head = parents.split(" ")[0] ?? "";
-        if (name === checkpointRef && type === "commit" && head !== "") {
-          return { checkpointRef, commit, tree, head };
-        }
-      }
-      return null;
-    };
-    const location = captureIndexes.locate({ gitCommonDir, checkpointRef: to, cwd: input.cwd });
-    const deferred = yield* captureIndexes.readDeferredRef(location);
-    // A capture replayed after its copy was recorded finds the copy where its source was.
-    const source =
-      snapshotOf(from) ??
-      (deferred?.checkpointRef === from || deferred?.checkpointRef === to ? deferred : null);
-    if (source === null) return false;
-    const { commit, tree, head } = source;
-    // A capture keeps no index for an ignored folder; one left from before must not be read.
-    if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-    const unchanged = yield* captureIndexes.unchanged({
-      location,
-      fingerprint: Effect.gen(function* () {
-        const config = yield* readCaptureConfig(input.cwd);
-        return yield* captureIndexes.fingerprint({
-          cwd: input.cwd,
-          config: `${config.exitCode}\0${config.stdout}`,
-          gitCommonDir,
-          topLevel,
-          prefix,
-          hostEnv: yield* HostProcess.Environment,
-        });
-      }),
-      topLevel,
-      prefix,
-      excludePaths: input.excludePaths ?? [],
-      head,
-      tree,
-      indexConfig,
-    });
-    if (!unchanged) return false;
-    // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-    const hasSubmodules = yield* fileSystem
-      .exists(path.join(topLevel, ".gitmodules"))
-      .pipe(Effect.orElseSucceed(() => true));
-    if (hasSubmodules) {
-      for (const cwd of yield* listSubmodules(input.cwd)) {
-        const copied = yield* copyCheckpointIfUnchanged(
-          { cwd, fromCheckpointRef: from, toCheckpointRef: to },
-          true,
-        );
-        if (!copied) return false;
-      }
-    }
-    const existing = snapshotOf(to);
-    if (existing?.commit === commit) return true;
-    const writeCheckpointRef = execute({
-      operation,
-      cwd: input.cwd,
-      args: [...durableWrite, "update-ref", to, commit],
-    });
-    // A ref another checkout reads by name, or one that holds something else, is written now.
-    if (writeRef || hasSubmodules || existing !== null) {
-      yield* writeCheckpointRef;
-      return true;
-    }
-    // Every untouched repository reaches this on every turn, and a flushed ref for each stalls
-    // turns on a busy disk. An unflushed one could be left empty, which breaks the user's own Git.
-    yield* captureIndexes
-      .writeDeferredRef(location, { checkpointRef: to, commit, tree, head })
-      .pipe(Effect.catch(() => writeCheckpointRef));
-    return true;
-  });
-
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
@@ -2656,12 +2514,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     ),
 
     hasCheckpointRef: (input) =>
-      resolveOrPublishCheckpointCommit(input.cwd, input.checkpointRef).pipe(
+      resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
       ),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
-      const commit = yield* resolveOrPublishCheckpointCommit(input.cwd, input.fromCheckpointRef);
+      const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
       if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
       return yield* execute({
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
@@ -2678,7 +2536,83 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }),
 
-    copyCheckpointRefIfUnchanged: (input) => copyCheckpointIfUnchanged(input, false),
+    copyCheckpointRefIfUnchanged: Effect.fn(
+      "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
+    )(function* (input) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const from = input.fromCheckpointRef;
+      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
+      const resolved = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+          "--show-toplevel",
+          "--show-prefix",
+          `${from}^{commit}`,
+          `${from}^{tree}`,
+          `${from}^1`,
+        ],
+        allowNonZeroExit: true,
+      });
+      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
+      const lines = resolved.stdout.split("\n");
+      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
+        lines;
+      // A capture keeps no index for an ignored folder; one left from before must not be read.
+      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      const unchanged = yield* captureIndexes.unchanged({
+        location: captureIndexes.locate({
+          gitCommonDir,
+          checkpointRef: input.toCheckpointRef,
+          cwd: input.cwd,
+        }),
+        fingerprint: Effect.gen(function* () {
+          const config = yield* readCaptureConfig(input.cwd);
+          return yield* captureIndexes.fingerprint({
+            cwd: input.cwd,
+            config: `${config.exitCode}\0${config.stdout}`,
+            gitCommonDir,
+            topLevel,
+            prefix,
+            hostEnv: yield* HostProcess.Environment,
+          });
+        }),
+        topLevel,
+        prefix,
+        excludePaths: input.excludePaths ?? [],
+        head,
+        tree,
+        indexConfig,
+      });
+      if (!unchanged) return false;
+      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+      const hasSubmodules = yield* fileSystem
+        .exists(path.join(topLevel, ".gitmodules"))
+        .pipe(Effect.orElseSucceed(() => true));
+      if (hasSubmodules) {
+        for (const cwd of yield* listSubmodules(input.cwd)) {
+          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
+            cwd,
+            fromCheckpointRef: from,
+            toCheckpointRef: input.toCheckpointRef,
+          });
+          if (copied === false) return false;
+        }
+      }
+      // Flushing a ref for every untouched repository of every turn stalls turns on a busy disk,
+      // and an unflushed one can be left empty, which fails the user's own fetch and gc.
+      if (input.defer === true && !hasSubmodules) return "deferred" as const;
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+      });
+      return true;
+    }),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
@@ -3298,24 +3232,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }),
               { discard: true },
             );
-          }
-        }
-        const gitCommonDir = yield* resolveGitCommonDir(input.cwd).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (gitCommonDir !== null) {
-          // One record per scope; a deleted ordinal must not come back as a later run's baseline.
-          const scopes = new Map(
-            uniqueRefs.map((checkpointRef) => [
-              checkpointRef.slice(0, checkpointRef.lastIndexOf("/") + 1),
-              captureIndexes.locate({ gitCommonDir, checkpointRef, cwd: input.cwd }),
-            ]),
-          );
-          for (const location of scopes.values()) {
-            const deferred = yield* captureIndexes.readDeferredRef(location);
-            if (uniqueRefs.some((checkpointRef) => checkpointRef === deferred?.checkpointRef)) {
-              yield* captureIndexes.removeDeferredRef(location);
-            }
           }
         }
         // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
