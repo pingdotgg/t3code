@@ -19,6 +19,7 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
+  settleTurnOnRunEnd,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -110,6 +111,10 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+);
+const startMessageTurn = settleTurnOnRunEnd(
+  threadEnvironment.startTurn,
+  environmentThreadDetails.stateAtom,
 );
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.
@@ -401,7 +406,7 @@ export function sendMessage(
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+    ? runAtomCommand(appAtomRegistry, startMessageTurn, {
         environmentId: input.environmentId,
         input: {
           threadId: input.threadId,
@@ -420,7 +425,7 @@ export function sendMessage(
       })
     : null;
   const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+    runAtomCommand(appAtomRegistry, startMessageTurn, {
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
