@@ -1,7 +1,6 @@
 import type {
   EnvironmentId,
   MessageId,
-  OrchestrationV2Run,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   ScopedThreadRef,
@@ -287,54 +286,71 @@ export type BotQuestionMessageStep =
   | { readonly _tag: "missing" };
 
 /**
- * The bot message a question came from, as the conversation shows it: the `send_message` call its
- * `messageToolUseId` names, or else the one nearest `askedAt` in the run that asked. History loads
- * back past `askedAt` first, and a history gap loads before the message counts as missing.
+ * The bot message a question came from: the `send_message` call its `messageToolUseId` names, or
+ * the one nearest `askedAt` in the run of the last row at or before it. Rows name that run, since a
+ * snapshot lists only its newest rows' runs. History and gaps load before the message is missing.
  */
 export function botQuestionMessageStep(input: {
   readonly question: BotQuestion;
   readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
-  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "startedAt">>;
   readonly history: {
     readonly hasMoreHistory: boolean;
-    readonly gaps?: ReadonlyArray<{ readonly seamItemId: string }> | undefined;
+    readonly gaps?:
+      | ReadonlyArray<{
+          readonly seamItemId: string;
+          readonly ordinal: number;
+          readonly afterOrdinal: number;
+        }>
+      | undefined;
   };
 }): BotQuestionMessageStep {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
-  const reached =
-    !input.history.hasMoreHistory ||
-    Number.isNaN(askedAt) ||
-    rows.some(({ item }) => itemTime(item) <= askedAt);
-  if (!reached) return { _tag: "load" };
   const toolUseId = question.messageToolUseId;
   const named =
     toolUseId == null
       ? undefined
       : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
           ?.item;
-  let runId: string | undefined;
-  let runStart = Number.NEGATIVE_INFINITY;
-  for (const run of input.runs) {
-    const start = run.startedAt === null ? Number.NaN : DateTime.toEpochMillis(run.startedAt);
-    if (start <= askedAt && start >= runStart) {
-      runId = run.id;
-      runStart = start;
-    }
-  }
-  const nearest = rows
-    .filter(({ item }) => item.runId === runId && isSentMessage(item))
-    .reduce<OrchestrationV2TurnItem | undefined>(
-      (best, { item }) =>
-        best === undefined ||
-        Math.abs(itemTime(item) - askedAt) < Math.abs(itemTime(best) - askedAt)
-          ? item
-          : best,
-      undefined,
+  const askingIndex = rows.findLastIndex(
+    ({ item }) => item.runId !== null && itemTime(item) <= askedAt,
+  );
+  const asking = rows[askingIndex]?.item;
+  const afterAsking = rows[askingIndex + 1]?.item;
+  const reached =
+    !input.history.hasMoreHistory ||
+    Number.isNaN(askedAt) ||
+    rows.some(
+      ({ item }) =>
+        item.runId !== null && item.runId !== asking?.runId && itemTime(item) <= askedAt,
     );
+  if (named === undefined && !reached) return { _tag: "load" };
+  const gaps = input.history.gaps ?? [];
+  // Only two gaps can change the choice: one right after the asking row may hold the asking run,
+  // and one that ends inside the asking run holds its start.
+  const hiding =
+    asking === undefined
+      ? undefined
+      : gaps.find((gap) =>
+          gap.afterOrdinal >= asking.ordinal
+            ? afterAsking === undefined || gap.afterOrdinal < afterAsking.ordinal
+            : rows.find(({ item }) => item.ordinal >= gap.ordinal)?.item.runId === asking.runId,
+        );
+  const nearest = hiding
+    ? undefined
+    : rows
+        .filter(({ item }) => item.runId === asking?.runId && isSentMessage(item))
+        .reduce<OrchestrationV2TurnItem | undefined>(
+          (best, { item }) =>
+            best === undefined ||
+            Math.abs(itemTime(item) - askedAt) < Math.abs(itemTime(best) - askedAt)
+              ? item
+              : best,
+          undefined,
+        );
   const sent = named ?? nearest;
   if (sent === undefined) {
-    const gap = input.history.gaps?.[0];
+    const gap = hiding ?? gaps[0];
     return gap === undefined
       ? { _tag: "missing" }
       : { _tag: "load", gapSeamItemId: gap.seamItemId };
@@ -354,7 +370,7 @@ export async function findBotQuestionMessage(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly details: Pick<
     ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "quietThreadAtom" | "timelineVisibleTurnItemsAtom" | "historyAtom"
+    "timelineVisibleTurnItemsAtom" | "historyAtom"
   >;
   readonly loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"];
   readonly thread: ScopedThreadRef;
@@ -362,12 +378,9 @@ export async function findBotQuestionMessage(input: {
 }): Promise<OrchestrationV2TurnItem | null> {
   const { registry, details, thread } = input;
   for (let page = 0; ; page += 1) {
-    const detail = registry.get(details.quietThreadAtom(thread));
-    if (detail === null) return null;
     const step = botQuestionMessageStep({
       question: input.question,
       rows: registry.get(details.timelineVisibleTurnItemsAtom(thread)),
-      runs: detail.projection.runs,
       history: registry.get(details.historyAtom(thread)),
     });
     if (step._tag === "found") return step.item;

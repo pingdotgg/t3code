@@ -239,36 +239,30 @@ describe("withBotAnswersSent", () => {
 describe("botQuestionMessageStep", () => {
   const time = (minute: number) =>
     DateTime.makeUnsafe(`2026-12-19T10:${String(minute).padStart(2, "0")}:00.000Z`);
-  const row = (fields: Record<string, unknown>) => ({
+  const row = (id: string, runId: string, minute: number, fields: Record<string, unknown>) => ({
     item: {
+      id,
+      runId,
+      ordinal: minute,
       status: "completed",
-      providerTurnId: `turn-${String(fields.runId)}`,
+      providerTurnId: `turn-${runId}`,
       nativeItemRef: null,
-      startedAt: fields.at,
-      updatedAt: fields.at,
+      startedAt: time(minute),
+      updatedAt: time(minute),
       ...fields,
     } as unknown as OrchestrationV2TurnItem,
   });
+  const prompt = (id: string, runId: string, minute: number) =>
+    row(id, runId, minute, { type: "user_message", messageId: `message-${id}`, text: "Go on." });
   const sent = (id: string, runId: string, minute: number, text: string, final = false) =>
-    row({
-      id,
-      runId,
-      at: time(minute),
+    row(id, runId, minute, {
       type: "dynamic_tool",
       toolName: "mcp__t3-code__send_message",
       nativeItemRef: { driver: "claudeAgent", nativeId: `toolu_${id}`, strength: "strong" },
       output: { sentMessage: text, emotion: { label: "thinking" }, final },
     });
   const reply = (id: string, runId: string, minute: number, text: string) =>
-    row({
-      id,
-      runId,
-      at: time(minute),
-      type: "assistant_message",
-      messageId: `message-${id}`,
-      text,
-    });
-  const run = (id: string, minute: number) => ({ id: RunId.make(id), startedAt: time(minute) });
+    row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
   const question = (askedMinute: number, messageToolUseId?: string): BotQuestion => ({
     id: 1,
     text: "Which one?",
@@ -284,23 +278,24 @@ describe("botQuestionMessageStep", () => {
   });
   const loaded = { hasMoreHistory: false };
   const rows = [
+    prompt("start-1", "run-1", 0),
     sent("early", "run-1", 9, "Earlier update."),
+    prompt("start-2", "run-2", 10),
     sent("update", "run-2", 11, "Here is the choice."),
     sent("final", "run-2", 14, "Answer in the Questions tab.", true),
     reply("final-copy", "run-2", 14, "Answer in the Questions tab."),
   ];
-  const runs = [run("run-1", 0), run("run-2", 10)];
 
   it("finds the named message, as the settled reply that replaced a final one", () => {
     const step = (toolUseId: string) =>
-      botQuestionMessageStep({ question: question(12, toolUseId), rows, runs, history: loaded });
+      botQuestionMessageStep({ question: question(12, toolUseId), rows, history: loaded });
     expect(step("toolu_update")).toMatchObject({ _tag: "found", item: { id: "update" } });
     expect(step("toolu_final")).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
   });
 
-  it("without a name, takes the message nearest the ask in the run that asked", () => {
+  it("without a name, takes the message nearest the ask in the run of the last row before it", () => {
     const step = (minute: number) =>
-      botQuestionMessageStep({ question: question(minute), rows, runs, history: loaded });
+      botQuestionMessageStep({ question: question(minute), rows, history: loaded });
     expect(step(12)).toMatchObject({ _tag: "found", item: { id: "update" } });
     expect(step(13)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
     // A message of the run before is nearer in time, but another turn asked it.
@@ -309,30 +304,68 @@ describe("botQuestionMessageStep", () => {
 
   it("falls back to the ask's time when the named message is not loaded", () => {
     expect(
-      botQuestionMessageStep({ question: question(12, "toolu_gone"), rows, runs, history: loaded }),
+      botQuestionMessageStep({ question: question(12, "toolu_gone"), rows, history: loaded }),
     ).toMatchObject({ _tag: "found", item: { id: "update" } });
   });
 
-  it("loads older history until it reaches the ask, and a gap before calling it missing", () => {
+  it("loads older history until the run that asked starts, and a gap before calling it missing", () => {
+    const more = { hasMoreHistory: true };
     expect(
-      botQuestionMessageStep({
-        question: question(5),
-        rows: rows.slice(1),
-        runs,
-        history: { hasMoreHistory: true },
-      }),
+      botQuestionMessageStep({ question: question(5), rows: rows.slice(1), history: more }),
     ).toEqual({ _tag: "load" });
-    const silentRun = [run("run-3", 20)];
+    // The run that asked has an older message that is not loaded yet.
+    expect(
+      botQuestionMessageStep({ question: question(12), rows: rows.slice(3), history: more }),
+    ).toEqual({ _tag: "load" });
+    const silentRun = [...rows, prompt("start-3", "run-3", 20)];
     expect(
       botQuestionMessageStep({
         question: question(21),
-        rows,
-        runs: silentRun,
-        history: { hasMoreHistory: true, gaps: [{ seamItemId: "seam" }] },
+        rows: silentRun,
+        history: { ...more, gaps: [{ seamItemId: "seam", ordinal: 9, afterOrdinal: 0 }] },
       }),
     ).toEqual({ _tag: "load", gapSeamItemId: "seam" });
     expect(
-      botQuestionMessageStep({ question: question(21), rows, runs: silentRun, history: loaded }),
+      botQuestionMessageStep({ question: question(21), rows: silentRun, history: loaded }),
     ).toEqual({ _tag: "missing" });
+  });
+
+  it("first loads a gap that opens right after the last row before the ask or ends in its run", () => {
+    const step = (
+      minute: number,
+      list: typeof rows,
+      gap: { seamItemId: string; ordinal: number; afterOrdinal: number },
+    ) =>
+      botQuestionMessageStep({
+        question: question(minute),
+        rows: list,
+        history: { hasMoreHistory: false, gaps: [gap] },
+      });
+    // The run that asked may lie in the gap.
+    expect(
+      step(15, [...rows.slice(0, 2), prompt("start-3", "run-3", 20)], {
+        seamItemId: "start-3",
+        ordinal: 20,
+        afterOrdinal: 9,
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "start-3" });
+    // The gap holds the start of the run that asked, with its message nearest the ask.
+    const tool = (minute: number) =>
+      row(`tool-${minute}`, "run-2", minute, { type: "command_execution" });
+    expect(
+      step(25, [rows[0]!, tool(22), tool(24), sent("late", "run-2", 40, "Later.")], {
+        seamItemId: "tool-22",
+        ordinal: 22,
+        afterOrdinal: 0,
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "tool-22" });
+    // A later run's rows stand between the ask and the gap, so the gap holds none of its run.
+    expect(
+      step(9, [...rows.slice(0, 4), prompt("start-5", "run-5", 50)], {
+        seamItemId: "start-5",
+        ordinal: 50,
+        afterOrdinal: 11,
+      }),
+    ).toMatchObject({ _tag: "found", item: { id: "early" } });
   });
 });
