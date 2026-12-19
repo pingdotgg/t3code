@@ -38,6 +38,8 @@ function dispatchProjection(
   const providerThreadId = ProviderThreadId.make("command-policy-provider-thread");
   const providerSessionId = ProviderSessionId.make("command-policy-provider-session");
   return {
+    thread: { interactionMode: "default" },
+    attempts: [],
     runs:
       sessionCapabilities === undefined
         ? []
@@ -260,6 +262,51 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
     ),
     { type: "restart_active", targetRunId: activeRunId },
   );
+});
+
+it.each([
+  ["default", { type: "queue_after_active" }],
+  ["plan", { type: "steer_active", targetRunId: activeRunId }],
+] as const)("resolves a steer into a Plan turn of a thread now in %s mode", (mode, expected) => {
+  const projection = {
+    ...dispatchProjection(baseCapabilities),
+    thread: { interactionMode: mode },
+    attempts: [
+      {
+        id: activeAttemptId,
+        startedModes: { runtimeMode: "full-access", interactionMode: "plan" },
+      },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+  for (const deliveryIntent of ["auto", "steer"] as const) {
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatchIntent(
+        projection,
+        { type: "start_immediately" },
+        deliveryIntent,
+      ),
+      expected,
+    );
+  }
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      projection,
+      { type: "start_immediately" },
+      "restart",
+    ),
+    { type: "restart_active", targetRunId: activeRunId },
+  );
+  // The answer to the turn's own question and an agent's send name the turn and still join it.
+  for (const deliveryIntent of [undefined, "auto"] as const) {
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatchIntent(
+        projection,
+        { type: "steer_active", targetRunId: activeRunId },
+        deliveryIntent,
+      ),
+      { type: "steer_active", targetRunId: activeRunId },
+    );
+  }
 });
 
 const layer = it.layer(CommandPolicy.layer);
