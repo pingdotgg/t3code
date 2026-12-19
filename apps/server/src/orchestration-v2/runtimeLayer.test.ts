@@ -439,6 +439,8 @@ const layerTerminalManagerTest = Layer.effect(
     }),
   ),
 ).pipe(Layer.provide(ProcessRunner.layer));
+// "spare" starts shut down, so a thread that opens it boots it.
+let spareBooted = false;
 const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
   nodePath: process.execPath,
   hub: { origin: "http://device.test" },
@@ -447,7 +449,7 @@ const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
   run: () => Effect.die("Thread cleanup must not run host commands"),
   releaseAgentSession: () => Effect.void,
   devices: {
-    list: Effect.succeed({
+    list: Effect.sync(() => ({
       devices: [
         {
           id: "phone",
@@ -457,12 +459,31 @@ const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
           booted: true,
           physical: false,
         },
+        {
+          id: "spare",
+          name: "iPhone spare",
+          platform: "ios",
+          version: "26",
+          booted: spareBooted,
+          physical: false,
+        },
       ],
       detail: undefined,
-    }),
-    boot: () => Effect.die("The simulator is already booted"),
+    })),
+    boot: (device) =>
+      device.id === "spare"
+        ? Effect.sync(() => {
+            spareBooted = true;
+            return device.id;
+          })
+        : Effect.die("The simulator is already booted"),
     attach: () => Effect.void,
-    shutdown: () => Effect.die("Thread cleanup must keep the simulator booted"),
+    shutdown: (device) =>
+      device.id === "spare"
+        ? Effect.sync(() => {
+            spareBooted = false;
+          })
+        : Effect.die("Thread cleanup must keep the simulator booted"),
     screenshot: () => Effect.die("unused screenshot"),
   },
 };
@@ -748,6 +769,68 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
+      }),
+  );
+
+  it.effect(
+    "settling a thread shuts down the simulator it booted and keeps one it found running",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const devices = yield* DeviceService.DeviceService;
+        yield* devices.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("device-settle-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("device-settle-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("device-settle-project"),
+          title: "Device settle",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* devices.open({ threadId, deviceId: "phone", platform: "ios" });
+        yield* devices.open({ threadId, deviceId: "spare", platform: "ios" });
+        assert.isTrue(spareBooted);
+
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("device-settle"),
+          threadId,
+        });
+        yield* worker.drain();
+
+        assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
+        assert.isFalse(spareBooted);
+        assert.isTrue(
+          (yield* devices.state).devices.find((device) => device.id === "phone")?.booted,
+        );
+
+        // Cleanup that runs after the thread resumed leaves its devices open.
+        yield* devices.open({ threadId, deviceId: "spare", platform: "ios" });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("device-settle-again"),
+          threadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("device-unsettle"),
+          reason: "user",
+          threadId,
+        });
+        yield* worker.drain();
+        assert.isTrue(spareBooted);
+        assert.deepEqual(
+          (yield* devices.sessionsForThread(threadId)).map((session) => session.deviceId),
+          ["spare"],
+        );
       }),
   );
 
