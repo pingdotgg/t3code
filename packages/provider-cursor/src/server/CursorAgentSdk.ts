@@ -19,7 +19,6 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -173,6 +172,8 @@ const decodeCursorCheckpoint = Schema.decodeUnknownOption(CursorCheckpoint);
 
 export interface CursorAgentSdkSession {
   readonly agentId: string;
+  /** The out-of-process worker that runs this agent's tools, shared with other sessions. */
+  readonly workerPid?: number;
   readonly send: <Error>(
     input: CursorAgentSdkSendInput<Error>,
   ) => Effect.Effect<CursorAgentSdkRun, CursorAgentSdkRunnerError>;
@@ -739,7 +740,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           },
         });
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
-      }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? disposeOwnedStore : Effect.void)));
+      }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
 
       const runOptions = {

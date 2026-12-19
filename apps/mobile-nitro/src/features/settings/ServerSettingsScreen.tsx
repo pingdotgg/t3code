@@ -1,7 +1,19 @@
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  delegatedTaskUniformStallMinutes,
+  delegatedTaskStallOptionLabel,
+  delegatedTaskStallOptions,
+} from "@t3tools/client-runtime/state/delegated-task-evidence";
+import {
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -16,6 +28,7 @@ import {
   type ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -461,7 +474,9 @@ export function ServerSettingsScreen() {
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
   const pending = pendingWrites > 0;
-
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const rememberedApprovals =
+    page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const executeWrites = (
     writes: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -544,7 +559,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
-        <SettingsPage>
+        <SettingsPage lazy>
           <Note>
             {projectSelected
               ? m(msg("Select a project with a checkout on a connected environment."))
@@ -607,6 +622,10 @@ export function ServerSettingsScreen() {
           })),
         );
 
+  const uniformStallMinutes = delegatedTaskUniformStallMinutes(
+    displayTargets.map((target) => target.settings.delegatedTaskStallThreshold),
+  );
+
   const choices = <K extends keyof ServerSettings>(
     key: K,
     title: string,
@@ -659,7 +678,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
-      <SettingsPage>
+      <SettingsPage lazy>
         {canWrite ? null : (
           <Note>
             {m(
@@ -715,6 +734,35 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {projectSelected ? null : (
+              <GroupedSection
+                title={
+                  !pending && uniformStallMinutes === null
+                    ? `${m(msg("Quiet task alert"))} · ${m(msg("Mixed"))}`
+                    : m(msg("Quiet task alert"))
+                }
+                {...footerOf(
+                  managed("delegatedTaskStallThreshold") ??
+                    m(
+                      msg(
+                        "How long a delegated task can show no progress before it counts as quiet. The parent thread is told when it goes quiet, then reminded up to two more times, and the task shows as quiet. Off disables all of it.",
+                      ),
+                    ),
+                )}
+              >
+                {delegatedTaskStallOptions(uniformStallMinutes).map((minutes) => (
+                  <ChoiceRow
+                    key={minutes}
+                    title={delegatedTaskStallOptionLabel(minutes, m)}
+                    selected={uniformStallMinutes === minutes}
+                    disabled={disabledFor("delegatedTaskStallThreshold")}
+                    onPress={() =>
+                      write({ delegatedTaskStallThreshold: Duration.minutes(minutes) })
+                    }
+                  />
+                ))}
+              </GroupedSection>
+            )}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
@@ -800,6 +848,59 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
           </>
+        ) : null}
+
+        {rememberedApprovals.length > 0 ? (
+          <GroupedSection>
+            <GroupedRow
+              icon="wrench.and.screwdriver"
+              title={m(T3_TOOLS_TITLE)}
+              detail={m(alwaysAllowedCount(rememberedApprovals.length))}
+              accessory={
+                <Icon
+                  name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                  size={14}
+                  color={theme.chevron}
+                />
+              }
+              onPress={() => setApprovalsOpen(!approvalsOpen)}
+            />
+            {approvalsOpen
+              ? rememberedApprovals.map((entry) => {
+                  const { approval, environmentId, detail } = entry;
+                  return (
+                    <GroupedRow
+                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
+                      title={approval.tool}
+                      subtitle={detail}
+                      accessory={
+                        <Button
+                          label={m(msg("Revoke"))}
+                          tone="secondary"
+                          disabled={
+                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+                          }
+                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                        />
+                      }
+                    />
+                  );
+                })
+              : null}
+            {approvalsOpen ? (
+              <GroupedRow
+                title={m(msg("Reset all"))}
+                tint={theme.danger}
+                disabled={
+                  pending ||
+                  !rememberedApprovals.every(({ environmentId }) =>
+                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                  )
+                }
+                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+              />
+            ) : null}
+          </GroupedSection>
         ) : null}
 
         {page === "source-control" ? (

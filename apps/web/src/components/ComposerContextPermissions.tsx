@@ -24,6 +24,7 @@ import {
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { Menu, MenuPopup, MenuTrigger } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { ShortcutHint } from "./ShortcutHint";
 
 export function ComposerContextPermissions(props: {
   environmentId: EnvironmentId | null;
@@ -79,6 +80,7 @@ export function ComposerContextPermissions(props: {
       >
         <Icon aria-hidden="true" className="size-3" />
         <ComposerContextLabel>{label}</ComposerContextLabel>
+        <ShortcutHint command="composer.mode" />
       </SharedTooltipTrigger>
       <MenuPopup side="top" align="end" {...composerMenuProps}>
         <RuntimeModeLimitsTargetContext value={limitsFor}>

@@ -1,4 +1,6 @@
+import { InboxProvider } from "../components/inbox/useInbox";
 import { PrivateClientGate } from "../components/PrivateClientGate";
+import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -11,7 +13,8 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -38,10 +41,12 @@ import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAp
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
+import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
+import { ShortcutHintLayer } from "../components/ShortcutHint";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -62,6 +67,7 @@ import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
@@ -69,8 +75,13 @@ import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
+// Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
+// page must stay on its result instead of falling through to the hosted app.
+let hostedPairingPageOpened = false;
+
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
+    if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
     if (location.pathname === GUEST_PAGE_PATH) {
@@ -81,7 +92,11 @@ export const Route = createRootRoute({
       };
     }
 
-    if (location.pathname === "/pair" && hasHostedPairingRequest(new URL(window.location.href))) {
+    if (
+      location.pathname === "/pair" &&
+      (hostedPairingPageOpened || hasHostedPairingRequest(new URL(window.location.href)))
+    ) {
+      hostedPairingPageOpened = true;
       return {
         authGateState: {
           status: "hosted-pairing",
@@ -144,6 +159,7 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  useBroadcastMode(window);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (
@@ -165,30 +181,21 @@ function RootRouteBranch() {
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+  const isWelcome = /^\/welcome\/?$/.test(pathname);
   // Once true, stays true: a visit to /welcome means the bootstrap already chose a route.
-  const [returningFromWelcome, setReturningFromWelcome] = useState(pathname === "/welcome");
-  if (pathname === "/welcome" && !returningFromWelcome) setReturningFromWelcome(true);
+  const [returningFromWelcome, setReturningFromWelcome] = useState(isWelcome);
+  if (isWelcome && !returningFromWelcome) setReturningFromWelcome(true);
   const hostedPromptLinkLanding = useHostedPromptLinkLanding(
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
-
-  if (
-    pathname === "/pair" ||
-    pathname === "/connect" ||
-    pathname === "/connect-agent" ||
-    pathname === "/approve-agent"
-  ) {
-    return <Outlet />;
-  }
+  if (isShellLessPage(pathname)) return <Outlet />;
 
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
     return hostedPromptLinkLanding;
   }
 
-  const isWelcome = pathname === "/welcome";
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -197,11 +204,9 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
+      {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
+        <DesktopWebLinkCoordinator />
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
@@ -209,6 +214,7 @@ function RootRouteBranch() {
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
+      {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
@@ -228,10 +234,13 @@ function RootRouteBranch() {
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <PrivateClientGate>
-        <AppSidebarLayout showSidebar={!isWelcome}>
-          <Outlet />
-          <ThreadPopoutHost />
-        </AppSidebarLayout>
+        <InboxProvider>
+          <AppSidebarLayout showSidebar={!isWelcome}>
+            <Outlet />
+          </AppSidebarLayout>
+        </InboxProvider>
+        {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+        <ThreadPopoutHost />
       </PrivateClientGate>
     </CommandPalette>
   );
@@ -239,6 +248,11 @@ function RootRouteBranch() {
   return (
     <>
       <ChatGptWelcomeCoordinator />
+      {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
+          an activation in flight, such as the one that opens a project from Welcome. */}
+      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+        <DesktopAppActivationCoordinator />
+      ) : null}
       {isWelcome ? (
         <>
           {appHosts}
@@ -258,14 +272,16 @@ function RootRouteBranch() {
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
+      <ShortcutHintLayer />
     </>
   );
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
+  useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
-  const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
+  const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
@@ -327,10 +343,9 @@ function CopyErrorButton({ report }: { report: string }) {
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
+function errorMessage(error: unknown, m: M): string | null {
+  const detail = errorDisplayMessage(error, m);
+  if (detail !== null) return detail;
 
   if (typeof error === "string" && error.trim().length > 0) {
     return error;
@@ -383,7 +398,6 @@ function EventRouter({
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const serverConfig = useAtomValue(primaryServerConfigAtom);
   const serverWelcome = useAtomValue(primaryServerWelcomeAtom);
   const readPathname = useEffectEvent(() => pathname);
   const handledBootstrapThreadIdRef = useRef<string | null>(null);
@@ -396,6 +410,7 @@ function EventRouter({
       if (!payload.bootstrapProjectId || !payload.bootstrapThreadId) {
         return;
       }
+      const serverConfig = appAtomRegistry.get(primaryServerConfigAtom);
       const bootstrapProject = readProject(
         scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
       );

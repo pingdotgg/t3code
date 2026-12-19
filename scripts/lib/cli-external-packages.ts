@@ -13,6 +13,9 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@transcribe-cpp/",
   "koffi",
   "@koromix/",
+  // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
+  "onnxruntime-node",
+  "onnxruntime-common",
   // The local speech worker imports it from disk to encode MP3 off the server's thread.
   "@breezystack/lamejs",
   // Speech Rule Engine reads its rule files from beside its module, and requires these.
@@ -30,7 +33,6 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
 const CURSOR_RUNTIME_DEPENDENCIES = [
-  "@bufbuild/protobuf",
   "@connectrpc/connect",
   "@connectrpc/connect-node",
   "@connectrpc/connect-web",

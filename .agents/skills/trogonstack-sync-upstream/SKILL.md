@@ -64,18 +64,18 @@ If you cannot tell why a divergence exists, say so in the PR body and ask rather
 ### Migration rules (apps/server/src/persistence)
 
 - Upstream migrations sync as-is, keeping their own ids. `Migrations.ts` and every file under `apps/server/src/persistence/Migrations/` must stay byte-identical to upstream. If either conflicts during a sync, take upstream's side wholesale rather than hand-merging.
-- The fork currently carries no schema of its own.
-- If fork-only schema is ever needed again, it must live on a separate ledger table, never in `Migrations.ts`, so fork and upstream migration ids can never collide.
+- Fork-only schema lives in `ForkMigrations.ts` on its own `fork_sql_migrations` ledger table, never in `Migrations.ts`, so fork and upstream migration ids can never collide. When upstream changes the migrator API, adapt `ForkMigrations.ts` to it rather than touching upstream's files.
 
 ## 4. Verify
 
 A sync's blast radius is the whole repo, so this is the one workflow where full-suite local verification is expected (matching prior sync PRs):
 
 ```
-vp run -r --concurrency-limit 2 typecheck
+vp run check
 vp run -r test
-vp lint --report-unused-disable-directives
 ```
+
+`vp run check` is the one static pass (format, lint, type errors, and Effect diagnostics). Per-package `typecheck` tasks no longer exist; if a fork-only package still declares one after a sync, drop it.
 
 Fix fallout on the sync branch before opening the PR. If upstream bumped a dependency that has a vendored subtree, confirm `.repos/` was synced in the same change.
 

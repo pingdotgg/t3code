@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- A libuv getaddrinfo cannot be cancelled, so the lookup deadline is a plain timer cleared on every completion path.
+// oxlint-disable effecttsgo/global-timers -- A libuv getaddrinfo cannot be cancelled, so the lookup deadline is a plain timer cleared on every completion path.
 import * as NodeDns from "node:dns";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds temp bundle layouts and spawns node to exercise the real compile cache
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -208,6 +208,26 @@ it.each(["app"])(
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
         expect(first).toMatch(/server-fixture\.mjs was accepted/);
+
+        const server = NodePath.join(root, "first-user", "server");
+        const install = NodePath.join(server, NodeFS.readdirSync(server)[0]!);
+        const active = NodePath.join(install, NodeFS.readdirSync(install)[0]!);
+        const stale = NodePath.join(install, "v22.0.0-x64-12345678-501");
+        const recent = NodePath.join(install, "v24.0.0-x64-12345678");
+        const outside = NodePath.join(root, "outside", NodePath.basename(stale));
+        for (const path of [stale, recent, outside]) NodeFS.mkdirSync(path, { recursive: true });
+        NodeFS.symlinkSync(
+          NodePath.dirname(outside),
+          NodePath.join(server, "deadbeef"),
+          "junction",
+        );
+        for (const path of [active, stale, outside]) NodeFS.utimesSync(path, 1, 1);
+        expect(consume("first-user")).toContain("was accepted");
+        expect(NodeFS.statSync(active).mtimeMs).toBeGreaterThan(1_000);
+        expect(NodeFS.existsSync(stale)).toBe(false);
+        expect(NodeFS.existsSync(recent)).toBe(true);
+        expect(NodeFS.existsSync(outside)).toBe(true);
+
         expect(consume("appimage-user", true)).toContain("was accepted");
         expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
       } finally {

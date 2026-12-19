@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test runs a real TLS h2 server to see which protocol fetch negotiates.
+// oxlint-disable effecttsgo/node-builtin-import -- tests stand up real DNS and HTTP servers to exercise the outbound dispatcher.
 import * as NodeDns from "node:dns";
 import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";

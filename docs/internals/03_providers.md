@@ -18,7 +18,7 @@ clients read declared capabilities, never provider names.
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities
   rather than special-casing it here. Dedicated ACP flavors (over `packages/provider-acp`) are
   reserved for first-party drivers that need behavior outside the ACP spec; native
-  `ProviderAdapterV2` adapters are only for non-ACP protocols.
+  `ProviderAdapter` adapters are only for non-ACP protocols.
 - **Package boundaries.** Providers live in `packages/provider-<name>` (see
   [Pi](../../packages/provider-pi) as reference). Server code imports only
   `@t3tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
@@ -108,7 +108,11 @@ in tests.
 
 Prove adapter behavior with replay fixtures recorded from the real provider and replayed through the
 real orchestrator, adapter, and projections. Hand-written protocol frames guess at wire behavior; use
-unit tests for pure logic and failure paths a real provider cannot trigger on demand.
+unit tests for pure logic and failure paths a real provider cannot trigger on demand. Drive new
+adapter tests through `@t3tools/provider-testing/adapterHarness`, wire every `ProviderAdapter`
+into `@t3tools/provider-testing/adapterContract` for shared lifecycle and fault conformance, and
+reuse `@t3tools/provider-acp/testing` (`makeAcpContractDriver`, `AcpScript`) across ACP flavors
+instead of copying runtime stubs or JSON-RPC frame builders.
 
 Traps that have broken multiple adapters:
 

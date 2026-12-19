@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - flushSync must write before the process exits.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- flushSync must write before the process exits.
 import * as NodeFS from "node:fs";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -52,7 +52,7 @@ export const processServiceInstanceId = (
   operatorAttributes: Readonly<Record<string, string>> = {},
 ): string => {
   if (operatorAttributes["service.instance.id"]) return operatorAttributes["service.instance.id"];
-  // @effect-diagnostics-next-line cryptoRandomUUID:off -- Resources are built synchronously, outside any Effect.
+  // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Resources are built synchronously, outside any Effect.
   generatedServiceInstanceId ??= crypto.randomUUID();
   return generatedServiceInstanceId;
 };

@@ -4,7 +4,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "../../index.css";
 import { act, render } from "../../../test/render";
+vi.mock("../inbox/useInbox", () => ({
+  useInboxActivity: (environmentId: string) =>
+    environmentId === "inbox" ? { viewer: "alice", doneAt: undefined } : null,
+}));
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -81,6 +86,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
@@ -117,6 +123,9 @@ vi.mock(import("~/state/issues"), async (original) => {
       truncated: false,
     }),
   );
+  const failedAtom = Atom.make(
+    AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
+  );
   const allowed = Atom.make(true);
   return {
     ...actual,
@@ -127,7 +136,9 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : detailAtom) as never,
+            : input.key === "404"
+              ? failedAtom
+              : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -238,4 +249,81 @@ describe("IssueDetailPanel", () => {
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
+
+  it("lays a right-to-left issue title out right to left", async () => {
+    setComments([]);
+    const title = detail.title;
+    (detail as { title: string }).title = "إصلاح تحميل الصور في صفحة الإعدادات (v2)";
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect
+        .element(page.getByRole("heading", { level: 2, name: /إصلاح تحميل الصور/ }))
+        .toHaveAttribute("dir", "rtl");
+    } finally {
+      (detail as { title: string }).title = title;
+    }
+  });
+
+  it("offers the issue on GitHub when it fails to load", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
+      />,
+    );
+    await expect.element(page.getByText("Could not load this issue")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
+  });
+});
+
+it("navigates new activity across comments and events without interfering with edits", async () => {
+  const actor = { login: "bob", name: null, avatarUrl: null };
+  setComments([
+    {
+      id: "first",
+      author: actor,
+      body: "Their comment",
+      createdAt: "2026-01-01T01:01:00.000Z",
+      url: null,
+    },
+    {
+      id: "mine",
+      author: { ...actor, login: "ALICE" },
+      body: "My comment",
+      createdAt: "2026-01-01T01:02:00.000Z",
+      url: null,
+    },
+  ]);
+  const old = detail.events;
+  (detail as { events: IssueDetail["events"] }).events = [
+    { id: "event", kind: "closed", actor, createdAt: "2026-01-01T01:03:00.000Z", detail: null },
+  ];
+  try {
+    await using screen = await render(
+      <div style={{ height: 600 }}>
+        <IssueDetailPanel environmentId={EnvironmentId.make("inbox")} reference={reference} />
+      </div>,
+    );
+    const dots = screen.getByRole("img", { name: "New activity" });
+    await expect.element(dots.first()).toBeVisible();
+    expect(dots.elements()).toHaveLength(2);
+    await userEvent.keyboard("n");
+    await expect.element(dots.first()).toHaveFocus();
+    await userEvent.keyboard("n");
+    await expect.element(dots.last()).toHaveFocus();
+    await userEvent.keyboard("p");
+    await expect.element(dots.first()).toHaveFocus();
+    await screen.getByRole("button", { name: "Edit title" }).click();
+    const title = screen.getByRole("textbox", { name: "Issue title" });
+    await userEvent.keyboard("np");
+    await expect.element(title).toHaveFocus();
+  } finally {
+    setComments([]);
+    (detail as { events: IssueDetail["events"] }).events = old;
+  }
 });

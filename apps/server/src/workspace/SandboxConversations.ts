@@ -41,7 +41,9 @@ const make = Effect.gen(function* () {
       return yield* new BrokerSandboxError({ category: "unsupported-mode" });
     const project = yield* projects
       .get(configured.projectId)
-      .pipe(Effect.mapError(() => new BrokerSandboxError({ category: "configuration" })));
+      .pipe(
+        Effect.mapError((cause) => new BrokerSandboxError({ category: "configuration", cause })),
+      );
     if (Option.isNone(project) || project.value.deletedAt !== null)
       return yield* new BrokerSandboxError({ category: "configuration" });
     const binding = yield* sandboxes.prepareConversation({
@@ -50,7 +52,7 @@ const make = Effect.gen(function* () {
     });
     const existing = yield* threads
       .getThreadShell(binding.threadId)
-      .pipe(Effect.mapError(() => new BrokerSandboxError({ category: "unavailable" })));
+      .pipe(Effect.mapError((cause) => new BrokerSandboxError({ category: "unavailable", cause })));
     if (existing?.deletedAt != null)
       return yield* new BrokerSandboxError({ category: "not-found" });
     if (existing === null) {
@@ -69,7 +71,9 @@ const make = Effect.gen(function* () {
           createdBy: "user",
           creationSource: "server",
         })
-        .pipe(Effect.mapError(() => new BrokerSandboxError({ category: "unavailable" })));
+        .pipe(
+          Effect.mapError((cause) => new BrokerSandboxError({ category: "unavailable", cause })),
+        );
     }
     return { threadId: binding.threadId, projectId: binding.projectId };
   });

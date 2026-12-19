@@ -1,6 +1,6 @@
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -88,6 +88,7 @@ function workerExitError(method: string, exitCode: number | undefined, stderr: s
 
 interface SpawnedCursorWorker {
   readonly scope: Scope.Scope;
+  readonly pid: number;
   /** Routes worker-side protocol logs to the session that produced them. */
   readonly protocolLoggers: Map<string, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
   readonly sessionProtocolLoggers: Map<number, CursorAgentSdk.CursorAgentSdkProtocolLogger>;
@@ -210,6 +211,8 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.spawn", cause)),
         );
 
+        yield* trackAgentProcess(agentScope, workerScope, handle.pid, "cursor");
+        if (wrapped.unit !== undefined) yield* agentScope.hold(wrapped.unit, handle.pid);
         if (launch.registerProcess !== undefined) {
           const unregister = yield* Effect.try({
             try: () => launch.registerProcess!(handle.pid),
@@ -648,6 +651,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
 
         return {
           scope: workerScope,
+          pid: handle.pid,
           protocolLoggers,
           sessionProtocolLoggers,
           nextId,
@@ -1126,6 +1130,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 ),
                 Effect.asVoid,
               ),
+            workerPid: worker.pid,
             isAlive: () => !sessionClosed && worker.isAlive(),
             ended: Effect.raceFirst(Deferred.await(sessionClosedDone), worker.ended),
             close: closeSession,

@@ -26,8 +26,9 @@ export const sweep = Effect.gen(function* () {
   const overrides = Object.entries(settings.projectSettingsOverrides).flatMap(
     ([projectId, entry]) => {
       const project = projectsById.get(projectId);
-      if (project?.deletedAt === null) return [];
-      const patch = project ? deletedProjectOverridePatch(entry) : null;
+      // An id this database never saw may belong to another server sharing settings.json.
+      if (project === undefined || project.deletedAt === null) return [];
+      const patch = deletedProjectOverridePatch(entry);
       if (NodeUtil.isDeepStrictEqual(entry, patch)) return [];
       return [[projectId, patch] as const];
     },

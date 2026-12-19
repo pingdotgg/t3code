@@ -513,7 +513,7 @@ const conversationStarts = Effect.gen(function* () {
           deletedAt: null,
         }),
     }),
-    Layer.mock(ServerSettings.ServerSettingsService)({}),
+    ServerSettings.layerTest(),
   );
   const starts = yield* SandboxConversations.SandboxConversations.pipe(
     Effect.provide(SandboxConversations.layer.pipe(Layer.provide(dependencies))),

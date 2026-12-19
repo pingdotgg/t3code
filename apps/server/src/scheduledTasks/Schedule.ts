@@ -1,4 +1,8 @@
-import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import {
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  type ScheduledTask,
+  type ScheduledTaskSchedule,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -17,6 +21,7 @@ function effectiveIntervalMs(everyMs: number): number {
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
+  intervalDueAt?: DateTime.DateTime,
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
   if (schedule.type === "once") {
@@ -28,21 +33,30 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
+    const interval = effectiveIntervalMs(schedule.everyMs);
+    if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
+    // Count from the slot that was due, so a late poll or a slow dispatch does not push
+    // every later occurrence back; slots that already passed are skipped.
+    const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
+    if (elapsed < 0) return intervalDueAt;
+    return DateTime.addDuration(from, interval - (elapsed % interval));
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  for (let offset = 0; offset <= 7; offset += 1) {
-    // Resolve the wall time afresh: keeping the offset of `from` would pick the
-    // repeated fall-back hour once `from` is in it, scheduling the slot twice.
-    const candidate = DateTime.mutate(DateTime.add(from, { days: offset }), (date) =>
-      date.setUTCHours(time.hour, time.minute, 0, 0),
-    );
+  const fromWeekday = DateTime.toParts(from).weekDay;
+  for (let offset = -1; offset <= 7; offset += 1) {
+    if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
+    // Set day and time together so the zone resolves once, for the final wall time: an
+    // intermediate time in a DST gap could shift the weekday, and keeping the offset of
+    // `from` would pick the repeated fall-back hour twice.
+    const candidate = DateTime.mutate(from, (date) => {
+      date.setUTCDate(date.getUTCDate() + offset);
+      date.setUTCHours(time.hour, time.minute, 0, 0);
+    });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
-    if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
     return candidate;
   }
   return null;
@@ -75,7 +89,7 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   );
 }
 
-const MISSED_FIXED_TIME_GRACE_MS = 10 * MINUTE_MS;
+export const CATCHUP_WINDOW_MS = 10 * MINUTE_MS;
 
 export function isMissedFixedTimeRun(
   schedule: ScheduledTaskSchedule,
@@ -83,7 +97,7 @@ export function isMissedFixedTimeRun(
   now: DateTime.DateTime,
 ): boolean {
   if (schedule.type !== "fixed_time") return false;
-  return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
+  return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > CATCHUP_WINDOW_MS;
 }
 
 /**
@@ -98,7 +112,96 @@ export function currentFixedTimeSlot(
   // The search starts after `from`, so start just before the earliest slot still on time.
   const slot = nextScheduledRunAt(
     schedule,
-    DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
+    DateTime.subtract(now, { milliseconds: CATCHUP_WINDOW_MS + 1 }),
   );
   return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
+}
+
+export function nextRunAt(
+  task: Pick<ScheduledTask, "enabled" | "schedule">,
+  from: DateTime.DateTime,
+  intervalDueAt?: string | null,
+): string | null {
+  if (!task.enabled) return null;
+  // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
+  try {
+    // An interval keeps the cadence of the slot that was due.
+    const dueAt =
+      task.schedule.type === "interval" && intervalDueAt != null
+        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
+        : undefined;
+    const next = nextScheduledRunAt(task.schedule, from, dueAt);
+    return next !== null && Number.isFinite(DateTime.toEpochMillis(next))
+      ? DateTime.formatIso(next)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Next run after a run that started at `lastRunAt`. A one-time task counts from that
+ * start, so a manual run that began before its time does not use it up. The others
+ * never count from before it: a wall clock that steps back mid-run (WSL2 does) would
+ * otherwise hand out the slot that just fired again.
+ */
+export function nextRunAfterRun(
+  task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
+  now: DateTime.Zoned,
+  intervalDueAt?: string | null,
+): string | null {
+  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now, intervalDueAt);
+  return nextRunAt(
+    task,
+    task.schedule.type === "once"
+      ? startedAt.value
+      : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
+    intervalDueAt,
+  );
+}
+
+export function interruptedRunTiming(task: ScheduledTask, now: DateTime.Zoned) {
+  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+  // A clock step back across the interrupted slot must not hide it from the receipt check.
+  const recoveryTime = Option.isSome(startedAt)
+    ? DateTime.max(DateTime.setZone(startedAt.value, now.zone), now)
+    : now;
+  const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
+  const scheduledNext = task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+  // A slot still on time that came after the interrupted run started was never sent,
+  // unless an edit or re-enable during the run already saved a later occurrence. A
+  // stored time between the two (another host zone's today) still means today's slot.
+  const laterOccurrence = slot === null ? null : nextScheduledRunAt(task.schedule, slot);
+  const next =
+    slot !== null &&
+    Option.isSome(startedAt) &&
+    DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
+    !(
+      laterOccurrence !== null &&
+      Option.isSome(scheduledNext) &&
+      DateTime.toEpochMillis(scheduledNext.value) >= DateTime.toEpochMillis(laterOccurrence)
+    )
+      ? DateTime.formatIso(slot)
+      : nextRunAfterRun(task, now);
+  // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+  // run that was due when it started (not a Run now ahead of it) commits its dispatch
+  // with an accepted receipt; without one, run it again.
+  const retryAt =
+    next === null && task.enabled && task.schedule.type === "once"
+      ? DateTime.make(task.schedule.runAt)
+      : slot !== null &&
+          Option.isSome(startedAt) &&
+          DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
+          Option.isSome(scheduledNext) &&
+          DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+        ? Option.some(slot)
+        : task.enabled &&
+            task.schedule.type === "interval" &&
+            Option.isSome(startedAt) &&
+            Option.isSome(scheduledNext) &&
+            DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(startedAt.value)
+          ? scheduledNext
+          : Option.none();
+  return { startedAt, next, retryAt };
 }

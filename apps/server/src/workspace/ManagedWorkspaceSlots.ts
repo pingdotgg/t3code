@@ -106,6 +106,7 @@ export class ManagedWorkspaceError extends Schema.TaggedError<ManagedWorkspaceEr
       "guest-stop",
       "guest-launch",
     ]),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
@@ -497,7 +498,7 @@ const make = Effect.gen(function* () {
       }),
     ).pipe(
       Effect.timeout("5 minutes"),
-      Effect.mapError(() => new ManagedWorkspaceError({ stage })),
+      Effect.mapError((cause) => new ManagedWorkspaceError({ stage, cause })),
     );
     if (exitCode !== 0) return yield* new ManagedWorkspaceError({ stage });
     return output;
@@ -657,7 +658,7 @@ const make = Effect.gen(function* () {
     if (record.released === 1) return;
     const pool = yield* fs.readFileString(record.poolConfig).pipe(
       Effect.flatMap(decodePool),
-      Effect.mapError(() => new ManagedWorkspaceError({ stage: "release" })),
+      Effect.mapError((cause) => new ManagedWorkspaceError({ stage: "release", cause })),
     );
     if (pool.root !== record.poolRoot)
       return yield* new ManagedWorkspaceError({ stage: "release" });

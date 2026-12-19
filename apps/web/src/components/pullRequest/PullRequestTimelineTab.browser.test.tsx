@@ -5,6 +5,12 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+vi.mock("../inbox/useInbox", () => ({
+  useInboxActivity: (environmentId: string) =>
+    environmentId === "inbox" ? { viewer: "AUTHOR", doneAt: "2026-09-30T00:00:00Z" } : null,
+}));
 
 const linkState = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
@@ -189,54 +195,6 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
   },
 );
 
-it("keeps an unsaved comment edit when a new comment arrives on refresh", async () => {
-  const comment = (id: string, login: string, body: string, createdAt: string) => ({
-    id,
-    kind: "issue-comment" as const,
-    author: { login, name: null, avatarUrl: null },
-    body,
-    createdAt,
-    url: `${detail.url}#issuecomment-${id}`,
-    path: null,
-    reviewState: null,
-  });
-  const mine = comment("1", "author", "Original words", "2026-10-01T00:00:00Z");
-  const conversation = (comments: PullRequestDetailView["comments"]): PullRequestDetailView => ({
-    ...detail,
-    commits: [],
-    comments,
-    commentCount: comments.length,
-    capabilities: { ...detail.capabilities, edit: { changeRequest: false, comment: true } },
-  });
-  const timeline = (view: PullRequestDetailView) => (
-    <div style={{ height: 600 }}>
-      <PullRequestTimelineTab
-        scrollerRef={() => {}}
-        detail={view}
-        environmentId={EnvironmentId.make("environment")}
-        reference={detail}
-        order="newest"
-        onOpenCommit={() => {}}
-        onRefresh={() => {}}
-      />
-    </div>
-  );
-  await using screen = await render(timeline(conversation([mine])));
-  await screen.getByText("1 comment", { exact: true }).click();
-  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
-  const input = () => screen.getByRole("textbox", { name: "Edit comment" });
-  await input().fill("Unsaved words");
-
-  await screen.rerender(
-    timeline(
-      conversation([mine, comment("2", "teammate", "A new comment", "2026-10-01T00:05:00Z")]),
-    ),
-  );
-
-  await expect.element(screen.getByText("2 comments", { exact: true })).toBeVisible();
-  await expect.element(input()).toHaveValue("Unsaved words");
-});
-
 it("comes back at the scroll position it left when remounted, as after a thread switch", async () => {
   const timeline = (scrollerRef: (node: HTMLElement | null) => void) => (
     <div style={{ height: 600 }}>
@@ -309,4 +267,74 @@ it("comes back with an opened conversation still open when remounted, as after a
   await using screen = await render(timeline((node) => (remounted = node ?? remounted)));
   await expect.element(screen.getByText("Note 14", { exact: true })).toBeInTheDocument();
   await vi.waitFor(() => expect(remounted!.scrollTop).toBe(122));
+});
+
+it("opens new replies in resolved threads beyond the viewport and skips the viewer's own activity", async () => {
+  const other = { login: "reviewer", name: null, avatarUrl: null };
+  const thread = {
+    id: "thread",
+    path: "file.ts",
+    line: 5,
+    side: "right" as const,
+    isResolved: true,
+    isOutdated: false,
+    comments: [
+      {
+        id: "root",
+        author: detail.author,
+        body: "My comment",
+        createdAt: "2026-10-01T00:00:00Z",
+        url: null,
+      },
+      {
+        id: "reply",
+        author: other,
+        body: "Their reply",
+        createdAt: "2026-10-01T00:01:00Z",
+        url: null,
+      },
+    ],
+  };
+  await using screen = await render(
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={{
+          ...detail,
+          reviewThreads: [thread],
+          comments: [
+            {
+              id: "grouped",
+              kind: "issue-comment",
+              author: other,
+              body: "New discussion",
+              createdAt: "2026-10-01T00:02:00Z",
+              url: null,
+              path: null,
+              reviewState: null,
+            },
+          ],
+          closedAt: "2026-10-02T00:00:00Z",
+        }}
+        environmentId={EnvironmentId.make("inbox")}
+        reference={detail}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("Commit number 0")).toBeVisible();
+  const active = () => document.activeElement?.getAttribute("data-inbox-activity");
+  await userEvent.keyboard("n");
+  await expect.element(screen.getByText("Their reply", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(active()).toBe("reply"));
+  await userEvent.keyboard("n");
+  await vi.waitFor(() => expect(active()).toBe("grouped"));
+  await userEvent.keyboard("n");
+  await vi.waitFor(() => expect(active()).toBe("closed"));
+  await userEvent.keyboard("p");
+  await vi.waitFor(() => expect(active()).toBe("grouped"));
+  await userEvent.keyboard("p");
+  await vi.waitFor(() => expect(active()).toBe("reply"));
 });

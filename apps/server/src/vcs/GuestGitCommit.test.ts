@@ -109,7 +109,7 @@ it.effect("commits selected guest files and preserves the index and Git state on
     assert.match(stale.detail, /staged guest changes moved/);
     assert.strictEqual(yield* git("rev-parse", "HEAD"), `${initial}\n`);
     assert.deepStrictEqual(yield* fs.readFile(index), before);
-    yield* fs.writeFileString(selected, `${"large intentional diff\n".repeat(4_000)}`);
+    yield* fs.writeFileString(selected, "large intentional diff\n".repeat(4_000));
     const bounded = yield* prepareGuestGitCommit(workspace, selection);
     assert.isTrue(bounded?.stagedPatch.endsWith("[truncated]"));
     assert.isAtMost(bounded?.stagedPatch.length ?? 0, 64 * 1024 + 16);

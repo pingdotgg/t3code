@@ -93,6 +93,7 @@ export class BrokerSandboxError extends Schema.TaggedError<BrokerSandboxError>()
       "unavailable",
       "invalid-receipt",
     ]),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {

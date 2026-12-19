@@ -123,6 +123,16 @@ it("keeps the tool while typing a tool key in the comment", () => {
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
 });
 
+it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
+  startAnnotation();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
+
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+});
+
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
   pageElementContext.mockResolvedValueOnce({
     selector: { toString: () => "#object" },
@@ -205,4 +215,28 @@ it("records a picked selector without the asset token CSS.escape wrote into it",
   expect((await pickAndAttach(card))?.selector).toBe(
     `#${CSS.escape(id("logo.png"))} > [alt="${CSS.escape("/api/assets/a")}"]`,
   );
+});
+
+it("keeps the hover outline on the element under the pointer when the page scrolls", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const element = document.body.appendChild(document.createElement("div"));
+  let top = 200;
+  element.getBoundingClientRect = () => new DOMRect(10, top, 100, 50);
+  document.elementsFromPoint = () => [element];
+  const shadowRoot = startAnnotation();
+  element.dispatchEvent(
+    new PointerEvent("pointermove", { clientX: 20, clientY: 210, bubbles: true }),
+  );
+  const outline = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).find(
+    (box) => box.style.transform === "translate(10px, 200px)",
+  );
+  if (!outline) throw new Error("hover outline not found");
+
+  top = 80;
+  window.dispatchEvent(new Event("scroll"));
+
+  expect(outline.style.transform).toBe("translate(10px, 80px)");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  element.remove();
 });

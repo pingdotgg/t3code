@@ -1,0 +1,245 @@
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Subagent,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { reportLabel } from "@t3tools/provider-core/server/notification";
+import { routineSpan } from "@t3tools/shared/observability";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as DueHint from "../scheduling/DueHint.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as DelegatedTaskActivity from "./DelegatedTaskActivity.ts";
+import * as DelegatedTaskProcessEvidence from "./DelegatedTaskProcessEvidence.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+
+/** Wakes per child run; later ones back off to 2x then 4x the threshold after the previous. */
+const MAX_STALL_WAKES = 3;
+// The row records activity on a transition, and progress at most this often while active.
+const ACTIVITY_REFRESH_MS = 60_000;
+
+const wakeKey = (task: OrchestrationV2Subagent, childRunId: string, episode: number) =>
+  `${task.id}:${childRunId}:${episode}`;
+const stallWakeMessageId = (task: OrchestrationV2Subagent, childRunId: string, n: number) =>
+  MessageId.make(`message:delegated-task-stall:${wakeKey(task, childRunId, n)}`);
+const stallWakePrefix = (taskId: string) => `message:delegated-task-stall:${taskId}:`;
+
+const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
+
+function stallWakeText(
+  task: OrchestrationV2Subagent,
+  evaluation: DelegatedTaskActivity.DelegatedTaskEvaluation,
+  nowMs: number,
+): string {
+  const title = task.title?.trim() || reportLabel(task.prompt) || task.id;
+  const lines = [
+    `Delegated task "${title}" (${task.id}) has shown no output or events since ${DateTime.formatIso(DateTime.makeUnsafe(evaluation.lastProgressAtMs))} (about ${minutes(nowMs - evaluation.lastProgressAtMs)} minutes). Its child thread is ${task.childThreadId}.`,
+  ];
+  if (evaluation.lastWork !== undefined) {
+    const running =
+      evaluation.lastWorkStartedAtMs === undefined
+        ? ""
+        : `, running for about ${minutes(nowMs - evaluation.lastWorkStartedAtMs)} minutes`;
+    lines.push(`Last known work: ${evaluation.lastWork}${running}.`);
+  }
+  if (evaluation.outputTail !== undefined) {
+    lines.push(`Last output:\n${evaluation.outputTail}`);
+  }
+  lines.push(
+    "Nothing was cancelled or interrupted, and the task may still finish on its own. Inspect it with task_status or t3_thread_read, message the child with t3_thread_send, cancel it with task_cancel only if inspection shows it is stuck, or ask the user how to proceed. Elapsed time alone is not a reason to cancel.",
+  );
+  return lines.join("\n");
+}
+
+const sameActivity = (
+  previous: OrchestrationV2Subagent["activity"],
+  next: DelegatedTaskActivity.DelegatedTaskActivityResult,
+) =>
+  previous?.state === next.state &&
+  previous.reason === next.reason &&
+  previous.label === next.label;
+
+export const makeSweep = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const activity = yield* DelegatedTaskActivity.DelegatedTaskActivity;
+  const due = DueHint.make();
+
+  const cancelQueuedWakes = Effect.fnUntraced(function* (parentThreadId: ThreadId, taskId: string) {
+    const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const prefix = stallWakePrefix(taskId);
+    for (const run of runs) {
+      if (run.status !== "queued" || !run.userMessageId?.startsWith(prefix)) continue;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`server:delegated-task-stall-cancel:${run.userMessageId}`),
+        threadId: parentThreadId,
+        runId: run.id,
+      });
+    }
+  });
+
+  yield* forkParked(
+    Stream.runForEach(orchestrator.streamDomainEvents, (event: OrchestrationV2DomainEvent) => {
+      if (event.type !== "subagent.updated" || event.payload.origin !== "app_owned") {
+        return Effect.void;
+      }
+      const task = event.payload;
+      // A settled task cannot be nudged, so a wake still queued for it is stale.
+      const settled = ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
+      return (
+        settled
+          ? cancelQueuedWakes(task.threadId, task.id).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("cancelling a stale delegated task stall wake failed", {
+                  taskId: task.id,
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void
+      ).pipe(Effect.andThen(due.invalidate));
+    }),
+  );
+  yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+
+  const sweepTask = Effect.fnUntraced(function* (
+    task: OrchestrationV2Subagent,
+    childUpdatedAtMs: number,
+    nowMs: number,
+  ) {
+    const rowProgressMs =
+      task.lastProgressAt === undefined ? undefined : DateTime.toEpochMillis(task.lastProgressAt);
+    // After a restart the in-memory output clock is empty; the durable child update stands in.
+    const floorMs = Math.max(rowProgressMs ?? 0, childUpdatedAtMs);
+    const evaluation = yield* activity.evaluate(task, floorMs);
+    if (evaluation === undefined) return { acted: false, dueAtMs: Infinity };
+    let acted = false;
+
+    const changed = !sameActivity(task.activity, evaluation);
+    const moved = evaluation.lastProgressAtMs - (rowProgressMs ?? 0) >= ACTIVITY_REFRESH_MS;
+    if (changed || moved) {
+      acted = true;
+      yield* orchestrator.dispatch({
+        type: "subagent.activity.record",
+        commandId: CommandId.make(`server:delegated-task-activity:${task.id}:${nowMs}`),
+        threadId: task.threadId,
+        subagentId: task.id,
+        lastProgressAt: DateTime.makeUnsafe(evaluation.lastProgressAtMs),
+        activity: {
+          state: evaluation.state,
+          ...(evaluation.reason === undefined ? {} : { reason: evaluation.reason }),
+          ...(evaluation.label === undefined ? {} : { label: evaluation.label }),
+          since: DateTime.makeUnsafe(evaluation.sinceMs),
+        },
+      });
+    }
+
+    if (task.activity?.state === "quiet" && evaluation.state !== "quiet") {
+      acted = true;
+      yield* cancelQueuedWakes(task.threadId, task.id);
+    }
+
+    const threshold = evaluation.thresholdMs;
+    if (threshold === null) return { acted, dueAtMs: Infinity };
+    // The next possible change is the quiet boundary; quiet tasks wait for their next wake.
+    let dueAtMs = evaluation.lastProgressAtMs + threshold;
+    if (evaluation.state !== "quiet" || !evaluation.open || evaluation.childRunId === null) {
+      return { acted, dueAtMs };
+    }
+    const parent = yield* projections.findThread(task.threadId);
+    if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) {
+      return { acted, dueAtMs: Infinity };
+    }
+    const ids = Array.from({ length: MAX_STALL_WAKES }, (_, index) =>
+      stallWakeMessageId(task, evaluation.childRunId!, index + 1),
+    );
+    const existing = yield* projections.getMessagesById(task.threadId, ids);
+    const delivered = ids.filter((id) => existing.has(id)).length;
+    if (delivered >= MAX_STALL_WAKES) return { acted, dueAtMs: Infinity };
+    const episode = delivered + 1;
+    const previous = delivered === 0 ? undefined : existing.get(ids[delivered - 1]!);
+    dueAtMs =
+      previous === undefined
+        ? evaluation.lastProgressAtMs + threshold
+        : Math.max(
+            evaluation.lastProgressAtMs + threshold,
+            DateTime.toEpochMillis(previous.createdAt) + threshold * 2 ** (episode - 1),
+          );
+    if (dueAtMs > nowMs) return { acted, dueAtMs };
+
+    const label = reportLabel(task.title?.trim() || task.prompt);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(
+        `server:delegated-task-stall:${wakeKey(task, evaluation.childRunId, episode)}`,
+      ),
+      threadId: task.threadId,
+      messageId: ids[episode - 1]!,
+      text: stallWakeText(task, evaluation, nowMs),
+      notification: {
+        source: {
+          kind: "delegated_task",
+          taskIds: [task.id],
+          childThreadId: task.childThreadId!,
+        },
+        outcome: "updated",
+        summary: `Delegated task${label === undefined ? "" : ` "${label}"`} has gone quiet`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    return { acted: true, dueAtMs: Infinity };
+  });
+
+  return Effect.fn("DelegatedTaskStallWorker.sweep", { attributes: routineSpan })(function* () {
+    const nowMs = yield* Effect.map(DateTime.now, DateTime.toEpochMillis);
+    if (yield* due.isIdle(nowMs)) return;
+    const readVersion = yield* due.version;
+    const open = yield* projections.listOpenDelegatedTasks();
+    let acted = false;
+    let dueAtMs = Infinity;
+    for (const { task, childUpdatedAtMs } of open) {
+      const result = yield* sweepTask(task, childUpdatedAtMs, nowMs).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("sweeping a delegated task for stalls failed", {
+            taskId: task.id,
+            cause,
+          }).pipe(Effect.as({ acted: true, dueAtMs: Infinity })),
+        ),
+      );
+      acted ||= result.acted;
+      dueAtMs = Math.min(dueAtMs, result.dueAtMs);
+    }
+    // A sweep that acted, or failed to, re-checks on the next tick.
+    if (acted) return;
+    // Open tasks still refresh their recorded progress once a minute.
+    const refreshAtMs = open.length === 0 ? Infinity : nowMs + ACTIVITY_REFRESH_MS;
+    yield* due.record(readVersion, Math.min(dueAtMs, refreshAtMs), nowMs);
+  });
+});
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sweep = yield* makeSweep;
+    const scheduler = yield* Scheduler.Scheduler;
+    yield* scheduler.register("delegated-task-stall", sweep());
+  }),
+).pipe(
+  Layer.provide(
+    DelegatedTaskActivity.layer.pipe(Layer.provide(DelegatedTaskProcessEvidence.layer)),
+  ),
+);

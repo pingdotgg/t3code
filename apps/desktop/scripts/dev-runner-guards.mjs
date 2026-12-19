@@ -4,11 +4,6 @@ const RUNNER_SCRIPT_NAME = "dev-electron.mjs";
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// `pkill -f` patterns for the Electron apps a runner launches from one checkout.
-export function devAppPattern(desktopDir) {
-  return `(^| )--t3code-dev-root=${escapeRegExp(desktopDir)}( |$)`;
-}
-
 // The backend Electron spawns carries no dev-root tag and is the runner's grandchild, so neither
 // the tag nor `pkill -P` reaches it once its Electron parent is gone. A hung one keeps the T3
 // home's ownership lock and every later start fails with ServerAlreadyRunningError.
@@ -58,17 +53,4 @@ export function decideTakeover({ record, selfPid, processInfo, desktopDir }) {
     return { action: "unverifiable", pid: record.pid };
   }
   return { action: "stale", pid: record.pid };
-}
-
-export function createCrashLoopBreaker({ maxAbnormalExits = 3, windowMs = 10_000 } = {}) {
-  let exitTimes = [];
-  return {
-    recordAbnormalExit(nowMs) {
-      exitTimes = [...exitTimes.filter((time) => nowMs - time < windowMs), nowMs];
-      return { tripped: exitTimes.length >= maxAbnormalExits };
-    },
-    rearm() {
-      exitTimes = [];
-    },
-  };
 }

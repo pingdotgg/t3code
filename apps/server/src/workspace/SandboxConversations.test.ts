@@ -83,16 +83,15 @@ it.effect.each([false, true])(
               deletedAt: null,
             }),
         }),
-        Layer.mock(ServerSettings.ServerSettingsService)(
+        ServerSettings.layerTest(
+          {},
           restricted
             ? {
-                managedPolicy: {
-                  organization: "Example",
-                  lockedSettings: [],
-                  limits: { maxRuntimeMode: "approval-required" as const },
-                },
+                organization: "Example",
+                lockedSettings: [],
+                limits: { maxRuntimeMode: "approval-required" },
               }
-            : {},
+            : undefined,
         ),
       );
       yield* Effect.gen(function* () {

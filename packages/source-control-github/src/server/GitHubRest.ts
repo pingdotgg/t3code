@@ -38,6 +38,7 @@ export interface GitHubRestInput {
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
+  readonly ifModifiedSince?: string;
   readonly maxResponseBytes?: number;
   /** Use the status and headers for a success, but still read error bodies. */
   readonly discardSuccessBody?: boolean;
@@ -53,6 +54,7 @@ export class GitHubRest extends Context.Service<
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
+    readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
   }
 >()("@t3tools/source-control-github/server/GitHubRest") {}
 
@@ -102,9 +104,8 @@ function classify(input: {
 }): GitHubRequestPolicy.GitHubAnswer<GitHubRestResponse> {
   const { status, headers, body } = input.answer;
   const meta = { status, headers };
-  if (GitHubRequestPolicy.isRateLimited({ status, headers, body })) {
-    return { _tag: "RateLimited", ...meta };
-  }
+  const limit = GitHubRequestPolicy.rateLimitTag({ status, headers, body });
+  if (limit) return { _tag: limit, ...meta };
   if (status === 401) return { _tag: "Unauthorized", ...meta };
   if (status === 404) return { _tag: "NotFound", ...meta };
   if ((status >= 200 && status < 300) || (status === 304 && input.acceptNotModified)) {
@@ -140,8 +141,9 @@ export const make = Effect.gen(function* () {
       {
         host,
         operation: input.operation,
-        // All current paths spend `core`; search would need a different resource.
-        resource: "core",
+        resource: input.request.url.startsWith(`${gitHubApiUrls(host).rest}/search/`)
+          ? "search"
+          : "core",
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
@@ -190,7 +192,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
+  // The send operation owns the HTTP span.
+  const rest: GitHubRest["Service"]["rest"] = Effect.fnUntraced(function* (input: GitHubRestInput) {
     const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
@@ -199,30 +202,32 @@ export const make = Effect.gen(function* () {
       input.ifNoneMatch === undefined
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
+    const conditional =
+      input.ifModifiedSince === undefined
+        ? withEtag
+        : withEtag.pipe(HttpClientRequest.setHeader("if-modified-since", input.ifModifiedSince));
     const request =
       input.body === undefined
-        ? withEtag
-        : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
-      Effect.flatMap((interactive) =>
-        send({
-          host: input.host,
-          operation: input.operation,
-          request,
-          maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-          timeout: input.timeout,
-          allowReserve: input.allowReserve ?? interactive,
-          acceptNotModified: input.ifNoneMatch !== undefined,
-          discardSuccessBody: input.discardSuccessBody === true,
-        }),
-      ),
-    );
-  };
+        ? conditional
+        : conditional.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
+    const interactive = yield* SourceControlRateLimit.Interactive;
+    return yield* send({
+      host: input.host,
+      operation: input.operation,
+      request,
+      maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+      timeout: input.timeout,
+      allowReserve: input.allowReserve ?? interactive,
+      acceptNotModified: input.ifNoneMatch !== undefined || input.ifModifiedSince !== undefined,
+      discardSuccessBody: input.discardSuccessBody === true,
+    });
+  });
 
   return GitHubRest.of({
     rest,
     credential: policy.credential,
     appCredential: policy.appCredential,
+    withRepositoryAccount: policy.withRepositoryAccount,
   });
 });
 

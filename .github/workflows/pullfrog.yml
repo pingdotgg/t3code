@@ -104,10 +104,9 @@ jobs:
           PULLFROG_MODEL: openai-compatible/byok
           OPENAI_COMPATIBLE_BASE_URL: ${{ steps.gateway.outputs.url }}/ai/sparks/v1
           OPENAI_COMPATIBLE_API_KEY: ${{ steps.gateway.outputs.api_key }}
-          OPENAI_COMPATIBLE_MODEL: qwen3.6-35b-a3b
-          # vLLM's --max-model-len for this model in the homelab Sparks profile.
-          OPENAI_COMPATIBLE_CONTEXT: "262144"
-          OPENAI_COMPATIBLE_MAX_OUTPUT: "32768"
+          OPENAI_COMPATIBLE_MODEL: ${{ fromJSON(secrets.PULLFROG_MODEL_CONFIG).model }}
+          OPENAI_COMPATIBLE_CONTEXT: ${{ fromJSON(secrets.PULLFROG_MODEL_CONFIG).context }}
+          OPENAI_COMPATIBLE_MAX_OUTPUT: ${{ fromJSON(secrets.PULLFROG_MODEL_CONFIG).max_output }}
           GOOGLE_APPLICATION_CREDENTIALS: ""
           CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ""
           GOOGLE_GHA_CREDS_PATH: ""

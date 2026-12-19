@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { create } from "zustand";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ProjectId } from "@t3tools/contracts";
@@ -39,6 +39,7 @@ export function CreateCoordinationProjectDialogHost() {
 
 function CreateCoordinationProject({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const titleId = useId();
   const navigate = useNavigate();
   const projects = useProjects().filter(
@@ -61,7 +62,7 @@ function CreateCoordinationProject({ environmentId }: { environmentId: Environme
     });
     if (result._tag === "Failure") {
       setSaving(false);
-      reportProjectFailure(gt`Could not create coordination project`, result);
+      reportProjectFailure(gt`Could not create coordination project`, result, m);
       return;
     }
     close();

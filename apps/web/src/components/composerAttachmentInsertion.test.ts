@@ -3,9 +3,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
-import { serializeEditorDoc } from "../composer-rich-text-doc";
-import { formatInlineContextReference } from "../lib/composerContextReferences";
-import { captureComposerAttachmentInsertion } from "./composerAttachmentInsertion";
+import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -66,3 +66,45 @@ it.each([{ name: "continued typing", selected: "", insertedBefore: "" }])(
     }
   },
 );
+
+it.each([
+  {
+    name: "a Select All",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Draft" }] }],
+    select: (editor: Editor) => editor.commands.selectAll(),
+    chip: true,
+    prompt: `${formatInlineContextReference(image)} `,
+  },
+  {
+    name: "text in a code block",
+    content: [{ type: "codeBlock", content: [{ type: "text", text: "code" }] }],
+    select: (editor: Editor) => editor.commands.setTextSelection({ from: 1, to: 5 }),
+    chip: false,
+    prompt: `\`\`\`\n${formatInlineContextReference(image)} `,
+  },
+  {
+    name: "the caret after a plain-text closing fence",
+    content: ["```ts", "x", "```"].map((text) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    })),
+    select: (editor: Editor) => editor.commands.setTextSelection(14),
+    chip: true,
+    prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
+  },
+])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
+  const editor = createEditor({ type: "doc", content });
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    select(editor);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    let chips = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "composer-context-reference") chips++;
+    });
+    expect(chips).toBe(chip ? 1 : 0);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
+  } finally {
+    editor.destroy();
+  }
+});

@@ -1,7 +1,6 @@
 import { assert, describe, it } from "vite-plus/test";
 
 import {
-  createCrashLoopBreaker,
   decideTakeover,
   devBackendPattern,
   isVerifiedRunner,
@@ -64,33 +63,6 @@ describe("takeover decision", () => {
     assert.isTrue(at("/usr/local/bin/node --enable-source-maps scripts/dev-electron.mjs"));
     assert.isFalse(at("tail -f scripts/dev-electron.mjs"));
     assert.isFalse(at("node scripts/dev-electron.mjs.bak"));
-  });
-});
-
-describe("crash loop breaker", () => {
-  it("trips on three abnormal exits inside the window", () => {
-    const breaker = createCrashLoopBreaker();
-    assert.isFalse(breaker.recordAbnormalExit(0).tripped);
-    assert.isFalse(breaker.recordAbnormalExit(4_000).tripped);
-    assert.isTrue(breaker.recordAbnormalExit(9_000).tripped);
-  });
-
-  it("forgets exits that fall outside the window", () => {
-    const breaker = createCrashLoopBreaker();
-    breaker.recordAbnormalExit(0);
-    breaker.recordAbnormalExit(5_000);
-    assert.isFalse(breaker.recordAbnormalExit(10_000).tripped);
-    assert.isFalse(breaker.recordAbnormalExit(30_000).tripped);
-  });
-
-  it("starts counting again after a rearm", () => {
-    const breaker = createCrashLoopBreaker();
-    breaker.recordAbnormalExit(0);
-    breaker.recordAbnormalExit(1_000);
-    breaker.rearm();
-    assert.isFalse(breaker.recordAbnormalExit(2_000).tripped);
-    assert.isFalse(breaker.recordAbnormalExit(3_000).tripped);
-    assert.isTrue(breaker.recordAbnormalExit(4_000).tripped);
   });
 });
 

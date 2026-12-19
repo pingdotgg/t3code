@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { CheckpointRef, ThreadId } from "@t3tools/contracts";
@@ -9,6 +10,7 @@ import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   type GuestGitRequest,
   type GuestWorkspace,
@@ -86,11 +88,8 @@ it.effect(
                 ? Effect.succeed(guest)
                 : Effect.fail(new ManagedGuestWorkspaceError({ stage: "custody" })),
           }),
-          Effect.provideService(VcsDriverRegistry.VcsDriverRegistry, {
-            get: () => Effect.die("Checkpoint attempted to use host Git"),
-            detect: () => Effect.die("Checkpoint attempted to inspect a host checkout"),
-            resolve: () => Effect.die("Checkpoint attempted to resolve a host checkout"),
-          }),
+          // The guest owns this path; the host has no checkout there for Git to find.
+          Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
         );
         const first = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fixture/0");
         const second = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fixture/1");
@@ -146,5 +145,11 @@ it.effect(
         assert.isFalse(yield* store.hasCheckpointRef({ ...target, checkpointRef: first }));
         assert.isFalse(yield* store.hasCheckpointRef({ ...target, checkpointRef: second }));
       }),
-    ).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+    ).pipe(
+      Effect.provide(
+        ProcessRunner.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
 );

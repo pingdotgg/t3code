@@ -38,6 +38,9 @@ const collapsesSpaces = (element: Element | null) =>
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
+  if (!collapse && !value.includes("\r\n")) {
+    return { text: value.replace(/\n/g, " "), domOffsets: null };
+  }
   let text = "";
   const domOffsets: number[] = [];
   let space = afterSpace;
@@ -70,42 +73,47 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
 export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
+  let afterSpace = false;
   let nodes: FindRunNode[] = [];
   const flush = () => {
     if (nodes.length > 0) runs.push({ text, nodes });
     text = "";
+    afterSpace = false;
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      const start = text.length;
+      const canCollapse = collapseSpaces && !inPre;
+      const collapse =
+        canCollapse &&
+        (/[\t\r\f]|[ \n]{2}/.test(value) ||
+          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
+        collapsesSpaces(node.parentElement);
+      const shown = inPre
+        ? { text: value, domOffsets: null }
+        : shownText(value, collapse, afterSpace);
+      // Checking the accumulated text would make V8 flatten the whole run for each token.
+      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+      text += shown.text;
+      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+      return;
+    }
     const element = node.nodeType === 1 ? (node as Element) : null;
     if (element?.matches("svg")) return;
-    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
+    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;
     }
     const tag = element?.tagName.toLowerCase() ?? "";
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    if (node.nodeType === 3) {
-      const value = node.nodeValue ?? "";
-      const start = text.length;
-      const afterSpace = text.endsWith(" ");
-      const collapse =
-        collapseSpaces &&
-        !inPre &&
-        (/[\t\r\f]|[ \n]{2}/.test(value) ||
-          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
-        collapsesSpaces(node.parentElement);
-      if (inPre || (!collapse && !value.includes("\r\n"))) {
-        text += inPre ? value : value.replace(/\n/g, " ");
-        nodes.push({ node, start, end: text.length, domOffsets: null });
-      } else {
-        const shown = shownText(value, collapse, afterSpace);
-        text += shown.text;
-        nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
-      }
+    // A highlighted code block can have thousands of short token spans. Walk the
+    // sibling chain directly instead of asking every node for a live NodeList.
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      visit(child, inPre || tag === "pre");
     }
-    for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();
   };
   visit(scope);
@@ -207,13 +215,19 @@ export function useThreadFindHighlights(input: {
   readonly query: string;
   readonly activeRowId: string | null;
   readonly activeOccurrence: number;
+  readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
 }): void {
-  const { container, query, activeRowId, activeOccurrence, onActiveRange } = input;
+  const { container, query, activeRowId, activeOccurrence, navigationId, onActiveRange } = input;
 
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
-  const readSelection = useEffectEvent(() => ({ activeRowId, activeOccurrence, onActiveRange }));
+  const readSelection = useEffectEvent(() => ({
+    activeRowId,
+    activeOccurrence,
+    navigationId,
+    onActiveRange,
+  }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
   useEffect(() => {
@@ -312,14 +326,15 @@ export function useThreadFindHighlights(input: {
     paintRef.current?.select({
       activeRowId,
       activeOccurrence,
+      navigationId,
       onActiveRange: readSelection().onActiveRange,
     });
-  }, [activeOccurrence, activeRowId]);
+  }, [activeOccurrence, activeRowId, navigationId]);
 }
 
 type ThreadFindSelection = Pick<
   Parameters<typeof useThreadFindHighlights>[0],
-  "activeRowId" | "activeOccurrence" | "onActiveRange"
+  "activeRowId" | "activeOccurrence" | "navigationId" | "onActiveRange"
 >;
 
 interface TextRun {
@@ -442,6 +457,8 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
   let selected: Range | null = null;
+  const opened = new WeakSet<Element>();
+  let shownKey: string | null = null;
   view.CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
   view.CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
   const show = (range: Range) => {
@@ -480,10 +497,22 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     selected = next;
     active.clear();
     if (next) inactive.delete(next);
-    if (next && revealFolded(next, container)) {
+    const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
+    const folds = next ? foldsHiding(next, container) : [];
+    // Once the selected match is shown, only folds find never opened (a row that folds itself
+    // after mounting) open again; one the user closes stays closed until the next navigation.
+    for (const fold of folds) {
+      if (shownKey === key && opened.has(fold)) continue;
+      opened.add(fold);
+      fold.dispatchEvent(new Event("beforematch"));
+    }
+    if (folds.length > 0) {
       selection.onActiveRange(null);
     } else {
-      if (next) active.add(next);
+      if (next) {
+        active.add(next);
+        shownKey = key;
+      }
       selection.onActiveRange(next);
     }
   };

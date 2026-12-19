@@ -39,7 +39,8 @@ const make = Effect.gen(function* () {
       () => Effect.succeed({ revision: 0, content: null } as Document),
     ),
     Effect.mapError(
-      () => new ComposerDraftStorageError({ message: "Could not read drafts from the server." }),
+      (cause) =>
+        new ComposerDraftStorageError({ message: "Could not read drafts from the server.", cause }),
     ),
   );
   const save = Effect.fn("ComposerDrafts.save")(function* (input: {
@@ -56,7 +57,8 @@ const make = Effect.gen(function* () {
         const document = { revision: current.revision + 1, content: input.content };
         const contents = yield* encode(document).pipe(
           Effect.mapError(
-            () => new ComposerDraftStorageError({ message: "Could not encode server drafts." }),
+            (cause) =>
+              new ComposerDraftStorageError({ message: "Could not encode server drafts.", cause }),
           ),
         );
         yield* writeFileStringAtomically({
@@ -67,8 +69,11 @@ const make = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
           Effect.provideService(HostProcess.Platform, platform),
           Effect.mapError(
-            () =>
-              new ComposerDraftStorageError({ message: "Could not save drafts on the server." }),
+            (cause) =>
+              new ComposerDraftStorageError({
+                message: "Could not save drafts on the server.",
+                cause,
+              }),
           ),
         );
         return document;
