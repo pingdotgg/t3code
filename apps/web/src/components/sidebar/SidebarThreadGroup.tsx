@@ -441,10 +441,7 @@ export function SidebarThreadGroup(props: {
         >
           {status ? (
             <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-              />
+              <TopStatusIcon icon={status.icon} className={status.className} />
               <span className="sr-only">{status.label}</span>
             </>
           ) : (
