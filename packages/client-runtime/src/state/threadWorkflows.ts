@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
+  parseGoalCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
@@ -42,6 +43,8 @@ export interface QueuedThreadRun {
   readonly stopBlocksPromotion: boolean;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
+  /** A command, or a skill the live turn declines: promoting it only moves it first. */
+  readonly movesFirst: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -195,6 +198,11 @@ export function getUserQueuedThreadRuns(
   );
 }
 
+/** A goal command can stop the turn instead, so the server may take it now. */
+export function isQueuedCommand(message: Pick<Message, "text" | "attachments">): boolean {
+  return isSlashCommand(message) && parseGoalCommand(message) === null;
+}
+
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mSource,
@@ -221,8 +229,12 @@ export function deriveThreadQueueWorkflowState(
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const movesFirst =
+      (message !== undefined && isQueuedCommand(message)) ||
+      (run.needsOwnTurnOnProviderThreadId !== undefined &&
+        run.needsOwnTurnOnProviderThreadId === activeRun?.providerThreadId);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -230,7 +242,10 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      movesFirst,
+      // Only the first row is refused: the server moves a later one to the front.
+      startsOwnTurn:
+        run.freshContext === true || run.outputSchema !== undefined || (index === 0 && movesFirst),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
