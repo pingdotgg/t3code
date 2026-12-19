@@ -707,12 +707,23 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   threadId: ThreadId,
   runId: RunId,
   type: "assistant_message" | "error",
+  steer?: OrchestratorMcpThreadSendResult,
 ) {
   const { items } = yield* readTimeline(
     tools,
     threadId,
     type === "assistant_message" ? "messages" : "activity",
   );
+  if (steer) {
+    // An unread steer can move to a new run. A restart leaves it on the original run.
+    const message = items.find((item) => item.messageId === steer.messageId);
+    if (message?.runId !== steer.runId || message.status !== "completed") {
+      return yield* new ThreadToolFailedError({
+        tool: "t3_thread_send",
+        detail: "The agent didn't confirm reading the message this turn. It may be queued.",
+      });
+    }
+  }
   const item = items.findLast(
     (candidate) =>
       candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
@@ -892,6 +903,7 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     readonly runId: RunId;
     readonly json: boolean;
     readonly followWakes: boolean;
+    readonly steer?: OrchestratorMcpThreadSendResult;
   },
 ) {
   const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
@@ -899,7 +911,13 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   const status = outcome.type === "ended" ? outcome.status : "waiting";
   const reply =
     status === "completed"
-      ? yield* runResultText(tools, input.threadId, runId, "assistant_message")
+      ? yield* runResultText(tools, input.threadId, runId, "assistant_message", input.steer).pipe(
+          Effect.tapError(({ message: error }) =>
+            input.json && input.steer
+              ? printJson({ threadId: input.threadId, runId, status: "failed", reply: null, error })
+              : Effect.void,
+          ),
+        )
       : null;
   const error =
     status === "completed" || status === "waiting"
@@ -1294,9 +1312,15 @@ const threadSendCommand = Command.make("send", {
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
+  mode: Flag.Literals("mode", ["queue", "auto", "steer", "restart"]).pipe(
+    Flag.withDescription(
+      "queue (default) waits for the next turn. restart stops the running turn and starts over. steer adds the message mid-turn or restarts on some providers. If neither is supported, it queues if possible or fails. auto starts an idle thread or prefers steering in place, then queuing, then restarting. --output-schema always uses a new turn.",
+    ),
+    Flag.withDefault("queue"),
+  ),
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread gets it as its next turn unless --mode says otherwise. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1327,20 +1351,28 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            { threadId, message, mode: flags.mode, ...output },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
             return yield* finishRun(tools, {
               threadId,
               runId: sent.runId,
+              ...(sent.delivery === "steered" ? { steer: sent } : {}),
               json: flags.json,
               followWakes,
             });
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                {
+                  started: "Sent.",
+                  queued: "Queued.",
+                  steered: "Steered.",
+                  restarted: "Restarted.",
+                }[sent.delivery],
+              );
         }),
       );
     }).pipe(reportThreadErrors),
