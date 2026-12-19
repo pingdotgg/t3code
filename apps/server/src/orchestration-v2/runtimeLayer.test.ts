@@ -4282,6 +4282,129 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("restart-first-send");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("first", "user", true);
+      const first = yield* thread.runFor("first");
+      const restart = Effect.gen(function* () {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+      });
+      const claim = outbox.claimNext({ workerId: "restart-worker", lane: "turns" });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        yield* restart;
+        assert.deepEqual(yield* thread.runFor("first"), first);
+        const start = Option.getOrThrow(yield* claim);
+        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        // Another shutdown cuts the worker before it reaches the provider.
+      }
+      yield* restart;
+      assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
+      assert.isTrue(Option.isNone(yield* claim));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "crash",
+    "crash-after-restart",
+    "stale-quit",
+    "disabled",
+    "stop",
+    "started",
+    "follow-up",
+  ] as const)("keeps an unsent user message held on restart after %s", (scenario) =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`restart-hold-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      if (scenario === "follow-up") {
+        yield* thread.send("earlier", "user", true);
+        yield* thread.end("earlier", "completed");
+      }
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const now = yield* DateTime.now;
+      if (scenario === "started" || scenario === "stop") {
+        const event = {
+          id: EventId.make(`${threadId}:cut`),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            scenario === "started"
+              ? {
+                  ...event,
+                  type: "run.updated",
+                  payload: { ...run, status: "running", startedAt: now },
+                }
+              : {
+                  ...event,
+                  type: "turn-item.updated",
+                  payload: {
+                    id: TurnItemId.make(`${threadId}:stop`),
+                    type: "run_interrupt_request",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: "Interrupt requested",
+                    message: "Stop",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+          ],
+        });
+      }
+      if (scenario === "crash-after-restart") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+        const claimed = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "worker", lane: "turns" }),
+        );
+        assert.equal(claimed.threadId, threadId);
+        yield* TestClock.adjust("1 second");
+      } else if (scenario !== "crash") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        if (scenario === "stale-quit") yield* TestClock.adjust("6 minutes");
+      }
+      if (scenario === "disabled") {
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          projectSettingsOverrides: {
+            [`${threadId}:project`]: { continueThreadsAfterServerUpdate: false },
+          },
+        });
+      }
+      yield* recovery.recover;
+      assert.include(yield* thread.runFor("prompt"), { status: "queued", queueHeld: true });
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${run.id}`),
+      );
+      assert.deepEqual(
+        resends.filter((effect) => effect.status === "pending"),
+        [],
+      );
+    }),
+  );
+
   it.effect.each(["startup"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>
