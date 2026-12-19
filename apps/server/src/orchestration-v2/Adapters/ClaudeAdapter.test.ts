@@ -4154,6 +4154,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a running turn's catalog for a steer after a catalog refresh", () =>
+    Effect.gen(function* () {
+      const modelCatalog = yield* Ref.make(BUNDLED_CLAUDE_MODEL_CATALOG);
+      const h = yield* makeClaudeHarness({ modelCatalog: Ref.get(modelCatalog) });
+      const turn = yield* h.startTurn("Hello");
+      yield* Ref.set(modelCatalog, { models: [] });
+      yield* h.steerTurn(turn, "Keep going");
+      assert.equal(h.claude.offers()[1]?.message.content, "Ultrathink:\nKeep going");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "applies live model/effort/fast changes beside a background shell, but refuses thinking or cleared effort",
     () =>
@@ -5924,6 +5935,52 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
+      name: "429 short retry after",
+      status: 429,
+      cooldown: "short retry after",
+      seconds: 256,
+      proxy: true,
+      modelScoped: false,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
+    },
+    {
+      name: "429 short retry after without duration",
+      status: 429,
+      cooldown: "short retry after without duration",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after unknown)",
+    },
+    {
+      name: "429 proxy retry after last error",
+      status: 429,
+      cooldown: "retry after last error",
+      seconds: 7706,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (retry after 2h8m26s)",
+    },
+    {
+      name: "429 proxy retry before last error",
+      status: 429,
+      cooldown: "retry before last error",
+      seconds: 60,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down via provider anthropic (retry after 1m) (last error: rate_limit_error (retry after 1h))",
+    },
+    {
+      name: "429 proxy nested retry",
+      status: 429,
+      cooldown: "nested retry",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error (retry after 1h))",
+    },
+    {
       name: "429 proxy outer vs nested cooldown with an undated account rejection",
       status: 429,
       cooldown: "outer",
@@ -5995,7 +6052,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const modelReset = DateTime.formatIso(
           DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.seconds * 1_000),
         );
-        if (row.proxy) {
+        if ("modelScoped" in row && !row.modelScoped) {
+          assert.equal(terminal.modelCooldown, undefined);
+        } else if (row.proxy) {
           assert.equal(terminal.modelCooldown?.resetAt, modelReset);
           assert.equal(
             terminal.modelCooldown?.accountResetAt,
@@ -10729,6 +10788,36 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>
+      Effect.gen(function* () {
+        const condition = "The file never.txt exists";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.assistantText("The file does not exist."),
+          stopHookFeedback("goal-check-1", condition, "The file is missing."),
+          F.assistantText("The file is still missing."),
+          stopHookFeedback("goal-check-2", condition, "The file is still missing."),
+          F.raw({
+            type: "system",
+            subtype: "notification",
+            key: "stop-hook-block-cap",
+            text: "A hook blocked the turn from ending 2 consecutive times — overriding and ending turn.",
+            priority: "high",
+            color: "warning",
+            uuid: "stop-hook-block-cap-1",
+          }),
+          F.result({ result: "The file is still missing." }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const goals = h.harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal != null ? [e.providerThread.goal] : []));
+        assert.equal(goals.at(-1)?.status, "active");
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
 });

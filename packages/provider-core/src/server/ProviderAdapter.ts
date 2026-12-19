@@ -976,8 +976,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterPreparedCompaction,
   ) => Effect.Effect<void>;
-  /** Use task_status for results when compaction retains user input verbatim. */
-  readonly prefersDelegatedTaskReferences?: boolean;
+  /**
+   * Compaction retains user input verbatim, so delegated results and other threads' messages
+   * arrive as references the agent reads with a tool.
+   */
+  readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (

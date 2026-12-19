@@ -241,9 +241,16 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
   return `★ Insight ${"─".repeat(37)}\n${body ? `${body}\n` : ""}${"─".repeat(49)}\n\n`;
 }
 
+/** A summary's text, with 10<sup>6</sup> kept apart from 106 as copied prose keeps it. */
+function summaryText(node: Node | null): string | undefined {
+  if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
+  const text = [...node.childNodes].map((child) => summaryText(child) ?? "").join("");
+  return elementScriptNumber(node as Element, text) ?? text;
+}
+
 function serializeDetails(details: Element): string {
   const summary =
-    details.querySelector(":scope > [data-markdown-details-summary]")?.textContent?.trim() ??
+    summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
@@ -992,6 +999,12 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
+    if (element.tagName === "IMG") {
+      if (!isSkippedElement(element, true) && !element.hasAttribute("hidden")) {
+        parts.push(element.getAttribute("alt") ?? "");
+      }
+      continue;
+    }
     if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));

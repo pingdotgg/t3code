@@ -34,8 +34,9 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
-  readonly prefersDelegatedTaskReferences?: boolean;
+  readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -187,11 +188,14 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
-        prefersDelegatedTaskReferences: input.config.prefersDelegatedTaskReferences === true,
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
@@ -230,6 +234,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
