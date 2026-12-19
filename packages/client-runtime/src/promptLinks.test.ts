@@ -189,6 +189,7 @@ describe("parseNewThreadLink", () => {
       "https://source.tanstack.com/@TanStack/router/settings",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
+      "https://git.cafe/owner/repo/commit/0123456/files",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",
@@ -208,13 +209,18 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
 });
 
 describe("findPromptLinkProjects", () => {
-  it("keeps exact matches in order and never a fork of the repository", () => {
+  it("keeps exact matches in order, never a fork of the repository or an archived project", () => {
     const projects = [
       {
         id: "fork",
         repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/t3code"),
       },
       { id: "none", repositoryIdentity: null },
+      {
+        id: "archived",
+        archivedAt: "2026-12-01T00:00:00.000Z",
+        repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+      },
       { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
       { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t3code") },
     ];
@@ -223,6 +229,19 @@ describe("findPromptLinkProjects", () => {
     expect(ids("pingdotgg/t3code")).toEqual(["recent", "older"]);
     expect(ids("me/t3code")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
+
+    expect(
+      findPromptLinkProjects(
+        [
+          {
+            id: "archived-only",
+            archivedAt: "2026-12-01T00:00:00.000Z",
+            repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+          },
+        ],
+        github("pingdotgg/t3code"),
+      ),
+    ).toEqual([]);
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {

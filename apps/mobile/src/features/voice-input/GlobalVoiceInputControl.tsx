@@ -9,7 +9,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { CompactVoiceWaveform } from "./ComposerDictationControl";
+import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -23,7 +23,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const resolveMessage = useMessages();
   const visible =
     resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
-    !(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
+    !voice.ownerFocused;
   const pill = visible ? <EdgeDictationPill /> : null;
   return (
     <>
@@ -45,7 +45,11 @@ function EdgeDictationPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(voice.state, resolveMessage);
+  const presentation = resolveVoiceComposerPresentation(
+    voice.state,
+    resolveMessage,
+    voice.rawAudio,
+  );
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
@@ -55,6 +59,19 @@ function EdgeDictationPill() {
     Platform.OS === "android"
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+
+  if (isError && voice.state.errorCode === "no-speech") {
+    return (
+      <View pointerEvents="none" className="absolute inset-x-4 items-center" style={{ bottom }}>
+        <ComposerDictationError
+          floating
+          error={voice.state.error}
+          code={voice.state.errorCode}
+          onDismiss={voice.cancel}
+        />
+      </View>
+    );
+  }
 
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
@@ -95,10 +112,14 @@ function EdgeDictationPill() {
                 {presentation.statusLabel}
               </Text>
             </Pressable>
-            {voice.isAvailable || openSettings ? (
+            {voice.canRetry || openSettings ? (
               <Pressable
                 accessibilityLabel={
-                  openSettings ? gt`Open microphone settings` : gt`Retry dictation`
+                  openSettings
+                    ? gt`Open microphone settings`
+                    : voice.rawAudio
+                      ? gt`Retry`
+                      : gt`Retry dictation`
                 }
                 accessibilityRole="button"
                 className="size-[30px] items-center justify-center active:opacity-70"

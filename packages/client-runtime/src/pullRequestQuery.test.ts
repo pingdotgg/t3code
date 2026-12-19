@@ -96,6 +96,15 @@ describe("colon-namespaced labels typed as a search", () => {
     expect(parsePullRequestQuery("size:XXL").text).toBe("");
   });
 
+  it("keeps Windows drive paths as search text unless explicitly named as labels", () => {
+    const path = "C:\\Users\\test\\report.md";
+    expect(parsePullRequestQuery(path)).toEqual({ text: path, filters: {} });
+    expect(parsePullRequestQuery(`size:S ${path} label:${path}`)).toEqual({
+      text: path,
+      filters: { labels: [["size:S"], [path]] },
+    });
+  });
+
   it("leaves a pasted link alone rather than naming a label after its scheme", () => {
     const parsed = parsePullRequestQuery("https://github.com/pingdotgg/t3code/pull/1");
     expect(parsed.filters.labels).toBeUndefined();
