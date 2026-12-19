@@ -30,6 +30,31 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   expect(reason).toContain("which -a t3");
 });
 
+it("recommends the mncode GitHub installer for legacy launcher protocol on fork/PR builds", () => {
+  const result = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol: 1,
+    version: "0.1.17-pr.16076.71",
+    platform: "linux",
+  });
+
+  expect(result).toMatchObject({ status: "blocked", version: "0.1.17-pr.16076.71" });
+  const reason = result.status === "blocked" ? result.reason : "";
+  expect(reason).toContain(
+    "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.17-pr.16076.71 sh",
+  );
+
+  const windows = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol: 1,
+    version: "0.1.17-pr.16076.71",
+    platform: "win32",
+  });
+  expect(windows.status === "blocked" ? windows.reason : "").toContain(
+    '$env:T3CODE_VERSION="0.1.17-pr.16076.71"; irm https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1 | iex',
+  );
+});
+
 // regression: #34502 every installed launcher was protocol 3, so protocol 4 blocked every remote update
 it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
   "is ready under launcher protocol %i and reports it back",

@@ -11,7 +11,11 @@ import {
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isForkOrPrBuildVersion,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
@@ -85,9 +89,7 @@ export interface SkippedMachine {
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
 const UPDATE_ON_THAT_MACHINE = msg("update mncode on that machine");
 
-export function isForkOrPrBuildVersion(version: string): boolean {
-  return /-pr\.\d+\.\d+$/.test(version) || /-mvn\./.test(version);
-}
+export { isForkOrPrBuildVersion };
 
 /** The registry can know a release this app's own check has not found yet. Only a newer release on
  * the app's track raises the version servers move to; fork/PR builds never follow upstream npmjs. */

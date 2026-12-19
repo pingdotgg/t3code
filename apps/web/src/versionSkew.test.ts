@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
-import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+import {
+  manualServerUpdateCommand,
+  manualServerUpdateInstallsCli,
+  resolveVersionMismatch,
+} from "./versionSkew";
 
 const MISMATCH_HINT =
   "Version mismatch. Try syncing the client and server to the same mncode version.";
@@ -29,6 +33,40 @@ describe("versionSkew", () => {
         baseDir: "/data/t3 home",
       }),
     ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
+  });
+
+  it("uses the mncode GitHub installer for fork/PR versions unless managed by a launcher", () => {
+    const prVersion = "0.1.17-pr.16076.71";
+    const mvnVersion = "0.1.12-mvn.20261124210000.gabcdef123";
+    const expectedPosixPr =
+      "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.17-pr.16076.71 sh";
+    const expectedPosixMvn =
+      "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.12-mvn.20261124210000.gabcdef123 sh";
+    const expectedWinPr =
+      '$env:T3CODE_VERSION="0.1.17-pr.16076.71"; irm https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1 | iex';
+
+    expect(manualServerUpdateInstallsCli(prVersion)).toBe(true);
+    expect(manualServerUpdateInstallsCli(mvnVersion, { kind: "npx" })).toBe(true);
+    expect(manualServerUpdateInstallsCli("0.0.45", { kind: "npx" })).toBe(false);
+
+    for (const installation of [
+      undefined,
+      { kind: "npx" } as const,
+      { kind: "pnpm-dlx" } as const,
+      { kind: "bunx" } as const,
+      { kind: "npm-global", prefix: "/opt/node" } as const,
+    ]) {
+      expect(manualServerUpdateCommand(prVersion, installation)).toBe(expectedPosixPr);
+    }
+    expect(manualServerUpdateCommand(mvnVersion, { kind: "npx" })).toBe(expectedPosixMvn);
+    expect(manualServerUpdateCommand(prVersion, undefined, "windows")).toBe(expectedWinPr);
+    expect(
+      manualServerUpdateCommand(prVersion, {
+        kind: "t3-launcher",
+        launcher: "t3",
+        baseDir: "/home/u/.t3",
+      }),
+    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.1.17-pr.16076.71");
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";

@@ -88,12 +88,23 @@ it.effect.each([
   }),
 );
 
-it.effect("treats a registry 404 as unpublished without trying another registry", () =>
+it.effect.each(["0.1.17-pr.16076.71", "0.1.12-mvn.20261124210000.gabcdef123"])(
+  "returns null for fork/PR version %s without querying npm or public HTTP",
+  (spec) =>
+    Effect.gen(function* () {
+      const service = yield* makeService(() => Effect.die("fork/PR specs must not spawn npm"));
+      expect(yield* service.get({ spec })).toBeNull();
+    }),
+);
+
+it.effect("treats registry E404 and ETARGET as unpublished without trying another registry", () =>
   Effect.gen(function* () {
-    const service = yield* makeService(() =>
-      Effect.succeed(output('{"error":{"code":"E404"}}', 1)),
-    );
-    expect(yield* service.get({ spec: version })).toBeNull();
+    for (const code of ["E404", "ETARGET"]) {
+      const service = yield* makeService(() =>
+        Effect.succeed(output(JSON.stringify({ error: { code } }), 1)),
+      );
+      expect(yield* service.get({ spec: version })).toBeNull();
+    }
   }),
 );
 

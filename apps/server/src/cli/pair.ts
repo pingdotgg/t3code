@@ -5,6 +5,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@t3tools/contracts";
+import { cliInstallVersionCommand, isForkOrPrBuildVersion } from "@t3tools/shared/cliRelease";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
@@ -556,10 +557,17 @@ export const pairCommand = Command.make("pair", {
           explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
             ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
             : "";
+        const serverVersion = target.descriptor.serverVersion;
+        const pairCommand = isForkOrPrBuildVersion(serverVersion)
+          ? platform === "win32"
+            ? // The installer cannot update this shell's PATH, and an older t3 may come first.
+              `${cliInstallVersionCommand(serverVersion, { platform: "win32" })}; & "$HOME\\.local\\bin\\t3.cmd" pair${baseDirArgs}`
+            : `${cliInstallVersionCommand(serverVersion, { platform: "posix" })} && ~/.local/bin/t3 pair${baseDirArgs}`
+          : `npx t3@${serverVersion} pair${baseDirArgs}`;
         return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
+          serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand,
         });
       }
 
