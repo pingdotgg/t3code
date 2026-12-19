@@ -16,7 +16,7 @@ import { withUniwind } from "uniwind";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { deriveSharedTopBand } from "../../lib/reserved-regions";
+import { deriveSharedTopBand, deriveWindowControlsBarInset } from "../../lib/reserved-regions";
 import { isDarkThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { WorkspaceColumnMetricsContext } from "../../native/v5-workspace-context";
@@ -295,7 +295,9 @@ const PILL_ROW_HEIGHT = 40;
  * the headers beside it. `height` is what a page under the bar insets its content by.
  */
 function useBrowserBarLayout(inPane: boolean) {
-  const band = deriveSharedTopBand(useNativeColumnLayoutMetrics());
+  const columnMetrics = useNativeColumnLayoutMetrics();
+  const band = deriveSharedTopBand(columnMetrics);
+  const windowControls = deriveWindowControlsBarInset(columnMetrics);
   const safeTop = useSafeAreaInsets().top;
   // The pane draws no native bar of its own, so it lines up with the bars its neighbors draw.
   const columns = use(WorkspaceColumnMetricsContext);
@@ -324,14 +326,15 @@ function useBrowserBarLayout(inPane: boolean) {
       height: band.height,
     };
   }
+  const rowTop = Math.max(safeTop, windowControls?.top ?? 0);
   return {
-    rowTop: safeTop,
+    rowTop,
     rowHeight: EXPANDED_ROW_HEIGHT,
-    left: 0,
-    right: 0,
+    left: windowControls?.left ?? 0,
+    right: windowControls?.right ?? 0,
     narrow: false,
     statusTop: safeTop,
-    height: safeTop + EXPANDED_ROW_HEIGHT,
+    height: rowTop + EXPANDED_ROW_HEIGHT,
   };
 }
 

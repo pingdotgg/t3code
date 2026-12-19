@@ -3,13 +3,14 @@ import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, useRootContext, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { getWindowControlsInset } from "../../ui/uikit.ts";
 
 const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
@@ -38,6 +39,7 @@ export function BrowserChrome(props: {
   readonly children: ReactNode;
 }) {
   const insets = useSafeArea("top", "left", "right", "bottom");
+  const windowControls = getWindowControlsInset(useRootContext());
   const theme = useTheme();
   const surface = props.bar.pageColor || theme.sheet;
   return (
@@ -45,14 +47,25 @@ export function BrowserChrome(props: {
       layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}
       style={{ background: surface }}
     >
-      <BrowserBar {...props.bar} surface={surface} topInset={insets.top} />
+      <BrowserBar
+        {...props.bar}
+        surface={surface}
+        topInset={Math.max(insets.top, windowControls?.top ?? 0)}
+        leftInset={Math.max(0, (windowControls?.left ?? 0) - insets.left)}
+        rightInset={Math.max(0, (windowControls?.right ?? 0) - insets.right)}
+      />
       <View layout={{ flex: 1, paddingBottom: insets.bottom }}>{props.children}</View>
     </View>
   );
 }
 
 function BrowserBar(
-  props: BrowserBarProps & { readonly surface: string; readonly topInset: number },
+  props: BrowserBarProps & {
+    readonly surface: string;
+    readonly topInset: number;
+    readonly leftInset: number;
+    readonly rightInset: number;
+  },
 ) {
   const m = useMessages();
   const dark = isDarkThemeColor(props.surface);
@@ -66,8 +79,8 @@ function BrowserBar(
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingLeft: 12,
-        paddingRight: 12,
+        paddingLeft: 12 + props.leftInset,
+        paddingRight: 12 + props.rightInset,
       }}
       style={{ background: props.surface }}
     >
