@@ -2220,6 +2220,7 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                   </ComposerPanels>
+                  <ScrawlMask />
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
@@ -2362,7 +2363,6 @@ function ThreadDetailBody(
                     </>
                   )}
                 </View>
-                <ScrawlMask />
               </Animated.View>
             </Animated.View>
           </ComposerPopoverHost>

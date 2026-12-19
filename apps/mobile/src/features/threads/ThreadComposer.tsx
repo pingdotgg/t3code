@@ -105,6 +105,7 @@ import {
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
 import { draftHasMarkupAttachment, isMarkupAttachment } from "../files/scrawl/dictationMarkup";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { MarkupPenIcon } from "../files/scrawl/DictationMarkupOverlay";
 import type { MarkupInkTool } from "../files/scrawl/dictationMarkup";
 import {
@@ -666,6 +667,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
+    dictationMarkup.activeTool === null &&
     !isEditorLocked &&
     composerMenu.trigger !== null &&
     composerMenu.trigger !== undefined &&
@@ -929,6 +931,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             disabled={isEditorLocked}
             onRemove={queuedEdit.onRemoveExistingAttachment}
           />
+          <ScrawlMask />
         </Animated.View>
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
@@ -956,6 +959,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     })
             }
           />
+          <ScrawlMask />
         </Animated.View>
       ) : null}
     </>
@@ -1355,6 +1359,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     color: foregroundColor,
                   }}
                 />
+                <ScrawlMask />
               </Animated.View>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
@@ -1377,6 +1382,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       </Text>
                     </View>
                   ) : null}
+                  <ScrawlMask />
                 </View>
               ) : null}
               <View
