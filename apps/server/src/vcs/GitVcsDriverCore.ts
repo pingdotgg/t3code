@@ -9871,21 +9871,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
+  const hasGitmodules = (repositoryPath: string) =>
+    runGitStdout("GitVcsDriver.findSubmodules", repositoryPath, [
+      "ls-tree",
+      "-z",
+      "HEAD",
+      "--",
+      ":/.gitmodules",
+    ]).pipe(Effect.map((entry) => entry.length > 0));
+
   const updateWorktreeSubmodules = Effect.fn("updateWorktreeSubmodules")(function* (
     worktreePath: string,
     options?: Pick<GitVcsDriver.CreateWorktreeOptions, "progress" | "submodules">,
   ) {
     const progress = options?.progress;
-    // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree. ls-tree
-    // lists nothing for a missing file and fails only when it cannot read HEAD.
-    const hasGitmodules = (repositoryPath: string) =>
-      runGitStdout("GitVcsDriver.createWorktree.findSubmodules", repositoryPath, [
-        "ls-tree",
-        "-z",
-        "HEAD",
-        "--",
-        ".gitmodules",
-      ]).pipe(Effect.map((entry) => entry.length > 0));
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
     const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
     if (probe._tag === "None") return;
@@ -10529,12 +10529,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { headCommit, moved: false, onTarget };
       }
 
-      const worktreeChanges = yield* runGitStdout(
-        "GitVcsDriver.refreshCheckedOutBranch.status",
-        input.cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain"],
-      );
-      if (worktreeChanges.trim().length > 0) {
+      const isClean = (args: readonly string[]) =>
+        runGitStdoutWithOptions(
+          "GitVcsDriver.refreshCheckedOutBranch.status",
+          input.cwd,
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "-c",
+            "status.showUntrackedFiles=normal",
+            ...args,
+          ],
+          { maxOutputBytes: 1, appendTruncationMarker: true },
+        ).pipe(Effect.match({ onFailure: () => false, onSuccess: (stdout) => stdout === "" }));
+      // Each parent checks gitlinks. Check each populated worktree once because the parent's
+      // --ignore-submodules flag does not reach nested submodules.
+      const hasSubmodules = yield* hasGitmodules(input.cwd);
+      const status = [
+        "status",
+        "--porcelain",
+        hasSubmodules ? "--ignore-submodules=dirty" : "--ignore-submodules=none",
+      ];
+      if (
+        !(yield* isClean(status)) ||
+        (hasSubmodules &&
+          !(yield* isClean([
+            "submodule",
+            "foreach",
+            "--quiet",
+            "--recursive",
+            `git ${status.join(" ")}`,
+          ])))
+      ) {
         return { headCommit, moved: false, onTarget: false };
       }
 
