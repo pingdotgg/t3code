@@ -21,6 +21,7 @@ import {
   orchestrationEffectClaimsTotal,
   orchestrationEffectQueueWait,
 } from "../observability/Metrics.ts";
+import { deleteViewedImageSnapshots } from "../assets/ViewedImageSnapshot.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
@@ -124,6 +125,7 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const purgeContext = yield* Effect.context<never>();
     const settings = yield* ServerSettings.ServerSettingsService;
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -716,6 +718,11 @@ export const layerExecutor: Layer.Layer<
           }
           case "thread-content.purge":
             return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+              Effect.andThen(
+                deleteViewedImageSnapshots(effect.threadId).pipe(
+                  Effect.provideContext(purgeContext),
+                ),
+              ),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>
