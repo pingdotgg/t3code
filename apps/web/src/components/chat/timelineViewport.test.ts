@@ -67,10 +67,10 @@ describe("navigationReleasesFollow", () => {
     expect(navigationReleasesFollow(down, viewport(false, true))).toBe(true);
     expect(navigationReleasesFollow({ source: "touch" }, viewport(true, false))).toBe(false);
     expect(
-      navigationReleasesFollow({ source: "pointer", onScrollbar: false }, viewport(true, false)),
+      navigationReleasesFollow({ source: "pointer", startsScroll: false }, viewport(true, false)),
     ).toBe(false);
     expect(
-      navigationReleasesFollow({ source: "pointer", onScrollbar: true }, viewport(true, false)),
+      navigationReleasesFollow({ source: "pointer", startsScroll: true }, viewport(true, false)),
     ).toBe(true);
   });
 });

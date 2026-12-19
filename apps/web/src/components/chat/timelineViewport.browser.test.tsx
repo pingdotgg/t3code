@@ -31,7 +31,7 @@ describe("attachTimelineViewport", () => {
     ]);
   });
 
-  it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
+  it("reports scrollbar and middle-button presses but not a click on the scroller's empty padding", async () => {
     await using screen = await render(
       <div
         data-testid="timeline"
@@ -50,10 +50,23 @@ describe("attachTimelineViewport", () => {
     await userEvent.click(screen.getByTestId("timeline"), {
       position: { x: timeline.offsetWidth - 2, y: 150 },
     });
+    await userEvent.click(screen.getByTestId("timeline"), {
+      position: { x: 10, y: 150 },
+      button: "middle",
+    });
+
+    const link = document.createElement("a");
+    link.href = "#message";
+    timeline.append(link);
+    link.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 1, pointerType: "mouse" }),
+    );
 
     expect(navigations).toEqual([
-      { source: "pointer", onScrollbar: false },
-      { source: "pointer", onScrollbar: true },
+      { source: "pointer", startsScroll: false },
+      { source: "pointer", startsScroll: true },
+      { source: "pointer", startsScroll: true },
+      { source: "pointer", startsScroll: false },
     ]);
     viewport.dispose();
   });

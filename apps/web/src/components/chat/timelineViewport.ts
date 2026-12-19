@@ -47,7 +47,7 @@ export type TimelineScrollDirection = "up" | "down";
 export type TimelineNavigation =
   | { readonly source: "wheel"; readonly direction: TimelineScrollDirection }
   | { readonly source: "touch" }
-  | { readonly source: "pointer"; readonly onScrollbar: boolean }
+  | { readonly source: "pointer"; readonly startsScroll: boolean }
   | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
   | { readonly source: "scroll" }
   | { readonly source: "command"; readonly releasesFollow: boolean };
@@ -136,16 +136,19 @@ export function attachTimelineViewport(
       scrollNode.contains(selection.anchorNode)
     );
   };
-  // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
-  // also targets it, so only a press at its trailing edge counts.
+  // Scrollbar drags and middle-button autoscroll produce no wheel/touch events. The scroll
+  // node's own padding also targets it. Middle-clicking a link opens it instead of scrolling.
   const handlePointerDown = (event: PointerEvent) => {
     mouseHeld = event.button === 0 && event.pointerType === "mouse";
     emit({
       source: "pointer",
-      onScrollbar:
-        event.target === scrollNode &&
-        scrollNode.getBoundingClientRect().right - event.clientX <=
-          Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
+      startsScroll:
+        (event.button === 1 &&
+          isElementOfAnyWindow(event.target) &&
+          !event.target.closest("a[href]")) ||
+        (event.target === scrollNode &&
+          scrollNode.getBoundingClientRect().right - event.clientX <=
+            Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth)),
     });
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
@@ -284,7 +287,7 @@ export function navigationReleasesFollow(
     case "key":
       return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "pointer":
-      return navigation.onScrollbar ? viewport.contentScrollsUp() : viewport.awayFromEnd();
+      return navigation.startsScroll ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "touch":
       // Touch direction is not observable; an upward flick leaves the end
       // band within its first few events.
