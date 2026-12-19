@@ -6,6 +6,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
+  type ReactNode,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
   useEffect,
@@ -159,12 +160,18 @@ export function FloatingBotFeed({
   fadeRef,
   onGeometryChange,
   onGeometryFrame,
+  footer,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
   /** The feed fills a pane of the main window: the chat's type size, on the pane's surface. */
   readonly pane?: boolean;
+  /**
+   * Pane only. Pinned at the bottom with the jump pill above it, while the bubbles scroll behind
+   * it, so the feed and its scrollbar still span the whole pane.
+   */
+  readonly footer?: ReactNode;
   /**
    * The feed reopens on the place the reader left above the newest message, and comes down to a
    * message they send from it. For a panel that unmounts its feed when it closes.
@@ -198,7 +205,9 @@ export function FloatingBotFeed({
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   const pendingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
   const jumpingToLatestRef = useRef(false);
   const prependActiveRef = useRef(false);
@@ -290,10 +299,14 @@ export function FloatingBotFeed({
 
   const updateScrollFlags = useStableCallback((scroller: HTMLDivElement) => {
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    // Growing content and a shrinking viewport also move the end away, and the scroll event of
+    // the last stick can arrive before the resize that sticks again. Only scrolling up leaves it.
+    const scrolledUp = scroller.scrollTop < lastScrollTopRef.current;
+    lastScrollTopRef.current = scroller.scrollTop;
     if (distanceFromBottom <= 28) {
       jumpingToLatestRef.current = false;
       stickToBottomRef.current = true;
-    } else if (!jumpingToLatestRef.current) {
+    } else if (scrolledUp && !jumpingToLatestRef.current) {
       stickToBottomRef.current = false;
     }
 
@@ -586,12 +599,14 @@ export function FloatingBotFeed({
     triggerLoadEarlier,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-syncs scroll pinning and native glass bubble rects when streaming bubbles or panel height resize
+  const hasFooter = footer !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-syncs scroll pinning and native glass bubble rects when streaming bubbles, the footer or panel height resize
   useEffect(() => {
     const content = contentRef.current;
     const scroller = scrollRef.current;
     if (content === null || scroller === null) return;
-    const stopContent = observeResize(content, () => {
+    const footerElement = hasFooter ? footerRef.current : null;
+    const stopContent = observeResize(footerElement ? [content, footerElement] : content, () => {
       // A bubble that grows, as streamed text does, is followed at once: a glide would keep its
       // newest line under the fold.
       followTail(false);
@@ -615,7 +630,15 @@ export function FloatingBotFeed({
       stopScroller();
       endGlide();
     };
-  }, [scrollRef, updateScrollFlags, onGeometryChange, onGeometryFrame, followTail, endGlide]);
+  }, [
+    hasFooter,
+    scrollRef,
+    updateScrollFlags,
+    onGeometryChange,
+    onGeometryFrame,
+    followTail,
+    endGlide,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers upward infinite scroll automatically whenever the top sentinel enters the pre-fetch band
   useEffect(() => {
@@ -684,6 +707,24 @@ export function FloatingBotFeed({
     onGeometryChange();
   };
 
+  const jumpLatest = showJumpLatest ? (
+    <div
+      className={cn(
+        "pointer-events-none absolute inset-x-0 z-20 flex justify-center",
+        hasFooter ? "bottom-full mb-1.5" : "bottom-1.5",
+      )}
+    >
+      <button
+        type="button"
+        onClick={jumpToLatest}
+        className="pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-popover/92 px-2.5 py-1 text-3xs font-medium text-popover-foreground shadow-md backdrop-blur-md transition-opacity hover:opacity-95"
+      >
+        <ArrowDownIcon aria-hidden className="size-3" />
+        {gt`Latest`}
+      </button>
+    </div>
+  ) : null;
+
   return (
     <div
       data-floating-bot-feed-viewport=""
@@ -698,6 +739,7 @@ export function FloatingBotFeed({
         onPointerDown={handlePointerDown}
         className={cn(
           "floating-bot-feed flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text",
+          pane && "virtualized-scroll-fade",
           desktopPanel || pane || scrolledFromTop || showJumpLatest
             ? "pointer-events-auto"
             : "pointer-events-none",
@@ -765,20 +807,18 @@ export function FloatingBotFeed({
             {showWorking ? <FloatingBotWorkingBubble /> : null}
           </div>
         </div>
+        {hasFooter ? (
+          <div
+            ref={footerRef}
+            className="sticky bottom-0 z-10 flex max-h-3/5 shrink-0 flex-col bg-background"
+          >
+            {jumpLatest}
+            {footer}
+          </div>
+        ) : null}
       </div>
 
-      {showJumpLatest ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-20 flex justify-center">
-          <button
-            type="button"
-            onClick={jumpToLatest}
-            className="pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-popover/92 px-2.5 py-1 text-3xs font-medium text-popover-foreground shadow-md backdrop-blur-md transition-opacity hover:opacity-95"
-          >
-            <ArrowDownIcon aria-hidden className="size-3" />
-            {gt`Latest`}
-          </button>
-        </div>
-      ) : null}
+      {hasFooter ? null : jumpLatest}
     </div>
   );
 }

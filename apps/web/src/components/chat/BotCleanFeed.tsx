@@ -91,37 +91,9 @@ export function BotCleanFeed({
   );
   // Until the conversation arrives, an empty feed would read as a conversation not yet begun.
   const initializing = (syncing || detailLoading) && visibleTurnItems.length === 0;
-  return (
-    <div
-      ref={rootRef}
-      data-slot="bot-clean-feed"
-      className="flex min-h-0 flex-1 flex-col"
-      style={{ paddingBottom: contentInsetEndAdjustment }}
-    >
-      {threadDetailRef === null || initializing ? (
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner size="md" tone="muted" />
-        </div>
-      ) : (
-        <FloatingBotFeed
-          threadRef={threadDetailRef}
-          open
-          desktopPanel={false}
-          pane
-          optimisticMessages={sending}
-          // A run that waits for the user is not working. The dots go in the render that shows
-          // the request, in the composer or as the notice below: the feed loses its place at
-          // the end when it shrinks in one render and its viewport in the next.
-          working={isWorking && awaitingRequestId === null && !awaitsAnswerOnCard}
-          onPruneOptimisticMessages={ignore}
-          onExpandImage={onImageExpand}
-          onOpenFile={onFileOpen ?? ignore}
-          fadeRef={fadeRef}
-          onGeometryChange={ignore}
-          onGeometryFrame={ignore}
-        />
-      )}
-      <div className="chat-composer-lane scrollbar-gutter-both max-h-3/5 shrink-0 overflow-y-auto">
+  const footerLane = (
+    <>
+      <div className="chat-composer-lane scrollbar-gutter-both min-h-0 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
           {/* The timeline is where an approval is answered, so its cards are drawn here too. */}
           {pendingApprovals.map((approval) =>
@@ -158,6 +130,38 @@ export function BotCleanFeed({
           {footerStatus}
         </div>
       </div>
+      {/* ChatView's composer floats over the bottom of the pane. */}
+      <div aria-hidden className="shrink-0" style={{ height: contentInsetEndAdjustment }} />
+    </>
+  );
+  return (
+    <div ref={rootRef} data-slot="bot-clean-feed" className="flex min-h-0 flex-1 flex-col">
+      {threadDetailRef === null || initializing ? (
+        <>
+          <div className="flex flex-1 items-center justify-center">
+            <Spinner size="md" tone="muted" />
+          </div>
+          {footerLane}
+        </>
+      ) : (
+        <FloatingBotFeed
+          threadRef={threadDetailRef}
+          open
+          desktopPanel={false}
+          pane
+          optimisticMessages={sending}
+          // A run that waits for the user is not working. The dots go in the render that shows
+          // the request, in the composer or as the notice below.
+          working={isWorking && awaitingRequestId === null && !awaitsAnswerOnCard}
+          onPruneOptimisticMessages={ignore}
+          onExpandImage={onImageExpand}
+          onOpenFile={onFileOpen ?? ignore}
+          fadeRef={fadeRef}
+          onGeometryChange={ignore}
+          onGeometryFrame={ignore}
+          footer={footerLane}
+        />
+      )}
     </div>
   );
 }
