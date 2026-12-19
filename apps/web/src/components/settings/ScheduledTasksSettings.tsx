@@ -443,7 +443,7 @@ export function ScheduledTasksSettings(target: {
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
-    linkedActionsId?: string;
+    finalFocus?: () => boolean;
     template?: Partial<DraftState>;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
@@ -478,27 +478,33 @@ export function ScheduledTasksSettings(target: {
   if (linkedTask && linkedEnvironmentId !== undefined && openedLinkTaskId !== target.taskId) {
     setOpenedLinkTaskId(target.taskId);
     if (editor === null) {
+      const actionsId = taskActionsId(linkedEnvironmentId, linkedTask.id);
       setEditor({
         environmentId: linkedEnvironmentId,
         task: linkedTask,
-        linkedActionsId: taskActionsId(linkedEnvironmentId, linkedTask.id),
+        finalFocus: () => {
+          // Removing taskId remounts Settings, including on Back. Focus the replacement row
+          // after React commits so it scrolls into view.
+          queueMicrotask(() => {
+            const actions = document.getElementById(actionsId);
+            if (actions && !actions.matches(":disabled")) actions.focus();
+            else document.getElementById(section.id)?.focus();
+          });
+          return false;
+        },
       });
     }
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
   const closeEditor = async () => {
+    if (target.taskId !== undefined) {
+      await navigate({
+        to: "/settings/scheduled-tasks",
+        search: ({ taskId: _closed, ...rest }) => rest,
+        replace: true,
+      });
+    }
     setEditor(null);
-    if (target.taskId === undefined) return;
-    await navigate({
-      to: "/settings/scheduled-tasks",
-      search: ({ taskId: _closed, ...rest }) => rest,
-      replace: true,
-    });
-    // The thread link is behind Settings. Focus the row after navigation so it scrolls into view.
-    if (!editor?.linkedActionsId) return;
-    const actions = document.getElementById(editor.linkedActionsId);
-    if (actions && !actions.matches(":disabled")) actions.focus();
-    else document.getElementById(section.id)?.focus();
   };
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
@@ -581,7 +587,7 @@ export function ScheduledTasksSettings(target: {
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
-          linked={editor.linkedActionsId !== undefined}
+          finalFocus={editor.finalFocus}
           task={editor.task}
           template={editor.template}
           onClose={closeEditor}
@@ -1445,13 +1451,13 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
 }
 
 function ScheduledTaskEditorDialog({
-  linked,
+  finalFocus,
   initialEnvironmentId,
   task,
   template,
   onClose,
 }: {
-  readonly linked: boolean;
+  readonly finalFocus: (() => boolean) | undefined;
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly template?: Partial<DraftState> | undefined;
@@ -1468,7 +1474,7 @@ function ScheduledTaskEditorDialog({
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
-      <DialogPopup className="max-w-xl" {...(linked && { finalFocus: false })}>
+      <DialogPopup className="max-w-xl" {...(finalFocus && { finalFocus })}>
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
