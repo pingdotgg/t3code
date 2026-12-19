@@ -1345,6 +1345,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ).pipe(
             Effect.andThen(clearLearnedModels),
             Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+            Effect.andThen(Ref.set(lastLiveModelId, null)),
             Effect.andThen(invalidateEnrichmentCache),
           ),
         )

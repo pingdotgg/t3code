@@ -946,6 +946,31 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* Fiber.join(probedAgain);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
+
+        // The session switches back, then an explicit rediscovery must not revive the older model.
+        const switched = yield* waitForDefault("probe-default");
+        yield* coordinator.publishLiveConfiguration(
+          identity.instanceId,
+          normalizeAcpRegistryLiveConfiguration([], undefined, {
+            currentModelId: "probe-default",
+            availableModels: [
+              { modelId: "probe-default", name: "probe-default" },
+              { modelId: "project-model", name: "project-model" },
+            ],
+          }),
+        );
+        yield* Fiber.join(switched);
+        yield* instance.invalidateCaches ?? Effect.void;
+        const rediscovered = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.snapshot.refresh;
+        yield* Fiber.join(rediscovered);
+
+        expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
       }).pipe(Effect.provideService(Clock.Clock, clock));
     }),
   );
