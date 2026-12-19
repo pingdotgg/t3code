@@ -691,4 +691,14 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
     light-dark(var(--info-foreground), var(--diffs-modified-base))
   ) !important;
 }
+
+/* The library floats the hover comment button past the gutter's right edge, over the first
+   character of the line. Reserve its width in the number gutter and keep the button inside. */
+[data-column-number] {
+  padding-right: calc(1lh + 1ch);
+}
+
+[data-utility-button] {
+  margin-right: 0;
+}
 `;
