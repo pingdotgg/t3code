@@ -462,6 +462,7 @@ import {
   CouncilAskResult,
   CouncilBackforthInput,
   CouncilBackforthResult,
+  CouncilChangeNotice,
   CouncilEvent,
   CouncilGetSessionInput,
   CouncilHandoffInput,
@@ -479,6 +480,7 @@ import {
   CouncilResolveHandoffResult,
   CouncilSession,
   CouncilSessionSnapshot,
+  CouncilSubscribeInput,
 } from "./council.ts";
 import {
   WorkflowAnswerInput,
@@ -747,6 +749,7 @@ export const WS_METHODS = {
   councilGetSession: "council.getSession",
   councilListSessions: "council.listSessions",
   councilListEvents: "council.listEvents",
+  councilSubscribe: "council.subscribe",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
@@ -2707,6 +2710,13 @@ const WsCouncilListEventsRpc = Rpc.make(WS_METHODS.councilListEvents, {
   error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilSubscribeRpc = Rpc.make(WS_METHODS.councilSubscribe, {
+  payload: CouncilSubscribeInput,
+  success: CouncilChangeNotice,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsWorkflowsAboutRpc = Rpc.make(WS_METHODS.workflowsAbout, {
   payload: WorkflowRunsAboutInput,
   success: WorkflowRunsAbout,
@@ -2974,6 +2984,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsCouncilGetSessionRpc,
   WsCouncilListSessionsRpc,
   WsCouncilListEventsRpc,
+  WsCouncilSubscribeRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

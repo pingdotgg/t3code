@@ -3969,6 +3969,7 @@ const layerWsRpc = (
             councilStore
               .listEvents(input.sessionId, input.afterSequence)
               .pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilSubscribe]: (input) => councilStore.subscribeChanges(input),
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>

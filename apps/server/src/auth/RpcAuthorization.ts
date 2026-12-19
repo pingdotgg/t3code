@@ -153,6 +153,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.councilGetSession]: AuthOrchestrationReadScope,
   [WS_METHODS.councilListSessions]: AuthOrchestrationReadScope,
   [WS_METHODS.councilListEvents]: AuthOrchestrationReadScope,
+  [WS_METHODS.councilSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.secretsStorePasted]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,

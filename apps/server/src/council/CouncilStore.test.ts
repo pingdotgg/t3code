@@ -16,10 +16,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -723,6 +725,69 @@ describe("CouncilStore", () => {
           events.filter((event) => event.type === "session.status_changed").length,
           1,
         );
+      }).pipe(Effect.provide(Layer.fresh(makeTestLayer()))),
+  );
+
+  it.effect(
+    "publishes filtered change notices only after commit and skips rolled-back writes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* CouncilStore.CouncilStore;
+
+        const targetSessionId = CouncilSessionId.make("sub-s1");
+        const otherSessionId = CouncilSessionId.make("sub-s2");
+        const collectedFiber = yield* store
+          .subscribeChanges({ projectId: PROJECT_A, sessionId: targetSessionId })
+          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        yield* store.createSession({
+          sessionId: otherSessionId,
+          projectId: PROJECT_B,
+          hostThreadId: THREAD_HOST,
+          mode: "ask",
+          title: "Unrelated project",
+        });
+        yield* store.createSession({
+          sessionId: targetSessionId,
+          projectId: PROJECT_A,
+          hostThreadId: THREAD_HOST,
+          mode: "ask",
+          title: "Watched session",
+          initialHost: { participantId: CouncilParticipantId.make("sub-h1") },
+        });
+
+        yield* sql`
+          CREATE TRIGGER fail_sub_event_insert
+          BEFORE INSERT ON council_events
+          WHEN NEW.session_id = 'sub-s1' AND NEW.event_type = 'message.created'
+          BEGIN
+            SELECT RAISE(ABORT, 'event write rejected');
+          END
+        `;
+        const failedWrite = yield* Effect.exit(
+          store.appendMessage({
+            messageId: CouncilMessageId.make("sub-m-fail"),
+            sessionId: targetSessionId,
+            participantId: CouncilParticipantId.make("sub-h1"),
+            round: 0,
+            content: "rolled back",
+          }),
+        );
+        assert.isTrue(Exit.isFailure(failedWrite));
+
+        yield* store.transitionSession({
+          sessionId: targetSessionId,
+          toStatus: "running",
+          expectedRevision: 1,
+        });
+
+        const notices = Array.from(yield* Fiber.join(collectedFiber));
+        assert.deepStrictEqual(notices, [
+          { projectId: PROJECT_A, sessionId: targetSessionId, sequence: 2 },
+          { projectId: PROJECT_A, sessionId: targetSessionId, sequence: 3 },
+        ]);
       }).pipe(Effect.provide(Layer.fresh(makeTestLayer()))),
   );
 });

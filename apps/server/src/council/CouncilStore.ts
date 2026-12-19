@@ -1,5 +1,6 @@
 import {
   canTransitionCouncilSession,
+  type CouncilChangeNotice,
   CouncilEvent,
   CouncilEventId,
   type CouncilEventType,
@@ -14,6 +15,7 @@ import {
   CouncilSessionId,
   type CouncilSessionSnapshot,
   type CouncilSessionStatus,
+  type CouncilSubscribeInput,
   type CouncilAddFindingInput,
   type CouncilAddParticipantInput,
   type CouncilAppendMessageInput,
@@ -32,8 +34,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 export class CouncilSessionNotFoundError extends Schema.TaggedError<CouncilSessionNotFoundError>()(
   "CouncilSessionNotFoundError",
@@ -194,6 +198,9 @@ export class CouncilStore extends Context.Service<
       sessionId: CouncilSessionId,
       afterSequence?: number,
     ) => Effect.Effect<ReadonlyArray<CouncilEvent>, CouncilStoreError>;
+    readonly subscribeChanges: (
+      input?: CouncilSubscribeInput,
+    ) => Stream.Stream<CouncilChangeNotice>;
   }
 >()("t3/council/CouncilStore") {}
 
@@ -314,6 +321,25 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
+  const changes = yield* PubSub.sliding<CouncilChangeNotice>(256);
+
+  const withPublishedTransaction = <A, E, R>(
+    run: (notify: (notice: CouncilChangeNotice) => void) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      let pending: CouncilChangeNotice | undefined;
+      return sql
+        .withTransaction(
+          run((notice) => {
+            pending = notice;
+          }),
+        )
+        .pipe(
+          Effect.tap(() =>
+            pending === undefined ? Effect.void : PubSub.publish(changes, pending),
+          ),
+        );
+    });
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const nextId = (prefix: string) => Effect.map(random.uuidV7(), (id) => `${prefix}-${id}`);
@@ -598,66 +624,65 @@ const make = Effect.gen(function* () {
   const createSession = Effect.fn("CouncilStore.createSession")(function* (
     input: CouncilCreateSessionInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const normalizedKey = input.idempotencyKey ?? null;
-          const matchesExisting = Effect.fnUntraced(function* (
-            row: SessionRow,
-            reason: "duplicate_id" | "idempotency_key",
-            conflictId: string,
-          ) {
-            const coreMatches =
-              row.project_id === input.projectId &&
-              row.host_thread_id === input.hostThreadId &&
-              row.mode === input.mode &&
-              row.title === input.title &&
-              row.idempotency_key === normalizedKey &&
-              (input.sessionId === undefined || row.session_id === input.sessionId);
-            if (!coreMatches) {
-              return yield* new CouncilConflictError({ entity: "session", id: conflictId, reason });
-            }
-            if (input.initialHost !== undefined) {
-              const hosts = yield* sql<ParticipantRow>`
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const normalizedKey = input.idempotencyKey ?? null;
+        const matchesExisting = Effect.fnUntraced(function* (
+          row: SessionRow,
+          reason: "duplicate_id" | "idempotency_key",
+          conflictId: string,
+        ) {
+          const coreMatches =
+            row.project_id === input.projectId &&
+            row.host_thread_id === input.hostThreadId &&
+            row.mode === input.mode &&
+            row.title === input.title &&
+            row.idempotency_key === normalizedKey &&
+            (input.sessionId === undefined || row.session_id === input.sessionId);
+          if (!coreMatches) {
+            return yield* new CouncilConflictError({ entity: "session", id: conflictId, reason });
+          }
+          if (input.initialHost !== undefined) {
+            const hosts = yield* sql<ParticipantRow>`
                 SELECT
                   participant_id, session_id, role, provider_instance_id, model_id,
                   thread_id, status, created_at, updated_at
                 FROM council_participants
                 WHERE session_id = ${row.session_id} AND role = 'host'
               `;
-              if (hosts[0] === undefined || !hostMatches(hosts[0], input.initialHost)) {
-                return yield* new CouncilConflictError({
-                  entity: "session",
-                  id: conflictId,
-                  reason,
-                });
-              }
-            }
-            return yield* toSession(row);
-          });
-
-          if (input.sessionId !== undefined) {
-            const existing = yield* findSessionRow(input.sessionId);
-            if (existing !== undefined) {
-              return yield* matchesExisting(existing, "duplicate_id", input.sessionId);
+            if (hosts[0] === undefined || !hostMatches(hosts[0], input.initialHost)) {
+              return yield* new CouncilConflictError({
+                entity: "session",
+                id: conflictId,
+                reason,
+              });
             }
           }
-          if (normalizedKey !== null) {
-            const [existingByKey] = yield* sql<SessionRow>`
+          return yield* toSession(row);
+        });
+
+        if (input.sessionId !== undefined) {
+          const existing = yield* findSessionRow(input.sessionId);
+          if (existing !== undefined) {
+            return yield* matchesExisting(existing, "duplicate_id", input.sessionId);
+          }
+        }
+        if (normalizedKey !== null) {
+          const [existingByKey] = yield* sql<SessionRow>`
               SELECT
                 session_id, project_id, host_thread_id, mode, status, title, revision,
                 failure_reason, idempotency_key, created_at, updated_at
               FROM council_sessions
               WHERE project_id = ${input.projectId} AND idempotency_key = ${normalizedKey}
             `;
-            if (existingByKey !== undefined) {
-              return yield* matchesExisting(existingByKey, "idempotency_key", normalizedKey);
-            }
+          if (existingByKey !== undefined) {
+            return yield* matchesExisting(existingByKey, "idempotency_key", normalizedKey);
           }
+        }
 
-          const sessionId = input.sessionId ?? CouncilSessionId.make(yield* nextId("csess"));
-          const now = yield* nowIso;
-          yield* sql`
+        const sessionId = input.sessionId ?? CouncilSessionId.make(yield* nextId("csess"));
+        const now = yield* nowIso;
+        yield* sql`
             INSERT INTO council_sessions (
               session_id, project_id, host_thread_id, mode, status, title,
               revision, failure_reason, idempotency_key, created_at, updated_at
@@ -667,34 +692,35 @@ const make = Effect.gen(function* () {
               ${input.title}, 1, NULL, ${normalizedKey}, ${now}, ${now}
             )
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
+        const sessionSequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId,
+          eventType: "session.created",
+          payload: {
             sessionId,
-            eventType: "session.created",
-            payload: {
-              sessionId,
-              projectId: input.projectId,
-              hostThreadId: input.hostThreadId,
-              mode: input.mode,
-              title: input.title,
-            },
-            occurredAt: now,
-          });
+            projectId: input.projectId,
+            hostThreadId: input.hostThreadId,
+            mode: input.mode,
+            title: input.title,
+          },
+          occurredAt: now,
+        });
+        notify({ projectId: input.projectId, sessionId, sequence: sessionSequence });
 
-          if (input.initialHost !== undefined) {
-            const host = input.initialHost;
-            const participantId =
-              host.participantId ?? CouncilParticipantId.make(yield* nextId("cpart"));
-            const existingHost = yield* findParticipantRow(participantId);
-            if (existingHost !== undefined) {
-              return yield* new CouncilConflictError({
-                entity: "participant",
-                id: participantId,
-                reason: "duplicate_id",
-              });
-            }
-            const status = host.status ?? "pending";
-            yield* sql`
+        if (input.initialHost !== undefined) {
+          const host = input.initialHost;
+          const participantId =
+            host.participantId ?? CouncilParticipantId.make(yield* nextId("cpart"));
+          const existingHost = yield* findParticipantRow(participantId);
+          if (existingHost !== undefined) {
+            return yield* new CouncilConflictError({
+              entity: "participant",
+              id: participantId,
+              reason: "duplicate_id",
+            });
+          }
+          const status = host.status ?? "pending";
+          yield* sql`
               INSERT INTO council_participants (
                 participant_id, session_id, role, provider_instance_id, model_id,
                 thread_id, status, created_at, updated_at
@@ -705,27 +731,27 @@ const make = Effect.gen(function* () {
                 ${host.threadId ?? null}, ${status}, ${now}, ${now}
               )
             `;
-            yield* appendEvent({
-              eventId: input.hostEventId,
-              sessionId,
-              eventType: "participant.created",
-              payload: {
-                participantId,
-                role: "host",
-                providerInstanceId: host.providerInstanceId ?? null,
-                modelId: host.modelId ?? null,
-                threadId: host.threadId ?? null,
-                status,
-              },
-              occurredAt: now,
-            });
-          }
+          const hostSequence = yield* appendEvent({
+            eventId: input.hostEventId,
+            sessionId,
+            eventType: "participant.created",
+            payload: {
+              participantId,
+              role: "host",
+              providerInstanceId: host.providerInstanceId ?? null,
+              modelId: host.modelId ?? null,
+              threadId: host.threadId ?? null,
+              status,
+            },
+            occurredAt: now,
+          });
+          notify({ projectId: input.projectId, sessionId, sequence: hostSequence });
+        }
 
-          const created = yield* requireSessionRow(sessionId);
-          return yield* toSession(created);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("createSession")));
+        const created = yield* requireSessionRow(sessionId);
+        return yield* toSession(created);
+      }),
+    ).pipe(Effect.mapError(mapStorageError("createSession")));
   });
 
   const getSession = Effect.fn("CouncilStore.getSession")(function* (sessionId: CouncilSessionId) {
@@ -790,48 +816,47 @@ const make = Effect.gen(function* () {
   const transitionSession = Effect.fn("CouncilStore.transitionSession")(function* (
     input: CouncilTransitionSessionInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const current = yield* requireSessionRow(input.sessionId);
-          const nextFailureReason =
-            input.failureReason !== undefined ? input.failureReason : current.failure_reason;
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const current = yield* requireSessionRow(input.sessionId);
+        const nextFailureReason =
+          input.failureReason !== undefined ? input.failureReason : current.failure_reason;
 
-          if (input.eventId !== undefined) {
-            const replayed = yield* ensureIdempotentEvent({
-              eventId: input.eventId,
-              sessionId: input.sessionId,
-              eventType: "session.status_changed",
-              expectedPayload: {
-                toStatus: input.toStatus,
-                failureReason: nextFailureReason,
-              },
-            });
-            if (replayed) {
-              return yield* toSession(current);
-            }
+        if (input.eventId !== undefined) {
+          const replayed = yield* ensureIdempotentEvent({
+            eventId: input.eventId,
+            sessionId: input.sessionId,
+            eventType: "session.status_changed",
+            expectedPayload: {
+              toStatus: input.toStatus,
+              failureReason: nextFailureReason,
+            },
+          });
+          if (replayed) {
+            return yield* toSession(current);
           }
+        }
 
-          if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
-            return yield* new CouncilConflictError({
-              entity: "session",
-              id: input.sessionId,
-              reason: "revision_mismatch",
-            });
-          }
+        if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
+          return yield* new CouncilConflictError({
+            entity: "session",
+            id: input.sessionId,
+            reason: "revision_mismatch",
+          });
+        }
 
-          const from = current.status as CouncilSessionStatus;
-          if (!canTransitionCouncilSession(from, input.toStatus)) {
-            return yield* new CouncilInvalidTransitionError({
-              sessionId: input.sessionId,
-              from,
-              to: input.toStatus,
-            });
-          }
+        const from = current.status as CouncilSessionStatus;
+        if (!canTransitionCouncilSession(from, input.toStatus)) {
+          return yield* new CouncilInvalidTransitionError({
+            sessionId: input.sessionId,
+            from,
+            to: input.toStatus,
+          });
+        }
 
-          const nextRevision = current.revision + 1;
-          const now = yield* nowIso;
-          const updated = yield* sql<SessionRow>`
+        const nextRevision = current.revision + 1;
+        const now = yield* nowIso;
+        const updated = yield* sql<SessionRow>`
             UPDATE council_sessions
             SET
               status = ${input.toStatus},
@@ -843,88 +868,92 @@ const make = Effect.gen(function* () {
               session_id, project_id, host_thread_id, mode, status, title, revision,
               failure_reason, idempotency_key, created_at, updated_at
           `;
-          if (updated[0] === undefined) {
-            return yield* new CouncilConflictError({
-              entity: "session",
-              id: input.sessionId,
-              reason: "revision_mismatch",
-            });
-          }
-
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: input.sessionId,
-            eventType: "session.status_changed",
-            payload: {
-              toStatus: input.toStatus,
-              failureReason: nextFailureReason,
-            },
-            occurredAt: now,
+        if (updated[0] === undefined) {
+          return yield* new CouncilConflictError({
+            entity: "session",
+            id: input.sessionId,
+            reason: "revision_mismatch",
           });
-          return yield* toSession(updated[0]);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("transitionSession")));
+        }
+
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: input.sessionId,
+          eventType: "session.status_changed",
+          payload: {
+            toStatus: input.toStatus,
+            failureReason: nextFailureReason,
+          },
+          occurredAt: now,
+        });
+        const transitioned = yield* toSession(updated[0]);
+        notify({
+          projectId: transitioned.projectId,
+          sessionId: transitioned.sessionId,
+          sequence,
+        });
+        return transitioned;
+      }),
+    ).pipe(Effect.mapError(mapStorageError("transitionSession")));
   });
 
   const addParticipant = Effect.fn("CouncilStore.addParticipant")(function* (
     input: CouncilAddParticipantInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const providerInstanceId = input.providerInstanceId ?? null;
-          const modelId = input.modelId ?? null;
-          const threadId = input.threadId ?? null;
-          const status = input.status ?? "pending";
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const providerInstanceId = input.providerInstanceId ?? null;
+        const modelId = input.modelId ?? null;
+        const threadId = input.threadId ?? null;
+        const status = input.status ?? "pending";
 
-          if (input.participantId !== undefined) {
-            const existing = yield* findParticipantRow(input.participantId);
-            if (existing !== undefined) {
-              if (existing.session_id !== input.sessionId) {
-                return yield* new CouncilConflictError({
-                  entity: "participant",
-                  id: input.participantId,
-                  reason: "cross_session_reference",
-                });
-              }
-              const matches =
-                existing.role === input.role &&
-                existing.provider_instance_id === providerInstanceId &&
-                existing.model_id === modelId &&
-                existing.thread_id === threadId &&
-                (input.status === undefined || existing.status === input.status);
-              if (!matches) {
-                return yield* new CouncilConflictError({
-                  entity: "participant",
-                  id: input.participantId,
-                  reason: "duplicate_id",
-                });
-              }
-              return yield* toParticipant(existing);
+        if (input.participantId !== undefined) {
+          const existing = yield* findParticipantRow(input.participantId);
+          if (existing !== undefined) {
+            if (existing.session_id !== input.sessionId) {
+              return yield* new CouncilConflictError({
+                entity: "participant",
+                id: input.participantId,
+                reason: "cross_session_reference",
+              });
             }
+            const matches =
+              existing.role === input.role &&
+              existing.provider_instance_id === providerInstanceId &&
+              existing.model_id === modelId &&
+              existing.thread_id === threadId &&
+              (input.status === undefined || existing.status === input.status);
+            if (!matches) {
+              return yield* new CouncilConflictError({
+                entity: "participant",
+                id: input.participantId,
+                reason: "duplicate_id",
+              });
+            }
+            return yield* toParticipant(existing);
           }
+        }
 
-          yield* requireSessionRow(input.sessionId);
+        const sessionRow = yield* requireSessionRow(input.sessionId);
 
-          if (input.role === "host") {
-            const [existingHost] = yield* sql<{ readonly participant_id: string }>`
+        if (input.role === "host") {
+          const [existingHost] = yield* sql<{ readonly participant_id: string }>`
               SELECT participant_id FROM council_participants
               WHERE session_id = ${input.sessionId} AND role = 'host'
             `;
-            if (existingHost !== undefined) {
-              return yield* new CouncilConflictError({
-                entity: "participant",
-                id: input.sessionId,
-                reason: "multiple_hosts",
-              });
-            }
+          if (existingHost !== undefined) {
+            return yield* new CouncilConflictError({
+              entity: "participant",
+              id: input.sessionId,
+              reason: "multiple_hosts",
+            });
           }
+        }
 
-          const participantId =
-            input.participantId ?? CouncilParticipantId.make(yield* nextId("cpart"));
-          const now = yield* nowIso;
-          yield* sql`
+        const participantId =
+          input.participantId ?? CouncilParticipantId.make(yield* nextId("cpart"));
+        const now = yield* nowIso;
+        yield* sql`
             INSERT INTO council_participants (
               participant_id, session_id, role, provider_instance_id, model_id,
               thread_id, status, created_at, updated_at
@@ -934,25 +963,29 @@ const make = Effect.gen(function* () {
               ${modelId}, ${threadId}, ${status}, ${now}, ${now}
             )
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: input.sessionId,
-            eventType: "participant.created",
-            payload: {
-              participantId,
-              role: input.role,
-              providerInstanceId,
-              modelId,
-              threadId,
-              status,
-            },
-            occurredAt: now,
-          });
-          const created = yield* findParticipantRow(participantId);
-          return yield* toParticipant(created!);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("addParticipant")));
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: input.sessionId,
+          eventType: "participant.created",
+          payload: {
+            participantId,
+            role: input.role,
+            providerInstanceId,
+            modelId,
+            threadId,
+            status,
+          },
+          occurredAt: now,
+        });
+        notify({
+          projectId: sessionRow.project_id as ProjectId,
+          sessionId: input.sessionId,
+          sequence,
+        });
+        const created = yield* findParticipantRow(participantId);
+        return yield* toParticipant(created!);
+      }),
+    ).pipe(Effect.mapError(mapStorageError("addParticipant")));
   });
 
   const getParticipant = Effect.fn("CouncilStore.getParticipant")(function* (
@@ -979,39 +1012,38 @@ const make = Effect.gen(function* () {
   const updateParticipantStatus = Effect.fn("CouncilStore.updateParticipantStatus")(function* (
     input: CouncilUpdateParticipantStatusInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const current = yield* findParticipantRow(input.participantId);
-          if (current === undefined) {
-            return yield* new CouncilParticipantNotFoundError({
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const current = yield* findParticipantRow(input.participantId);
+        if (current === undefined) {
+          return yield* new CouncilParticipantNotFoundError({
+            participantId: input.participantId,
+          });
+        }
+        if (input.sessionId !== undefined && current.session_id !== input.sessionId) {
+          return yield* new CouncilConflictError({
+            entity: "participant",
+            id: input.participantId,
+            reason: "cross_session_reference",
+          });
+        }
+        if (input.eventId !== undefined) {
+          const replayed = yield* ensureIdempotentEvent({
+            eventId: input.eventId,
+            sessionId: current.session_id,
+            eventType: "participant.status_changed",
+            expectedPayload: {
               participantId: input.participantId,
-            });
+              status: input.status,
+            },
+          });
+          if (replayed) {
+            return yield* toParticipant(current);
           }
-          if (input.sessionId !== undefined && current.session_id !== input.sessionId) {
-            return yield* new CouncilConflictError({
-              entity: "participant",
-              id: input.participantId,
-              reason: "cross_session_reference",
-            });
-          }
-          if (input.eventId !== undefined) {
-            const replayed = yield* ensureIdempotentEvent({
-              eventId: input.eventId,
-              sessionId: current.session_id,
-              eventType: "participant.status_changed",
-              expectedPayload: {
-                participantId: input.participantId,
-                status: input.status,
-              },
-            });
-            if (replayed) {
-              return yield* toParticipant(current);
-            }
-          }
+        }
 
-          const now = yield* nowIso;
-          const [updated] = yield* sql<ParticipantRow>`
+        const now = yield* nowIso;
+        const [updated] = yield* sql<ParticipantRow>`
             UPDATE council_participants
             SET status = ${input.status}, updated_at = ${now}
             WHERE participant_id = ${input.participantId}
@@ -1019,20 +1051,26 @@ const make = Effect.gen(function* () {
               participant_id, session_id, role, provider_instance_id, model_id,
               thread_id, status, created_at, updated_at
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: current.session_id,
-            eventType: "participant.status_changed",
-            payload: {
-              participantId: input.participantId,
-              status: input.status,
-            },
-            occurredAt: now,
-          });
-          return yield* toParticipant(updated!);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("updateParticipantStatus")));
+        const sessionRow = yield* requireSessionRow(current.session_id);
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: current.session_id,
+          eventType: "participant.status_changed",
+          payload: {
+            participantId: input.participantId,
+            status: input.status,
+          },
+          occurredAt: now,
+        });
+        const participant = yield* toParticipant(updated!);
+        notify({
+          projectId: sessionRow.project_id as ProjectId,
+          sessionId: participant.sessionId,
+          sequence,
+        });
+        return participant;
+      }),
+    ).pipe(Effect.mapError(mapStorageError("updateParticipantStatus")));
   });
 
   const appendMessage = Effect.fn("CouncilStore.appendMessage")(function* (
@@ -1044,58 +1082,57 @@ const make = Effect.gen(function* () {
         reason: "must be a non-negative integer",
       });
     }
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const incomingMetadata = input.metadata ?? null;
-          if (input.messageId !== undefined) {
-            const [existing] = yield* sql<MessageRow>`
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const incomingMetadata = input.metadata ?? null;
+        if (input.messageId !== undefined) {
+          const [existing] = yield* sql<MessageRow>`
               SELECT message_id, session_id, participant_id, round, content, metadata_json, created_at
               FROM council_messages
               WHERE message_id = ${input.messageId}
             `;
-            if (existing !== undefined) {
-              const existingMetadata =
-                existing.metadata_json === null
-                  ? null
-                  : yield* decodeMessageMetadata(existing.metadata_json);
-              const matches =
-                existing.session_id === input.sessionId &&
-                existing.participant_id === input.participantId &&
-                existing.round === input.round &&
-                existing.content === input.content &&
-                sameJsonValue(existingMetadata, incomingMetadata);
-              if (!matches) {
-                return yield* new CouncilConflictError({
-                  entity: "message",
-                  id: input.messageId,
-                  reason: "duplicate_id",
-                });
-              }
-              return yield* toMessage(existing);
+          if (existing !== undefined) {
+            const existingMetadata =
+              existing.metadata_json === null
+                ? null
+                : yield* decodeMessageMetadata(existing.metadata_json);
+            const matches =
+              existing.session_id === input.sessionId &&
+              existing.participant_id === input.participantId &&
+              existing.round === input.round &&
+              existing.content === input.content &&
+              sameJsonValue(existingMetadata, incomingMetadata);
+            if (!matches) {
+              return yield* new CouncilConflictError({
+                entity: "message",
+                id: input.messageId,
+                reason: "duplicate_id",
+              });
             }
+            return yield* toMessage(existing);
           }
+        }
 
-          yield* requireSessionRow(input.sessionId);
-          const participant = yield* findParticipantRow(input.participantId);
-          if (participant === undefined) {
-            return yield* new CouncilParticipantNotFoundError({
-              participantId: input.participantId,
-            });
-          }
-          if (participant.session_id !== input.sessionId) {
-            return yield* new CouncilConflictError({
-              entity: "message",
-              id: input.participantId,
-              reason: "cross_session_reference",
-            });
-          }
+        const sessionRow = yield* requireSessionRow(input.sessionId);
+        const participant = yield* findParticipantRow(input.participantId);
+        if (participant === undefined) {
+          return yield* new CouncilParticipantNotFoundError({
+            participantId: input.participantId,
+          });
+        }
+        if (participant.session_id !== input.sessionId) {
+          return yield* new CouncilConflictError({
+            entity: "message",
+            id: input.participantId,
+            reason: "cross_session_reference",
+          });
+        }
 
-          const messageId = input.messageId ?? CouncilMessageId.make(yield* nextId("cmsg"));
-          const metadataJson =
-            incomingMetadata === null ? null : yield* encodeMessageMetadata(incomingMetadata);
-          const now = yield* nowIso;
-          yield* sql`
+        const messageId = input.messageId ?? CouncilMessageId.make(yield* nextId("cmsg"));
+        const metadataJson =
+          incomingMetadata === null ? null : yield* encodeMessageMetadata(incomingMetadata);
+        const now = yield* nowIso;
+        yield* sql`
             INSERT INTO council_messages (
               message_id, session_id, participant_id, round, content, metadata_json, created_at
             )
@@ -1104,26 +1141,30 @@ const make = Effect.gen(function* () {
               ${input.content}, ${metadataJson}, ${now}
             )
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: input.sessionId,
-            eventType: "message.created",
-            payload: {
-              messageId,
-              participantId: input.participantId,
-              round: input.round,
-            },
-            occurredAt: now,
-          });
-          const [created] = yield* sql<MessageRow>`
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: input.sessionId,
+          eventType: "message.created",
+          payload: {
+            messageId,
+            participantId: input.participantId,
+            round: input.round,
+          },
+          occurredAt: now,
+        });
+        notify({
+          projectId: sessionRow.project_id as ProjectId,
+          sessionId: input.sessionId,
+          sequence,
+        });
+        const [created] = yield* sql<MessageRow>`
             SELECT message_id, session_id, participant_id, round, content, metadata_json, created_at
             FROM council_messages
             WHERE message_id = ${messageId}
           `;
-          return yield* toMessage(created!);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("appendMessage")));
+        return yield* toMessage(created!);
+      }),
+    ).pipe(Effect.mapError(mapStorageError("appendMessage")));
   });
 
   const listMessages = Effect.fn("CouncilStore.listMessages")(function* (
@@ -1139,51 +1180,50 @@ const make = Effect.gen(function* () {
   const addFinding = Effect.fn("CouncilStore.addFinding")(function* (
     input: CouncilAddFindingInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const participantId = input.participantId ?? null;
-          const path = input.path ?? null;
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const participantId = input.participantId ?? null;
+        const path = input.path ?? null;
 
-          if (input.findingId !== undefined) {
-            const existing = yield* findFindingRow(input.findingId);
-            if (existing !== undefined) {
-              const matches =
-                existing.session_id === input.sessionId &&
-                existing.participant_id === participantId &&
-                existing.severity === input.severity &&
-                existing.path === path &&
-                existing.evidence === input.evidence &&
-                existing.proposed_fix === input.proposedFix;
-              if (!matches) {
-                return yield* new CouncilConflictError({
-                  entity: "finding",
-                  id: input.findingId,
-                  reason: "duplicate_id",
-                });
-              }
-              return yield* toFinding(existing);
-            }
-          }
-
-          yield* requireSessionRow(input.sessionId);
-          if (participantId !== null) {
-            const participant = yield* findParticipantRow(participantId);
-            if (participant === undefined) {
-              return yield* new CouncilParticipantNotFoundError({ participantId });
-            }
-            if (participant.session_id !== input.sessionId) {
+        if (input.findingId !== undefined) {
+          const existing = yield* findFindingRow(input.findingId);
+          if (existing !== undefined) {
+            const matches =
+              existing.session_id === input.sessionId &&
+              existing.participant_id === participantId &&
+              existing.severity === input.severity &&
+              existing.path === path &&
+              existing.evidence === input.evidence &&
+              existing.proposed_fix === input.proposedFix;
+            if (!matches) {
               return yield* new CouncilConflictError({
                 entity: "finding",
-                id: participantId,
-                reason: "cross_session_reference",
+                id: input.findingId,
+                reason: "duplicate_id",
               });
             }
+            return yield* toFinding(existing);
           }
+        }
 
-          const findingId = input.findingId ?? CouncilFindingId.make(yield* nextId("cfnd"));
-          const now = yield* nowIso;
-          yield* sql`
+        const sessionRow = yield* requireSessionRow(input.sessionId);
+        if (participantId !== null) {
+          const participant = yield* findParticipantRow(participantId);
+          if (participant === undefined) {
+            return yield* new CouncilParticipantNotFoundError({ participantId });
+          }
+          if (participant.session_id !== input.sessionId) {
+            return yield* new CouncilConflictError({
+              entity: "finding",
+              id: participantId,
+              reason: "cross_session_reference",
+            });
+          }
+        }
+
+        const findingId = input.findingId ?? CouncilFindingId.make(yield* nextId("cfnd"));
+        const now = yield* nowIso;
+        yield* sql`
             INSERT INTO council_findings (
               finding_id, session_id, participant_id, severity, path,
               evidence, proposed_fix, disposition, created_at, updated_at
@@ -1193,24 +1233,28 @@ const make = Effect.gen(function* () {
               ${path}, ${input.evidence}, ${input.proposedFix}, 'pending', ${now}, ${now}
             )
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: input.sessionId,
-            eventType: "finding.created",
-            payload: {
-              findingId,
-              participantId,
-              severity: input.severity,
-              path,
-              disposition: "pending",
-            },
-            occurredAt: now,
-          });
-          const created = yield* findFindingRow(findingId);
-          return yield* toFinding(created!);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("addFinding")));
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: input.sessionId,
+          eventType: "finding.created",
+          payload: {
+            findingId,
+            participantId,
+            severity: input.severity,
+            path,
+            disposition: "pending",
+          },
+          occurredAt: now,
+        });
+        notify({
+          projectId: sessionRow.project_id as ProjectId,
+          sessionId: input.sessionId,
+          sequence,
+        });
+        const created = yield* findFindingRow(findingId);
+        return yield* toFinding(created!);
+      }),
+    ).pipe(Effect.mapError(mapStorageError("addFinding")));
   });
 
   const listFindings = Effect.fn("CouncilStore.listFindings")(function* (
@@ -1226,37 +1270,36 @@ const make = Effect.gen(function* () {
   const updateFindingDisposition = Effect.fn("CouncilStore.updateFindingDisposition")(function* (
     input: CouncilUpdateFindingDispositionInput,
   ) {
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const current = yield* findFindingRow(input.findingId);
-          if (current === undefined) {
-            return yield* new CouncilFindingNotFoundError({ findingId: input.findingId });
+    return yield* withPublishedTransaction((notify) =>
+      Effect.gen(function* () {
+        const current = yield* findFindingRow(input.findingId);
+        if (current === undefined) {
+          return yield* new CouncilFindingNotFoundError({ findingId: input.findingId });
+        }
+        if (input.sessionId !== undefined && current.session_id !== input.sessionId) {
+          return yield* new CouncilConflictError({
+            entity: "finding",
+            id: input.findingId,
+            reason: "cross_session_reference",
+          });
+        }
+        if (input.eventId !== undefined) {
+          const replayed = yield* ensureIdempotentEvent({
+            eventId: input.eventId,
+            sessionId: current.session_id,
+            eventType: "finding.disposition_changed",
+            expectedPayload: {
+              findingId: input.findingId,
+              disposition: input.disposition,
+            },
+          });
+          if (replayed) {
+            return yield* toFinding(current);
           }
-          if (input.sessionId !== undefined && current.session_id !== input.sessionId) {
-            return yield* new CouncilConflictError({
-              entity: "finding",
-              id: input.findingId,
-              reason: "cross_session_reference",
-            });
-          }
-          if (input.eventId !== undefined) {
-            const replayed = yield* ensureIdempotentEvent({
-              eventId: input.eventId,
-              sessionId: current.session_id,
-              eventType: "finding.disposition_changed",
-              expectedPayload: {
-                findingId: input.findingId,
-                disposition: input.disposition,
-              },
-            });
-            if (replayed) {
-              return yield* toFinding(current);
-            }
-          }
+        }
 
-          const now = yield* nowIso;
-          const [updated] = yield* sql<FindingRow>`
+        const now = yield* nowIso;
+        const [updated] = yield* sql<FindingRow>`
             UPDATE council_findings
             SET disposition = ${input.disposition}, updated_at = ${now}
             WHERE finding_id = ${input.findingId}
@@ -1264,20 +1307,26 @@ const make = Effect.gen(function* () {
               finding_id, session_id, participant_id, severity, path,
               evidence, proposed_fix, disposition, created_at, updated_at
           `;
-          yield* appendEvent({
-            eventId: input.eventId,
-            sessionId: current.session_id,
-            eventType: "finding.disposition_changed",
-            payload: {
-              findingId: input.findingId,
-              disposition: input.disposition,
-            },
-            occurredAt: now,
-          });
-          return yield* toFinding(updated!);
-        }),
-      )
-      .pipe(Effect.mapError(mapStorageError("updateFindingDisposition")));
+        const sessionRow = yield* requireSessionRow(current.session_id);
+        const sequence = yield* appendEvent({
+          eventId: input.eventId,
+          sessionId: current.session_id,
+          eventType: "finding.disposition_changed",
+          payload: {
+            findingId: input.findingId,
+            disposition: input.disposition,
+          },
+          occurredAt: now,
+        });
+        const finding = yield* toFinding(updated!);
+        notify({
+          projectId: sessionRow.project_id as ProjectId,
+          sessionId: finding.sessionId,
+          sequence,
+        });
+        return finding;
+      }),
+    ).pipe(Effect.mapError(mapStorageError("updateFindingDisposition")));
   });
 
   const listEvents = Effect.fn("CouncilStore.listEvents")(function* (
@@ -1302,6 +1351,15 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const subscribeChanges = (input?: CouncilSubscribeInput) =>
+    Stream.fromPubSub(changes).pipe(
+      Stream.filter(
+        (notice) =>
+          (input?.projectId === undefined || notice.projectId === input.projectId) &&
+          (input?.sessionId === undefined || notice.sessionId === input.sessionId),
+      ),
+    );
+
   return CouncilStore.of({
     createSession,
     getSession,
@@ -1318,6 +1376,7 @@ const make = Effect.gen(function* () {
     listFindings,
     updateFindingDisposition,
     listEvents,
+    subscribeChanges,
   });
 });
 

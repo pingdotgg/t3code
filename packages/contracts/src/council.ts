@@ -534,3 +534,16 @@ export const CouncilListEventsInput = Schema.Struct({
   afterSequence: Schema.optional(NonNegativeInt),
 });
 export type CouncilListEventsInput = typeof CouncilListEventsInput.Type;
+
+export const CouncilSubscribeInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  sessionId: Schema.optional(CouncilSessionId),
+});
+export type CouncilSubscribeInput = typeof CouncilSubscribeInput.Type;
+
+export const CouncilChangeNotice = Schema.Struct({
+  projectId: ProjectId,
+  sessionId: CouncilSessionId,
+  sequence: PositiveInt,
+});
+export type CouncilChangeNotice = typeof CouncilChangeNotice.Type;
