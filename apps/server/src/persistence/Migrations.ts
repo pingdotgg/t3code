@@ -463,6 +463,11 @@ const migrationEntries = [
   ],
   [153, "WorkflowStepMessage", () => import("./Migrations/153_WorkflowStepMessage.ts")],
   [154, "ProviderTurnUsageIndex", () => import("./Migrations/154_ProviderTurnUsageIndex.ts")],
+  [
+    155,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/155_PendingMergeBackTransferIndex.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

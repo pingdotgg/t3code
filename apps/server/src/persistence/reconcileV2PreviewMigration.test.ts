@@ -134,6 +134,7 @@ describe("V2 preview upgrade", () => {
         [152, "ProjectionProjectsCreatedAsNewProject"],
         [153, "WorkflowStepMessage"],
         [154, "ProviderTurnUsageIndex"],
+        [155, "PendingMergeBackTransferIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -311,6 +312,7 @@ describe("V2 preview upgrade", () => {
         [152, "ProjectionProjectsCreatedAsNewProject"],
         [153, "WorkflowStepMessage"],
         [154, "ProviderTurnUsageIndex"],
+        [155, "PendingMergeBackTransferIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
