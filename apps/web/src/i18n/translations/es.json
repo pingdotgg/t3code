@@ -23142,15 +23142,32 @@
     " ",
     "served from prompt cache"
   ],
-  "35f0ba92f7950c77": [
-    "A las ",
+  "f2886d2022553a38": [
     {
+      "t": "b",
       "i": 1,
+      "c": "agentes corriendo en paralelo en tu pico"
+    },
+    ", el ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " a las ",
+    {
+      "i": 3,
       "v": "v"
     },
     "."
   ],
-  "0e5e5509d5990ada": "Solo tú.",
+  "0778baf94aa8bf81": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "agentes corriendo en paralelo en tu pico."
+    },
+    " Todos dirigidos por una sola persona."
+  ],
   "5476fa76d698965a": "DESDE UN SOLO PROMPT",
   "6b24057fd23925ad": "WORKTREES AISLADOS",
   "1d027b364552b4e1": "TÚ",

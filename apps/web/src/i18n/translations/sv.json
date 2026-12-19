@@ -22994,15 +22994,32 @@
     " ",
     "served from prompt cache"
   ],
-  "35f0ba92f7950c77": [
-    "Kl. ",
+  "f2886d2022553a38": [
     {
+      "t": "b",
       "i": 1,
+      "c": "agenter kördes parallellt vid din topp"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " kl. ",
+    {
+      "i": 3,
       "v": "v"
     },
     "."
   ],
-  "0e5e5509d5990ada": "Bara du.",
+  "0778baf94aa8bf81": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "agenter kördes parallellt vid din topp."
+    },
+    " Alla styrda av en person."
+  ],
   "5476fa76d698965a": "FRÅN EN ENDA PROMPT",
   "6b24057fd23925ad": "ISOLERADE WORKTREES",
   "1d027b364552b4e1": "DU",

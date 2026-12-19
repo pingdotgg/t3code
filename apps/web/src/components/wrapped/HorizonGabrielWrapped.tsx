@@ -1116,19 +1116,18 @@ function formatPeakParts(
   iso: string | null,
   timeZone: string,
 ): {
-  readonly isLateNight: boolean;
+  readonly shortDate: string;
   readonly weekdayDate: string;
   readonly timeStr: string;
 } | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
-  const hourStr = new Intl.DateTimeFormat("en-US", {
+  const shortDate = new Intl.DateTimeFormat("en-US", {
     timeZone,
-    hour: "numeric",
-    hour12: false,
+    month: "short",
+    day: "numeric",
   }).format(ms);
-  const hour = Number.parseInt(hourStr, 10) % 24;
   const weekdayDate = new Intl.DateTimeFormat("en-US", {
     timeZone,
     weekday: "short",
@@ -1142,7 +1141,7 @@ function formatPeakParts(
     hour: "numeric",
     minute: "2-digit",
   }).format(ms);
-  return { isLateNight: hour >= 0 && hour < 5, weekdayDate, timeStr };
+  return { shortDate, weekdayDate, timeStr };
 }
 
 function FleetBeat({ model, vp, copy }: BeatProps) {
@@ -1154,7 +1153,7 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
   const rw = Math.round(w - m * 2);
   const fleetHero = portrait ? hero : Math.round(hero * 0.86);
   const statNum = clamp(44, Math.min(w * 0.056, h * 0.092), 92);
-  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * 1.25;
+  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * (portrait ? 2.4 : 1.4);
   const peakParts = formatPeakParts(model.peakConcurrentAt, model.timeZone);
   const peakAxis = derivePeakAxis(model, w / 2, w, copy);
   const agentsLine = copy.agentsAtOnce(peakAgents);
@@ -1248,19 +1247,28 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
             <Count to={peakAgents} ms={200} dur={800} />
           </Mask>
         </div>
-        <p className="hz-statement hz-fade" style={{ marginTop: portrait ? 6 : 10, ...d(300) }}>
-          <b>{agentsLine}</b>{" "}
+        <p
+          className="hz-statement hz-fade"
+          style={{
+            marginTop: portrait ? 6 : 10,
+            maxWidth: portrait ? undefined : Math.max(380, Math.round(w - m * 2 - 260)),
+            ...d(300),
+          }}
+        >
           {peakAgents >= 2 ? (
-            <span style={{ color: "rgba(255,255,255,0.72)" }}>
-              {peakParts?.isLateNight ? (
-                <T>
-                  At <Var>{peakParts.timeStr}</Var>.
-                </T>
-              ) : (
-                <T>One of you.</T>
-              )}
-            </span>
-          ) : null}
+            peakParts ? (
+              <T>
+                <b>agents running in parallel at your peak</b>, on <Var>{peakParts.shortDate}</Var>{" "}
+                at <Var>{peakParts.timeStr}</Var>.
+              </T>
+            ) : (
+              <T>
+                <b>agents running in parallel at your peak.</b> All driven by one person.
+              </T>
+            )
+          ) : (
+            <b>{agentsLine}</b>
+          )}
         </p>
       </div>
 
@@ -1469,11 +1477,7 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
       >
         <span className="hz-mono" style={{ fontSize: labelSize, color: SKY }}>
           {peakParts
-            ? copy.peakAt(
-                peakParts.isLateNight
-                  ? peakParts.weekdayDate
-                  : `${peakParts.weekdayDate} · ${peakParts.timeStr.toUpperCase()}`,
-              )
+            ? copy.peakAt(`${peakParts.weekdayDate} · ${peakParts.timeStr.toUpperCase()}`)
             : peakAxis.pillLabel}
         </span>
         {!portrait ? (

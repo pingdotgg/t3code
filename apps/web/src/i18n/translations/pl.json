@@ -24819,15 +24819,32 @@
     " ",
     "served from prompt cache"
   ],
-  "35f0ba92f7950c77": [
-    "O ",
+  "f2886d2022553a38": [
     {
+      "t": "b",
       "i": 1,
+      "c": "agentów działało równolegle w szczycie"
+    },
+    ", ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " o ",
+    {
+      "i": 3,
       "v": "v"
     },
     "."
   ],
-  "0e5e5509d5990ada": "Jedna osoba.",
+  "0778baf94aa8bf81": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "agentów działało równolegle w szczycie."
+    },
+    " Wszystkimi kierowała jedna osoba."
+  ],
   "5476fa76d698965a": "Z JEDNEGO PROMPTU",
   "6b24057fd23925ad": "IZOLOWANE WORKTREE",
   "1d027b364552b4e1": "TY",

@@ -22854,15 +22854,33 @@
     " ",
     "served from prompt cache"
   ],
-  "35f0ba92f7950c77": [
-    "At ",
+  "f2886d2022553a38": [
     {
+      "t": "b",
       "i": 1,
+      "c": "agents running in parallel at your peak"
+    },
+    ", on ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "at ",
+    {
+      "i": 3,
       "v": "v"
     },
     "."
   ],
-  "0e5e5509d5990ada": "One of you.",
+  "0778baf94aa8bf81": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "agents running in parallel at your peak."
+    },
+    " All driven by one person."
+  ],
   "5476fa76d698965a": "FROM A SINGLE PROMPT",
   "6b24057fd23925ad": "ISOLATED WORKTREES",
   "1d027b364552b4e1": "YOU",
