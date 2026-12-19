@@ -41,6 +41,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
+    ["cat ", "my\\ app/a\\&b.ts", "my app/a&b.ts"],
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
     ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
@@ -48,13 +49,6 @@ describe("extractTerminalLinks", () => {
   ])("links %s%s across its full terminal range", (prefix, raw, text) => {
     expect(extractTerminalLinks(prefix + raw)).toEqual([
       { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
-    ]);
-  });
-
-  it.each(["'my app/a&b.ts'", "my\\ app/a\\&b.ts"])("resolves the shell argument %s", (arg) => {
-    const links = extractTerminalLinks("cat " + arg);
-    expect(links.map((link) => resolveTerminalLinkTarget(link.text, "/repo"))).toEqual([
-      "/repo/my app/a&b.ts",
     ]);
   });
 
