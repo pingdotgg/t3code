@@ -119,6 +119,45 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
+    );
+  });
+
   it("names a workflow by the model it runs on when the provider reports none", () => {
     const [workflow] = projectedSubagentsToRuntime([subagent({ model: null })]);
     expect(

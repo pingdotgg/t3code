@@ -71,8 +71,14 @@ export function resolveSubagentMetadata(
   resolve: MFunctionType = mFallback,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
+  // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog selection.
   const slug = input.provider
-    ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
+    ? (resolveSelectableModel(input.provider.driver, model, input.provider.models) ??
+      resolveSelectableModel(
+        input.provider.driver,
+        input.modelSelection?.model,
+        input.provider.models,
+      ))
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel

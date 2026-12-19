@@ -2089,6 +2089,24 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     },
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
+    models: Effect.succeed([
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "thought_level",
+              label: "Thinking",
+              type: "select",
+              role: "reasoning",
+              options: [{ id: "high", label: "High" }],
+            },
+          ],
+        },
+      },
+    ]),
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
   const finalizeGate = options?.finalizeGate;
@@ -4731,6 +4749,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(
           lastSubagent?.type === "subagent.updated" ? lastSubagent.subagent.model : null,
           "gemini-4-neon-high",
+        );
+        assert.deepEqual(
+          lastSubagent?.type === "subagent.updated" ? lastSubagent.subagent.modelSelection : null,
+          {
+            instanceId: ProviderInstanceId.make("antigravity-wake-test"),
+            model: "gemini-4-neon",
+            options: [{ id: "thought_level", value: "high" }],
+          },
         );
       }).pipe(Effect.provide(layerSession)),
   );
