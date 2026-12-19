@@ -274,11 +274,41 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
           }),
         );
       } else {
+        const awaitRefresh =
+          typeof request.payload === "object" &&
+          request.payload !== null &&
+          "awaitRefresh" in request.payload &&
+          request.payload.awaitRefresh === true;
         socket.send(
           encodeJson({
             _tag: "Exit",
             requestId: request.id,
-            exit: { _tag: "Success", value: summary },
+            exit: {
+              _tag: "Success",
+              value: awaitRefresh
+                ? summary
+                : {
+                    ...summary,
+                    buckets: [],
+                    sources: [
+                      {
+                        fingerprint: {
+                          hostId: "test",
+                          provider: "codex",
+                          resolvedHomePath: "/tmp",
+                          volumeId: "test",
+                        },
+                        status: "ok",
+                        scannedFiles: 0,
+                        skippedFiles: 0,
+                        malformedRecords: 0,
+                        distinctSessions: 0,
+                        message: null,
+                        refreshing: true,
+                      },
+                    ],
+                  },
+            },
           }),
         );
       }
@@ -438,6 +468,7 @@ describe("t3 usage", () => {
         sinceDay: "2026-09-01",
         untilDay: "2026-09-26",
         timeZone: "UTC",
+        awaitRefresh: true,
       });
       assert.deepEqual(
         requests.filter((r) => r._tag === "Request").map((r) => r.tag),
