@@ -80,7 +80,8 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
-import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { threadAttachmentViewPath } from "../../attachmentPaths.ts";
+import { attachmentRelativePath, createAttachmentId } from "../../attachmentStore.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -623,7 +624,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
       "/repos/api",
-      "/attachments",
       "../apps",
       "../lib",
       "/shared",
@@ -647,6 +647,24 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     });
     assert.isUndefined(bare.plugins);
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
+  });
+
+  it("does not grant a thread's Claude session the attachments of other threads", () => {
+    const otherThreadImage = NodePath.join(
+      "/attachments",
+      createAttachmentId("thread-b", ".png") ?? "",
+    );
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-thread-a",
+      resume: false,
+      cwd: "/workspace",
+      attachmentsDir: "/attachments",
+    });
+    const grantsOtherThreadImage = (options.additionalDirectories ?? []).some(
+      (directory) => !NodePath.relative(directory, otherThreadImage).startsWith(".."),
+    );
+    assert.isFalse(grantsOtherThreadImage);
   });
 
   it("makes a resumed Claude session wait for its MCP servers before the first request", () => {
@@ -1704,6 +1722,54 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reads the thread's own attachments without asking and asks for another thread's", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Read the attachment.");
+
+      const own = `${createAttachmentId(h.threadId, ".pdf")}.pdf`;
+      const ownResult = yield* h.claude.requestToolPermission({
+        toolName: "Read",
+        toolInput: { file_path: threadAttachmentViewPath(NodePath.join(h.attachmentsDir, own)) },
+        toolUseID: "tool-read-own-attachment",
+      });
+      assert.equal(ownResult?.behavior, "allow");
+
+      const other = `${createAttachmentId("thread-b", ".png")}.png`;
+      for (const { file, toolUseID, matchedAskRule } of [
+        { file: other, toolUseID: "tool-read-other-attachment", matchedAskRule: undefined },
+        {
+          file: own,
+          toolUseID: "tool-read-own-attachment-ask-rule",
+          matchedAskRule: { source: "userSettings" as const, toolName: "Read" },
+        },
+      ]) {
+        const decision = yield* h.claude
+          .requestToolPermission({
+            toolName: "Read",
+            toolInput: {
+              file_path: threadAttachmentViewPath(NodePath.join(h.attachmentsDir, file)),
+            },
+            toolUseID,
+            ...(matchedAskRule === undefined ? {} : { matchedAskRule }),
+          })
+          .pipe(Effect.forkScoped);
+        const first = yield* Effect.raceFirst(
+          h.harness
+            .awaitRequest((r) => String(r.id).includes(toolUseID))
+            .pipe(Effect.map((req) => ({ type: "request", req }) as const)),
+          Fiber.join(decision).pipe(
+            Effect.map((result) => ({ type: "decision", result }) as const),
+          ),
+        );
+        assert.equal(first.type, "request", `${toolUseID} was allowed without asking`);
+        if (first.type !== "request") return;
+        yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "decline" });
+        assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "handles full-access safety checks, AskUserQuestion, ExitPlanMode, and SDK resume dialog",
     () =>
@@ -2598,7 +2664,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             data: MINIMAL_PDF.toString("base64"),
           },
         } as const;
-        const notes = `\n\n[Attached image "diagram.png" is saved at: ${imagePath}]\n\n[Attached file "requirements.pdf" is saved at: ${documentPath}]`;
+        const notes = `\n\n[Attached image "diagram.png" is saved at: ${threadAttachmentViewPath(imagePath)}]\n\n[Attached file "requirements.pdf" is saved at: ${threadAttachmentViewPath(documentPath)}]`;
         const textBlock = { type: "text" as const, text: expectedText + notes };
         const expectedContent = command
           ? [
@@ -2737,7 +2803,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           );
           if (scenario === "text-only")
             assert.equal(sent, ultrathink ? "Ultrathink:\nContinue." : "Continue.");
-          else assert.include(encodeJsonString(sent), encodeJsonString(documentPath).slice(1, -1));
+          else
+            assert.include(
+              encodeJsonString(sent),
+              encodeJsonString(threadAttachmentViewPath(documentPath)).slice(1, -1),
+            );
         }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -3855,7 +3925,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.startTurn("$interrogate then $review then $implement the fixes", {
         attachments: [attachment],
       });
-      const note = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(h.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
+      const note = `\n\n[Attached file "requirements.pdf" is saved at: ${threadAttachmentViewPath(path.join(h.attachmentsDir, attachmentRelativePath(attachment)!))}]`;
       assert.deepEqual(h.claude.offers()[0]?.message.content, [
         {
           type: "text",

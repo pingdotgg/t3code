@@ -16,7 +16,7 @@ export function hasVersionedText(extension: string) {
 }
 
 // Current first, followed by older sidecars that must still be removed with the attachment.
-function textSidecars(path: string): [string, ...string[]] {
+export function attachmentTextSidecarPaths(path: string): [string, ...string[]] {
   const legacy = `${path}.txt`;
   const extension = NodePath.extname(path).toLowerCase();
   if (!hasVersionedText(extension)) return [legacy];
@@ -80,11 +80,37 @@ function textSidecars(path: string): [string, ...string[]] {
 }
 
 export function extractedTextPath(path: string) {
-  return textSidecars(path)[0];
+  return attachmentTextSidecarPaths(path)[0];
+}
+
+const THREAD_VIEWS_DIR = "threads";
+const ATTACHMENT_ID_THREAD_SEGMENT =
+  /^([a-z0-9_-]+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-[a-z0-9]{1,10})?$/i;
+
+/** The folder agents are pointed at: it holds links to one thread's attachments only. */
+export function threadAttachmentViewDir(attachmentsDir: string, threadSegment: string) {
+  return NodePath.join(NodePath.resolve(attachmentsDir), THREAD_VIEWS_DIR, threadSegment);
+}
+
+/** The per-thread link for a file stored flat in the attachments folder. */
+export function threadAttachmentViewPath(storedPath: string): string | null {
+  const fileName = NodePath.basename(storedPath);
+  const attachmentId = fileName.split(".", 1)[0] ?? "";
+  const segment = attachmentId.match(ATTACHMENT_ID_THREAD_SEGMENT)?.[1]?.toLowerCase();
+  return segment === undefined
+    ? null
+    : NodePath.join(threadAttachmentViewDir(NodePath.dirname(storedPath), segment), fileName);
 }
 
 export function attachmentStoragePaths(path: string) {
-  return [path, ...textSidecars(path)];
+  const stored = [path, ...attachmentTextSidecarPaths(path)];
+  return [
+    ...stored,
+    ...stored.flatMap((file) => {
+      const view = threadAttachmentViewPath(file);
+      return view === null ? [] : [view];
+    }),
+  ];
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {
