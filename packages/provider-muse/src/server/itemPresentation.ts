@@ -51,6 +51,31 @@ export function isMuseCommand(item: MuseItem) {
   return item.kind === "userShell" || /shell|bash|exec_command/i.test(item.tool ?? "");
 }
 
+export function museHookRunPresentation(
+  item: MuseItem,
+  status = museItemStatus(item),
+  terminal?: OrchestrationV2TurnItemStatus,
+): Extract<MuseToolPresentation, { type: "dynamic_tool" }> | undefined {
+  // Wait for the outcome so a silent success never leaves a running row behind.
+  if (status === "running") return undefined;
+  const output = [
+    item.reason || item.failureReason,
+    item.visibleOutput || item.text || item.summary?.join("\n") || item.result?.summary,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const outcome = item.runStatus ?? terminal ?? item.status;
+  if (status === "completed" && outcome === "completed" && !output.trim()) return undefined;
+  return {
+    status,
+    type: "dynamic_tool",
+    toolName: item.kind,
+    title: item.fallbackText || item.kind,
+    input: "",
+    output: output || outcome,
+  };
+}
+
 export function museToolPresentation(
   item: MuseItem,
   status = museItemStatus(item),

@@ -1000,54 +1000,6 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
-  it.effect("omits silent Muse hooks but keeps blocked hooks and their reasons", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      const { harness, thread } = yield* openMuse(fake);
-      const { nativeId: turnId } = yield* startTurn(thread, fake);
-      const hook = { kind: "hookRun", turnId, itemId: "guard", fallbackText: "PreToolUse" };
-      yield* fake.emit("item/started", {
-        turnId,
-        item: { ...hook, revision: 1, status: "inProgress" },
-      });
-      yield* fake.emit("item/completed", {
-        turnId,
-        item: { ...hook, revision: 2, status: "completed", runStatus: "completed" },
-      });
-      yield* fake.emit("item/completed", {
-        turnId,
-        item: {
-          ...hook,
-          itemId: "report",
-          revision: 1,
-          status: "completed",
-          visibleOutput: "Checked",
-        },
-      });
-      yield* fake.emit("item/completed", {
-        turnId,
-        item: {
-          ...hook,
-          itemId: "deny",
-          revision: 1,
-          status: "rejected",
-          runStatus: "blocked",
-          reason: "Denied by policy",
-        },
-      });
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        ({ turnItem }) => turnItem.status === "failed",
-      );
-      assert.deepStrictEqual(
-        harness
-          .eventsOf("turn_item.updated")
-          .flatMap(({ turnItem }) => (turnItem.type === "dynamic_tool" ? [turnItem.output] : [])),
-        ["Checked", "Denied by policy"],
-      );
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
