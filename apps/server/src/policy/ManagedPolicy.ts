@@ -9,7 +9,7 @@ import * as NodeModule from "node:module";
 import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -53,9 +53,10 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
 ) {
   if (policy.document === undefined) return null;
   const json = yield* encodeDocumentJson(policy.document).pipe(Effect.orDie);
-  const digest = yield* (yield* Crypto.Crypto)
-    .digest("SHA-256", new TextEncoder().encode(json))
-    .pipe(Effect.orDie);
+  const digest = yield* (yield* Digest.Digest).digest(
+    Digest.sha256,
+    new TextEncoder().encode(json),
+  );
   return {
     source: policy.path,
     organization: policy.document.organization,
@@ -69,16 +70,31 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
  */
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
-  capability: "webhookTasks" | "telemetry",
+  capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
 ): string | undefined {
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
+/** Links were once a setting; a policy that locked it off still switches them off. */
+const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  const retired = document.settings?.linkedEnvironmentsEnabled;
+  if (retired === undefined) return document;
+  const { linkedEnvironmentsEnabled: _retired, ...settings } = document.settings ?? {};
+  return {
+    ...document,
+    settings,
+    ...(retired.locked && retired.value === false
+      ? { limits: { linkedEnvironments: false, ...document.limits } }
+      : {}),
+  };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
-  document: ManagedPolicyDocument | undefined,
+  input: ManagedPolicyDocument | undefined,
 ) {
+  const document = input === undefined ? undefined : withRetiredLinksSetting(input);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
@@ -134,6 +150,9 @@ function summarizeLimits(
     webhookTasks,
     telemetry,
     browserCookieImport,
+    previewTunnel,
+    worktreeLayoutCommands,
+    linkedEnvironments,
     providers,
     updates,
   } = document.limits ?? {};
@@ -145,6 +164,9 @@ function summarizeLimits(
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
+    ...(previewTunnel === undefined ? {} : { previewTunnel }),
+    ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
+    ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
       : {
@@ -184,7 +206,10 @@ const make = Effect.gen(function* () {
   const policy = yield* Option.match(devPath, {
     onSome: load,
     onNone: () =>
-      readManagedPolicy(platform).pipe(
+      readManagedPolicy(platform, [
+        ...ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
+        "grok",
+      ]).pipe(
         Effect.flatMap((found) =>
           fromDocument(found?.source ?? managedPolicyPath(platform), found?.document),
         ),

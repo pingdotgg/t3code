@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts";
+import type { ComposerAttachmentUploadState } from "./composerAttachmentUploadQueue";
 
 const files = new Map<
   string,
@@ -59,6 +56,19 @@ vi.mock("expo-file-system", () => ({
       return files.get(this.uri)?.mimeType ?? "";
     }
 
+    get size(): number | null {
+      const entry = files.get(this.uri);
+      return entry && !entry.deleted
+        ? Math.floor((entry.base64.replace(/=+$/, "").length * 3) / 4)
+        : null;
+    }
+
+    async copy(destination: { readonly uri: string }): Promise<void> {
+      const entry = files.get(this.uri);
+      if (!entry) throw new Error("missing file");
+      files.set(destination.uri, { ...entry });
+    }
+
     async base64(): Promise<string> {
       const entry = files.get(this.uri);
       if (!entry || entry.deleted) {
@@ -98,7 +108,13 @@ vi.mock("expo-file-system", () => ({
 
     create(): void {}
   },
+  FileMode: { ReadOnly: "r", WriteOnly: "w" },
   Paths: { document: "file:///documents" },
+}));
+
+vi.mock("expo-crypto", () => ({
+  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
 }));
 
 vi.mock("./uuid", () => ({
@@ -106,6 +122,8 @@ vi.mock("./uuid", () => ({
 }));
 
 import { convertPastedImagesToAttachments } from "./composerImages";
+
+const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
 describe("native pasted image cleanup", () => {
   beforeEach(() => {
@@ -117,16 +135,22 @@ describe("native pasted image cleanup", () => {
     const uri = "content://media/external/images/media/42";
     files.set(uri, { base64: "aGVsbG8=", deleted: false, mimeType: "image/jpeg" });
 
-    const attachments = await convertPastedImagesToAttachments({ uris: [uri], existingCount: 0 });
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+    });
 
     expect(attachments).toEqual([
       expect.objectContaining({
         name: "pasted-image.jpeg",
         mimeType: "image/jpeg",
-        dataUrl: "data:image/jpeg;base64,aGVsbG8=",
-        previewUri: "data:image/jpeg;base64,aGVsbG8=",
+        fileUri: `${STORED}-pasted-image.jpeg`,
+        previewUri: `${STORED}-pasted-image.jpeg`,
+        contentDigest: "sha256:aGVsbG8=",
       }),
     ]);
+    expect(attachments[0]).not.toHaveProperty("dataUrl");
+    expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe("aGVsbG8=");
     expect(files.get(uri)?.deleted).toBe(false);
   });
 
@@ -135,72 +159,90 @@ describe("native pasted image cleanup", () => {
     files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });
     manipulator.state.sourceSize = { width: 100, height: 100 };
 
-    const attachments = await convertPastedImagesToAttachments({ uris: [uri], existingCount: 0 });
-
-    expect(attachments).toEqual([
-      expect.objectContaining({
-        name: "pasted-image.jpeg",
-        mimeType: "image/jpeg",
-        dataUrl: "data:image/jpeg;base64,cmVuZGVyZWQ=",
-        previewUri: "data:image/jpeg;base64,cmVuZGVyZWQ=",
-      }),
-    ]);
-    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
-    expect(files.get(uri)?.deleted).toBe(false);
-  });
-
-  it("removes the rendered JPEG when its bytes exceed the image limit", async () => {
-    const uri = "content://media/external/images/media/43";
-    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });
-    manipulator.state.sourceSize = { width: 100, height: 100 };
-    manipulator.state.renderedBase64 = "A".repeat(
-      Math.ceil((PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1) / 3) * 4,
-    );
-
-    const attachments = await convertPastedImagesToAttachments({ uris: [uri], existingCount: 0 });
-
-    expect(attachments).toEqual([]);
-    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
-    expect(files.get(uri)?.deleted).toBe(false);
-  });
-
-  it("converts owned files to data-backed previews and deletes the source", async () => {
-    const uri =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/id.png";
-    files.set(uri, { base64: "aGVsbG8=", deleted: false });
-
-    const attachments = await convertPastedImagesToAttachments({
+    const { attachments } = await convertPastedImagesToAttachments({
       uris: [uri],
       existingCount: 0,
     });
 
     expect(attachments).toEqual([
       expect.objectContaining({
-        dataUrl: "data:image/png;base64,aGVsbG8=",
-        previewUri: "data:image/png;base64,aGVsbG8=",
+        name: "pasted-image.jpeg",
+        mimeType: "image/jpeg",
+        fileUri: `${STORED}-pasted-image.jpeg`,
       }),
     ]);
-    expect(files.get(uri)?.deleted).toBe(true);
+    expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe("cmVuZGVyZWQ=");
+    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+    expect(files.get(uri)?.deleted).toBe(false);
   });
 
-  it("deletes rejected and overflow owned files without deleting user-owned files", async () => {
-    const rejected =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/bad.png";
-    const overflow =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/overflow.png";
-    const userOwned = "file:///private/var/mobile/photos/library.png";
-    files.set(rejected, { base64: "", deleted: false });
-    files.set(overflow, { base64: "aGVsbG8=", deleted: false });
-    files.set(userOwned, { base64: "aGVsbG8=", deleted: false });
+  it("stores owned pastes in an attachment file and deletes the source", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/id.png";
+    const gif =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/anim.gif";
+    files.set(uri, { base64: "aGVsbG8=", deleted: false });
+    files.set(gif, { base64: "R0lGODlh", deleted: false });
 
-    await convertPastedImagesToAttachments({
-      uris: [rejected, overflow, userOwned],
-      existingCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri, gif],
+      existingCount: 0,
     });
 
-    expect(files.get(rejected)?.deleted).toBe(true);
-    expect(files.get(overflow)?.deleted).toBe(true);
-    expect(files.get(userOwned)?.deleted).toBe(false);
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        fileUri: `${STORED}-pasted-image.png`,
+        previewUri: `${STORED}-pasted-image.png`,
+      }),
+      expect.objectContaining({ mimeType: "image/gif", fileUri: `${STORED}-pasted-image.gif` }),
+    ]);
+    expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe("aGVsbG8=");
+    expect(files.get(`${STORED}-pasted-image.gif`)?.base64).toBe("R0lGODlh");
+    expect(files.get(uri)?.deleted).toBe(true);
+    expect(files.get(gif)?.deleted).toBe(true);
+  });
+
+  it("preserves images over 2000px without resizing when resizeImages is false", async () => {
+    const header = new Uint8Array(24);
+    header.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    new DataView(header.buffer).setUint32(16, 1080);
+    new DataView(header.buffer).setUint32(20, 4000);
+    const pngBase64 = Buffer.from(header).toString("base64");
+    const uri = "content://media/external/images/media/44";
+    files.set(uri, { base64: pngBase64, deleted: false, mimeType: "image/png" });
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe(pngBase64);
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("converts HEIC without forcing a 2000px resize when resizeImages is false", async () => {
+    const uri = "content://media/external/images/media/45";
+    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });
+    manipulator.state.sourceSize = { width: 3024, height: 4032 };
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
+    const context = manipulator.manipulate.mock.results[0]?.value as {
+      resize: ReturnType<typeof vi.fn>;
+    };
+    expect(context.resize).not.toHaveBeenCalled();
   });
 });
 
@@ -232,25 +274,25 @@ describe("composerStripAttachments", () => {
 
   it("keeps media beside a document rather than dropping the whole strip", async () => {
     const { composerStripAttachments } = await import("./composerImages");
-    expect(composerStripAttachments([doc, image, video] as never).map((a) => a.id)).toEqual([
-      "img-1",
-      "vid-1",
-    ]);
+    expect(
+      composerStripAttachments([doc, image, video] as never, () => ({
+        status: "uploading",
+        progress: 0.5,
+      })).map((a) => a.id),
+    ).toEqual(["img-1", "vid-1"]);
   });
 
-  it("keeps oversized document-picked images visible while sending them as files", async () => {
-    const { composerStripAttachments, isComposerImageAttachment } =
-      await import("./composerImages");
-    const oversizedImage = {
-      ...video,
-      id: "large-image",
-      name: "large.png",
-      mimeType: "image/png",
-      fileUri: "file:///large.png",
-      sizeBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1,
-    };
-
-    expect(composerStripAttachments([oversizedImage])).toEqual([oversizedImage]);
-    expect(isComposerImageAttachment(oversizedImage)).toBe(false);
+  it("shows a document whose upload failed until its retry finishes", async () => {
+    const { composerStripAttachments } = await import("./composerImages");
+    const strip = (upload: ComposerAttachmentUploadState) =>
+      composerStripAttachments([doc, image] as never, (a) =>
+        a.id === "doc-1" ? upload : undefined,
+      ).map((a) => a.id);
+    expect(strip({ status: "failed", reason: "Service unavailable" })).toEqual(["doc-1", "img-1"]);
+    expect(strip({ status: "uploading", progress: 0.4, retrying: true })).toEqual([
+      "doc-1",
+      "img-1",
+    ]);
+    expect(strip({ status: "ready" })).toEqual(["img-1"]);
   });
 });

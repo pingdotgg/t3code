@@ -20,10 +20,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+} from "@t3tools/shared/model";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-import { catalogModelLabel } from "./ProviderDimensions.ts";
+import { modelLabel } from "./ProviderDimensions.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -71,8 +74,8 @@ export interface RunSettledReport {
 }
 
 type Properties = Readonly<Record<string, unknown>>;
-/** Maps a native model id to a vendor catalog label, or undefined to keep it out. */
-export type ModelLabeler = (model: string) => string | undefined;
+/** Maps a driver's native model id to the name analytics reports. */
+export type ModelLabeler = (driver: string, model: string) => string;
 
 const TERMINAL_STATUSES: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
   "completed",
@@ -106,13 +109,29 @@ function selectedEffort(selection: ModelSelection): string | undefined {
   return effort !== undefined && REPORTED_EFFORTS.has(effort) ? effort : undefined;
 }
 
+// Codex sends a tier id (its "fast" config shows up as "priority"); Claude has a fastMode toggle.
+const REPORTED_SERVICE_TIERS: ReadonlyMap<string, string> = new Map([
+  ["default", "standard"],
+  ["flex", "flex"],
+  ["fast", "fast"],
+  ["priority", "fast"],
+  ["ultrafast", "ultrafast"],
+]);
+
+function selectedServiceTier(selection: ModelSelection): string | undefined {
+  const tier = getModelSelectionStringOptionValue(selection, "serviceTier");
+  if (tier !== undefined) return REPORTED_SERVICE_TIERS.get(tier);
+  const fastMode = getModelSelectionBooleanOptionValue(selection, "fastMode");
+  return fastMode === undefined ? undefined : fastMode ? "fast" : "standard";
+}
+
 /**
  * Confirmed models across counted work. Unknown when any piece of work has no
  * reported model, unless two distinct models were already seen.
  */
 function modelObservation(
   models: ReadonlyArray<ReadonlyArray<string> | undefined>,
-  label: ModelLabeler,
+  label: (model: string) => string,
 ): Properties {
   const distinct = new Set(models.flatMap((entry) => entry ?? []));
   if (distinct.size > 1) return { mixedModels: true };
@@ -124,12 +143,13 @@ function modelObservation(
 
 function selectionProperties(
   context: ProviderTurnAnalyticsContext | undefined,
-  label: ModelLabeler,
+  label: (model: string) => string,
 ) {
   const selection = context?.modelSelection;
   return defined({
     model: selection === undefined ? undefined : label(selection.model),
     effort: selection === undefined ? undefined : selectedEffort(selection),
+    serviceTier: selection === undefined ? undefined : selectedServiceTier(selection),
     runtimeMode: context?.runtimeMode,
     interactionMode: context?.interactionMode,
     ...context?.origin,
@@ -153,10 +173,11 @@ function counters(usage: TurnTokenUsage | undefined): Properties {
 
 export function providerTurnProperties(
   report: ProviderTurnReport,
-  label: ModelLabeler,
+  labeler: ModelLabeler,
 ): Properties {
   const { providerTurn, context } = report;
   const usage = providerTurn.turnTokenUsage;
+  const label = (model: string) => labeler(report.driver, model);
   return defined({
     reportVersion: REPORT_VERSION,
     provider: report.driver,
@@ -242,7 +263,7 @@ const MAX_TRACKED_RUNS = 2048;
  * replaces its earlier copy, a settled run ignores late turns, and a run whose
  * initial attempt started before this process reports `lifecycleObserved: false`.
  */
-export class RequestUsageLedger {
+class RequestUsageLedger {
   private readonly open = new Map<RunId, RequestEntry>();
   private readonly settled = new Set<RunId>();
 
@@ -276,13 +297,15 @@ export class RequestUsageLedger {
     });
   }
 
-  settle(report: RunSettledReport, label: ModelLabeler): Properties | undefined {
+  settle(report: RunSettledReport, labeler: ModelLabeler): Properties | undefined {
     if (this.settled.has(report.runId)) return undefined;
     this.settled.add(report.runId);
     evictOldest(this.settled);
     const entry = this.open.get(report.runId);
     this.open.delete(report.runId);
     if (entry === undefined) return undefined;
+    const provider = entry.driver ?? "unknown";
+    const label = (model: string) => labeler(provider, model);
 
     const turns = [...entry.turns.values()];
     const root = turns.filter((turn) => !turn.child);
@@ -312,7 +335,7 @@ export class RequestUsageLedger {
 
     return defined({
       reportVersion: REPORT_VERSION,
-      provider: entry.driver ?? "unknown",
+      provider,
       requestKind: requestKind(entry.context?.origin),
       restartContinuation: entry.context?.restartContinuation === true ? true : undefined,
       terminalStatus: report.status,
@@ -382,8 +405,8 @@ export const layer = Layer.effect(
     const labeler = Effect.map(
       registry.getProviders,
       (providers): ModelLabeler =>
-        (model) =>
-          catalogModelLabel(providers, model),
+        (driver, model) =>
+          modelLabel(providers, driver, model),
     );
     return {
       runStarted: Effect.fn("ProviderTurnAnalytics.runStarted")((input) =>

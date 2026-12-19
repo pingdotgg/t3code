@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   createComposerImageThumbnail,
   isHeicImageFile,
@@ -33,31 +34,28 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
     let disposed = false;
     let localUrl: string | undefined;
     const cached = readComposerImageThumbnail(file);
-    if (
-      file.size <= MAX_COMPRESSIBLE_SOURCE_BYTES &&
-      !isHeicImageFile(file) &&
-      cached === undefined
-    ) {
+    if (file.size <= MAX_COMPRESSIBLE_SOURCE_BYTES && !isHeicImageFile(file) && !cached) {
       localUrl = URL.createObjectURL(file);
-      // oxlint-disable-next-line react/set-state-in-effect -- the blob URL is created and revoked by this effect
       setPreview({ file, src: localUrl });
     }
     if (cached === undefined) {
-      void createComposerImageThumbnail(file).then(async (thumbnail) => {
-        if (disposed) return;
-        if (!thumbnail) {
-          if (!localUrl) setPreview({ file, src: null });
-          return;
-        }
-        const image = new Image();
-        image.src = thumbnail;
-        try {
-          await image.decode();
-          if (!disposed) setPreview({ file, src: thumbnail });
-        } catch {
-          // Keep the local preview if the thumbnail cannot be decoded.
-        }
-      });
+      void createComposerImageThumbnail(file, { resize: readResizeImageAttachments() }).then(
+        async (thumbnail) => {
+          if (disposed) return;
+          if (!thumbnail) {
+            if (!localUrl) setPreview({ file, src: null });
+            return;
+          }
+          const image = new Image();
+          image.src = thumbnail;
+          try {
+            await image.decode();
+            if (!disposed) setPreview({ file, src: thumbnail });
+          } catch {
+            // Keep the local preview if the thumbnail cannot be decoded.
+          }
+        },
+      );
     }
     return () => {
       disposed = true;
@@ -66,17 +64,20 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
   }, [file]);
 
   return src && failedSrc !== src ? (
-    <img
-      ref={(image) => {
-        if (image?.complete && image.naturalWidth > 0) setLoadedSrc(src);
-      }}
-      src={src}
-      alt={alt}
-      onLoad={() => setLoadedSrc(src)}
-      onError={() => setFailedSrc(src)}
-      className={cn(className, loadedSrc !== src && "invisible")}
-    />
-  ) : src === undefined ? null : (
+    <span className="relative block size-full">
+      {loadedSrc !== src && fallback}
+      <img
+        ref={(image) => {
+          if (image?.complete && image.naturalWidth > 0) setLoadedSrc(src);
+        }}
+        src={src}
+        alt={alt}
+        onLoad={() => setLoadedSrc(src)}
+        onError={() => setFailedSrc(src)}
+        className={cn(className, loadedSrc !== src && "invisible absolute inset-0")}
+      />
+    </span>
+  ) : (
     fallback
   );
 });

@@ -1,4 +1,8 @@
-import type { PullRequestCheck } from "@t3tools/contracts";
+import type {
+  PullRequestCheck,
+  PullRequestCheckStatus,
+  PullRequestChecksState,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -36,9 +40,18 @@ function isAtLeastAsNew(candidate: string | null, kept: string | null): boolean 
   );
 }
 
-export function sortChecks(
-  checks: ReadonlyArray<PullRequestCheck>,
-): ReadonlyArray<PullRequestCheck> {
+export function rollupCheckStatuses(
+  statuses: ReadonlyArray<PullRequestCheckStatus>,
+): PullRequestChecksState | null {
+  if (statuses.length === 0) return null;
+  if (statuses.includes("failure") || statuses.includes("cancelled")) return "failing";
+  if (statuses.includes("pending") || statuses.includes("action-required")) return "pending";
+  return statuses.includes("success") ? "passing" : null;
+}
+
+export function sortChecks<Check extends PullRequestCheck>(
+  checks: ReadonlyArray<Check>,
+): ReadonlyArray<Check> {
   return checks.toSorted(
     (a, b) =>
       Number(b.status === "failure" || b.status === "cancelled") -
@@ -50,15 +63,15 @@ export function sortChecks(
  * Rollups repeat checks during reruns or overlapping runs, and checks carry no ids.
  * Identify checks by workflow plus name because different workflows may share job names.
  */
-export function dedupeChecks(
+export function dedupeChecks<Check extends PullRequestCheck>(
   entries: ReadonlyArray<{
-    readonly check: PullRequestCheck;
+    readonly check: Check;
     readonly workflowName: string | null;
     readonly at: string | null;
     // Hosts with one-second timestamps can date a final and an earlier status alike.
     readonly sequence?: number;
   }>,
-): ReadonlyArray<PullRequestCheck> {
+): ReadonlyArray<Check> {
   const newestByCheck = new Map<string, (typeof entries)[number]>();
   for (const entry of entries) {
     const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);

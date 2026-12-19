@@ -51,10 +51,13 @@ export function idleCompactionWindow(
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
   if (!isListedThreadLineage(thread.lineage)) return null;
-  const latestRun = runs.reduce<(typeof runs)[number] | null>(
-    (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
-    null,
-  );
+  // A removed or steered queued message leaves a cancelled run that never started.
+  const latestRun = runs
+    .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
+    .reduce<(typeof runs)[number] | null>(
+      (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
+      null,
+    );
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
@@ -68,12 +71,15 @@ export function idleCompactionWindow(
         transfer.targetThreadId === thread.id &&
         transfer.status === "pending",
     ) ||
-    // Background work reports into the next turn; compaction would swallow it.
+    // Background work reports into the next turn; compaction would swallow it. A delegated
+    // child's result arrives later as its own message, so it does not count.
     derivePendingBackgroundWork({
       latestRun,
       runs,
       providerThreads,
-      turnItems,
+      turnItems: turnItems.filter(
+        (item) => item.type !== "subagent" || item.origin !== "app_owned",
+      ),
       activeProviderThreadId: thread.activeProviderThreadId,
     }).length > 0
   )
@@ -86,7 +92,9 @@ export function idleCompactionWindow(
     providerThread?.driver !== "claudeAgent" ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
-    latestRun.providerInstanceId !== thread.providerInstanceId
+    latestRun.providerInstanceId !== thread.providerInstanceId ||
+    // The prompt cache is per model, so compacting on a newly selected model reads cold.
+    latestRun.modelSelection.model !== thread.modelSelection.model
   )
     return null;
   const usages = providerTurns
