@@ -760,7 +760,7 @@ function tidyMarkdown(markdown: string): string {
 
 export function serializeRenderedMarkdownFragment(
   container: Node,
-  options?: { readonly fenceCodeBlocks?: boolean },
+  options?: { readonly fenceCodeBlocks?: boolean; readonly codeBlockLanguage?: string | null },
 ): string {
   const previous = fenceCodeBlocks;
   fenceCodeBlocks = options?.fenceCodeBlocks === true;
@@ -768,8 +768,11 @@ export function serializeRenderedMarkdownFragment(
     const codeBlock = soleCodeBlock(container);
     if (codeBlock) {
       if (fenceCodeBlocks) {
+        // A range inside the block's wrapper clones the pre without the wrapper's language.
         const language =
-          codeBlock.closest("[data-language]")?.getAttribute("data-language") ?? null;
+          codeBlock.closest("[data-language]")?.getAttribute("data-language") ??
+          options?.codeBlockLanguage ??
+          null;
         return serializeCodeBlockToMarkdown(codeBlock.textContent ?? "", language).trimEnd();
       }
       return (codeBlock.textContent ?? "").replace(/\n$/, "");
@@ -1482,6 +1485,8 @@ function serializeRangeToMarkdownPayload(
   }
   const text = serializeRenderedMarkdownFragment(container, {
     fenceCodeBlocks: options?.preserveCodeFormatting === true,
+    codeBlockLanguage:
+      ancestorElement?.closest("[data-language]")?.getAttribute("data-language") ?? null,
   });
   if (!text) return null;
   return { text, html: sanitizedHtmlFrom(container) };
