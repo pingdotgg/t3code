@@ -619,6 +619,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Archived threads matching the query by title or message content. */
+    archivedThreadItems?: ReadonlyArray<CommandPaletteActionItem>;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -744,7 +746,8 @@ export function filterCommandPaletteGroups(
     if (items.length > 0) groups.push({ ...group, items });
   }
 
-  if (messageItems.length === 0) return groups;
+  const archivedItems = searchesEverything ? (input.archivedThreadItems ?? []) : [];
+  if (messageItems.length === 0 && archivedItems.length === 0) return groups;
   const listed = new Set(
     [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
@@ -752,6 +755,12 @@ export function filterCommandPaletteGroups(
   const otherMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
+  const shownAfterMessages = new Set([
+    ...listed,
+    ...phrases.map((item) => item.value),
+    ...otherMessages.map((item) => item.value),
+  ]);
+  const visibleArchived = archivedItems.filter((item) => !shownAfterMessages.has(item.value));
   const label = resolve(msg("In messages"));
   return [
     ...wholeNames,
@@ -759,6 +768,9 @@ export function filterCommandPaletteGroups(
     ...groups,
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]
+      : []),
+    ...(visibleArchived.length > 0
+      ? [{ value: "threads-archived", label: resolve(msg("Archived")), items: visibleArchived }]
       : []),
   ];
 }

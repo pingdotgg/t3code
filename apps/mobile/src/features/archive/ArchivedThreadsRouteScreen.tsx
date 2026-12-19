@@ -3,6 +3,12 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { useFocusEffect } from "@react-navigation/native";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useThreadSearch } from "../../state/queries";
+import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCallback, useMemo, useState } from "react";
 
 import { useEnvironments } from "../../state/environments";
@@ -18,6 +24,7 @@ import {
 } from "./useArchivedThreadSnapshots";
 
 export function ArchivedThreadsRouteScreen() {
+  const selectDetail = useSelectWorkspaceDetail();
   const { environments: allEnvironments } = useEnvironments();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -61,6 +68,19 @@ export function ArchivedThreadsRouteScreen() {
     [environments],
   );
   const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
+  const archivedMessageSearch = useThreadSearch(environmentIds, searchQuery, {
+    archivedOnly: true,
+  });
+  const messageMatchByKey = useMemo(
+    () =>
+      new Map<string, EnvironmentThreadSearchMatch>(
+        archivedMessageSearch.matches.map((match) => [
+          scopedThreadKey(match.environmentId, match.threadId),
+          match,
+        ]),
+      ),
+    [archivedMessageSearch.matches],
+  );
   const groups = useMemo(
     () =>
       buildArchivedThreadGroups({
@@ -69,9 +89,32 @@ export function ArchivedThreadsRouteScreen() {
         environmentId: activeSelectedEnvironmentId,
         searchQuery,
         sortOrder,
+        messageMatchByKey,
       }),
-    [activeSelectedEnvironmentId, environmentLabels, searchQuery, snapshots, sortOrder],
+    [
+      activeSelectedEnvironmentId,
+      environmentLabels,
+      messageMatchByKey,
+      searchQuery,
+      snapshots,
+      sortOrder,
+    ],
   );
+  const handleOpenThread = (
+    thread: EnvironmentThreadShell,
+    match: EnvironmentThreadSearchMatch | undefined,
+  ) => {
+    if (match?.messageId) {
+      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), match.messageId);
+    }
+    selectDetail({
+      name: "Thread",
+      params: {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      },
+    });
+  };
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {
     refreshArchivedThreadsForEnvironment(thread.environmentId);
   };
@@ -90,6 +133,9 @@ export function ArchivedThreadsRouteScreen() {
       error={error}
       groups={groups}
       isLoading={isLoading}
+      isSearchingMessages={archivedMessageSearch.isPending}
+      messageMatchByKey={messageMatchByKey}
+      onOpenThread={handleOpenThread}
       onDeleteThread={confirmDeleteThread}
       onEnvironmentChange={setSelectedEnvironmentId}
       onRefresh={refresh}

@@ -15,7 +15,8 @@ import {
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { threadOpens } from "../../state/threadOpens";
 
 export type ArchivedThreadSortOrder = "newest" | "oldest";
@@ -41,6 +42,7 @@ export function buildArchivedThreadGroups(input: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
   readonly sortOrder: ArchivedThreadSortOrder;
+  readonly messageMatchByKey?: ReadonlyMap<string, EnvironmentThreadSearchMatch>;
 }): ReadonlyArray<ArchivedThreadGroup> {
   const query = input.searchQuery.trim().toLocaleLowerCase();
   const foldedQuery = foldSearchQuery(input.searchQuery);
@@ -70,15 +72,26 @@ export function buildArchivedThreadGroups(input: {
         matchesQuery(project.title, query) ||
         matchesQuery(projectSearchPathTerm(project.workspaceRoot), query) ||
         matchesQuery(environmentLabel, query);
-      // Threads match as in every other thread search; the list keeps its own order.
+      // Threads match as in every other thread search; message hits also pass through.
+      const messageMatchByKey = input.messageMatchByKey;
       const matchingThreads = groupMatches
         ? projectThreads
-        : rankSearchItems(projectThreads, (thread, options) =>
-            scoreThreadSearch(foldedQuery, threadOpens.subject(thread, null), 0, {
-              ...options,
-              picks: false,
-            }),
-          ).map(({ item }) => item);
+        : (() => {
+            const titleMatched = rankSearchItems(projectThreads, (thread, options) =>
+              scoreThreadSearch(foldedQuery, threadOpens.subject(thread, null), 0, {
+                ...options,
+                picks: false,
+              }),
+            ).map(({ item }) => item);
+            if (!messageMatchByKey || messageMatchByKey.size === 0) return titleMatched;
+            const seen = new Set(titleMatched.map((thread) => thread.id));
+            const contentMatched = projectThreads.filter(
+              (thread) =>
+                !seen.has(thread.id) &&
+                messageMatchByKey.has(scopedThreadKey(thread.environmentId, thread.id)),
+            );
+            return [...titleMatched, ...contentMatched];
+          })();
 
       if (matchingThreads.length === 0) {
         continue;

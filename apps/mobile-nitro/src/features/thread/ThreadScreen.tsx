@@ -165,6 +165,7 @@ import {
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
   showThreadHostPressureNote,
@@ -540,7 +541,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
+  const isArchivedThread = shell !== null && shell.archivedAt !== null;
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
+  const [unarchivingThread, setUnarchivingThread] = useState(false);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(environmentId) &&
@@ -701,7 +704,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
-  const hasComposer = !isProviderSubagent && !handoffClosesComposer;
+  const hasComposer = !isProviderSubagent && !handoffClosesComposer && !isArchivedThread;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
@@ -1438,6 +1441,55 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     }
               }
             />
+          </View>
+        ) : isArchivedThread && shell ? (
+          <View
+            layout={{
+              position: "absolute",
+              left: contentSides.left + 12,
+              right: contentSides.right + 12,
+              bottom: insets.bottom + 8,
+              gap: 8,
+              padding: 12,
+              borderWidth: 1,
+            }}
+            style={{
+              background: theme.screen,
+              borderColor: theme.borderSubtle,
+              cornerRadius: 12,
+            }}
+          >
+            <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
+              {m(msg("This thread is archived"))}
+            </Text>
+            <Text fontSize={14} color={theme.secondary}>
+              {m(msg("Restore it to continue the conversation."))}
+            </Text>
+            {readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ? (
+              <Button
+                label={unarchivingThread ? m(msg("Working…")) : m(msg("Unarchive"))}
+                compact
+                disabled={unarchivingThread}
+                onPress={() => {
+                  setUnarchivingThread(true);
+                  void runAtomCommand(
+                    appAtomRegistry,
+                    threadEnvironment.unarchive,
+                    { environmentId, input: { threadId: shell.id } },
+                    { reportFailure: false },
+                  )
+                    .then((result) => {
+                      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+                      const failure = squashAtomCommandFailure(result);
+                      void showAlert(
+                        m(msg("Failed to unarchive thread")),
+                        failure instanceof Error ? failure.message : m(msg("Try again.")),
+                      );
+                    })
+                    .finally(() => setUnarchivingThread(false));
+                }}
+              />
+            ) : null}
           </View>
         ) : handoffClosesComposer && shell ? (
           <View

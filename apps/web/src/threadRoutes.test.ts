@@ -218,4 +218,29 @@ describe("threadRoutes", () => {
       }),
     ).toBe("loading");
   });
+
+  it("opens an archived unlisted thread when allowArchived is true", () => {
+    const projection = makeThreadProjectionFixture();
+    const archivedDetail = {
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      status: "live" as const,
+      data: Option.some({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
+        },
+      }),
+    };
+    expect(
+      resolveThreadRouteRenderState({
+        bootstrapComplete: true,
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        unlistedThreadDetail: archivedDetail,
+        draftThreadExists: false,
+        allowArchived: true,
+      }),
+    ).toBe("ready");
+  });
 });

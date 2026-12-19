@@ -68,7 +68,19 @@ vi.mock("../../state/presentation", () => ({
   useEnvironmentConnection: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+vi.mock("../../state/server", () => ({
+  environmentServerConfigsAtom: Atom.make(new Map()),
+  serverEnvironment: { hiddenThreadTagsAtom: () => Atom.make(null) },
+}));
+vi.mock("../../state/threads", () => ({
+  environmentThreadShells: {
+    hiddenThreadKeysAtom: Atom.make(new Set<string>()),
+    threadRefsAtom: Atom.make([]),
+    anyEnvironmentHidingAtom: Atom.make(false),
+  },
+  olderSettledThreads: {},
+  threadFamilies: {},
+}));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),

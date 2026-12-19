@@ -59,6 +59,7 @@ import { ThreadToolOverrides } from "./agentTools.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
+  OrchestrationThreadSearchMatch,
 } from "./threadSearch.ts";
 import {
   OrchestrationGetFullThreadDiffInput,
@@ -4700,6 +4701,10 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   environmentLabel: Schema.optionalKey(Schema.String),
   /** Skips message search, for pickers that match titles only. */
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /** Also search archived threads, returning them separately so they never enter active shells. */
+  includeArchived: Schema.optionalKey(Schema.Boolean),
+  /** Search archived threads' messages only, skipping active and older settled results. */
+  archivedOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 
@@ -4707,6 +4712,8 @@ export const OrchestrationV2SearchThreadsResult = Schema.Struct({
   ...OrchestrationSearchThreadsResult.fields,
   snapshotSequence: Schema.optionalKey(NonNegativeInt),
   threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
+  archivedMatches: Schema.optionalKey(Schema.Array(OrchestrationThreadSearchMatch)),
+  archivedThreads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
 });
 export type OrchestrationV2SearchThreadsResult = typeof OrchestrationV2SearchThreadsResult.Type;
 
