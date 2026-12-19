@@ -27,6 +27,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -240,6 +241,11 @@ export interface ClaudeAgentSdkQuerySession {
     ClaudeAgentSdkQueryRunnerError
   >;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /**
+   * Whether a process the CLI started at `since` or later still runs, such as a job a Bash call
+   * detached or a worker an MCP server started. Only closing the CLI ends it. True when unknown.
+   */
+  readonly jobsRunSince: (since: DateTime.Utc) => Effect.Effect<boolean>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;

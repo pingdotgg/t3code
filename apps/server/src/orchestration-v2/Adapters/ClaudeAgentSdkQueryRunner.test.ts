@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +16,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -24,6 +27,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
@@ -31,6 +35,10 @@ import {
   layerQueryRunner,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
+  markedLinuxProcesses,
+  markedMacOsProcesses,
+  readCgroupTreeMembers,
+  scopeJobsSince,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapter.ts";
@@ -495,6 +503,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       alive.resume();
 
       const stopped = yield* Deferred.make<string>();
+      const turnStart = DateTime.nowUnsafe();
       const session = yield* openFakeCli(cli).pipe(
         Effect.provide(
           realQueryRunner.pipe(
@@ -509,8 +518,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           ),
         ),
       );
+      let closed = false;
+      yield* Effect.addFinalizer(() => (closed ? Effect.void : session.close.pipe(Effect.ignore)));
       yield* Effect.promise(() => leftoverStarted);
+      // The job shares the CLI's group, as a worker an MCP server starts does, so a Stop closes.
+      assert.isTrue(yield* session.jobsRunSince(turnStart));
       yield* session.close;
+      closed = true;
       yield* Effect.promise(() => leftoverStopped);
       assert.strictEqual(yield* Deferred.await(stopped), "t3code-claude-test.scope");
     }),
@@ -582,6 +596,344 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // What a Stop asks before it keeps the CLI: the same detached job, read while the CLI runs.
+  it.effect("finds a job the running CLI detached since the turn began", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir=$(dirname "$0")',
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          "cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      alive.resume();
+
+      // Process start times are wall-clock times, so the turn starts on the wall clock too.
+      const turnStart = DateTime.nowUnsafe();
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
+      yield* Effect.promise(() => leftoverStarted);
+      assert.isTrue(yield* session.jobsRunSince(turnStart));
+      // A turn that starts after the job did not start it. Start times read a second early.
+      assert.isFalse(
+        yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
+      );
+    }),
+  );
+
+  // `echo` is a shell builtin, so the CLI says it is ready without starting a process.
+  const readyFifo = (dir: string) => {
+    NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "ready")]);
+    const ready = NodeFS.createReadStream(NodePath.join(dir, "ready"));
+    return new Promise<void>((resolve) => ready.once("data", () => resolve()));
+  };
+
+  // Use a fixed table. On a busy host an unrelated unreadable process also prevents reuse.
+  it.effect("ignores the fresh CLI's group watcher but counts its next child", () =>
+    Effect.gen(function* () {
+      const cli = processRow(1000, 10, 1);
+      const watcher = {
+        ...processRow(1001, cli.pid, 1),
+        pgid: cli.pid,
+        startTimeMicros: 1_100_000,
+      };
+      const worker = { ...processRow(1002, cli.pid, 1), pgid: cli.pid, startTimeMicros: 1_200_000 };
+      const detachedWorker = { ...worker, ppid: 1, pgid: worker.pid };
+      const tables = [
+        { rows: [cli, watcher], complete: true },
+        { rows: [cli, worker, watcher], complete: true },
+        { rows: [cli, watcher], complete: false },
+        { rows: [cli, detachedWorker, watcher], complete: true },
+      ];
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => tables.shift() ?? { rows: [], complete: false }),
+      ).track(cli.pid);
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [],
+        startedSince: [],
+      });
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [worker],
+        startedSince: [],
+      });
+      // A table that dropped a row blocks reuse without forgetting tracked descendants.
+      assert.isUndefined(yield* tracker.startedSinceWhileRunning(1));
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [detachedWorker],
+        startedSince: [],
+      });
+    }),
+  );
+
+  // A worker that left the tree in the CLI's group, with a clean environment and so no marker.
+  it.effect("finds a job in the running CLI's group that left its tree without the marker", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir="${0%/*}"',
+          '( env -i /bin/sleep 600 < /dev/null > /dev/null 2>&1 & echo $! > "$dir/leftover.pid" )',
+          'echo > "$dir/ready"',
+          "exec cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const ready = readyFifo(dir);
+      const turnStart = DateTime.nowUnsafe();
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
+      yield* Effect.promise(() => ready);
+      assert.isTrue(yield* session.jobsRunSince(turnStart));
+    }),
+  );
+
+  // A marked job that launchd adopted is spared only when its executable is an app's.
+  it.effect("counts a job as running when the macOS marker sweep cannot finish", () =>
+    Effect.gen(function* () {
+      const marker = "T3_TEST_MARKER=1";
+      const rows = [{ pid: 4242, ppid: 1, pgid: 4242, startTimeSeconds: 0 }];
+      const output = (stdout: string) => ({
+        stdout,
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      });
+      const timedOut = new ProcessRunner.ProcessTimeoutError({
+        command: "ps",
+        argumentCount: 6,
+        timeoutMs: 5_000,
+      });
+      const sweep = (answers: { readonly environments: boolean; readonly executables: boolean }) =>
+        markedMacOsProcesses({
+          rows,
+          marker,
+          run: ({ args }) => {
+            if (args.includes("pid=,comm=")) {
+              return answers.executables
+                ? Effect.succeed(output("4242 /bin/sleep"))
+                : Effect.fail(timedOut);
+            }
+            if (!answers.environments) return Effect.fail(timedOut);
+            return Effect.succeed(
+              output(args.includes("-E") ? `4242 501 sleep 600 ${marker}` : "4242 501 sleep 600"),
+            );
+          },
+        });
+
+      // A restricted process can show only argv, even when ps -E succeeds.
+      const unmarked = (command: string, extended: string) =>
+        markedMacOsProcesses({
+          rows,
+          marker,
+          run: ({ args }) => Effect.succeed(output(args.includes("-E") ? extended : command)),
+        }).pipe(Effect.provideService(HostProcess.UserId, 501));
+      assert.deepEqual(yield* unmarked("", ""), { marked: [], complete: true });
+      const malformed = "4242 ? sleep 600";
+      assert.deepEqual(yield* unmarked(malformed, malformed), { marked: [], complete: false });
+      assert.deepEqual(yield* unmarked("4242 501 sleep 600", "4242 501 sleep 600"), {
+        marked: [],
+        complete: false,
+      });
+      assert.deepEqual(yield* unmarked("4242 502 sleep 600", "4242 502 sleep 600"), {
+        marked: [],
+        complete: true,
+      });
+      const argv = `4242 501 echo ${marker}`;
+      assert.deepEqual(yield* unmarked(argv, `${argv} PATH=/usr/bin`), {
+        marked: [],
+        complete: true,
+      });
+
+      // The launchd root exits before ps can name it. Its child is still marked.
+      const partial = yield* markedMacOsProcesses({
+        rows: [...rows, processRow(4243, 4242, 1)],
+        marker,
+        run: ({ args }) =>
+          Effect.succeed(
+            args.includes("pid=,comm=")
+              ? { ...output(""), code: ChildProcessSpawner.ExitCode(1) }
+              : output(args.includes("-E") ? `4243 501 sleep 600 ${marker}` : "4243 501 sleep 600"),
+          ),
+      });
+      assert.deepEqual(partial, { marked: [], complete: false });
+
+      assert.deepEqual(yield* sweep({ environments: true, executables: true }), {
+        marked: rows,
+        complete: true,
+      });
+      assert.deepEqual(yield* sweep({ environments: false, executables: true }), {
+        marked: [],
+        complete: false,
+      });
+      assert.deepEqual(yield* sweep({ environments: true, executables: false }), {
+        marked: [],
+        complete: false,
+      });
+    }),
+  );
+
+  // A job that made itself undumpable keeps its environment from its own user. So does a zombie,
+  // which has exited.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "counts an unreadable live process of this user as a possible job, and no other",
+    () =>
+      Effect.gen(function* () {
+        const job = NodeChildProcess.spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+        yield* Effect.addFinalizer(() => Effect.sync(() => job.kill()));
+        const exited = NodeChildProcess.spawnSync("true").pid;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const denyingEnvironments = (zombie?: number) =>
+          FileSystem.FileSystem.of({
+            ...fileSystem,
+            readFileString: (path, encoding) =>
+              path.endsWith("/environ")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      pathOrDescriptor: path,
+                    }),
+                  )
+                : path === `/proc/${zombie}/stat`
+                  ? Effect.succeed(`${zombie} (sleep) Z 1 ${zombie} ${zombie} 0 -1`)
+                  : fileSystem.readFileString(path, encoding),
+          });
+        const row = (pid: number) => ({ pid, ppid: 1, pgid: pid, startTimeSeconds: 0 });
+        const sweep = (pids: ReadonlyArray<number>, zombie?: number) =>
+          markedLinuxProcesses({
+            fileSystem: denyingEnvironments(zombie),
+            rows: pids.map(row),
+            marker: "T3_TEST_MARKER=1",
+          });
+
+        assert.deepEqual(yield* sweep([exited]), { marked: [], complete: true });
+        assert.deepEqual(yield* sweep([job.pid!]), { marked: [], complete: false });
+        assert.deepEqual(yield* sweep([job.pid!], job.pid!), { marked: [], complete: true });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads the processes of a cgroup and of every cgroup below it", () =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cgroup-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+      );
+      NodeFS.mkdirSync(NodePath.join(root, "container", "inner"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, "cgroup.procs"), "100\n");
+      NodeFS.writeFileSync(NodePath.join(root, "cgroup.stat"), "nr_descendants 2\n");
+      NodeFS.writeFileSync(NodePath.join(root, "container", "cgroup.procs"), "200\n201\n");
+      NodeFS.writeFileSync(NodePath.join(root, "container", "inner", "cgroup.procs"), "300\n");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const members = yield* readCgroupTreeMembers({ fileSystem, root });
+      assert.deepEqual(
+        [...members].toSorted((a, b) => a - b),
+        [100, 200, 201, 300],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("treats a child that joins the scope after the process snapshot as work", () =>
+    Effect.gen(function* () {
+      const cli = processRow(100, 1, 0);
+      const parent = processRow(200, 100, 0);
+      let forked = false;
+      const fileSystem = FileSystem.makeNoop({
+        readDirectory: () => Effect.succeed([]),
+        readFileString: (path) =>
+          Effect.succeed(
+            path.endsWith("/cgroup") ? "0::/test" : forked ? "100\n200\n300\n" : "100\n200\n",
+          ),
+      });
+      const check = (fork: boolean, complete = true) =>
+        scopeJobsSince({
+          fileSystem,
+          cliPid: cli.pid,
+          sinceSeconds: 1,
+          readProcessTable: Effect.sync(() => {
+            forked = fork;
+            return { rows: [cli, parent], complete };
+          }),
+        });
+      assert.isFalse(yield* check(false));
+      assert.isTrue(yield* check(true));
+      assert.isTrue(yield* check(false, false));
+    }),
+  );
+
+  // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a
+  // bound past every process proves the read; a failed read would answer true.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reads the jobs of a scoped CLI from its cgroup",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli(
+          [
+            'dir=$(dirname "$0")',
+            `setsid sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+            "cat > /dev/null",
+          ].join("\n"),
+        );
+        const dir = NodePath.dirname(cli);
+        NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+            } catch {}
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+          }),
+        );
+        const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+        const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+        alive.resume();
+
+        const turnStart = DateTime.nowUnsafe();
+        const session = yield* openFakeCli(cli).pipe(
+          Effect.provide(
+            realQueryRunner.pipe(
+              Layer.provide(
+                Layer.succeed(AgentScope, {
+                  ...AgentScope.defaultValue(),
+                  wrap: ({ command, args }) =>
+                    Effect.succeed({ command, args, unit: "t3code-claude-test.scope" }),
+                }),
+              ),
+            ),
+          ),
+        );
+        yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
+        yield* Effect.promise(() => leftoverStarted);
+        assert.isTrue(yield* session.jobsRunSince(turnStart));
+        assert.isFalse(
+          yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
+        );
+      }),
+  );
+
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
     pid,
     ppid,
@@ -607,7 +959,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         [processRow(1000, 10, 0), ...unrelated, orphan],
         [...unrelated, orphan],
       ];
-      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(1000);
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => ({ rows: tables.shift() ?? [], complete: true })),
+      ).track(1000);
       return Effect.gen(function* () {
         yield* tracker.refresh;
         yield* tracker.refresh;
@@ -625,12 +979,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     const descendantPoll = makeClaudeDescendantPoll(
       Effect.sync(() => {
         reads++;
-        return [
-          processRow(1000, 10, 0),
-          processRow(1100, 1000, 1),
-          processRow(2000, 10, 0),
-          processRow(2100, 2000, 1),
-        ];
+        return {
+          rows: [
+            processRow(1000, 10, 0),
+            processRow(1100, 1000, 1),
+            processRow(2000, 10, 0),
+            processRow(2100, 2000, 1),
+          ],
+          complete: true,
+        };
       }),
     );
     const first = descendantPoll.track(1000);
@@ -661,7 +1018,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
     Effect.gen(function* () {
-      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
       const rows = [
         processRow(4728, 1, 10),
         processRow(4729, 4728, 11),
@@ -669,15 +1025,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(6001, 6000, 10),
         processRow(7000, 1, 10),
       ];
-      const psEnvOutput = [
-        ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
-        ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
-        ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-        ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-        " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
-      ].join("\n");
+      const marked = new Set([4728, 4729, 5100, 6001]);
       const select = (comm: string) =>
-        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
+        selectMarkedMacOsDescendants(rows, marked, () => Effect.succeed(comm));
 
       const selected = yield* select(
         [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
@@ -685,13 +1035,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ),
       );
       assert.deepStrictEqual(
-        selected.map((row) => row.pid),
+        selected.marked.map((row) => row.pid),
         [5100, 6001],
       );
       // An unknown executable spares the launchd root, never a job under a live parent.
       const unknown = yield* select("");
       assert.deepStrictEqual(
-        unknown.map((row) => row.pid),
+        unknown.marked.map((row) => row.pid),
         [6001],
       );
     }),

@@ -860,6 +860,7 @@ function makeReplayQueryRunner(
         interrupt: replayEffect(() => {
           assertNextOutboundFrame({ type: "query.interrupt" });
         }),
+        jobsRunSince: () => Effect.succeed(false),
         close: Effect.void,
       };
     },
