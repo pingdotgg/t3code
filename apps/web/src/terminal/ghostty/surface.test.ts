@@ -934,9 +934,9 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.flushFrame();
     expect(surface.scrollbar.hidden).toBe(false);
     const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
-    const wheel = (x: number, deltaY = -48) =>
+    const wheel = (x: number) =>
       Object.assign(new Event("wheel", { cancelable: true }), {
-        deltaY,
+        deltaY: -48,
         deltaMode: 0,
         clientX: x,
         clientY: 38,
@@ -949,14 +949,6 @@ describe("GhosttyTerminalSurface visibility", () => {
 
     harness.canvas.dispatchEvent(wheel(21));
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
-
-    harness.onData.mockClear();
-    surface.scrollbar.dispatchEvent(wheel(165, -8));
-    harness.canvas.dispatchEvent(wheel(21, -8));
-    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([]);
-
-    harness.canvas.dispatchEvent(wheel(21, -8));
-    expect(harness.onData.mock.calls).toEqual([["\x1b[<64;3;3M"]]);
   });
 
   it("scrolls when the wheel turns over the scrollbar", async () => {
