@@ -4977,6 +4977,41 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       });
       const { folder, createThread } = yield* setup("workspace-move");
       const parentId = yield* createThread("main", folder);
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sendToParent = (key: string, text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`move-thread-parent-${key}`),
+          threadId: parentId,
+          messageId: MessageId.make(`move-thread-parent-${key}`),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* sendToParent("first", "Plan the launch.");
+      const firstRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-thread-parent-first-completed"),
+            type: "run.updated",
+            threadId: parentId,
+            runId: firstRun.id,
+            occurredAt: firstRun.requestedAt,
+            payload: {
+              ...firstRun,
+              status: "completed",
+              completedAt: firstRun.requestedAt,
+              checkpointId: CheckpointId.make("move-thread-parent-first"),
+            },
+          },
+        ],
+      });
+      // The side chat opens from the stable first turn while this newer turn runs.
+      yield* sendToParent("second", "The new target is Orion.");
       const threadId = ThreadId.make("move-thread-side-chat");
       yield* orchestrator.dispatch({
         type: "thread.fork",
@@ -5031,6 +5066,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
+      assert.isTrue(
+        projection.contextHandoffs.some((handoff) => handoff.summaryText.includes("Orion")),
+      );
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);

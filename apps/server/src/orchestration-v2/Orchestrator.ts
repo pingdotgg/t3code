@@ -10174,13 +10174,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
-    // Only side chats can fork without a source run. Moving projects can clear the
-    // side-chat flag before the first send, but the transfer still needs its digest.
-    const sideChatWithoutSource =
-      pendingForkTransfer !== undefined && pendingForkTransfer.sourcePoint.runId === undefined;
+    // A move to another project lists a side chat by setting `sideChat: false`; its first
+    // send still needs the side-chat digest of the parent.
     const sideChatFork =
-      pendingForkTransfer !== undefined &&
-      (projection.thread.lineage.sideChat === true || sideChatWithoutSource);
+      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat !== undefined;
+    // Opened during the parent's first turn: the digest is the whole context.
+    const sideChatWithoutSource =
+      sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     if (pendingForkTransfer !== undefined) {
       if (!sideChatWithoutSource && (sourceRun === null || sourceProviderThread === undefined)) {
         return yield* new OrchestratorDispatchError({
