@@ -464,9 +464,13 @@ import {
   CouncilBackforthResult,
   CouncilEvent,
   CouncilGetSessionInput,
+  CouncilHandoffInput,
+  CouncilHandoffResult,
   CouncilListEventsInput,
   CouncilListSessionsInput,
   CouncilRequestError,
+  CouncilResolveHandoffInput,
+  CouncilResolveHandoffResult,
   CouncilSession,
   CouncilSessionSnapshot,
 } from "./council.ts";
@@ -729,6 +733,8 @@ export const WS_METHODS = {
 
   councilAsk: "council.ask",
   councilBackforth: "council.backforth",
+  councilHandoff: "council.handoff",
+  councilResolveHandoff: "council.resolveHandoff",
   councilGetSession: "council.getSession",
   councilListSessions: "council.listSessions",
   councilListEvents: "council.listEvents",
@@ -2644,6 +2650,18 @@ const WsCouncilBackforthRpc = Rpc.make(WS_METHODS.councilBackforth, {
   error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilHandoffRpc = Rpc.make(WS_METHODS.councilHandoff, {
+  payload: CouncilHandoffInput,
+  success: CouncilHandoffResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilResolveHandoffRpc = Rpc.make(WS_METHODS.councilResolveHandoff, {
+  payload: CouncilResolveHandoffInput,
+  success: CouncilResolveHandoffResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsCouncilGetSessionRpc = Rpc.make(WS_METHODS.councilGetSession, {
   payload: CouncilGetSessionInput,
   success: CouncilSessionSnapshot,
@@ -2921,6 +2939,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsDeleteDefinitionRpc,
   WsCouncilAskRpc,
   WsCouncilBackforthRpc,
+  WsCouncilHandoffRpc,
+  WsCouncilResolveHandoffRpc,
   WsCouncilGetSessionRpc,
   WsCouncilListSessionsRpc,
   WsCouncilListEventsRpc,

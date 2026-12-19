@@ -14,11 +14,14 @@ import {
   CouncilFinding,
   CouncilFindingDisposition,
   CouncilFindingSeverity,
+  CouncilHandoffDecision,
+  CouncilHandoffInput,
   CouncilMessage,
   CouncilMode,
   CouncilParticipant,
   CouncilParticipantRole,
   CouncilParticipantStatus,
+  CouncilResolveHandoffInput,
   CouncilSession,
   CouncilSessionSnapshot,
   CouncilSessionStatus,
@@ -50,6 +53,9 @@ const decodeAddParticipantInput = Schema.decodeSync(CouncilAddParticipantInput);
 const decodeAddFindingInput = Schema.decodeSync(CouncilAddFindingInput);
 const decodeAppendMessageInput = Schema.decodeSync(CouncilAppendMessageInput);
 const decodeBackforthInput = Schema.decodeSync(CouncilBackforthInput);
+const decodeHandoffInput = Schema.decodeSync(CouncilHandoffInput);
+const decodeHandoffDecision = Schema.decodeUnknownSync(CouncilHandoffDecision);
+const decodeResolveHandoffInput = Schema.decodeSync(CouncilResolveHandoffInput);
 const decodeEvent = Schema.decodeSync(CouncilEvent);
 
 describe("council contracts", () => {
@@ -269,5 +275,44 @@ describe("council contracts", () => {
         }),
       ).toThrow();
     }
+  });
+
+  it("validates CouncilHandoffInput and CouncilResolveHandoffInput schemas", () => {
+    const model = { instanceId: "codex", model: "gpt-5" };
+    const handoff = decodeHandoffInput({
+      projectId: "proj-1",
+      hostThreadId: "thread-1",
+      title: "Build feature",
+      task: "Add retry guard",
+      baseRef: "main",
+      builderModelSelection: model,
+      startFromOrigin: true,
+    });
+    expect(handoff.baseRef).toBe("main");
+    expect(handoff.startFromOrigin).toBe(true);
+
+    expect(() =>
+      decodeHandoffInput({
+        projectId: "proj-1",
+        hostThreadId: "thread-1",
+        title: "Build feature",
+        task: "Add retry guard",
+        baseRef: "   ",
+        builderModelSelection: model,
+      }),
+    ).toThrow();
+
+    expect(decodeHandoffDecision("approve")).toBe("approve");
+    expect(decodeHandoffDecision("reject")).toBe("reject");
+    expect(() => decodeHandoffDecision("merge")).toThrow();
+
+    const resolve = decodeResolveHandoffInput({
+      sessionId: "ho-1",
+      decision: "approve",
+      note: "Looks good",
+      expectedRevision: 3,
+    });
+    expect(resolve.decision).toBe("approve");
+    expect(resolve.expectedRevision).toBe(3);
   });
 });

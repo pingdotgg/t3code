@@ -341,6 +341,70 @@ export const CouncilBackforthResult = Schema.Struct({
 });
 export type CouncilBackforthResult = typeof CouncilBackforthResult.Type;
 
+export const CouncilHandoffDiffSummary = Schema.Struct({
+  baseRef: TrimmedNonEmptyString,
+  statusShort: Schema.String,
+  diffStat: Schema.String,
+  diffPreview: Schema.String,
+  truncated: Schema.Boolean,
+  changedFileCount: NonNegativeInt,
+});
+export type CouncilHandoffDiffSummary = typeof CouncilHandoffDiffSummary.Type;
+
+export const CouncilHandoffInput = Schema.Struct({
+  sessionId: Schema.optional(CouncilSessionId),
+  projectId: ProjectId,
+  hostThreadId: ThreadId,
+  title: TrimmedNonEmptyString,
+  task: TrimmedNonEmptyString,
+  baseRef: TrimmedNonEmptyString,
+  branch: Schema.optional(TrimmedNonEmptyString),
+  startFromOrigin: Schema.optional(Schema.Boolean),
+  builderModelSelection: ModelSelection,
+  hostModelSelection: Schema.optional(ModelSelection),
+  hostParticipantId: Schema.optional(CouncilParticipantId),
+  builderParticipantId: Schema.optional(CouncilParticipantId),
+  builderThreadId: Schema.optional(ThreadId),
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
+  idempotencyKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  commandId: Schema.optional(CommandId),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type CouncilHandoffInput = typeof CouncilHandoffInput.Type;
+
+export const CouncilHandoffResult = Schema.Struct({
+  session: CouncilSession,
+  builder: CouncilParticipant,
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  baseRef: TrimmedNonEmptyString,
+  builderReply: Schema.String,
+  reviewSummary: Schema.String,
+  diffSummary: Schema.NullOr(CouncilHandoffDiffSummary),
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilHandoffResult = typeof CouncilHandoffResult.Type;
+
+export const CouncilHandoffDecision = Schema.Literals(["approve", "reject"]);
+export type CouncilHandoffDecision = typeof CouncilHandoffDecision.Type;
+
+export const CouncilResolveHandoffInput = Schema.Struct({
+  sessionId: CouncilSessionId,
+  decision: CouncilHandoffDecision,
+  note: Schema.optional(Schema.NullOr(Schema.String)),
+  expectedRevision: Schema.optional(PositiveInt),
+  eventId: Schema.optional(CouncilEventId),
+});
+export type CouncilResolveHandoffInput = typeof CouncilResolveHandoffInput.Type;
+
+export const CouncilResolveHandoffResult = Schema.Struct({
+  session: CouncilSession,
+  decision: CouncilHandoffDecision,
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilResolveHandoffResult = typeof CouncilResolveHandoffResult.Type;
+
 export const CouncilGetSessionInput = Schema.Struct({
   sessionId: CouncilSessionId,
 });
