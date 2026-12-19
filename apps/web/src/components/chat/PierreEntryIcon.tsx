@@ -1,5 +1,5 @@
 import { FileIcon, FolderIcon } from "lucide-react";
-import { memo } from "react";
+import { memo, useLayoutEffect } from "react";
 
 import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";
 import { cn } from "~/lib/utils";
@@ -59,9 +59,6 @@ const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   zip: ["#d47628", "#ffa359"],
 };
 
-// Every icon references the one shared sprite, so it is in the document before any renders.
-ensurePierreIconSprite();
-
 export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   pathValue: string;
   kind: "file" | "directory";
@@ -70,6 +67,12 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   className?: string;
 }) {
   const icon = resolvePierreIconForEntry(props.pathValue, props.kind, props.mimeType);
+
+  // Inject the shared SVG sprite sheet lazily on the first rendered icon rather than at module import time.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Injects the shared SVG sprite into document.body before paint when a file icon first mounts.
+  useLayoutEffect(() => {
+    if (icon) ensurePierreIconSprite();
+  }, [icon]);
 
   if (!icon) {
     return props.kind === "directory" ? (
