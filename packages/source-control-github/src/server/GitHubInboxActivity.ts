@@ -19,6 +19,8 @@ export const activityBatchSize = 25;
 export interface ActivityFields {
   author: string | null;
   authorAvatarUrl?: string;
+  state?: NonNullable<InboxEntry["state"]>;
+  reviewDecision?: NonNullable<InboxEntry["reviewDecision"]>;
   headOid?: string;
   baseOid?: string;
   lastCommentAt?: string;
@@ -26,6 +28,12 @@ export interface ActivityFields {
   mentionedAt?: string;
   reviewRequestedAt?: string;
 }
+
+const reviewDecisions: Record<string, InboxEntry["reviewDecision"]> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changesRequested",
+  REVIEW_REQUIRED: "reviewRequired",
+};
 
 function latest(current: string | undefined, candidate: string) {
   return current && Date.parse(current) >= Date.parse(candidate) ? current : candidate;
@@ -125,7 +133,20 @@ export const makeInboxActivity = Effect.gen(function* () {
           if (actor.avatarUrl.startsWith("https://avatars.githubusercontent.com/"))
             fields.authorAvatarUrl = actor.avatarUrl;
         }
+        if (node.__typename === "Issue") {
+          fields.state = node.issueState === "OPEN" ? "open" : "closed";
+        }
         if (node.__typename === "PullRequest") {
+          fields.state =
+            node.pullState === "MERGED"
+              ? "merged"
+              : node.pullState === "CLOSED"
+                ? "closed"
+                : node.isDraft
+                  ? "draft"
+                  : "open";
+          const decision = reviewDecisions[node.reviewDecision ?? ""];
+          if (decision) fields.reviewDecision = decision;
           fields.headOid = node.headRefOid;
           fields.baseOid = node.baseRefOid;
         }

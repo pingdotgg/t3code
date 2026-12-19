@@ -105,6 +105,8 @@ export const Issue = Schema.Struct({
   viewerDidAuthor: Schema.Boolean,
   /** Identifies the body of the issue rendered to text. */
   bodyText: Schema.String,
+  /** Identifies the state of the issue. */
+  issueState: GraphQL.enumLiterals(Shared.IssueState.literals),
   /** The actor who authored the comment. */
   author: Schema.NullOr(Actor),
   /** A list of events, comments, commits, etc. associated with the issue. */
@@ -223,6 +225,12 @@ export const PullRequest = Schema.Struct({
   viewerDidAuthor: Schema.Boolean,
   /** The body rendered to text. */
   bodyText: Schema.String,
+  /** Identifies the state of the pull request. */
+  pullState: GraphQL.enumLiterals(Shared.PullRequestState.literals),
+  /** Identifies if the pull request is a draft. */
+  isDraft: Schema.Boolean,
+  /** The current status of this pull request with respect to code review. */
+  reviewDecision: Schema.NullOr(GraphQL.enumLiterals(Shared.PullRequestReviewDecision.literals)),
   /** The actor who authored the comment. */
   author: Schema.NullOr(Actor),
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
@@ -261,7 +269,7 @@ export const InboxActivity = GraphQL.query("InboxActivity", {
       { name: "before", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage issueState:state author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage pullState:state isDraft reviewDecision author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
     ],
     fragments: [
       { name: "InboxMessage", body: ["on Comment{__typename createdAt viewerDidAuthor bodyText}"] },

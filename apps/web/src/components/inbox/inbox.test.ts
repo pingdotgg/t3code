@@ -110,6 +110,34 @@ describe("GitHub inbox", () => {
     expect(count(["pullRequest"])).toBe(0);
   });
 
+  it("matches state and review conditions only when the data is known", () => {
+    const items = inboxItems(
+      [
+        page([
+          { ...entry, number: 1, state: "draft", reviewDecision: "changesRequested" },
+          { ...entry, number: 2, state: "merged", reviewDecision: "approved" },
+          { ...entry, number: 3 },
+        ]),
+      ],
+      {},
+    );
+    const numbers = (kind: "state" | "review", values: string[]) =>
+      groupInboxItems(
+        {
+          ...settings,
+          rules: [{ id: "r", groupId: "reviews", conditions: [{ kind, values }] }],
+        },
+        items,
+      )
+        .groups.find(({ group }) => group.id === "reviews")
+        ?.items.map((item) => item.number)
+        .sort();
+    expect(numbers("state", ["draft", "merged"])).toEqual([1, 2]);
+    expect(numbers("state", ["open"])).toEqual([]);
+    expect(numbers("review", ["approved"])).toEqual([2]);
+    expect(numbers("review", ["changesRequested", "reviewRequired"])).toEqual([1]);
+  });
+
   it("restores the last handled revision on discard without turning old mentions into new pings", () => {
     const pages = [
       page([

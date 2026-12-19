@@ -770,7 +770,15 @@ it.effect(
 layer("GitHubPullRequestApi.layer", (it) => {
   const avatarUrl = "https://avatars.githubusercontent.com/u/42?v=4";
   const firstPage = { startCursor: null, hasPreviousPage: false };
-  const description = { createdAt: "2026-07-01T00:00:00Z", viewerDidAuthor: false, bodyText: "" };
+  const description = {
+    createdAt: "2026-07-01T00:00:00Z",
+    viewerDidAuthor: false,
+    bodyText: "",
+    issueState: "OPEN",
+    pullState: "OPEN",
+    isDraft: false,
+    reviewDecision: null,
+  };
   const comment = { ...description, __typename: "IssueComment" };
   const noComments = { ...description, issueActivity: { pageInfo: firstPage, nodes: [] } };
   const pull = {
@@ -1668,6 +1676,57 @@ layer("GitHubPullRequestApi.layer", (it) => {
             page.partial ? before + 1 : before,
           );
       }
+    }),
+  );
+
+  it.effect("reports pull request and issue state and review decision on inbox entries", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-state" })),
+        ),
+      );
+      const inbox = yield* GitHubInbox.make;
+      const nodes = [
+        { __typename: "PullRequest", ...pull, pullState: "MERGED", reviewDecision: "APPROVED" },
+        { __typename: "PullRequest", ...pull, isDraft: true, reviewDecision: "REVIEW_REQUIRED" },
+        {
+          __typename: "PullRequest",
+          ...pull,
+          pullState: "CLOSED",
+          reviewDecision: "CHANGES_REQUESTED",
+        },
+        { __typename: "PullRequest", ...pull },
+        { __typename: "Issue", ...noComments, issueState: "CLOSED" },
+      ];
+      route(
+        [
+          "notifications?",
+          nodes.map((node, index) => ({
+            ...inboxThread(index + 1, node.__typename),
+          })),
+        ],
+        [
+          "issueOrPullRequest",
+          {
+            data: Object.fromEntries(
+              nodes.map((node, index) => [
+                `_${index}_repository`,
+                { issueOrPullRequest: { ...node, author: null } },
+              ]),
+            ),
+          },
+        ],
+        ["user", { id: 42, login: "me" }],
+      );
+      const entries = (yield* inbox.list({ ownIssues: false, ownPullRequests: false })).entries;
+      const byRepo = (index: number) => entries.find((entry) => entry.number === index + 1);
+      expect(byRepo(0)).toMatchObject({ state: "merged", reviewDecision: "approved" });
+      expect(byRepo(1)).toMatchObject({ state: "draft", reviewDecision: "reviewRequired" });
+      expect(byRepo(2)).toMatchObject({ state: "closed", reviewDecision: "changesRequested" });
+      expect(byRepo(3)).toMatchObject({ state: "open" });
+      expect(byRepo(3)).not.toHaveProperty("reviewDecision");
+      expect(byRepo(4)).toMatchObject({ state: "closed" });
     }),
   );
 

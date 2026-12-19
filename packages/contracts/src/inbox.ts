@@ -22,6 +22,12 @@ export const InboxEntry = Schema.Struct({
   number: NonNegativeInt,
   type: Schema.Literals(["pullRequest", "issue", "notification"]),
   subjectType: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Omitted when unknown, which never matches a State condition. */
+  state: Schema.optionalKey(Schema.Literals(["open", "closed", "merged", "draft"])),
+  /** Pull requests only; omitted when GitHub reports no decision. */
+  reviewDecision: Schema.optionalKey(
+    Schema.Literals(["approved", "changesRequested", "reviewRequired"]),
+  ),
   mentionedAt: Schema.optionalKey(IsoDateTime),
   reviewRequestedAt: Schema.optionalKey(IsoDateTime),
   doneAt: Schema.optionalKey(IsoDateTime),
