@@ -56,6 +56,34 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
   };
 }
 
+// Send is optional and both labels are translated. Measure Save before placing it under the click.
+function saveOffset(popup: HTMLElement | null) {
+  const save = popup?.querySelector("[data-citation-save]");
+  if (!popup || !save) return null;
+  const button = save.getBoundingClientRect();
+  const bounds = popup.getBoundingClientRect();
+  return {
+    x: bounds.right - button.left - button.width / 2,
+    y: bounds.bottom - button.top - button.height / 2,
+  };
+}
+
+/** Where the comment popup attaches; its in-view check must use the same rect. */
+function resolveCommentAnchorRect({ source, range, clickedAt }: AssistantCitationSourceAnchor) {
+  const bounds = source.getBoundingClientRect();
+  if (clickedAt) {
+    return new DOMRect(bounds.left + clickedAt.x, bounds.top + clickedAt.y, 0, 0);
+  }
+  const rects = range.getClientRects();
+  const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+  // Code blocks and tables scroll sideways inside the message, so the cited
+  // text can end in their hidden overflow. Base UI only shifts the popup while
+  // it still touches the anchor, so clamp the anchor to the message's width.
+  const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
+  const right = Math.max(Math.min(rect.right, bounds.right), left);
+  return new DOMRect(left, rect.top, right - left, rect.height);
+}
+
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
 export const citationCardClassName =
@@ -263,10 +291,9 @@ export function AssistantCitationChip({
     });
     if (!sourceAnchor) return stopObserving;
     // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
-    const { range, viewport } = sourceAnchor;
+    const { viewport } = sourceAnchor;
     const checkInView = () => {
-      const rects = range.getClientRects();
-      const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+      const rect = resolveCommentAnchorRect(sourceAnchor);
       const bounds = viewport.getBoundingClientRect();
       if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
     };
@@ -279,19 +306,12 @@ export function AssistantCitationChip({
   }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
-        contextElement: activeSourceAnchor.source,
-        getBoundingClientRect: () => {
-          const rects = activeSourceAnchor.range.getClientRects();
-          const rect =
-            rects.item(rects.length - 1) ?? activeSourceAnchor.range.getBoundingClientRect();
-          // Code blocks and tables scroll sideways inside the message, so the cited
-          // text can end in their hidden overflow. Base UI only shifts the popup while
-          // it still touches the anchor, so clamp the anchor to the message's width.
-          const bounds = activeSourceAnchor.source.getBoundingClientRect();
-          const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
-          const right = Math.max(Math.min(rect.right, bounds.right), left);
-          return new DOMRect(left, rect.top, right - left, rect.height);
-        },
+        // Cite can sit in the margin outside the clipped text column. Use the column itself
+        // so only its ancestors clip the click point and timeline scrolls still move the popup.
+        contextElement: activeSourceAnchor.clickedAt
+          ? (activeSourceAnchor.source.closest("[data-timeline-root]") ?? activeSourceAnchor.source)
+          : activeSourceAnchor.source,
+        getBoundingClientRect: () => resolveCommentAnchorRect(activeSourceAnchor),
       }
     : undefined;
   const label = assistantCitationLabel(citation);
@@ -338,8 +358,26 @@ export function AssistantCitationChip({
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
               {...composerFloatingLayerProps}
-              side={activeSourceAnchor ? "bottom" : "top"}
+              side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
               align="end"
+              alignOffset={
+                activeSourceAnchor?.clickedAt
+                  ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
+                  : undefined
+              }
+              sideOffset={
+                activeSourceAnchor?.clickedAt
+                  ? ({ side, positioner }) => {
+                      const offset = saveOffset(commentPopupRef.current);
+                      if (!offset || side !== "top") return 4;
+                      // If the popup would shift sideways, keep the entire row clear of the pointer.
+                      const right = resolveCommentAnchorRect(activeSourceAnchor).right + offset.x;
+                      return right > view.innerWidth - 8 || right - positioner.width < 8
+                        ? 4
+                        : -offset.y;
+                    }
+                  : undefined
+              }
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
