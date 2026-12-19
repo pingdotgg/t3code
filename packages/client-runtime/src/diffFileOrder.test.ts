@@ -176,6 +176,7 @@ describe("orderDiffFilesForReview", () => {
       ["import", '  * as z /* local */ from "./z";'],
       ["export", '  * from "./z";'],
       ["class A {", '  *load() { yield import("./z"); }', "}"],
+      ["class A {", '  * import () { yield import("./z"); }', "}"],
     ]) {
       expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
     }

@@ -114,9 +114,10 @@ const IMPORT_SPECIFIER = new RegExp(
   String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
-// `//`, an `import`/`export` example on a JSDoc `*` line, or a `/*` comment left open to the
-// next line. Other `*` lines can be code, such as `* as z from` after a bare `import`.
-const COMMENT_LINE = /^\s*(?:\/\/|\*\s+(?:import|export)\s|\/\*(?!.*\*\/))/;
+// `//`, an `import`/`export` declaration example on a JSDoc `*` line, or a `/*` comment left
+// open to the next line. Other `*` lines can be code: `* as z from` after a bare `import`, or a
+// generator method such as `* import () {`.
+const COMMENT_LINE = /^\s*(?:\/\/|\*\s+(?:import|export)\s+[^\s(]|\/\*(?!.*\*\/))/;
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
