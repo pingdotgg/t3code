@@ -115,6 +115,7 @@ import {
   claudePreparedCompactionTail,
   CLAUDE_COMPACTION_TITLE,
   isUnusedClaudeCompaction,
+  readClaudeTranscriptText,
 } from "./claudePreparedCompaction.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
@@ -365,6 +366,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly requeuedIfUnread?: boolean;
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -375,9 +378,10 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         driver: ClaudeAdapter.CLAUDE_PROVIDER,
         nativeTurnId: `turn:${turn.attemptId}`,
       }),
+      ...(opts.requeuedIfUnread === undefined ? {} : { requeuedIfUnread: opts.requeuedIfUnread }),
       message: {
         createdBy: "user",
-        creationSource: "web",
+        creationSource: opts.creationSource ?? "web",
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -2996,6 +3000,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       ]
         .map((row) => encodeJsonString(row))
         .join("\n");
+    const isUnused = (text: string, interruptedCut?: string) =>
+      isUnusedClaudeCompaction(readClaudeTranscriptText(text).entries, interruptedCut);
     const unlabelled = { type: "queue-operation", operation: "enqueue", sessionId: "copy" };
     const command = {
       type: "user",
@@ -3003,31 +3009,29 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       rowSource: "local",
       message: { role: "user", content: "<command-name>/compact</command-name>\n" },
     };
-    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command)));
-    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, forkedFrom: {} })));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, sessionId: "other" })));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, command, unlabelled), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue("/compact"), command, unlabelled)));
+    assert.isTrue(isUnused(copy(unlabelled, command)));
+    assert.isTrue(isUnused(copy(unlabelled, command), "s1"));
+    assert.isFalse(isUnused(copy(unlabelled), "s1"));
+    assert.isFalse(isUnused(copy(unlabelled, { ...command, forkedFrom: {} })));
+    assert.isFalse(isUnused(copy(unlabelled, { ...command, sessionId: "other" })));
+    assert.isFalse(isUnused(copy(unlabelled, command, unlabelled), "s1"));
+    assert.isFalse(isUnused(copy(enqueue("/compact"), command, unlabelled)));
 
     const notified = copy(enqueue(notification), enqueue("/compact"), system);
-    assert.isTrue(isUnusedClaudeCompaction(notified, "s1"));
+    assert.isTrue(isUnused(notified, "s1"));
     // Applying the copy still refuses it; only cleanup accepts the notification.
-    assert.isFalse(isUnusedClaudeCompaction(notified));
+    assert.isFalse(isUnused(notified));
     const prompt = `${notification}\nWhat causes this message?`;
-    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue(prompt), enqueue("/compact")), "s1"));
+    assert.isFalse(isUnused(copy(enqueue(prompt), enqueue("/compact")), "s1"));
     assert.isFalse(
-      isUnusedClaudeCompaction(
+      isUnused(
         copy(enqueue(notification), enqueue("/compact"), system, enqueue(notification)),
         "s1",
       ),
     );
     // A notification copied from the source does not account for a new enqueue in the copy.
     const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
-    assert.isFalse(
-      isUnusedClaudeCompaction(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"),
-    );
+    assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
   });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
@@ -3065,8 +3069,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       line("r2", "r1", "user", [res("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    const cutOf = (text: string) =>
+      claudeCompactionCutPoint(readClaudeTranscriptText(text, { live: true }).entries);
+    assert.equal(cutOf(parallel.join("\n")), "a0");
+    assert.equal(cutOf(finished.join("\n")), "a2");
 
     const copyAt = (cutPoint: string) => [
       { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
@@ -3096,7 +3102,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
+        source: readClaudeTranscriptText(source.join("\n"), { keepAfter: cutPoint }).entries,
         copy: copyAt(cutPoint),
         sourceSessionId: sessionId,
         copySessionId,
@@ -3136,12 +3142,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     assert.deepEqual(copied(branched), ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"]);
     const [rd, re, rc] = branched.slice(6, 9);
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!].join("\n")), "a0");
-    assert.equal(
-      claudeCompactionCutPoint([...branched.slice(0, 6), rc!, rd!, re!].join("\n")),
-      "a0",
-    );
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(cutOf([...branched.slice(0, 6), rc!].join("\n")), "a0");
+    assert.equal(cutOf([...branched.slice(0, 6), rc!, rd!, re!].join("\n")), "a0");
+    assert.equal(cutOf(branched.join("\n")), "a3");
     assert.deepEqual(
       copied([
         ...parallel.slice(0, 3),
@@ -3918,11 +3921,22 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
-      const turn = yield* h.startTurn("Find the trace files.");
       const path = "/private/var/tmp/traces";
-      yield* h.steerTurn(turn, path);
+      const appContext = [{ key: "mcp_app_item-1", text: "Look at trace 42" }];
+      yield* h.startTurn(`/review ${path}`, { appContext });
+      assert.equal(h.claude.offers()[0]?.message.content, `/review ${path}`);
+      yield* h.finishTurn();
+      const turn = yield* h.startTurn(path, { appContext });
+      assert.deepEqual(h.claude.offers()[1]?.message.content, [
+        {
+          type: "text",
+          text: "<external_mcp_app_item-1>Look at trace 42</external_mcp_app_item-1>",
+        },
+        { type: "text", text: path },
+      ]);
+      yield* h.steerTurn(turn, path, { appContext });
       yield* h.steerTurn(turn, `/review ${path}`);
-      const [, steer, command] = h.claude.offers();
+      const [, , steer, command] = h.claude.offers();
       assert.equal(steer?.message.content, path);
       assert.equal(steer?.priority, "next");
       assert.isTrue(steer?.client_composed);
@@ -3937,6 +3951,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       title: "warns that a steer Claude never read before Stop was not delivered",
     },
     {
+      // A person's answer to a retained question is sent by the server on their behalf.
+      readBy: "none",
+      creationSource: "server",
+      title: "warns about an unread answer the server sent for a person",
+    },
+    {
+      readBy: "none",
+      requeuedIfUnread: true,
+      title: "asks nobody to resend an unread steer the orchestrator requeues",
+    },
+    {
       readBy: "started",
       title: "leaves a command alone once Claude has read the steer",
     },
@@ -3944,8 +3969,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       readBy: "assistant",
       title: "lets Claude read a steer after moving its foreground command to the background",
     },
-  ] as const)("$title", ({ readBy }) =>
+  ] as const)("$title", ({ readBy, ...row }) =>
     Effect.gen(function* () {
+      const requeued = "requeuedIfUnread" in row;
       const toolUseId = "toolu-unread-steer-bash";
       const moves: Array<string> = [];
       const h = yield* makeClaudeHarness({
@@ -3969,7 +3995,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
       yield* TestClock.adjust("2 seconds");
-      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.");
+      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
+        ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
+        ...(requeued ? { requeuedIfUnread: true } : {}),
+      });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
       yield* TestClock.adjust(999);
@@ -4019,13 +4048,42 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undelivered = notices.find((m) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
       );
-      if (readBy !== "none") {
+      if (readBy !== "none" || requeued) {
         assert.isUndefined(undelivered);
+        // The orchestrator requeues the unread notice from this receipt.
+        if (requeued) assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
         return;
       }
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
+  it.effect("keeps a foreground command in place while later calls in its batch wait on it", () =>
+    Effect.gen(function* () {
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+      });
+      const turn = yield* h.startTurn("Write result.txt, then read it.");
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          [
+            {
+              id: "toolu-batch-write",
+              name: "Bash",
+              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+            },
+            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+          ],
+          { userMessageUuids: [h.claude.promptUuid(0)] },
+        ),
+      );
+      yield* h.steerTurn(turn, "hi");
+      yield* TestClock.adjust("10 seconds");
+      assert.deepEqual(moves, []);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4152,6 +4210,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.startTurn("Five", { modelSelection: sel("claude-haiku-6") });
         assert.deepEqual(pins(), [undefined, undefined]);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a running turn's catalog for a steer after a catalog refresh", () =>
+    Effect.gen(function* () {
+      const modelCatalog = yield* Ref.make(BUNDLED_CLAUDE_MODEL_CATALOG);
+      const h = yield* makeClaudeHarness({ modelCatalog: Ref.get(modelCatalog) });
+      const turn = yield* h.startTurn("Hello");
+      yield* Ref.set(modelCatalog, { models: [] });
+      yield* h.steerTurn(turn, "Keep going");
+      assert.equal(h.claude.offers()[1]?.message.content, "Ultrathink:\nKeep going");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -5924,6 +5993,52 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
+      name: "429 short retry after",
+      status: 429,
+      cooldown: "short retry after",
+      seconds: 256,
+      proxy: true,
+      modelScoped: false,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
+    },
+    {
+      name: "429 short retry after without duration",
+      status: 429,
+      cooldown: "short retry after without duration",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after unknown)",
+    },
+    {
+      name: "429 proxy retry after last error",
+      status: 429,
+      cooldown: "retry after last error",
+      seconds: 7706,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (retry after 2h8m26s)",
+    },
+    {
+      name: "429 proxy retry before last error",
+      status: 429,
+      cooldown: "retry before last error",
+      seconds: 60,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down via provider anthropic (retry after 1m) (last error: rate_limit_error (retry after 1h))",
+    },
+    {
+      name: "429 proxy nested retry",
+      status: 429,
+      cooldown: "nested retry",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error (retry after 1h))",
+    },
+    {
       name: "429 proxy outer vs nested cooldown with an undated account rejection",
       status: 429,
       cooldown: "outer",
@@ -5995,7 +6110,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const modelReset = DateTime.formatIso(
           DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.seconds * 1_000),
         );
-        if (row.proxy) {
+        if ("modelScoped" in row && !row.modelScoped) {
+          assert.equal(terminal.modelCooldown, undefined);
+        } else if (row.proxy) {
           assert.equal(terminal.modelCooldown?.resetAt, modelReset);
           assert.equal(
             terminal.modelCooldown?.accountResetAt,
@@ -7823,9 +7940,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
-    () =>
+  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
+    ({ exitsDuringTurn }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Run this at 00:13.");
@@ -7856,6 +7973,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.lengthOf(h.publishedRoster(), 1);
+        assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
+
+        if (exitsDuringTurn) {
+          yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
+          yield* h.claude.endStream;
+          yield* h.awaitTerminal(2);
+        } else {
+          yield* h.runtime.interruptTurn({
+            providerThread: h.lastProviderThread(),
+            providerTurnId: h.harness.terminals()[0]!.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+        }
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.status === "idle" &&
+            (e.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepEqual(h.publishedRoster(), []);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -7995,6 +8134,92 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps each held notice owed until the wake turn naming its run ends", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const commandTaskId = "bxcazk1gd";
+      const commandToolUseId = "toolu_command_after_monitor";
+      yield* h.startTurn("Watch the monitor, run the command in background, then reply.");
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          description: WAKE_TASK_DESCRIPTION,
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-monitor",
+        }),
+        F.taskStarted({
+          taskId: commandTaskId,
+          toolUseId: commandToolUseId,
+          description: "Echo the token",
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-command",
+        }),
+        // Both finish while the final reply streams, so both notices are held for this turn.
+        F.taskNotification({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          summary: WAKE_SUMMARY,
+          runId: "run-monitor",
+        }),
+        F.taskNotification({
+          taskId: commandTaskId,
+          toolUseId: commandToolUseId,
+          summary: 'Background command "Echo the token" completed (exit code 0)',
+          runId: "run-command",
+        }),
+        F.assistantText("one\ntwo\nthree"),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      // Claude Code answers queued items one turn each; Monitor events name no run.
+      for (const ordinal of [2, 3]) {
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.claude.emitAndWait(F.assistantText("event"));
+        yield* h.awaitContinuation(ordinal - 1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+        yield* h.claude.emitAndWait(
+          F.result({ result: "event", origin: { kind: "task-notification" } }),
+        );
+        yield* h.awaitTerminal(ordinal);
+        assert.isTrue(
+          yield* h.hasPendingBackgroundWork,
+          "a Monitor event turn answers no held notice",
+        );
+      }
+
+      // The Monitor's own notice ends with an empty lifecycle result naming its run.
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification", runId: "run-monitor" },
+        }),
+      );
+      assert.isTrue(
+        yield* h.hasPendingBackgroundWork,
+        "the command's notice has not had its wake turn yet",
+      );
+
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(F.assistantText("SUB-TOKEN"));
+      yield* h.awaitContinuation(3);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "SUB-TOKEN",
+          origin: { kind: "task-notification", runId: "run-command" },
+        }),
+      );
+      yield* h.awaitTerminal(4);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -10729,6 +10954,36 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>
+      Effect.gen(function* () {
+        const condition = "The file never.txt exists";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.assistantText("The file does not exist."),
+          stopHookFeedback("goal-check-1", condition, "The file is missing."),
+          F.assistantText("The file is still missing."),
+          stopHookFeedback("goal-check-2", condition, "The file is still missing."),
+          F.raw({
+            type: "system",
+            subtype: "notification",
+            key: "stop-hook-block-cap",
+            text: "A hook blocked the turn from ending 2 consecutive times — overriding and ending turn.",
+            priority: "high",
+            color: "warning",
+            uuid: "stop-hook-block-cap-1",
+          }),
+          F.result({ result: "The file is still missing." }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const goals = h.harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal != null ? [e.providerThread.goal] : []));
+        assert.equal(goals.at(-1)?.status, "active");
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
 });

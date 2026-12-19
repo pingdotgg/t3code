@@ -25,7 +25,7 @@ const shared = {
 export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_settings", {
     ...shared,
-    description: "Patch settings, keeping omitted keys. See extensions_list.",
+    description: "Patch settings; omitted keys stay. See extensions_list.",
     parameters: Schema.Struct({
       ...ExtensionSettingsInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -34,7 +34,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }),
   Tool.make("extensions_development", {
     ...shared,
-    description: "Load T3 extension development skills and guide paths.",
+    description: "Load the T3 extension skill and guide paths.",
     parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
     success: Schema.Struct({
       path: Schema.String,
@@ -60,7 +60,7 @@ export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_install", {
     ...shared,
     description:
-      "Install a trusted server folder (absolute path) or npm package on request. Full host access.",
+      "Install a trusted npm package or absolute server folder on request. Full host access.",
     parameters: Schema.Struct({
       ...ExtensionInstallInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -69,7 +69,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }),
   Tool.make("extensions_manage", {
     ...shared,
-    description: "Enable, disable, reload, update, uninstall. Uninstall keeps source and data.",
+    description: "Enable, disable, reload, update or uninstall (keeps source/data).",
     parameters: Schema.Struct({
       ...ExtensionManageInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,

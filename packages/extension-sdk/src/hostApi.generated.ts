@@ -155,6 +155,7 @@ export type Wire18 = {
   readonly url: string;
   readonly repositoryWebUrl?: Wire11;
   readonly source: Wire19;
+  readonly reviewTarget?: Wire9;
   readonly linkedAt: string;
   readonly snapshot: Wire20 | null;
   readonly stack: Wire23 | null;
@@ -182,6 +183,7 @@ export type Wire28 = {
   readonly relationshipToParent: "fork" | "subagent" | null;
   readonly rootThreadId: string;
   readonly sideChat?: Wire9;
+  readonly sideChatContextThreadId?: Wire11;
   readonly workflowStep?: Wire9;
 };
 
@@ -720,7 +722,7 @@ export type Wire76 =
       readonly otherPullRequests?: globalThis.ReadonlyArray<Wire77> | undefined;
     }
   | { readonly kind: "background_task" }
-  | { readonly kind: "system" }
+  | { readonly kind: "system"; readonly launchedThreadId?: Wire11 }
   | { readonly kind?: string | undefined };
 
 export type Wire75 =
@@ -2839,6 +2841,14 @@ export type OrchestrationCommand =
       readonly branch: string | null;
       readonly worktreePath: string | null;
       readonly toolOverrides?: Wire48;
+      readonly reviewPullRequest?:
+        | {
+            readonly host: string;
+            readonly repository: string;
+            readonly number: number;
+            readonly url: string;
+          }
+        | undefined;
       readonly group?: Wire47 | undefined;
       readonly linkOrigin?: Wire31;
       readonly delegatedFrom?: Wire33;

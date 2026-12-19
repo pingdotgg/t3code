@@ -59,7 +59,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Owner, dialog, URL, title, loading, viewport. `tabId:null`: try `preview_open`. `tabs`: thread tabs. `profiles`: logins. Read any listed tab. Act only on yours or unclaimed tabs no human controls.",
+    "Owner, dialog, URL, title, loading, viewport. tabId:null: try preview_open. tabs: thread tabs. profiles: logins. Read any listed tab. Act only on yours or unclaimed tabs with no user control.",
   parameters: PreviewAutomationTabTargetInput,
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,

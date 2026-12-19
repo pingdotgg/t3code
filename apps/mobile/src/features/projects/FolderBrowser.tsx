@@ -13,7 +13,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { environmentSession } from "../../state/session";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { isMissingCloneParentBrowseFailure } from "@t3tools/client-runtime/operations/projects";
 import { SectionTitle, ListSection, ListRow } from "./ProjectForm";
@@ -37,11 +37,11 @@ export function FolderBrowser(props: {
   const fileAccessSession = useEnvironmentQuery(
     environmentSession.sessionStateAtom(props.environment.environmentId),
   );
-  const fileEnvironment = useEnvironmentPresentation(props.environment.environmentId);
+  const fileEnvironment = useEnvironmentConnection(props.environment.environmentId);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
