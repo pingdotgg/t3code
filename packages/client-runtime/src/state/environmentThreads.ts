@@ -309,6 +309,41 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+/**
+ * Fetches a closed thread's latest page and saves it. No live stream: subscribing would mark
+ * the thread viewed on the server, which keeps its provider session loaded.
+ */
+export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
+  threadId: ThreadIdType,
+  isRead: () => boolean,
+  services: {
+    readonly cache: Persistence.EnvironmentCacheStore["Service"];
+    readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
+    readonly historyGap: boolean;
+  },
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const session = yield* SubscriptionRef.get(supervisor.session);
+  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  const config = yield* Effect.option(session.value.initialConfig);
+  // Only a server that pages snapshots bounds this fetch to one page.
+  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+  const result = yield* services.snapshotLoader.load(
+    prepared.value,
+    threadId,
+    services.historyGap ? { historyGap: true } : undefined,
+  );
+  // A reader that opened meanwhile owns the saved copy.
+  if (result._tag !== "present" || result.history === undefined || isRead()) return;
+  const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
+  if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  yield* services.cache.saveThread(
+    supervisor.target.environmentId,
+    snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
+  );
+});
+
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
@@ -1921,6 +1956,11 @@ export class EnvironmentThreads extends Context.Service<
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
+     * Saves the latest page of a thread nobody reads, so opening it paints from the saved copy.
+     * A noop for a thread someone reads, an environment that is not connected, or a failure.
+     */
+    readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -1929,6 +1969,9 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -2037,6 +2080,24 @@ const make = Effect.gen(function* () {
     reconcilePendingWork: Effect.fn("EnvironmentThreads.reconcilePendingWork")(function* (ref) {
       if (Option.isNone(historyController)) return;
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
+    }),
+    saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
+      const key = threadKey(ref);
+      const isRead = () => activeStateKeys.has(key);
+      // Without the history controller a client cannot page past a saved bounded window.
+      if (Option.isNone(historyController) || isRead()) return;
+      yield* registry
+        .run(
+          ref.environmentId,
+          saveLatestThreadPage(ref.threadId, isRead, { cache, snapshotLoader, historyGap }),
+        )
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not save the thread's latest page.").pipe(
+              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+        );
     }),
   });
 });
