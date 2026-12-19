@@ -67,6 +67,21 @@ describe("fallbackTextGenerationModelSelection", () => {
       applyServerSettingsPatch(custom, { defaultSidebarRowLayout: {} }).defaultSidebarRowLayout,
     ).toEqual({});
   });
+  it("replaces sidebarProjectSections whole so removed project mappings do not linger", () => {
+    const assigned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sidebarProjectSections: {
+        sections: [{ id: "sec-1", name: "Hardware", parentId: null, order: 0 }],
+        projectSectionByKey: { "local:/a": "sec-1", "local:/b": "sec-1" },
+      },
+    });
+    const cleared = applyServerSettingsPatch(assigned, {
+      sidebarProjectSections: {
+        sections: [{ id: "sec-1", name: "Hardware", parentId: null, order: 0 }],
+        projectSectionByKey: { "local:/a": "sec-1" },
+      },
+    });
+    expect(cleared.sidebarProjectSections.projectSectionByKey).toEqual({ "local:/a": "sec-1" });
+  });
   it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
     const providerInstances = {

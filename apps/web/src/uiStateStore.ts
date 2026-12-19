@@ -21,6 +21,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
+  sidebarSectionExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
@@ -35,6 +36,7 @@ export interface PersistedUiState {
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
+  sidebarSectionExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
   sidebarExcludedEnvironmentIds: EnvironmentId[];
@@ -57,6 +59,7 @@ export interface UiState
 
 const initialState: UiState = {
   projectExpandedById: {},
+  sidebarSectionExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
@@ -142,6 +145,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
 
   return {
     projectExpandedById,
+    sidebarSectionExpandedById: sanitizeBooleanRecord(parsed.sidebarSectionExpandedById),
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
@@ -196,6 +200,7 @@ export function persistState(state: UiState): boolean {
       PERSISTED_STATE_KEY,
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
+        sidebarSectionExpandedById: state.sidebarSectionExpandedById,
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
@@ -311,6 +316,26 @@ export function resolveProjectExpanded(
   return projectExpandedById[LEGACY_PROJECT_EXPANSION_DEFAULT_KEY] ?? true;
 }
 
+export function resolveSidebarSectionExpanded(
+  sidebarSectionExpandedById: Readonly<Record<string, boolean>>,
+  sectionId: string,
+): boolean {
+  return sidebarSectionExpandedById[sectionId] ?? true;
+}
+
+function setSidebarSectionExpanded(state: UiState, sectionId: string, expanded: boolean): UiState {
+  if (state.sidebarSectionExpandedById[sectionId] === expanded) {
+    return state;
+  }
+  return {
+    ...state,
+    sidebarSectionExpandedById: {
+      ...state.sidebarSectionExpandedById,
+      [sectionId]: expanded,
+    },
+  };
+}
+
 function setProjectExpanded(
   state: UiState,
   projectIds: string | readonly string[],
@@ -372,6 +397,7 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
+  setSidebarSectionExpanded: (sectionId: string, expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
 }
 
@@ -398,6 +424,10 @@ const debouncedPersistState = new Debouncer(
       projectExpandedById: {
         ...latest.projectExpandedById,
         ...pendingPreferences.projectExpandedById,
+      },
+      sidebarSectionExpandedById: {
+        ...latest.sidebarSectionExpandedById,
+        ...pendingPreferences.sidebarSectionExpandedById,
       },
     };
     if (persistState(merged)) {
@@ -429,6 +459,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
+  setSidebarSectionExpanded: (sectionId, expanded) =>
+    set((state) => setSidebarSectionExpanded(state, sectionId, expanded)),
   reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
 }));
 
@@ -437,6 +469,12 @@ useUiStateStore.subscribe((state, previous) => {
     const changes: Record<string, boolean> = (pendingPreferences.projectExpandedById ??= {});
     for (const [id, expanded] of Object.entries(state.projectExpandedById)) {
       if (expanded !== previous.projectExpandedById[id]) changes[id] = expanded;
+    }
+  }
+  if (state.sidebarSectionExpandedById !== previous.sidebarSectionExpandedById) {
+    const changes: Record<string, boolean> = (pendingPreferences.sidebarSectionExpandedById ??= {});
+    for (const [id, expanded] of Object.entries(state.sidebarSectionExpandedById)) {
+      if (expanded !== previous.sidebarSectionExpandedById[id]) changes[id] = expanded;
     }
   }
   if (state.projectOrder !== previous.projectOrder) {

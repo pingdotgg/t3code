@@ -15,6 +15,7 @@ import {
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
+    sidebarSectionExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
@@ -73,6 +74,10 @@ describe("parsePersistedState", () => {
         logical: false,
         invalid: "no" as unknown as boolean,
       },
+      sidebarSectionExpandedById: {
+        "sec-1": false,
+        invalid: 123 as unknown as boolean,
+      },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
@@ -84,6 +89,9 @@ describe("parsePersistedState", () => {
     expect(parsed).toEqual({
       projectExpandedById: {
         logical: false,
+      },
+      sidebarSectionExpandedById: {
+        "sec-1": false,
       },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
@@ -139,6 +147,7 @@ describe("uiStateStore persistence", () => {
     const earlier = "2026-02-25T12:30:00.000Z";
     const later = "2026-02-25T12:35:00.000Z";
     local.setProjectExpanded("local", false);
+    local.setSidebarSectionExpanded("sec-local", false);
     local.markThreadVisited("local", earlier);
     local.markThreadVisited("shared", earlier);
     local.markThreadUnread("unread", earlier);
@@ -147,6 +156,7 @@ describe("uiStateStore persistence", () => {
       makeUiState({
         pullRequestMergeMethod: "squash",
         projectExpandedById: { other: false },
+        sidebarSectionExpandedById: { "sec-other": false },
         threadLastVisitedAtById: { other: later, shared: later, unread: later },
       }),
     );
@@ -155,6 +165,7 @@ describe("uiStateStore persistence", () => {
     expect(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY)!)).toMatchObject({
       pullRequestMergeMethod: "squash",
       projectExpandedById: { local: false, other: false },
+      sidebarSectionExpandedById: { "sec-local": false, "sec-other": false },
       threadLastVisitedAtById: {
         local: earlier,
         other: later,
@@ -169,6 +180,9 @@ describe("uiStateStore persistence", () => {
       sidebarExcludedEnvironmentIds: [EnvironmentId.make("studio")],
       projectExpandedById: {
         logical: false,
+      },
+      sidebarSectionExpandedById: {
+        "sec-1": false,
       },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
@@ -185,6 +199,9 @@ describe("uiStateStore persistence", () => {
     expect(persisted).toEqual({
       projectExpandedById: {
         logical: false,
+      },
+      sidebarSectionExpandedById: {
+        "sec-1": false,
       },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {

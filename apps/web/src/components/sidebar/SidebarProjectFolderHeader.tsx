@@ -17,7 +17,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const PROJECT_DRAG_TYPE = "application/x-t3-project-folder";
+export const PROJECT_DRAG_TYPE = "application/x-t3-project-folder";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -49,6 +49,9 @@ export function sidebarFolderRowId(projectKey: string) {
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
+  depth?: number;
+  navigationParent?: string | undefined;
+  allowCrossSectionDrop?: boolean;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   isCoordinatorHubActive?: boolean;
@@ -69,6 +72,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const {
     group,
+    depth = 0,
+    navigationParent,
+    allowCrossSectionDrop = false,
     collapsed,
     hiddenThreads,
     isCoordinatorHubActive = false,
@@ -80,8 +86,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     props.onDragProject &&
     props.draggedProject &&
     props.draggedProject !== group &&
-    folderSection(props.draggedProject) === folderSection(group);
+    (allowCrossSectionDrop || folderSection(props.draggedProject) === folderSection(group));
   if (dragOver && !canDrop) setDragOver(false);
+  const indentPx = Math.min(depth, 6) * 12;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
@@ -103,11 +110,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      data-project-depth={depth}
+      className={cn(
+        "group/project-folder relative list-none",
+        depth > 0 ? "mt-0.5" : "mt-2 first:mt-0",
+      )}
+      style={indentPx > 0 ? { paddingInlineStart: `${indentPx}px` } : undefined}
     >
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={navigationParent}
         data-project-folder={group.projectKey}
         aria-expanded={onOpenCoordinatorHub ? undefined : !collapsed}
         aria-current={isCoordinatorHubActive ? "page" : undefined}

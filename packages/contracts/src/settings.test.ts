@@ -403,3 +403,32 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("sidebar project sections settings", () => {
+  it("defaults to empty sections and drops unknown future colors safely", () => {
+    expect(decodeServerSettings({}).sidebarProjectSections).toEqual({
+      sections: [],
+      projectSectionByKey: {},
+    });
+    const decoded = decodeServerSettings({
+      sidebarProjectSections: {
+        sections: [
+          { id: "sec-1", name: "Hardware", parentId: null, order: 0, color: "emerald" },
+          { id: "sec-2", name: "Future", parentId: "sec-1", order: 1, color: "ultraviolet" },
+        ],
+        projectSectionByKey: {
+          "local:/proj": "sec-2",
+        },
+      },
+    });
+    expect(decoded.sidebarProjectSections).toEqual({
+      sections: [
+        { id: "sec-1", name: "Hardware", parentId: null, order: 0, color: "emerald" },
+        { id: "sec-2", name: "Future", parentId: "sec-1", order: 1 },
+      ],
+      projectSectionByKey: {
+        "local:/proj": "sec-2",
+      },
+    });
+  });
+});
