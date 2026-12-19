@@ -14406,5 +14406,7 @@
   "ce2f21ed64fe7c82": "The to-do list has a format this version cannot read.",
   "8e0d3ef2d381d5f3": "Bot folder",
   "4fc83d1c1f8d08dc": "Default folder",
-  "a146667c98003bd7": "The folder the bot works in. Leave empty to use the default folder."
+  "a146667c98003bd7": "The folder the bot works in. Leave empty to use the default folder.",
+  "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " times in a row"],
+  "85f4633df91c9002": "Messages only"
 }

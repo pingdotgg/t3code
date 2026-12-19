@@ -14680,5 +14680,7 @@
   "ce2f21ed64fe7c82": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
   "8e0d3ef2d381d5f3": "Bot-Ordner",
   "4fc83d1c1f8d08dc": "Standardordner",
-  "a146667c98003bd7": "Der Ordner, in dem der Bot arbeitet. Leer lassen, um den Standardordner zu verwenden."
+  "a146667c98003bd7": "Der Ordner, in dem der Bot arbeitet. Leer lassen, um den Standardordner zu verwenden.",
+  "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " Mal in Folge"],
+  "85f4633df91c9002": "Nur Nachrichten"
 }
