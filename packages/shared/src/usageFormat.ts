@@ -13,14 +13,21 @@ import {
   type UsageCostTotals,
 } from "./usageMerge.ts";
 
-const CURRENCY = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+let currencyFormatter: Intl.NumberFormat | undefined;
+let integerFormatter: Intl.NumberFormat | undefined;
 
-const INTEGER = new Intl.NumberFormat("en-US");
+function getCurrencyFormatter(): Intl.NumberFormat {
+  return (currencyFormatter ??= new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }));
+}
+
+function getIntegerFormatter(): Intl.NumberFormat {
+  return (integerFormatter ??= new Intl.NumberFormat("en-US"));
+}
 
 // Clients pass their UI locale; English (and the server, which passes none) keeps en-US.
 function formatLocale(locale: string | undefined): string {
@@ -30,7 +37,7 @@ function formatLocale(locale: string | undefined): string {
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 
 function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
-  if (locale === "en-US") return currency ? CURRENCY : INTEGER;
+  if (locale === "en-US") return currency ? getCurrencyFormatter() : getIntegerFormatter();
   const key = `${locale}:${currency}`;
   let formatter = numberFormatters.get(key);
   if (formatter === undefined) {
@@ -117,7 +124,7 @@ export function formatCount(value: number, locale?: string): string {
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
 export function formatTokens(value: number, locale?: string): string {
-  if (Math.abs(Math.round(value)) < 1e3) return INTEGER.format(Math.round(value));
+  if (Math.abs(Math.round(value)) < 1e3) return getIntegerFormatter().format(Math.round(value));
   let scaled = value / 1e3;
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
@@ -360,7 +367,7 @@ export function makeWindow(
   let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let format: Intl.DateTimeFormat;
   try {
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -368,7 +375,7 @@ export function makeWindow(
     });
   } catch {
     timeZone = "UTC";
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone: "UTC",
       year: "numeric",
       month: "2-digit",
