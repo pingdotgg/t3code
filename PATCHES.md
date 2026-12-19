@@ -3,8 +3,8 @@
 Changes this fork carries on top of upstream T3 Code. The nightly merge agent reads this file after
 every merge and checks each entry against the built server, the way the entry says.
 
-Fork changes branch from `fork` and open their PRs against `fork`, never `main`. Only `fork` is
-built and deployed, so a PR merged into `main` never ships.
+Fork changes branch from `main` and open their PRs against `main`, which is what gets built and
+installed.
 
 ## preview_fill_credential
 
@@ -53,3 +53,18 @@ Still works if:
   SwiftShader WebGL renderer.
 - With `T3CODE_SERVER_BROWSER_SCALE=1`, `devicePixelRatio` is 1, and snapshots and zoom still line up
   with clicks.
+
+## Claude usage limits for setup-token instances
+
+Claude Code reports no usage limits when signed in with a `claude setup-token` token, which lacks
+the `user:profile` scope. For first-party setup-token instances the capabilities probe sends a
+one-token Haiku request and reads the 5-hour and weekly windows from its response headers.
+
+Files: `apps/server/src/provider/claudeSetupTokenUsage.ts`, a hook marked `Fork:` in
+`apps/server/src/provider/Drivers/ClaudeDriver.ts`, and a sentence in `docs/user/providers-claude.md`.
+
+Still works if:
+
+- `claudeSetupTokenUsage.test.ts` passes.
+- If upstream's Claude driver starts reporting limits for setup-token instances itself, say so and
+  drop this patch instead of merging around it.
