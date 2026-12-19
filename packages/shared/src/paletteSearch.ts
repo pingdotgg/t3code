@@ -13,6 +13,7 @@ const SPACELESS = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF]/;
 const LOWERCASE = /\p{Ll}/u;
 const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
+const ALL_DIGITS = /^\p{N}+$/u;
 const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
 // Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
@@ -475,6 +476,7 @@ interface PreparedToken {
   readonly firstWordBit: number;
   readonly typoStartMask: number;
   readonly hasLetter: boolean;
+  readonly allDigits: boolean;
   readonly ownBoundary: boolean;
   readonly isFiller: boolean;
 }
@@ -505,6 +507,7 @@ function prepareToken(text: string): PreparedToken {
     firstWordBit,
     typoStartMask,
     hasLetter: LETTER.test(text),
+    allDigits: ALL_DIGITS.test(text),
     ownBoundary: length > 0 && !ALPHANUMERIC.test(firstChar) && !SYMBOL.test(firstChar),
     isFiller: FILLER_WORDS.has(text),
   };
@@ -657,10 +660,10 @@ function typoLetters(field: SearchField): TypoLetters {
 }
 
 /**
- * Mid-word hits need four or more characters and `midWord`, so "del" does not find "model".
+ * Mid-word hits need 4+ chars and `midWord`; primary names also match 3+ trailing digits ("120" in "33120").
  * Typos preserve the first letter except for swaps; short tokens allow fewer edits to limit noise.
  * Numbers never match with a typo because different pull request numbers must stay distinct.
- * Returns the match score (0 on miss); sets `matchedToken*` when `isPrimary` is true and score > 0.
+ * Sets `matchedToken*` when `isPrimary` is true and score > 0; returns the score (0 on miss).
  */
 function matchToken(
   field: SearchField,
@@ -693,6 +696,9 @@ function matchToken(
   const wordStarts = field.wordStarts;
   const tokenText = token.text;
 
+  const midWordMatch = midWord && tokenLen >= 4;
+  const trailingDigits = isPrimary && tokenLen >= 3 && token.allDigits;
+
   if ((field.bigramMask & token.bigramMask) === token.bigramMask) {
     if (field.ascii) {
       for (
@@ -722,7 +728,7 @@ function matchToken(
             bestStart = index;
             bestEnd = end;
           }
-        } else if (midWord && tokenLen >= 4 && bestScore === 0) {
+        } else if (bestScore === 0 && (midWordMatch || (trailingDigits && notCut(text, end)))) {
           bestScore = MID_WORD;
           bestStart = index;
           bestEnd = end;
@@ -766,7 +772,7 @@ function matchToken(
             bestStart = index;
             bestEnd = end;
           }
-        } else if (midWord && tokenLen >= 4 && bestScore === 0) {
+        } else if (bestScore === 0 && (midWordMatch || (trailingDigits && notCut(text, end)))) {
           bestScore = MID_WORD;
           bestStart = index;
           bestEnd = end;
