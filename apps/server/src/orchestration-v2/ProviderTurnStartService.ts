@@ -3577,6 +3577,75 @@ export const layer: Layer.Layer<
       });
     });
 
+    const failStarting = Effect.fn("ProviderTurnStartService.failStarting")(function* (
+      {
+        threadId,
+        runId,
+        attemptId,
+        rootNodeId,
+      }: Pick<OrchestrationV2Run, "threadId"> & {
+        readonly runId: RunId;
+        readonly attemptId: RunAttemptId;
+        readonly rootNodeId: NodeId;
+      },
+      item: {
+        readonly signal: string;
+        readonly title: string;
+        readonly failure: ReturnType<typeof makeProviderFailure>;
+      },
+    ) {
+      const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+      const run = projection.runs.find((candidate) => candidate.id === runId);
+      if (
+        run === undefined ||
+        run.status !== "starting" ||
+        run.activeAttemptId !== attemptId ||
+        run.rootNodeId !== rootNodeId
+      )
+        return;
+      const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      if (rootNode === undefined || attempt === undefined) {
+        return yield* new ProviderTurnStartRunStateMissingError({ runId });
+      }
+      yield* writeBeforeStart({
+        run,
+        rootNode,
+        attempt,
+        turnItems: projection.turnItems,
+        signal: item.signal,
+        status: "failed",
+        now: yield* DateTime.now,
+        providerInstanceId: run.providerInstanceId,
+        itemProviderThreadId: run.providerThreadId,
+        item: { type: "error", title: item.title, failure: item.failure },
+      });
+    });
+
+    // The provider would refuse this start until the reset. Fail it as the provider
+    // would, so the parent wakes now and limit recovery applies to the child.
+    const failLimitedStart = (run: OrchestrationV2Run, until: number) => {
+      if (run.activeAttemptId === null || run.rootNodeId === null) return Effect.void;
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(until));
+      return failStarting(
+        {
+          threadId: run.threadId,
+          runId: run.id,
+          attemptId: run.activeAttemptId,
+          rootNodeId: run.rootNodeId,
+        },
+        {
+          signal: "usage-limit-hold",
+          title: "Usage limit reached",
+          failure: makeProviderFailure({
+            class: "usage_limit",
+            resetAt,
+            message: `${run.providerInstanceId} has reached its usage limit for ${run.modelSelection.model}, so this task did not start. The limit resets at ${resetAt}. Use another provider or model, or try again after the reset.`,
+          }),
+        },
+      );
+    };
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -3608,14 +3677,21 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              admission = yield* launches.acquire(
-                run.providerInstanceId,
-                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                run.activeAttemptId,
-                input.launchSlot,
-                run.modelSelection.model,
-                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-              );
+              admission = {
+                run,
+                ...(yield* launches.acquire(
+                  run.providerInstanceId,
+                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                  run.activeAttemptId,
+                  input.launchSlot,
+                  run.modelSelection.model,
+                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                )),
+              };
+              if (admission.limitedUntil !== undefined) {
+                captureStartingRun(run);
+                return yield* failLimitedStart(run, admission.limitedUntil);
+              }
             }
           }
           const cwd =
@@ -3656,7 +3732,9 @@ export const layer: Layer.Layer<
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
-              yield* admission.retry;
+              const limitedUntil = yield* admission.retry;
+              if (limitedUntil !== undefined)
+                return yield* failLimitedStart(admission.run, limitedUntil);
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
@@ -3708,38 +3786,14 @@ export const layer: Layer.Layer<
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
         function* ({ threadId, runId, attemptId, rootNodeId, message }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-          const run = projection.runs.find((candidate) => candidate.id === runId);
-          if (
-            run === undefined ||
-            run.status !== "starting" ||
-            run.activeAttemptId !== attemptId ||
-            run.rootNodeId !== rootNodeId
-          )
-            return;
-          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-          const attempt = projection.attempts.find(
-            (candidate) => candidate.id === run.activeAttemptId,
-          );
-          if (rootNode === undefined || attempt === undefined) {
-            return yield* new ProviderTurnStartRunStateMissingError({ runId });
-          }
-          yield* writeBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: "provider-turn-start-failure",
-            status: "failed",
-            now: yield* DateTime.now,
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
+          yield* failStarting(
+            { threadId, runId, attemptId, rootNodeId },
+            {
+              signal: "provider-turn-start-failure",
               title: "Turn failed to start",
               failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
             },
-          });
+          );
         },
         (effect, { runId }) =>
           effect.pipe(
