@@ -41,6 +41,8 @@ export function SubagentTooltipContent(props: {
   providers?: ReadonlyArray<ServerProvider> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
+  hint?: string;
+  wrapTitle?: boolean;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
     | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
@@ -132,7 +134,7 @@ export function SubagentTooltipContent(props: {
         ? CheckIcon
         : CircleDashedIcon;
   return (
-    <ThreadHoverCard title={props.title}>
+    <ThreadHoverCard title={props.title} wrapTitle={props.wrapTitle === true}>
       <div className="flex min-w-0 items-center gap-2">
         {driver ? (
           <ProviderInstanceIcon
@@ -214,6 +216,7 @@ export function SubagentTooltipContent(props: {
           <MiddleTruncate value={preview} className="flex" showTitle={false} />
         </div>
       ) : null}
+      {props.hint ? <span>{props.hint}</span> : null}
     </ThreadHoverCard>
   );
 }

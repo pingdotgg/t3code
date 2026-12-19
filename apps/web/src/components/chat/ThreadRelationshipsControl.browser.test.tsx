@@ -329,6 +329,70 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
 });
 
+it.each([true, false])(
+  "uses the linked child's selection only while connected (%s)",
+  async (connected) => {
+    setup();
+    const projection = makeThreadProjectionFixture();
+    const { thread } = projection;
+    const remote = EnvironmentId.make("linked");
+    const childId = ThreadId.make("child");
+    const selection = (model: string, effort: string) => ({
+      instanceId: thread.providerInstanceId,
+      model,
+      options: [{ id: "reasoningEffort", value: effort }],
+    });
+    state.connectedEnvironment = connected ? remote : null;
+    const child = { title: "Review changes", modelSelection: selection("gpt-5.4", "high") };
+    state.remoteShells.set(`${remote}/${childId}`, child);
+    state.projection = {
+      ...projection,
+      subagents: [
+        {
+          id: NodeId.make("agent"),
+          threadId: thread.id,
+          origin: "app_owned",
+          driver: "remote",
+          providerInstanceId: thread.providerInstanceId,
+          prompt: child.title,
+          title: child.title,
+          childThreadId: null,
+          remoteChild: { environmentId: remote, threadId: childId, label: "Laptop" },
+          model: "gpt-5.2",
+          modelSelection: selection("gpt-5.2", "low"),
+          status: "completed",
+          result: null,
+          startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+          completedAt: DateTime.makeUnsafe("2026-01-01T00:02:05Z"),
+          updatedAt: thread.updatedAt,
+        },
+      ],
+    };
+    await using screen = await render(
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={thread.id}
+        showLineage
+        showSideChats={false}
+      />,
+    );
+    await screen.getByRole("button", { name: /Previous agents/ }).click();
+    const row = screen.getByRole("button", { name: /Review changes/ });
+    await row.hover();
+    const hint = page.getByText(connected ? "Open on Laptop" : "Read the thread on Laptop");
+    await expect.element(hint).toBeVisible();
+    const card = hint.element().closest("[data-slot=tooltip-popup]");
+    expect(card?.textContent).toContain(connected ? "GPT-5.4 · high" : "GPT-5.2 · low");
+    expect(card?.textContent).toContain("completed");
+    expect(card?.textContent).toContain("2m 05s");
+    // The row truncates the title, so the card wraps all of it.
+    const cardTitle = [...(card?.querySelectorAll("div") ?? [])].find(
+      (element) => element.textContent === "Review changes",
+    );
+    expect(cardTitle?.classList.contains("truncate")).toBe(false);
+  },
+);
+
 it("shows a queued follow-up to a linked-environment thread in that thread's one row", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
