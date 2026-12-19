@@ -548,6 +548,13 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
+  /**
+   * A Delete Character not yet applied, at the cell it was issued for. Rebuilding a line costs its
+   * length, so a redraw that repeats DCH between cursor moves is applied as one rebuild, before
+   * the next operation that reads or changes any line.
+   */
+  private deleting: { readonly row: number; readonly col: number; readonly count: number } | null =
+    null;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -559,7 +566,22 @@ class Terminal {
     this.saved = screen.saved;
   }
 
+  applyDelete(): void {
+    const pending = this.deleting;
+    if (pending === null) return;
+    this.deleting = null;
+    const line = this.lines[pending.row]!;
+    const width = lineWidth(line);
+    const runs = sliceLine(line, 0, pending.col, true);
+    for (const run of sliceLine(line, pending.col + pending.count, width, false)) {
+      pushRun(runs, run);
+    }
+    lineWidths.set(runs, Math.max(pending.col, width - pending.count));
+    this.lines[pending.row] = runs;
+  }
+
   write(text: string, insert = false): void {
+    this.applyDelete();
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -601,6 +623,7 @@ class Terminal {
   }
 
   newline(): void {
+    this.applyDelete();
     this.row += 1;
     this.col = 0;
     if (this.row === this.lines.length) this.lines.push([]);
@@ -650,6 +673,8 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
+    // Cursor moves and unsupported sequences leave a pending delete alone.
+    if ("@bXKMJSTL".includes(final)) this.applyDelete();
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
@@ -707,6 +732,18 @@ class Terminal {
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
+      case "P": {
+        const pending = this.deleting;
+        if (pending?.row === this.row && pending.col === this.col) {
+          this.deleting = { ...pending, count: pending.count + count };
+          return;
+        }
+        this.applyDelete();
+        if (this.col < lineWidth(this.lines[this.row]!)) {
+          this.deleting = { row: this.row, col: this.col, count };
+        }
+        return;
+      }
       case "M": {
         // Rows below move up and blank rows refill the bottom, keeping the window's height.
         const deleted = this.lines.splice(this.row, count).length;
@@ -792,6 +829,7 @@ class Terminal {
       } else {
         // At the top edge, reverse index scrolls the live rows down and keeps the cursor; the
         // bottom row falls off when the window is full or it is blank, so the height holds.
+        this.applyDelete();
         this.lines.unshift([]);
         if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
       }
@@ -1002,6 +1040,7 @@ export function appendTerminalOutputScreen(
   if (input.length === 0) return state;
   const terminal = new Terminal(state.screen, maxChars);
   const pending = terminal.feed(input);
+  terminal.applyDelete();
   let truncated = state.truncated;
   let windowChars = terminal.lines.reduce((total, line) => total + lineLength(line), 0);
   while (windowChars > maxChars && terminal.row > 0) windowChars -= terminal.scrollOut();

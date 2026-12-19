@@ -80,6 +80,21 @@ describe("appendTerminalOutput", () => {
     expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
   });
 
+  it("deletes characters at the cursor and pulls the rest of the line left", () => {
+    expect(feed(["status: FAILED done\r\u001b[8C\u001b[7", "P\n"]).text).toBe("status: done\n");
+    expect(feed(["\u001b[31mred\u001b[0m blue\r\u001b[P"]).text).toBe(
+      "\u001b[0;31med\u001b[0m blue",
+    );
+    expect(feed(["short\r\u001b[3C\u001b[9P"]).text).toBe("sho");
+    expect(feed(["abcdefg\r\u001b[2P\u001b[P\u001b[0Px"]).text).toBe("xfg");
+    // The cursor may leave and come back, or change rows, before the delete has to show.
+    expect(feed(["abcdefg\r\u001b[P\r\b\u001b[1m\u001b[5C\r\u001b[P", "\u001b[Px"]).text).toBe(
+      "\u001b[0;1mx\u001b[0mefg",
+    );
+    expect(feed(["one\ntwo\r\u001b[P\u001b[A\u001b[C\u001b[P\u001b[B!"]).text).toBe("oe\nw!");
+    expect(feed(["ab\ncd\r\u001b[P\u001b[A\u001bMx"]).text).toBe("x\nab\nd");
+  });
+
   it("moves to an absolute row without changing the column", () => {
     expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
   });
