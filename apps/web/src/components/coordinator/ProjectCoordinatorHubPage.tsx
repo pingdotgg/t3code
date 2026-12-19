@@ -89,6 +89,7 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BackgroundThreadContext, HiddenThreadContext } from "../chat/backgroundThread";
 import { ChatTerminalDrawers } from "../chat/ChatTerminalDrawers";
+import { ThreadVisitWatermark } from "../chat/ThreadVisitWatermark";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { ChildPendingThreadSource } from "../chat/ChildThreadUserInputs";
 import { Badge } from "../ui/badge";
@@ -932,6 +933,9 @@ export function ProjectCoordinatorHubPage(props: {
 
   return (
     <HiddenThreadContext value={background}>
+      {!background && coordinatorRef !== null ? (
+        <ThreadVisitWatermark threadRef={coordinatorRef} />
+      ) : null}
       <SidebarInset
         ref={setInsetElement}
         {...contentArea}

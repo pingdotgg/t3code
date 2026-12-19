@@ -20,6 +20,7 @@ import {
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useUiStateStore } from "../../uiStateStore";
+import { resolveCoordinatorThreadsStatusDot } from "../coordinator/coordinatorHub.logic";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { PROJECT_DRAG_TYPE } from "./SidebarProjectFolderHeader";
 import { Button } from "../ui/button";
@@ -57,8 +58,10 @@ export const SidebarProjectSectionHeader = memo(function SidebarProjectSectionHe
   aggregate: SidebarSectionAggregateStatus;
   /** When collapsed, threads across descendant project folders used to derive live status dots. */
   subtreeThreads?: readonly EnvironmentThreadShell[];
-  /** Highest coordinator attention across descendant project folders. */
-  subtreeCoordinatorAttention?: "attention" | "failed" | null;
+  /** When collapsed, Coordinator root threads across descendant project folders. */
+  subtreeCoordinatorThreads?: readonly EnvironmentThreadShell[];
+  /** Scoped key of the Coordinator thread currently open in the active Coordinator Hub, if any. */
+  activeCoordinatorThreadKey?: string | null;
   navigationParent?: string | undefined;
   draggedProjectKey: string | null;
   draggedSectionId: string | null;
@@ -102,10 +105,19 @@ export const SidebarProjectSectionHeader = memo(function SidebarProjectSectionHe
           })),
         )
       : null;
+  const derivedCoordinatorDot =
+    showCollapsedStatus &&
+    props.subtreeCoordinatorThreads &&
+    props.subtreeCoordinatorThreads.length > 0
+      ? resolveCoordinatorThreadsStatusDot(props.subtreeCoordinatorThreads, {
+          localLastVisitedAtById,
+          activeCoordinatorThreadKey: props.activeCoordinatorThreadKey ?? null,
+        })
+      : null;
   const dot = showCollapsedStatus
     ? mergeSidebarSectionStatusDot(
         mergeSidebarSectionStatusDot(aggregate.dot, derivedThreadDot),
-        props.subtreeCoordinatorAttention ?? null,
+        derivedCoordinatorDot,
       )
     : null;
   const hasCount = showCollapsedStatus && aggregate.projectCount > 0;

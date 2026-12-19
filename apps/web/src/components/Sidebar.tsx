@@ -6,6 +6,7 @@ import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import {
   decodeProjectKeyParam,
   resolveCoordinatorBindingForEntry,
+  resolveProjectCoordinatorThread,
   sidebarCoordinators,
   resolveCoordinatorProviderCandidate,
 } from "./coordinator/coordinatorHub.logic";
@@ -1427,6 +1428,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return null;
     },
   });
+  const activeCoordinatorThread =
+    activeCoordinatorProjectKey !== null
+      ? resolveProjectCoordinatorThread({
+          projectThreads:
+            coordinators.byProject.get(activeCoordinatorProjectKey)?.threads ?? EMPTY_THREADS,
+          storedBinding: bindings[activeCoordinatorProjectKey] ?? null,
+          providerEntriesByEnvironment,
+        })
+      : null;
+  const activeCoordinatorThreadKey = activeCoordinatorThread
+    ? scopedThreadKey(
+        scopeThreadRef(activeCoordinatorThread.environmentId, activeCoordinatorThread.id),
+      )
+    : null;
   const openProjectCoordinatorHub = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
     if (isMobile) {
       setOpenMobile(false);
@@ -4782,9 +4797,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : hasCoordinator
                                   ? {}
                                   : { onSelect: selectFlatProjectFolder })}
-                              coordinatorAttention={
-                                coordinators.byProject.get(folder.group.projectKey)?.attention ??
-                                null
+                              coordinatorThreads={
+                                coordinators.byProject.get(folder.group.projectKey)?.threads ??
+                                EMPTY_THREADS
+                              }
+                              activeCoordinatorThreadKey={
+                                activeCoordinatorProjectKey === folder.group.projectKey
+                                  ? activeCoordinatorThreadKey
+                                  : null
                               }
                               {...(hasCoordinator
                                 ? { onOpenCoordinatorHub: enterCoordinator }
@@ -4864,10 +4884,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             node: SidebarSectionTreeNode<(typeof visibleFolders)[number]>,
                           ): {
                             readonly threads: EnvironmentThreadShell[];
-                            readonly coordinatorAttention: "attention" | "failed" | null;
+                            readonly coordinatorThreads: EnvironmentThreadShell[];
                           } => {
                             const collectedThreads: EnvironmentThreadShell[] = [];
-                            let attention: "attention" | "failed" | null = null;
+                            const collectedCoordinatorThreads: EnvironmentThreadShell[] = [];
                             const stack: SidebarSectionTreeNode<(typeof visibleFolders)[number]>[] =
                               [node];
                             while (stack.length > 0) {
@@ -4883,20 +4903,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 } else {
                                   collectedThreads.push(...folder.threads, ...folder.hiddenThreads);
                                 }
-                                const folderAttention =
-                                  coordinators.byProject.get(folder.group.projectKey)?.attention ??
-                                  null;
-                                if (folderAttention === "attention") {
-                                  attention = "attention";
-                                } else if (folderAttention === "failed" && attention === null) {
-                                  attention = "failed";
+                                const folderCoordinators = coordinators.byProject.get(
+                                  folder.group.projectKey,
+                                )?.threads;
+                                if (folderCoordinators && folderCoordinators.length > 0) {
+                                  collectedCoordinatorThreads.push(...folderCoordinators);
                                 }
                               }
                               for (const child of current.childSections) {
                                 stack.push(child);
                               }
                             }
-                            return { threads: collectedThreads, coordinatorAttention: attention };
+                            return {
+                              threads: collectedThreads,
+                              coordinatorThreads: collectedCoordinatorThreads,
+                            };
                           };
 
                           for (const row of flatProjectRows) {
@@ -4912,9 +4933,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   expanded={row.node.expanded}
                                   aggregate={row.node.aggregate}
                                   subtreeThreads={collapsedStatus?.threads ?? EMPTY_THREADS}
-                                  subtreeCoordinatorAttention={
-                                    collapsedStatus?.coordinatorAttention ?? null
+                                  subtreeCoordinatorThreads={
+                                    collapsedStatus?.coordinatorThreads ?? EMPTY_THREADS
                                   }
+                                  activeCoordinatorThreadKey={activeCoordinatorThreadKey}
                                   navigationParent={
                                     row.node.parentId
                                       ? sidebarSectionRowId(row.node.parentId)

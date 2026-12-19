@@ -258,6 +258,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  readonly updatedAt?: DateTime.Utc;
+  readonly lastVisitedAt?: DateTime.Utc | null;
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -327,11 +329,11 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
     createdAt: AT,
-    updatedAt: AT,
+    updatedAt: thread.updatedAt ?? latest?.completedAt ?? AT,
     archivedAt: null,
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
-    lastVisitedAt: AT,
+    lastVisitedAt: thread.lastVisitedAt === undefined ? AT : thread.lastVisitedAt,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
   };
@@ -466,6 +468,35 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
+        if (command.type === "thread.visit" && shellSubscriber !== null) {
+          const parsedVisit = DateTime.make(command.visitedAt);
+          if (parsedVisit._tag === "Some") {
+            const visitedAt = parsedVisit.value;
+            let updatedThread: FakeThread | null = null;
+            threads = threads.map((candidate) => {
+              if (candidate.id !== command.threadId) return candidate;
+              const currentVisit =
+                candidate.lastVisitedAt === undefined ? AT : candidate.lastVisitedAt;
+              const nextVisit =
+                currentVisit === null ||
+                DateTime.toEpochMillis(visitedAt) > DateTime.toEpochMillis(currentVisit)
+                  ? visitedAt
+                  : currentVisit;
+              updatedThread = { ...candidate, lastVisitedAt: nextVisit };
+              return updatedThread;
+            });
+            if (updatedThread !== null) {
+              sequence += 1;
+              return Queue.offer(shellSubscriber, {
+                kind: "thread.updated",
+                sequence,
+                location: "active",
+                thread: shellOf(updatedThread),
+              }).pipe(Effect.as({ sequence }));
+            }
+          }
+          return Effect.succeed({ sequence: sequence + 1 });
+        }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {
@@ -689,6 +720,30 @@ export async function rejectPendingCommand(message: string): Promise<void> {
       }),
     ),
   );
+}
+
+/** Updates a fake thread fixture and broadcasts its updated shell to live subscribers. */
+export async function updateFakeThread(
+  threadId: ThreadId,
+  updater: (thread: FakeThread) => FakeThread,
+): Promise<void> {
+  let updated: FakeThread | null = null;
+  threads = threads.map((candidate) => {
+    if (candidate.id !== threadId) return candidate;
+    updated = updater(candidate);
+    return updated;
+  });
+  if (updated !== null && shellSubscriber !== null) {
+    sequence += 1;
+    await Effect.runPromise(
+      Queue.offer(shellSubscriber, {
+        kind: "thread.updated",
+        sequence,
+        location: "active",
+        thread: shellOf(updated),
+      }),
+    );
+  }
 }
 
 /** Commands the app dispatched to the environment, oldest first. */

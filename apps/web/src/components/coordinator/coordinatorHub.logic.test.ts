@@ -32,6 +32,8 @@ import {
   resolveCoordinatorProviderCandidate,
   resolveCoordinatorShellTarget,
   resolveCoordinatorTerminalCapability,
+  resolveCoordinatorThreadStatusDot,
+  resolveCoordinatorThreadsStatusDot,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   selectAttachableCoordinatorRootThreads,
@@ -147,7 +149,11 @@ describe("sidebar coordinators", () => {
     );
     expect(result.listed).toEqual([child, ordinary]);
     expect(result.hidden).toEqual([old, latest]);
-    expect(result.byProject.get("demo")).toEqual({ latest, attention: "attention" });
+    expect(result.byProject.get("demo")).toEqual({
+      latest,
+      threads: [old, latest],
+      statusDot: "attention",
+    });
   });
   it("only enables an empty project with a binding or an enabled coordinator provider", () => {
     const entry = {
@@ -173,7 +179,7 @@ describe("sidebar coordinators", () => {
       },
     });
     expect(
-      sidebarCoordinators([group], [lead], {}, providers).byProject.get("demo")?.attention,
+      sidebarCoordinators([group], [lead], {}, providers).byProject.get("demo")?.statusDot,
     ).toBe("failed");
     expect(
       sidebarCoordinators(
@@ -181,8 +187,188 @@ describe("sidebar coordinators", () => {
         [{ ...lead, hasPendingUserInput: true }],
         {},
         providers,
-      ).byProject.get("demo")?.attention,
+      ).byProject.get("demo")?.statusDot,
     ).toBe("attention");
+  });
+
+  it("derives unread, working, failed, and attention (including plan_ready) with priority and read-watermark rules", () => {
+    const completedRun = {
+      runId: RunId.make("run-1"),
+      status: "completed" as const,
+      requestedAt: null,
+      startedAt: "2026-12-12T10:00:00.000Z",
+      completedAt: "2026-12-12T10:05:00.000Z",
+      assistantMessageId: null,
+    };
+    const unreadCoordinator = makeShell({
+      id: "coord-unread",
+      title: "[Coordinator] Demo",
+      updatedAt: "2026-12-12T10:05:00.000Z",
+      lastVisitedAt: "2026-12-12T10:00:00.000Z",
+      latestRun: completedRun,
+    });
+    expect(resolveCoordinatorThreadStatusDot(unreadCoordinator)).toBe("unread");
+
+    // Once visited at or after completion, unread clears.
+    expect(
+      resolveCoordinatorThreadStatusDot({
+        ...unreadCoordinator,
+        lastVisitedAt: "2026-12-12T10:05:00.000Z",
+      }),
+    ).toBeNull();
+
+    // Older server without server lastVisitedAt falls back to localLastVisitedAtById.
+    const legacyKey = `${ENV}:coord-unread`;
+    const { lastVisitedAt: _omitted, ...legacyCoordinator } = unreadCoordinator;
+    expect(
+      resolveCoordinatorThreadStatusDot(legacyCoordinator, {
+        localLastVisitedAtById: { [legacyKey]: "2026-12-12T10:00:00.000Z" },
+      }),
+    ).toBe("unread");
+    expect(
+      resolveCoordinatorThreadStatusDot(legacyCoordinator, {
+        localLastVisitedAtById: { [legacyKey]: "2026-12-12T10:06:00.000Z" },
+      }),
+    ).toBeNull();
+
+    // Server lastVisitedAt overrides stale local watermark (including mark-unread rewind).
+    expect(
+      resolveCoordinatorThreadStatusDot(unreadCoordinator, {
+        localLastVisitedAtById: { [legacyKey]: "2026-12-12T10:10:00.000Z" },
+      }),
+    ).toBe("unread");
+
+    // Currently active Coordinator Hub suppresses unread for that thread only.
+    expect(
+      resolveCoordinatorThreadStatusDot(unreadCoordinator, {
+        activeCoordinatorThreadKey: legacyKey,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCoordinatorThreadStatusDot(unreadCoordinator, {
+        activeCoordinatorThreadKey: `${ENV}:other-coord`,
+      }),
+    ).toBe("unread");
+
+    // Idle coordinator waiting only on delegated subagents resolves via coordinatorRowRuntime to unread/null (not working).
+    const idleWithSubagent = makeShell({
+      id: "coord-idle-subagent",
+      title: "[Coordinator] Demo",
+      updatedAt: "2026-12-12T10:05:00.000Z",
+      lastVisitedAt: "2026-12-12T10:00:00.000Z",
+      latestRun: completedRun,
+      pendingBackgroundTasks: [{ kind: "subagent", taskId: "worker-1" }],
+      runtime: {
+        status: "idle",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-12-12T10:05:00.000Z",
+      },
+    });
+    expect(resolveCoordinatorThreadStatusDot(idleWithSubagent)).toBe("unread");
+    expect(
+      resolveCoordinatorThreadStatusDot({
+        ...idleWithSubagent,
+        lastVisitedAt: "2026-12-12T10:05:00.000Z",
+      }),
+    ).toBeNull();
+
+    // Working state takes priority over unread and stays visible even when active.
+    const workingCoordinator = makeShell({
+      id: "coord-working",
+      title: "[Coordinator] Demo",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-2"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-12-12T10:06:00.000Z",
+      },
+    });
+    expect(
+      resolveCoordinatorThreadStatusDot(workingCoordinator, {
+        activeCoordinatorThreadKey: `${ENV}:coord-working`,
+      }),
+    ).toBe("working");
+
+    // Plan ready (settled plan mode turn with actionable proposed plan) resolves to attention.
+    const planReadyCoordinator = makeShell({
+      id: "coord-plan",
+      title: "[Coordinator] Demo",
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+      latestRun: completedRun,
+      lastVisitedAt: "2026-12-12T10:05:00.000Z",
+    });
+    expect(resolveCoordinatorThreadStatusDot(planReadyCoordinator)).toBe("attention");
+
+    // Failed unseen run resolves to failed, and settles to null once visited.
+    const failedCoordinator = makeShell({
+      id: "coord-failed",
+      title: "[Coordinator] Demo",
+      lastVisitedAt: "2026-12-12T10:00:00.000Z",
+      latestRun: { ...completedRun, status: "failed" },
+      runtime: {
+        status: "failed",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: "boom",
+        updatedAt: "2026-12-12T10:05:00.000Z",
+      },
+    });
+    expect(resolveCoordinatorThreadStatusDot(failedCoordinator)).toBe("failed");
+    expect(
+      resolveCoordinatorThreadStatusDot({
+        ...failedCoordinator,
+        lastVisitedAt: "2026-12-12T10:05:00.000Z",
+      }),
+    ).toBeNull();
+
+    // Multi-environment aggregation preserves strict attention > failed > working > unread priority.
+    const remoteEnv = EnvironmentId.make("env-remote");
+    const remoteProj = ProjectId.make("proj-remote");
+    const multiEnvGroup = {
+      projectKey: "demo",
+      archived: false,
+      memberProjectRefs: [
+        { environmentId: ENV, projectId: PROJ },
+        { environmentId: remoteEnv, projectId: remoteProj },
+      ],
+    };
+    const remoteWorking = makeShell({
+      id: "coord-remote-working",
+      environmentId: remoteEnv,
+      projectId: remoteProj,
+      title: "[Coordinator] Demo",
+      runtime: workingCoordinator.runtime,
+    });
+    expect(resolveCoordinatorThreadsStatusDot([unreadCoordinator, remoteWorking])).toBe("working");
+    expect(
+      resolveCoordinatorThreadsStatusDot([unreadCoordinator, remoteWorking, failedCoordinator]),
+    ).toBe("failed");
+    expect(
+      resolveCoordinatorThreadsStatusDot([
+        unreadCoordinator,
+        remoteWorking,
+        failedCoordinator,
+        planReadyCoordinator,
+      ]),
+    ).toBe("attention");
+    expect(
+      sidebarCoordinators(
+        [multiEnvGroup],
+        [unreadCoordinator, remoteWorking],
+        {},
+        new Map(),
+      ).byProject.get("demo"),
+    ).toMatchObject({
+      threads: [unreadCoordinator, remoteWorking],
+      statusDot: "working",
+    });
   });
 });
 

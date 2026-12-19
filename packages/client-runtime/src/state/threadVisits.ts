@@ -63,7 +63,7 @@ export interface ThreadVisitTrackerOptions {
    * Whether the user can see the thread right now. While false, nothing is
    * recorded; the open and the watermark catch up when it turns true.
    */
-  readonly viewingAtom?: Atom.Atom<boolean>;
+  readonly viewingAtom?: Atom.Atom<boolean> | ((ref: ScopedThreadRef) => Atom.Atom<boolean>);
 }
 
 interface ThreadVisitTrackerHooks {
@@ -221,15 +221,25 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
+    if (!active) return;
     if (shell === null) return;
     if (!hooks.viewing()) return;
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
     const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
-    const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
-    const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
-    const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+    const completedAt = shell.latestRun?.completedAt ?? null;
+    const completedAtMs = completedAt ? Date.parse(completedAt) : NaN;
+    let visitedAt = shell.updatedAt;
+    let updatedAtMs = shellUpdatedAtMs;
+    if (wokeAtMs > updatedAtMs && shell.wokeAt) {
+      visitedAt = shell.wokeAt;
+      updatedAtMs = wokeAtMs;
+    }
+    if (completedAtMs > updatedAtMs && completedAt) {
+      visitedAt = completedAt;
+      updatedAtMs = completedAtMs;
+    }
     if (shell.lastVisitedAt === undefined) {
       hooks.markLocalVisit?.(ref, visitedAt);
       return;
@@ -300,9 +310,6 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     )
       return;
 
-    const completedAtMs = shell.latestRun?.completedAt
-      ? Date.parse(shell.latestRun.completedAt)
-      : NaN;
     const hasUnseenCompletion =
       !Number.isNaN(completedAtMs) &&
       (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
@@ -350,7 +357,8 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const registry = get.registry;
       const shellAtom = options.threadShellAtom(ref);
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
-      const { viewingAtom } = options;
+      const viewingAtom =
+        typeof options.viewingAtom === "function" ? options.viewingAtom(ref) : options.viewingAtom;
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,
