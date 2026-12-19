@@ -1821,13 +1821,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : {
           lines: props.layout,
           titleLine,
-          // Keep an outline's provider under the title even when Fit would fold it up.
-          keepLines:
-            grouped &&
-            props.layout.keepLines.length === 0 &&
-            props.layout.bottom.some((token) => token.id === "agents" && nodeFor(token) !== null)
-              ? ["bottom"]
-              : props.layout.keepLines,
+          keepLines: props.layout.keepLines,
           hasContent: (token) => nodeFor(token) !== null,
         },
   );
