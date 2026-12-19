@@ -782,7 +782,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       "rev-parse",
       "--path-format=absolute",
       "--show-toplevel",
-    ]))?.trim();
+    ]))?.replace(/\n$/, "");
     if (!root) return;
     const target = yield* describe(root, "HEAD");
     if (target === null) return;
