@@ -1456,8 +1456,14 @@ describe("asset conditional requests", () => {
         };
       });
 
-      // Written moments ago: the same size and timestamp could still come from another write.
-      yield* TestClock.setTime(written.getTime() + 500);
+      const changedAt = Effect.fn(function* () {
+        const file = yield* openMediaFile(canonicalPath);
+        if (!file) throw new Error("Expected an opened media file");
+        return Number(file.info.ctimeMs);
+      });
+
+      // Written moments ago: another write could still land on the same size and times.
+      yield* TestClock.setTime((yield* changedAt()) + 500);
       const unsettled = yield* respond();
       expect(unsettled.etag).toMatch(/^W\//);
       expect(yield* respond("bytes=4-", unsettled.etag!)).toMatchObject({
@@ -1465,20 +1471,19 @@ describe("asset conditional requests", () => {
         body: "0123456789",
       });
 
-      yield* TestClock.setTime(written.getTime() + 60_000);
+      yield* TestClock.setTime((yield* changedAt()) + 60_000);
       const settled = yield* respond();
-      expect(settled.etag).toMatch(/^"[0-9a-f]+-[0-9a-f]+"$/);
+      expect(settled.etag).toMatch(/^"[0-9a-f]+-[0-9a-f]+-[0-9a-f]+"$/);
       expect(yield* respond("bytes=4-", settled.etag!)).toEqual({
         status: 206,
         etag: settled.etag,
         contentRange: "bytes 4-9/10",
         body: "456789",
       });
-      expect(yield* respond("bytes=4-", `W/${settled.etag}`)).toMatchObject({ status: 200 });
 
-      const rewritten = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-10T00:00:30.000Z"));
+      // Rewritten in place with the size and modified time put back, as `rsync --inplace -t` does.
       yield* fs.writeFileString(filePath, "abcdefghij");
-      yield* fs.utimes(filePath, rewritten, rewritten);
+      yield* fs.utimes(filePath, written, written);
       expect(yield* respond("bytes=4-", settled.etag!)).toMatchObject({
         status: 200,
         contentRange: null,

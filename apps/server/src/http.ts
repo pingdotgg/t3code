@@ -398,7 +398,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     if (mediaInfo) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
       headers.ETag = asset.download
-        ? downloadFileEtag(mediaInfo.size, mediaInfo.mtimeMs, yield* Clock.currentTimeMillis)
+        ? downloadFileEtag(mediaInfo, yield* Clock.currentTimeMillis)
         : weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
     } else {
       const fs = yield* FileSystem.FileSystem;
