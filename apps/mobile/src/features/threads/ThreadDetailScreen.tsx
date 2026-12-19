@@ -1170,7 +1170,11 @@ function ThreadDetailBody(
           if (item.type === "user_message" || item.type === "assistant_message") {
             return item.messageId === jumpMessageId;
           }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+          // A sent message is a tool call; the feed's row takes the call's item id.
+          return (
+            (item.type === "proposed_plan" || item.type === "dynamic_tool") &&
+            String(item.id) === String(jumpMessageId)
+          );
         }));
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not

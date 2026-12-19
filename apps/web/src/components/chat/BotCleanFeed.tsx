@@ -1,8 +1,10 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { BellRingIcon } from "lucide-react";
 import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
+import { finishBotMessageJump, useBotMessageJumpStore } from "../../botMessageJump";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { NO_FLOATING_BOT_FEED_FADE } from "../../lib/floatingBotSpring";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -85,6 +87,10 @@ export function BotCleanFeed({
     const scroller = rootRef.current?.querySelector('[data-slot="floating-bot-feed"]');
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [lastSentId]);
+  const threadKey = threadDetailRef === null ? null : scopedThreadKey(threadDetailRef);
+  const jump = useBotMessageJumpStore((state) =>
+    state.jump?.threadKey === threadKey ? state.jump : null,
+  );
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const awaitsAnswerOnCard = visibleTurnItems.some(({ item }) =>
     turnItemAwaitsAnswerOnItsCard(item),
@@ -159,6 +165,10 @@ export function BotCleanFeed({
           onGeometryFrame={ignore}
           footer={footerLane}
           endInset={contentInsetEndAdjustment}
+          jump={jump}
+          onJumped={() => {
+            if (jump !== null) finishBotMessageJump(jump);
+          }}
         />
       )}
     </div>
