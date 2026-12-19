@@ -997,8 +997,10 @@ export function selectAcpAgentAuthMethod(
   return authMethods?.find((method) => method.type === undefined || method.type === "agent");
 }
 
-function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
-  return error._tag === "AcpRequestError" && error.code === -32000;
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+export function isAcpAuthenticationRequired(error: unknown): boolean {
+  return isAcpRequestError(error) && error.code === -32000;
 }
 
 export const acceptsHttpMcpServers = (
