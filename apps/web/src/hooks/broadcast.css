@@ -21,6 +21,14 @@
   :where([data-broadcast-highlight]) > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
   }
+
+  /* Editable text gets no marker attribute, so editors opt in as a whole. */
+  [contenteditable]:not([contenteditable="false"]),
+  [contenteditable]:not([contenteditable="false"]) * {
+    forced-color-adjust: none;
+    color: CanvasText;
+    background-color: Canvas;
+  }
 }
 
 :is(input, textarea):is([data-broadcast-mask], [data-broadcast-field]) {
