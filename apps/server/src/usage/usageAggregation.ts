@@ -34,12 +34,60 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
   // UTC midnight always aligns with whole epoch days.
   const slotMs = timeZone === "UTC" ? 24 * HOUR_MS : QUARTER_HOUR_MS;
   const days = new Map<number, string | null>();
+  let wallClock: Intl.DateTimeFormat | undefined;
+  const offsetAt = (timestampMs: number) => {
+    wallClock ??= new Intl.DateTimeFormat("en-CA", {
+      timeZone: format.resolvedOptions().timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    const parts: Record<string, number> = {};
+    for (const part of wallClock.formatToParts(new Date(timestampMs))) {
+      parts[part.type] = Number(part.value);
+    }
+    const { year = NaN, month = NaN, day = NaN, hour = NaN, minute = NaN, second = NaN } = parts;
+    // Callers pass whole seconds, which the wall clock reproduces exactly.
+    const offsetMs = Date.UTC(year, month - 1, day, hour, minute, second) - timestampMs;
+    return { year, month, day, offsetMs };
+  };
+  // Fills every slot of the local day containing the slot. Labels are contiguous in time, so equal
+  // labels at both ends prove the whole guessed interval; a wrong guess only falls back to the slot check.
+  const fillLocalDay = (slot: number): string | undefined => {
+    const slotStart = slot * slotMs;
+    const { year, month, day, offsetMs } = offsetAt(slotStart);
+    const startWall = Date.UTC(year, month - 1, day);
+    const endWall = Date.UTC(year, month - 1, day + 1);
+    let start = startWall - offsetMs;
+    let end = endWall - offsetMs;
+    for (let attempt = 0; ; attempt++) {
+      if (!(start >= -MAX_DATE_MS && end <= MAX_DATE_MS)) return undefined;
+      if (start <= slotStart && slotStart + slotMs <= end) {
+        const label = format.format(new Date(start));
+        if (label === format.format(new Date(end - 1))) {
+          for (let s = Math.ceil(start / slotMs); (s + 1) * slotMs <= end; s++) days.set(s, label);
+          return label;
+        }
+      }
+      if (attempt === 1) return undefined;
+      // A DST change inside the day moves one edge; re-read the offset at each edge once.
+      start = startWall - offsetAt(start).offsetMs;
+      end = endWall - offsetAt(end).offsetMs;
+    }
+  };
   return (timestampMs) => {
     if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
       return null;
     }
     const slot = Math.floor(timestampMs / slotMs);
     let day = days.get(slot);
+    if (day === undefined && slotMs === QUARTER_HOUR_MS) {
+      day = fillLocalDay(slot);
+    }
     if (day === undefined) {
       const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * slotMs)));
       const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * slotMs - 1)));
