@@ -263,7 +263,9 @@ const tabIn =
             : 41
           : mocks.withLeadingSpaceFile
             ? 2
-            : 1,
+            : mocks.withTestFile
+              ? 3
+              : 1,
         capabilities: { ...detail.capabilities, viewedFiles: "host" },
         ...(reviewThreads ? { reviewThreads } : {}),
       }}
@@ -290,6 +292,23 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("keeps the full file and viewed counts while test files are hidden", async () => {
+  const { tab } = setup({ paged: false });
+  mocks.withTestFile = true;
+  window.localStorage.setItem("t3code.diffHideTestFiles", "true");
+  deliverViewedPaths(new Set(["early-1.test.ts"]));
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+
+  await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("early-1.test.ts", { exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("1 / 3", { exact: true })).toBeVisible();
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
