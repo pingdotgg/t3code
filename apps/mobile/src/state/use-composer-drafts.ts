@@ -56,7 +56,12 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  COMPOSER_IMAGE_FILE_DIGEST_PREFIX,
+  digestComposerImageFile,
+  type DraftComposerAttachment,
+  type FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -882,6 +887,37 @@ async function getComposerDraftsFile() {
   return new File(directory, COMPOSER_DRAFTS_FILE);
 }
 
+async function migrateLegacyImageDigests(
+  drafts: Record<string, ComposerDraft>,
+): Promise<Record<string, ComposerDraft>> {
+  let changed = false;
+  const next: Record<string, ComposerDraft> = {};
+  for (const [key, draft] of Object.entries(drafts)) {
+    let draftChanged = false;
+    const attachments = await Promise.all(
+      draft.attachments.map(async (attachment) => {
+        if (
+          attachment.type !== "image" ||
+          attachment.fileUri === undefined ||
+          attachment.contentDigest?.startsWith(COMPOSER_IMAGE_FILE_DIGEST_PREFIX)
+        ) {
+          return attachment;
+        }
+        try {
+          const contentDigest = await digestComposerImageFile(attachment.fileUri);
+          draftChanged = true;
+          return { ...attachment, contentDigest };
+        } catch {
+          return attachment;
+        }
+      }),
+    );
+    if (draftChanged) changed = true;
+    next[key] = draftChanged ? { ...draft, attachments } : draft;
+  }
+  return changed ? next : drafts;
+}
+
 async function loadPersistedComposerState(): Promise<
   ReturnType<typeof decodePersistedComposerState>
 > {
@@ -899,7 +935,27 @@ async function loadPersistedComposerState(): Promise<
     operation = "read";
     const raw = await file.text();
     operation = "decode";
-    return decodePersistedComposerState(JSON.parse(raw) as unknown);
+    const state = decodePersistedComposerState(JSON.parse(raw) as unknown);
+    const signedOutEntries = await Promise.all(
+      Object.entries(state.cloudDrafts.signedOut).map(
+        async ([accountId, saved]) =>
+          [
+            accountId,
+            {
+              ...saved,
+              drafts: await migrateLegacyImageDigests(saved.drafts),
+            },
+          ] as const,
+      ),
+    );
+    return {
+      ...state,
+      drafts: await migrateLegacyImageDigests(state.drafts),
+      cloudDrafts: {
+        ...state.cloudDrafts,
+        signedOut: Object.fromEntries(signedOutEntries),
+      },
+    };
   } catch (cause) {
     throw new ComposerDraftPersistenceError({
       operation,

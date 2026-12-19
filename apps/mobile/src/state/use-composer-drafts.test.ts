@@ -41,9 +41,13 @@ const composerDraftFileMocks = vi.hoisted(() => {
   let onWrite: (() => void) | null = null;
   const writes: string[] = [];
   const readImage = vi.fn(async () => "YWJj");
+  let digestHandler: ((uri: string) => Promise<string>) | null = null;
 
   return {
     readImage,
+    setDigestHandler(handler: ((uri: string) => Promise<string>) | null) {
+      digestHandler = handler;
+    },
     blockRead() {
       readBarrier = new Promise<void>((resolve) => {
         releaseRead = resolve;
@@ -88,7 +92,15 @@ const composerDraftFileMocks = vi.hoisted(() => {
       exists = true;
       size = 3;
       parentDirectory = null;
-      uri = "file:///documents/attachment.png";
+      uri: string;
+
+      constructor(parent?: string | { readonly uri?: string }, name?: string) {
+        const parentUri = typeof parent === "string" ? parent : parent?.uri;
+        this.uri =
+          parentUri && name
+            ? `${parentUri}/${name}`
+            : (parentUri ?? "file:///documents/attachment.png");
+      }
 
       create() {}
 
@@ -104,6 +116,11 @@ const composerDraftFileMocks = vi.hoisted(() => {
 
       async base64() {
         return readImage();
+      }
+
+      async digest() {
+        if (!digestHandler) throw new Error("digest not mocked");
+        return digestHandler(this.uri);
       }
 
       write(value: string) {
@@ -975,6 +992,65 @@ describe("mobile composer drafts", () => {
     expect(
       appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
     ).toEqual(["red", "green", "legacy"]);
+    await repeatCleanup.promise;
+  });
+
+  it("migrates legacy base64 image digests on hydration so post-upgrade repeats drop", async () => {
+    const draftKey = "environment-1:thread-legacy-digest";
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [draftKey]: {
+          text: "",
+          attachments: [
+            {
+              id: "pre-upgrade-paste",
+              type: "image",
+              name: "pasted-image.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              fileUri: "file:///documents/t3-composer-attachments/old-pasted-image.png",
+              previewUri: "file:///documents/t3-composer-attachments/old-pasted-image.png",
+              contentDigest: "legacy-base64-hex",
+            },
+          ],
+        },
+      },
+    });
+    composerDraftFileMocks.setDigestHandler(async () => "raw-file-hex");
+    const repeatCleanup = Promise.withResolvers<void>();
+    onTestFinished(() => {
+      composerDraftFileMocks.setDigestHandler(null);
+      composerAttachmentCleanupMocks.remove.mockImplementation(async () => undefined);
+    });
+    composerAttachmentCleanupMocks.remove.mockImplementation(async (uri) => {
+      if (uri === "file:///documents/t3-composer-attachments/new-pasted-image.png") {
+        repeatCleanup.resolve();
+      }
+      return undefined;
+    });
+
+    await waitForComposerDraftsLoaded();
+
+    appendComposerDraftAttachments(draftKey, [
+      {
+        id: "post-upgrade-paste",
+        type: "image",
+        name: "pasted-image.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        fileUri: "file:///documents/t3-composer-attachments/new-pasted-image.png",
+        previewUri: "file:///documents/t3-composer-attachments/new-pasted-image.png",
+        contentDigest: "sha256:raw-file-hex",
+      },
+    ]);
+
+    expect(
+      appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments.map((attachment) => ({
+        id: attachment.id,
+        contentDigest: attachment.type === "image" ? attachment.contentDigest : undefined,
+      })),
+    ).toEqual([{ id: "pre-upgrade-paste", contentDigest: "sha256:raw-file-hex" }]);
     await repeatCleanup.promise;
   });
 

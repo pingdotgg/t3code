@@ -30,6 +30,7 @@ import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 import {
+  digestComposerImageFile,
   persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
@@ -280,7 +281,8 @@ async function persistImportedAttachment(
     checkAborted(signal);
     const { File } = await import("expo-file-system");
     const file = new File(fileUri);
-    const contentDigest = record.kind === "image" ? await file.digest("SHA-256") : undefined;
+    const contentDigest =
+      record.kind === "image" ? await digestComposerImageFile(fileUri) : undefined;
     checkAborted(signal);
     const common = {
       id: uuidv4(),

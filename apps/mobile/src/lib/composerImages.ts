@@ -259,6 +259,14 @@ export async function persistComposerAttachmentFile(
   return destination.uri;
 }
 
+export const COMPOSER_IMAGE_FILE_DIGEST_PREFIX = "sha256:";
+
+export async function digestComposerImageFile(fileUri: string): Promise<string> {
+  const { File, Paths } = await import("expo-file-system");
+  const uri = resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri;
+  return `${COMPOSER_IMAGE_FILE_DIGEST_PREFIX}${await new File(uri).digest("SHA-256")}`;
+}
+
 async function ownedComposerImageAttachment(input: {
   readonly fileUri: string;
   readonly name: string;
@@ -277,7 +285,7 @@ async function ownedComposerImageAttachment(input: {
         fileAttachmentTooLargeMessage(input.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m),
       );
     }
-    const contentDigest = await file.digest("SHA-256");
+    const contentDigest = `${COMPOSER_IMAGE_FILE_DIGEST_PREFIX}${await file.digest("SHA-256")}`;
     return {
       ...input,
       id: uuidv4(),

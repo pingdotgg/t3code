@@ -134,10 +134,7 @@ describe("composer file attachments", () => {
     mocks.open.mockReset();
     mocks.size.mockReset();
     mocks.digest.mockReset();
-    mocks.digest.mockImplementation(
-      async (uri: string, algorithm: string) =>
-        `${algorithm.toLowerCase()}:${imageFiles.get(uri) ?? "bytes"}`,
-    );
+    mocks.digest.mockImplementation(async (uri: string) => imageFiles.get(uri) ?? "bytes");
     mocks.readBase64.mockReset();
     mocks.manipulate.mockReset();
     mocks.open.mockImplementation((uri: string) => {
@@ -230,7 +227,7 @@ describe("composer file attachments", () => {
               sizeBytes: 4,
               fileUri: `${STORED}-photo.jpg`,
               previewUri: `${STORED}-photo.jpg`,
-              contentDigest: "sha-256:/9j/2Q==",
+              contentDigest: "sha256:/9j/2Q==",
             },
           ],
           error: null,
@@ -403,7 +400,7 @@ describe("composer file attachments", () => {
             sizeBytes: 3,
             fileUri: `${STORED}-${name}`,
             previewUri: `${STORED}-${name}`,
-            contentDigest: "sha-256:bytes",
+            contentDigest: "sha256:bytes",
           },
         ],
         error: null,

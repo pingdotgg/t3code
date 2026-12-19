@@ -77,12 +77,12 @@ vi.mock("expo-file-system", () => ({
       return entry.base64;
     }
 
-    async digest(algorithm: string): Promise<string> {
+    async digest(): Promise<string> {
       const entry = files.get(this.uri);
       if (!entry || entry.deleted) {
         throw new Error("missing file");
       }
-      return `${algorithm.toLowerCase().replace("-", "")}:${entry.base64}`;
+      return entry.base64;
     }
 
     delete(): void {

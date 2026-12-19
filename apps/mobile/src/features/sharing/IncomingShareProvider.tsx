@@ -25,7 +25,7 @@ import {
 } from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
 import { IncomingShareInbox } from "./incoming-share-inbox";
-import { persistComposerAttachmentFile } from "../../lib/composerImages";
+import { digestComposerImageFile, persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -97,11 +97,6 @@ async function readBase64(uri: string): Promise<string> {
 async function readFileSize(uri: string): Promise<number | null> {
   const { File } = await import("expo-file-system");
   return new File(uri).size ?? null;
-}
-
-async function readFileDigest(uri: string): Promise<string> {
-  const { File } = await import("expo-file-system");
-  return new File(uri).digest("SHA-256");
 }
 
 /** `persisted` marks a copy this app saved itself, which needs no ownership check. */
@@ -189,7 +184,7 @@ const incomingShareInbox = new IncomingShareInbox({
           return persistedUri;
         },
         readSize: readFileSize,
-        readDigest: readFileDigest,
+        readDigest: digestComposerImageFile,
         removeOwnedFile: (uri) => {
           cleanupUris.add(uri);
         },
