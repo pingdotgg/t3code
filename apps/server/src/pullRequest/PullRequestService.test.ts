@@ -1538,6 +1538,67 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
+it.effect("routes a keyed origin fork through the one checkout that names it", () =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const upstream = project({
+      id: "web",
+      title: "web",
+      workspaceRoot: "/web",
+      repository: "acme/proj/_git/web",
+      provider: SourceControlProviderKind.make("azure-devops"),
+      host: "dev.azure.com",
+    });
+    const service = yield* makeService({
+      projects: [
+        {
+          ...upstream,
+          repositoryIdentity: {
+            ...upstream.repositoryIdentity!,
+            origin: {
+              canonicalKey: "acme.visualstudio.com/proj/_git/web-fork",
+              remoteUrl: "https://acme.visualstudio.com/proj/_git/web-fork",
+              displayName: "proj/_git/web-fork",
+            },
+          },
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`read ${input.cwd} ${input.host} ${input.repository}`);
+              return changeRequest(7, "2026-07-02T00:00:00Z");
+            }),
+          runAction: (input) =>
+            Effect.sync(() => {
+              seen.push(`write ${input.cwd} ${input.host} ${input.repository}`);
+            }),
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "web" as ProjectId,
+      host: "dev.azure.com",
+      repository: "acme/proj/_git/web-fork",
+      number: 7,
+    };
+    yield* service.summary(reference, { recoverTransientFailure: false });
+    yield* service.runAction({ ...reference, action: "merge" });
+    assert.deepStrictEqual(seen, [
+      "read /web acme.visualstudio.com web-fork",
+      "write /web acme.visualstudio.com web-fork",
+      "read /web acme.visualstudio.com web-fork",
+    ]);
+    // A repository no remote of the checkout names still has no route.
+    const elsewhere = yield* service
+      .summary({ ...reference, repository: "acme/proj/_git/other" })
+      .pipe(Effect.flip);
+    assert.strictEqual(elsewhere._tag, "PullRequestUnavailableError");
+  }),
+);
+
 it.effect("retries a replacement list read that joins a canceled lookup", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

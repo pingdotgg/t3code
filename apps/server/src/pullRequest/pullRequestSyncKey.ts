@@ -69,15 +69,21 @@ export function ownPullRequestRepositories(
 ): ReadonlyArray<{
   readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
   readonly locator: RepositoryIdentity["locator"];
+  readonly identity: RepositoryIdentity;
 }> {
   if (!identity) return [];
   const candidates: Array<RepositoryIdentity> = [identity];
   const origin = identity.origin;
-  const [host, ...path] = origin?.canonicalKey.split("/") ?? [];
+  const path = origin?.canonicalKey.split("/").slice(1) ?? [];
+  // Canonical, so a host with two spellings (Azure's cloud hosts) is one host, and one
+  // repository spelled both ways is not its own fork.
+  const projectKey = canonicalKey(identity.canonicalKey);
+  const originKey = origin && canonicalKey(origin.canonicalKey);
   if (
     origin?.remoteUrl !== undefined &&
     path.length > 0 &&
-    host === identity.canonicalKey.split("/")[0]
+    originKey !== projectKey &&
+    originKey?.split("/")[0] === projectKey.split("/")[0]
   ) {
     const { owner: _owner, name: _name, ...primary } = identity;
     candidates.push({
@@ -98,6 +104,12 @@ export function ownPullRequestRepositories(
     );
     return key === null
       ? []
-      : [{ key: { host: key.host, repository: key.repository }, locator: candidate.locator }];
+      : [
+          {
+            key: { host: key.host, repository: key.repository },
+            locator: candidate.locator,
+            identity: candidate,
+          },
+        ];
   });
 }

@@ -18,9 +18,11 @@ import {
   type RepositoryIdentity,
 } from "@t3tools/contracts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import type {
-  ProviderChangeRequestDetail,
-  ProviderChangeRequestStack,
+import {
+  PullRequestProviderError,
+  type ProviderChangeRequestDetail,
+  type ProviderChangeRequestStack,
+  type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 
@@ -187,6 +189,7 @@ const makeService = (input: {
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
+  readonly provider?: PullRequestProviderApi;
 }) =>
   Effect.gen(function* () {
     const prHarness = yield* makePullRequestServiceHarness({
@@ -206,11 +209,12 @@ const makeService = (input: {
         },
       ],
       providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
-          getChangeRequestActivity: () => Effect.succeed(activity),
-          getChangeRequestStack: () => Effect.succeed(stack(input)),
-        }),
+        input.provider ??
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
+            getChangeRequestActivity: () => Effect.succeed(activity),
+            getChangeRequestStack: () => Effect.succeed(stack(input)),
+          }),
       ],
     });
     const textGeneration = TextGeneration.TextGeneration.of({
@@ -499,6 +503,65 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* runs.settled(service, reference);
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
+    }),
+  );
+
+  it.effect("writes a guide for an Azure DevOps origin fork named by the other cloud host", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const parent = `${repositories.root}/parent`;
+      yield* git(repositories.root, ["clone", "--quiet", "--bare", repositories.remote, parent]);
+      yield* git(repositories.workspace, ["remote", "add", "upstream", parent]);
+      const azure = SourceControlProviderKind.make("azure-devops");
+      const reads: Array<string> = [];
+      const stored = yield* Deferred.make<void>();
+      // The one project is the only checkout: nothing else can route the fork's pull request.
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        identity: {
+          canonicalKey: "dev.azure.com/acme/proj/_git/web",
+          locator: ACME_APP.locator,
+          provider: azure,
+          displayName: "acme/proj/_git/web",
+          origin: {
+            canonicalKey: "acme.visualstudio.com/proj/_git/web-fork",
+            remoteUrl: repositories.remote,
+            displayName: "proj/_git/web-fork",
+          },
+        },
+        locator: { source: "git-remote", remoteName: "upstream", remoteUrl: parent },
+        provider: fakePullRequestProvider(azure, {
+          repositoryKey: ({ canonicalKey }) => canonicalKey,
+          getChangeRequest: ({ cwd, repository }) => {
+            reads.push(`${cwd === repositories.workspace ? "workspace" : cwd} ${repository}`);
+            return repository === "web-fork"
+              ? Effect.succeed(changeRequestDetail(repositories.headSha))
+              : Effect.fail(
+                  new PullRequestProviderError({
+                    provider: azure,
+                    operation: "getChangeRequest",
+                    reason: "not-found",
+                    detail: `No pull request 7 in ${repository}.`,
+                  }),
+                );
+          },
+          getChangeRequestActivity: () => Effect.succeed(activity),
+        }),
+        generate: () => Effect.succeed({ stops: [] }),
+      });
+      const fork: PullRequestRef = {
+        projectId,
+        host: "dev.azure.com",
+        repository: "acme/proj/_git/web-fork",
+        number: 7,
+      };
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, fork);
+      const result = yield* runs.settled(service, fork);
+      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+      assert.strictEqual(result.guide?.headSha, repositories.headSha);
+      assert.deepStrictEqual([...new Set(reads)], ["workspace web-fork"]);
     }),
   );
 });
