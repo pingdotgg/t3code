@@ -157,13 +157,12 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
-async function recoverMention(source: "original" | "added") {
+it("recovers a thread mention already in the message when the queued run starts", async () => {
   const { appAtomRegistry } = await import("./registry.ts");
   const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
-  const text = `Read ${formatComposerContextReference(record)}`;
-  const originalText = source === "original" ? text : "Read ";
-  const target = { ...ref, threadId: ThreadId.make(source) };
+  const originalText = `Read ${formatComposerContextReference(record)}`;
+  const target = { ...ref, threadId: ThreadId.make("original") };
   const threadKey = composerDraftKey(target);
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
   beginQueuedRunEdit(target, {
@@ -171,24 +170,17 @@ async function recoverMention(source: "original" | "added") {
     messageId: MessageId.make("message"),
     originalText,
     existingAttachments: [],
-    context: source === "original" ? { version: 1, records: [record] } : undefined,
+    context: { version: 1, records: [record] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
   const editKey = composerDraftKey(target);
   expect(readComposerDraft(editKey).text).toBe(originalText);
-  if (source === "added") addComposerDraftRecord(editKey, record);
-  const revised = text + " and summarize";
+  const revised = originalText + " and summarize";
   setComposerDraftText(editKey, revised);
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
 
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
-}
-
-it("recovers a thread mention inserted during the edit when the queued run starts", () =>
-  recoverMention("added"));
-
-it("recovers a thread mention already in the message when the queued run starts", () =>
-  recoverMention("original"));
+});

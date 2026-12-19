@@ -47,12 +47,12 @@ import {
   readDraftAttachments,
 } from "./composerAttachments.ts";
 import {
-  addComposerDraftRecord,
   clearComposerDraft,
   composerDraftsAtom,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
+  restoreComposerDraft,
   setComposerDraftText,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
@@ -368,18 +368,18 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
   const editKey = queuedEditDraftKey(key, edit.runId);
-  setComposerDraftText(editKey, edit.originalText);
-  const records = edit.context?.records;
-  if (records && records.length > 0) {
-    const referenced = new Set(
-      collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
-    );
-    for (const record of records) {
+  if (edit.originalText !== "") {
+    let records: ReadonlyArray<ComposerContextRecord> = [];
+    if (edit.context?.records.length) {
+      const referenced = new Set(
+        collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
+      );
       // The message keeps its own attachments; non-attachment chips travel with the edit draft.
-      if (!("attachmentId" in record) && referenced.has(record.contextId)) {
-        addComposerDraftRecord(editKey, record);
-      }
+      records = edit.context.records.filter(
+        (record) => !("attachmentId" in record) && referenced.has(record.contextId),
+      );
     }
+    restoreComposerDraft(editKey, edit.originalText, records);
   }
   queuedRunEdits.begin(key, edit, {
     runs: makeQueuedRunsAtom({
