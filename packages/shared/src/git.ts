@@ -62,6 +62,24 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
+function collectBlockedPrefix(
+  blockedPrefixes: Set<string> | undefined,
+  refName: string,
+  base: string,
+): Set<string> | undefined {
+  if (!refName.startsWith(base)) return blockedPrefixes;
+  const nextChar = refName.charCodeAt(base.length);
+  if (nextChar === 47) {
+    (blockedPrefixes ??= new Set()).add(base);
+  } else if (nextChar === 45) {
+    const slash = refName.indexOf("/", base.length + 1);
+    if (slash !== -1) {
+      (blockedPrefixes ??= new Set()).add(refName.slice(0, slash));
+    }
+  }
+  return blockedPrefixes;
+}
+
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -70,20 +88,29 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set<string>();
+  let blockedPrefixes: Set<string> | undefined;
+  for (const rawRefName of existingBranchNames) {
+    const refName = rawRefName.toLowerCase();
+    existingRefs.add(refName);
+    blockedPrefixes = collectBlockedPrefix(blockedPrefixes, refName, resolvedBase);
+  }
+
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
+    const isLastPart = index === parts.length - 1;
+    if (isLastPart && base !== resolvedBase) {
+      blockedPrefixes = undefined;
+      for (const refName of existingRefs) {
+        blockedPrefixes = collectBlockedPrefix(blockedPrefixes, refName, base);
+      }
+    }
     let candidate = base;
     let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
+    while (existingRefs.has(candidate) || (isLastPart && blockedPrefixes?.has(candidate))) {
       candidate = `${base}-${suffix}`;
       suffix += 1;
     }
