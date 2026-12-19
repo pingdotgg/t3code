@@ -2696,7 +2696,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { name: "too large", refusal: diffRefused },
-    // GitHub hides the diff media type from write-only collaborators on private repositories.
+    // On private repositories GitHub answers the diff media type with 404 to write (non-admin) access.
     { name: "hidden", refusal: diffNotFound },
   ])(
     "reads one files page when GitHub refuses the diff as $name, and says it is the last",
