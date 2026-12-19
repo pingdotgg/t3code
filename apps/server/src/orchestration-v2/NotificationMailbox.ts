@@ -80,7 +80,7 @@ export function isLaunchNoticeItem(item: OrchestrationV2TurnItem) {
 
 export function isUnreadSteer(item: OrchestrationV2TurnItem) {
   if (item.type === "notification") {
-    return isLaunchNoticeItem(item) && (item.status === "waiting" || item.status === "pending");
+    return isLaunchNoticeItem(item) && item.status === "pending";
   }
   return (
     item.type === "user_message" &&

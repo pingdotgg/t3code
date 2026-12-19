@@ -25,8 +25,14 @@ describe("Spec: Steering & Completion Races", () => {
       },
     });
 
+  // Launch notices are steered only into sessions whose steer receipts prove the model read them.
+  const receipts = Story.make({
+    name: "launch-receipts",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
   it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
-    story(
+    receipts(
       Story.runningTurn(caller, "coordinate"),
       Story.when(
         Thread.queue(caller, "other notice", {
@@ -38,6 +44,7 @@ describe("Spec: Steering & Completion Races", () => {
       ),
       Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
       Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(caller, { status: "completed" })),
       Story.emit(Provider.turnCompleted(caller)),
       Story.turnStarts(caller, "other notice"),
       Story.emit(Provider.turnCompleted(caller)),
@@ -45,8 +52,16 @@ describe("Spec: Steering & Completion Races", () => {
     ),
   );
 
-  it.effect("queues a launch notice exactly once when live delivery fails", () =>
+  it.effect("queues a launch notice for a provider without steer receipts", () =>
     story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.runs(caller, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("queues a launch notice exactly once when live delivery fails", () =>
+    receipts(
       Story.runningTurn(caller, "coordinate"),
       Story.when(launchNotice("failed")),
       Story.call(Provider.steerTurn, { threadId: caller, text: "launch failed" }),
@@ -68,15 +83,16 @@ describe("Spec: Steering & Completion Races", () => {
 
   for (const receipt of ["pending", "cancelled"] as const) {
     it.effect(`holds a launch notice the provider reported ${receipt} across Stop`, () =>
-      story(
+      receipts(
         Story.runningTurn(caller, "coordinate"),
         Story.when(launchNotice("completed")),
         Story.call(Provider.steerTurn, { threadId: caller }),
         Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
         Story.succeed(Provider.steerTurn),
-        ...(receipt === "cancelled"
-          ? [Story.emit(Provider.steerUpdated(caller, { status: "cancelled" }))]
-          : []),
+        Story.emit(Provider.steerUpdated(caller, { status: receipt })),
+        Story.projection(caller, (p) => {
+          assert.equal(p.turnItems.find((item) => item.type === "notification")?.status, "pending");
+        }),
         Story.when(Thread.stop(caller)),
         Story.turnInterrupts(caller),
         Story.runs(caller, ["interrupted", "queued:held"]),
@@ -88,57 +104,16 @@ describe("Spec: Steering & Completion Races", () => {
     );
   }
 
-  it.effect("holds only the unclaimed launch notice across Stop and server restart", () =>
-    story(
-      Story.runningTurn(caller, "coordinate"),
-      Story.when(launchNotice("completed")),
-      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
-      Story.succeed(Provider.steerTurn),
-      // An in-flight launch steer occupies the worker lane until the process dies.
-      Story.when(launchNotice("cancelled")),
-      Story.call(Provider.steerTurn, { threadId: caller, text: "launch cancelled" }),
-      Story.when(launchNotice("failed"), Thread.stop(caller)),
-      Story.call(Provider.interruptTurn, { threadId: caller }),
-      Story.reconcile("startup", { abortInFlightCalls: true }),
-      Story.reconcile("startup"),
-      Story.runs(caller, ["cancelled", "queued:held"]),
-      Story.projection(caller, (p) => {
-        const queuedRun = p.runs.find((run) => run.status === "queued");
-        assert.isDefined(queuedRun);
-        assert.deepEqual(
-          p.turnItems
-            .filter((item) => item.type === "notification")
-            .map((item) => [item.outcome, item.status]),
-          [
-            ["completed", "completed"],
-            ["cancelled", "interrupted"],
-          ],
-        );
-        const heldItem = p.turnItems.find((item) => item.runId === queuedRun!.id);
-        assert.equal(heldItem?.type, "user_message");
-        assert.equal(
-          heldItem?.type === "user_message" ? heldItem.inputIntent : undefined,
-          "queued_turn",
-        );
-        assert.equal(heldItem?.status, "pending");
-      }),
-      Story.when(Thread.resumeQueue(caller)),
-      Story.turnStarts(caller, "launch failed"),
-      Story.emit(Provider.turnCompleted(caller)),
-      Story.runs(caller, ["cancelled", "completed"]),
-      Story.projection(caller, (p) => {
-        const failedNotice = p.turnItems.find(
-          (item) => item.type === "notification" && item.outcome === "failed",
-        );
-        assert.equal(failedNotice?.status, "completed");
-      }),
-    ),
-  );
-
   it.effect("never interrupts tools to report a launch completion", () => {
     const interrupting = Story.make({
       name: "interrupting-steer",
-      providers: { codex: { capabilities: { turns: { activeSteeringInterruptsTools: true } } } },
+      providers: {
+        codex: {
+          driver: "codex",
+          reportsSteerAcceptance: true,
+          capabilities: { turns: { activeSteeringInterruptsTools: true } },
+        },
+      },
     });
     return interrupting(
       Story.runningTurn(caller, "coordinate"),

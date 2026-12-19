@@ -1035,10 +1035,16 @@ export const ProviderEvents = {
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          ingested: (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.id === steer.id &&
-            event.payload.status === input.status,
+          // A repeated status, or a launch notice dropped unread, changes nothing.
+          ...(steer.status === input.status ||
+          (steer.type === "notification" && input.status === "cancelled")
+            ? {}
+            : {
+                ingested: (event: OrchestrationV2DomainEvent) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === steer.id &&
+                  event.payload.status === input.status,
+              }),
         };
       }),
     ),
