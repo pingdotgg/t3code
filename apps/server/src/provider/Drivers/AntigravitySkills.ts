@@ -83,15 +83,17 @@ const decodePluginManifest = Schema.decodeUnknownOption(
     }),
   ),
 );
-const decodePluginPreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      plugins: Schema.optional(
-        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+export const AntigravityPluginPreferences = Schema.fromJsonString(
+  Schema.Struct({
+    plugins: Schema.optional(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
       ),
-    }),
-  ),
+    ),
+  }),
 );
+const decodePluginPreferences = Schema.decodeUnknownOption(AntigravityPluginPreferences);
 
 export class AntigravitySkillsProbeError extends Schema.TaggedError<AntigravitySkillsProbeError>()(
   "AntigravitySkillsProbeError",
@@ -531,7 +533,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
   const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
     pluginDirectory: string,
-    enabled: boolean | undefined,
+    enabled: boolean | null | undefined,
   ): Effect.fn.Return<
     ReadonlyArray<string> | undefined,
     AntigravitySkillsProbeError,
