@@ -41,6 +41,7 @@ import {
   type ProviderApprovalDecision,
   mcpServerVariableRecord,
   type ProviderInstanceId,
+  type ServerProviderUsageLimits,
   type RunId,
   type RuntimeRequestId,
   ThreadId,
@@ -613,6 +614,7 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   error.type === "provider.rate-limit" ||
+  error.type === "provider.go-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
@@ -625,6 +627,19 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.map(DateTime.formatIso),
     Option.getOrNull,
   );
+
+// OpenCode can omit the reset from a Go refusal. Every exhausted Go window has to reopen.
+function goLimitResetAt(limits: ServerProviderUsageLimits | undefined, now: number) {
+  if (!limits || limits.unavailable) return null;
+  let latest = now;
+  for (const window of limits.windows) {
+    if (!window.id.startsWith("go_") || window.usedPercent < 100) continue;
+    if (!window.resetsAt) return null;
+    const reset = Date.parse(window.resetsAt);
+    if (reset > latest) latest = reset;
+  }
+  return latest > now ? DateTime.formatIso(DateTime.makeUnsafe(latest)) : null;
+}
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -806,7 +821,13 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   updatedAt: DateTime.formatIso(updatedAt),
 });
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+interface AdapterOptions {
+  readonly instanceId: ProviderInstanceId;
+  readonly usageLimits: Effect.Effect<ServerProviderUsageLimits | undefined>;
+}
+
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (options: AdapterOptions) {
+  const { instanceId, usageLimits } = options;
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -3295,13 +3316,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const resetAt = claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body);
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt:
+                resetAt ??
+                (type === "provider.go-limit"
+                  ? goLimitResetAt(yield* usageLimits, DateTime.toEpochMillis(yield* DateTime.now))
+                  : null),
             }),
           });
         }

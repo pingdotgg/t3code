@@ -942,16 +942,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      { type: "provider.go-limit", message: "OpenCode Go monthly usage limit reached." },
+      "2099-12-01T00:00:00.000Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
   ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq(),
-        retryEv(2, 2_000, error),
-        execFail(error),
-      ]);
+      const { harness, thread } = yield* openResumed(
+        [...promptSeq(), retryEv(2, 2_000, error), execFail(error)],
+        {
+          usageLimits: {
+            checkedAt: "2099-11-29T00:00:00.000Z",
+            windows: [
+              {
+                id: "go_rolling",
+                kind: "session",
+                label: "Go session",
+                usedPercent: 100,
+                resetsAt: "2099-11-29T04:00:00.000Z",
+              },
+              {
+                id: "go_monthly",
+                kind: "monthly",
+                label: "Go monthly",
+                usedPercent: 100,
+                resetsAt: "2099-12-01T00:00:00.000Z",
+              },
+              {
+                id: "go_weekly",
+                kind: "weekly",
+                label: "Go weekly",
+                usedPercent: 40,
+                resetsAt: "2099-12-03T00:00:00.000Z",
+              },
+            ],
+          },
+        },
+      );
       const { terminal } = yield* thread.turn("hi");
       assert.equal(terminal.status, "failed");
       assert.deepInclude(terminal.failure, {
