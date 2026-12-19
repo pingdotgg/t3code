@@ -1245,6 +1245,15 @@ export interface DesktopBridge {
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
+  /**
+   * Saves an http(s) `/api/assets/` URL through Electron's downloader so the file streams to disk.
+   * `"cancelled"` means the Save dialog was dismissed and no download was started.
+   */
+  downloadAsset: (input: {
+    readonly url: string;
+    readonly fileName: string;
+    readonly dedupeKey: string;
+  }) => Promise<"saved" | "cancelled">;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;

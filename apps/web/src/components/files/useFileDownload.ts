@@ -9,6 +9,7 @@ import { assetEnvironment } from "~/state/assets";
 import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
+import { desktopAssetDownloadDedupeKey } from "./desktopAssetDownload";
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
 
@@ -33,7 +34,20 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
-      await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
+      const fileName = path.split(/[\\/]/).at(-1) || path;
+      if (window.desktopBridge?.downloadAsset) {
+        await window.desktopBridge.downloadAsset({
+          url,
+          fileName,
+          dedupeKey: desktopAssetDownloadDedupeKey(environmentId, {
+            _tag: "draft-workspace-file",
+            cwd,
+            path,
+          }),
+        });
+        return;
+      }
+      await downloadMedia(url, fileName);
     })().catch((cause: unknown) =>
       toastManager.add({
         type: "error",

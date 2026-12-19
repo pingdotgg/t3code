@@ -49,6 +49,7 @@ import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
+import { desktopAssetDownloadDedupeKey } from "./desktopAssetDownload";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { previewFailureText } from "./previewFailureMessages";
@@ -362,6 +363,18 @@ export function AttachmentFilePreview(props: {
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
+      if (!props.file && props.asset && window.desktopBridge?.downloadAsset) {
+        const target = await prepareDownload();
+        if (!target || !downloadResource) {
+          throw new Error(gt`Reconnect to the environment and try again.`);
+        }
+        await window.desktopBridge.downloadAsset({
+          url: target,
+          fileName: props.name,
+          dedupeKey: desktopAssetDownloadDedupeKey(props.asset.environmentId, downloadResource),
+        });
+        return;
+      }
       const file = await readFile();
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);
