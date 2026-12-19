@@ -376,20 +376,22 @@ export function makeThreadPullRequests(
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests);
     if (visible.length === 0) return null;
-    let allDraft = true;
-    let hasOpen = false;
+    let hasReady = false;
+    let hasDraft = false;
     let allMerged = true;
     for (const link of visible) {
       const entry = status(link);
       const linkState = entry?.state ?? "open";
-      if (linkState !== "open" || entry?.isDraft !== true) allDraft = false;
-      if (linkState === "open") hasOpen = true;
+      if (linkState === "open") {
+        if (entry?.isDraft === true) hasDraft = true;
+        else hasReady = true;
+      }
       if (linkState !== "merged") allMerged = false;
     }
-    const state: ThreadPullRequestBadge["state"] = allDraft
-      ? "draft"
-      : hasOpen
-        ? "open"
+    const state: ThreadPullRequestBadge["state"] = hasReady
+      ? "open"
+      : hasDraft
+        ? "draft"
         : allMerged
           ? "merged"
           : "closed";
