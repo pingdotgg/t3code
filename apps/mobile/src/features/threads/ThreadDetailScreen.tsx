@@ -882,7 +882,7 @@ function ThreadDetailBody(
     if (work === null || contentPresentationKind !== "ready") return null;
     return {
       key,
-      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
+      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "robot" : "terminal",
       label: work.title,
       // The user's title already names its tasks.
       accessibilityLabel:

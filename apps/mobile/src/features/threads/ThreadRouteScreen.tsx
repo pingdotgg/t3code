@@ -1564,7 +1564,7 @@ function ThreadRouteContent(
     activityItems.push({
       id: "thread-agents",
       title: gt`Agents`,
-      icon: "cpu",
+      icon: "robot",
       onPress: handleOpenAgentsInspector,
     });
   }
