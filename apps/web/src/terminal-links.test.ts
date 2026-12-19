@@ -716,6 +716,15 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
   });
 
+  it.each([
+    ["bad.scala:3: error: ambiguous reference to overloaded definition,", "bad.scala:3"],
+    ["b.scala:2: error: type mismatch;", "b.scala:2"],
+  ])("opens the Scala file of the scalac error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("leaves a Java file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
   });
