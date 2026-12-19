@@ -84,6 +84,20 @@ describe("resolveRouteDraft", () => {
     });
   });
 
+  it("checks a draft created in memory without waiting for disk hydration", () => {
+    const bound = {
+      ...base,
+      flow: { ...base.flow, draftKey: base.routeDraftId },
+      draftsLoaded: false,
+    };
+    expect(resolveRouteDraft(bound).kind).toBe("none");
+    expect(resolveRouteDraft({ ...bound, projects: [] }).kind).toBe("pickProject");
+    expect(
+      resolveRouteDraft({ ...bound, projects: [], stampedEnvironmentLoading: true }).kind,
+    ).toBe("pending");
+    expect(resolveRouteDraft({ ...bound, stamp: undefined }).kind).toBe("none");
+  });
+
   it("waits for hydration, and for the stamped environment's projects", () => {
     expect(resolveRouteDraft({ ...base, draftsLoaded: false, stamp: undefined })).toEqual({
       kind: "pending",
