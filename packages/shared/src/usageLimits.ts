@@ -51,12 +51,8 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
-// Only exempt verified zero-cost models with null go.monthly_usage in the OpenCode Go catalog.
-const FREE_OPENCODE_GO_MODELS = new Set([
-  "opencode-go/beam-contributor",
-  "opencode-go/iceman-contributor-free",
-  "opencode-go/subq-savant-1.4-free",
-]);
+// Free Go models draw no Go quota. Most carry a `-free` suffix; these do not.
+const FREE_OPENCODE_GO_MODELS = new Set(["opencode-go/beam-contributor"]);
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -138,7 +134,10 @@ export function exhaustedUsageWindow(
       });
     }
     case "opencode": {
-      const usesGoQuota = model.startsWith("opencode-go/") && !FREE_OPENCODE_GO_MODELS.has(model);
+      const usesGoQuota =
+        model.startsWith("opencode-go/") &&
+        !model.endsWith("-free") &&
+        !FREE_OPENCODE_GO_MODELS.has(model);
       return exhausted.find((window) => !window.id.startsWith("go_") || usesGoQuota);
     }
     default:

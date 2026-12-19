@@ -170,6 +170,8 @@ describe("new thread model fallback", () => {
     ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
+    ["opencode", ["go_weekly"], "opencode-go/iceman-contributor-free", false, undefined, undefined],
+    ["opencode", ["go_weekly"], "opencode-go/beam-contributor", false, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
     [
