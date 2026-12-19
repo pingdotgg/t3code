@@ -20,6 +20,7 @@ import {
   imageFits,
   parseXml,
   repeat,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -496,16 +497,6 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
   }
   return children ? { ...node, children } : node;
 }
-// Not markdownClipboard's scriptNumber: its import chain decodes entities through `document`, which workers lack.
-function odsScriptNumber(script: "sup" | "sub", value: string): string | undefined {
-  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too, as in the server text.
-  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value)) return undefined;
-  const glyphs = script === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
-  return value
-    .replace(/\+/gu, glyphs[10]!)
-    .replace(/[−-]/gu, glyphs[11]!)
-    .replace(/\d/gu, (digit) => glyphs[+digit]!);
-}
 // Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
 // A nested span's own position, including baseline "0%", overrides its parent's.
 function withOdsScriptNumbers(
@@ -514,7 +505,7 @@ function withOdsScriptNumbers(
   script: "sup" | "sub" | null = null,
 ): XmlNode {
   if (node.name === "#text") {
-    const value = script && odsScriptNumber(script, node.text);
+    const value = script && scriptNumber(script, node.text);
     return value ? { ...node, text: value } : node;
   }
   const own =
