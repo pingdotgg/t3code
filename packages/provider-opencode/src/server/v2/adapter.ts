@@ -41,6 +41,7 @@ import {
   type ProviderApprovalDecision,
   mcpServerVariableRecord,
   type ProviderInstanceId,
+  type ResolvedMcpServer,
   type RunId,
   type RuntimeRequestId,
   ThreadId,
@@ -321,8 +322,10 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
-  /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
+  /** The user's MCP servers currently owned by this thread in OpenCode. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
+  /** User MCP servers this thread dropped whose removal failed and is still pending retry. */
+  staleUserMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
 }
 
@@ -368,17 +371,50 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
   return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
 });
 
+const encodeUserMcpPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const sortedRecordEntries = (record: Record<string, string>) =>
+  Object.entries(record).toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+
+const userMcpConfig = (server: ResolvedMcpServer) =>
+  server.transport.type === "stdio"
+    ? new Mcp.LocalConfig({
+        type: "local",
+        command: [server.transport.command, ...server.transport.args],
+        environment: mcpServerVariableRecord(server.transport.env),
+      })
+    : new Mcp.RemoteConfig({
+        type: "remote",
+        url: server.transport.url,
+        headers: mcpServerVariableRecord(server.transport.headers),
+      });
+
 /**
- * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
+ * Threads with identical configs share `t3u-<digest>-<name>` (<= 61 chars, under OpenCode's 64).
+ * Hashing the server name with its transport keeps distinct servers on separate prefixes.
  */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
+export const userMcpServerName = Effect.fn("userMcpServerName")(function* (
+  server: ResolvedMcpServer,
+) {
   const crypto = yield* Digest.Digest;
+  const payload =
+    server.transport.type === "stdio"
+      ? {
+          name: server.name,
+          type: "local" as const,
+          command: [server.transport.command, ...server.transport.args],
+          environment: sortedRecordEntries(mcpServerVariableRecord(server.transport.env)),
+        }
+      : {
+          name: server.name,
+          type: "remote" as const,
+          url: server.transport.url,
+          headers: sortedRecordEntries(mcpServerVariableRecord(server.transport.headers)),
+        };
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(threadId))
+    .digest(Digest.sha256, new TextEncoder().encode(encodeUserMcpPayload(payload)))
     .pipe(Effect.orDie);
-  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
+  return `t3u-${Hex.encode(digest).slice(0, 8)}-${server.name}`;
 });
 
 /**
@@ -819,8 +855,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
-  const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+  const userMcpServerNameFor = (server: ResolvedMcpServer) =>
+    userMcpServerName(server).pipe(Effect.provideService(Digest.Digest, crypto));
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -1031,6 +1067,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       externalPrompts: new Map(),
       mcp: undefined,
       userMcp: [],
+      staleUserMcp: [],
       instructions: undefined,
     });
 
@@ -4470,12 +4507,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
       const servers = tools?.servers ?? [];
-      const prefix =
-        appThreadId === null || servers.length === 0
-          ? undefined
-          : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
-        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
+        appThreadId === null || servers.length === 0
+          ? []
+          : yield* Effect.forEach(servers, userMcpServerNameFor);
+      const staleMcpServers = [
+        ...new Set(registered.map((mcp) => mcp.name).filter((name) => !mcpServers.includes(name))),
+      ];
       return sessionRules(
         policy,
         paths,
@@ -4483,9 +4521,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           mcpServers,
-          staleMcpServers: registered
-            .map((mcp) => mcp.name)
-            .filter((name) => !mcpServers.includes(name)),
+          staleMcpServers,
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );
@@ -4493,7 +4529,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
+      const trackedUserMcp = [
+        ...root.userMcp,
+        ...root.staleUserMcp.filter(
+          (mcp) => userMcpRegistry.get(userMcpKey(mcp.directory, mcp.name))?.stranded === true,
+        ),
+      ];
+      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, trackedUserMcp);
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4824,17 +4866,171 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    interface UserMcpRegistration {
+      readonly key: string;
+      readonly name: string;
+      readonly directory: string;
+      readonly owners: Set<ThreadState>;
+      /** Whether this registration has completed its initial pre-2.2.6 tool-reload settle. */
+      settled: boolean;
+      /** Unowned registration whose removal failed or raced an in-flight op; retried on next turn or shutdown. */
+      stranded: boolean;
+      op:
+        | { readonly _tag: "adding"; readonly done: Deferred.Deferred<"done" | "interrupted"> }
+        | { readonly _tag: "removing"; readonly done: Deferred.Deferred<void> }
+        | undefined;
+    }
+
+    const userMcpKey = (directory: string, name: string) => `${directory}\u0000${name}`;
+    const userMcpRegistry = new Map<string, UserMcpRegistration>();
+    const hasStrandedUserMcp = () => {
+      for (const entry of userMcpRegistry.values()) {
+        if (entry.stranded) return true;
+      }
+      return false;
+    };
+
+    const removeSharedUserMcp = Effect.fnUntraced(function* (entry: UserMcpRegistration) {
+      if (entry.owners.size > 0) {
+        entry.stranded = false;
+        return true;
+      }
+      if (entry.op !== undefined) {
+        entry.stranded = true;
+        return false;
+      }
+      const done = yield* Deferred.make<void>();
+      const op = { _tag: "removing" as const, done };
+      entry.op = op;
+      entry.stranded = false;
+      return yield* removeMcp(entry).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            if (entry.op === op) entry.op = undefined;
+            const removed = Exit.isSuccess(exit) && exit.value;
+            if (removed) {
+              entry.stranded = false;
+              if (entry.owners.size === 0 && userMcpRegistry.get(entry.key) === entry) {
+                userMcpRegistry.delete(entry.key);
+              }
+            } else if (entry.owners.size === 0) {
+              entry.stranded = true;
+            }
+            yield* Deferred.succeed(done, undefined);
+          }),
+        ),
+      );
+    });
+
+    const releaseUserMcp = Effect.fnUntraced(function* (
+      state: ThreadState,
+      mcp: { readonly name: string; readonly directory: string },
+    ) {
+      const entry = userMcpRegistry.get(userMcpKey(mcp.directory, mcp.name));
+      if (entry === undefined) return true;
+      entry.owners.delete(state);
+      if (entry.owners.size > 0) return true;
+      if (entry.op !== undefined) {
+        entry.stranded = true;
+        return false;
+      }
+      return yield* removeSharedUserMcp(entry);
+    });
+
+    const acquireUserMcp = Effect.fnUntraced(function* (
+      state: ThreadState,
+      directory: string,
+      server: ResolvedMcpServer,
+      name: string,
+    ) {
+      if (threads.get(state.sessionId) !== state) return;
+      const key = userMcpKey(directory, name);
+      let entry = userMcpRegistry.get(key);
+      if (entry === undefined) {
+        entry = {
+          key,
+          name,
+          directory,
+          owners: new Set(),
+          settled: false,
+          stranded: false,
+          op: undefined,
+        };
+        userMcpRegistry.set(key, entry);
+      }
+      // Track ownership before any yield so Stop or unload removes a server an interruption cut short.
+      entry.owners.add(state);
+      entry.stranded = false;
+      if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
+        state.userMcp.push({ name, directory });
+      }
+      // Single-flight per (directory, name): wait out an in-flight removal, join an in-flight add,
+      // or lead the add ourselves. Re-adding an unchanged config when idle keeps its existing
+      // connection and restores registrations dropped by idle Location eviction.
+      while (true) {
+        if (threads.get(state.sessionId) !== state || !entry.owners.has(state)) return;
+        const current = entry.op;
+        if (current?._tag === "removing") {
+          const settled = yield* Deferred.await(current.done).pipe(
+            Effect.timeoutOption(INVENTORY_TIMEOUT),
+          );
+          if (Option.isNone(settled)) return;
+          continue;
+        }
+        if (current?._tag === "adding") {
+          const outcome = yield* Deferred.await(current.done).pipe(
+            Effect.timeoutOption(INVENTORY_TIMEOUT),
+          );
+          if (Option.isNone(outcome) || outcome.value === "done") return;
+          // Leader was interrupted before completing; loop to lead or join a successor.
+          continue;
+        }
+        const done = yield* Deferred.make<"done" | "interrupted">();
+        const op = { _tag: "adding" as const, done };
+        entry.op = op;
+        yield* client.mcp
+          .add({
+            server: name,
+            location: { directory },
+            config: userMcpConfig(server),
+          })
+          .pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.andThen(
+              // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
+              !entry.settled && compareSemverVersions(connection.version, "2.2.6") < 0
+                ? Effect.sleep(MCP_TOOL_RELOAD_SETTLE)
+                : Effect.void,
+            ),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                entry.settled = true;
+              }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not add an MCP server to OpenCode.", {
+                server: server.name,
+                errorTag: causeErrorTag(cause),
+                reasonCount: cause.reasons.length,
+              }),
+            ),
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                if (entry.op === op) entry.op = undefined;
+                if (entry.owners.size === 0) entry.stranded = true;
+                yield* Deferred.succeed(done, Exit.isSuccess(exit) ? "done" : "interrupted");
+              }),
+            ),
+          );
+        return;
+      }
+    });
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
         [
-          ...[...threads.values()].flatMap((state) => [
-            ...(state.mcp === undefined ? [] : [state.mcp]),
-            ...state.userMcp,
-          ]),
-          ...strandedUserMcp,
+          ...[...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
+          ...userMcpRegistry.values(),
         ],
         removeMcp,
         { concurrency: 8, discard: true },
@@ -4842,78 +5038,73 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     );
 
     /**
-     * Registers the thread's MCP servers every turn, since idle Location
-     * eviction drops them, and removes the ones settings no longer give it.
-     * Each server is optional: one OpenCode rejects is logged and the turn still runs.
+     * Re-registers every turn for idle Location eviction, sharing identical configs per directory
+     * and removing a server only once its last owner drops or unloads it.
      */
     const prepareUserMcp = Effect.fnUntraced(function* (
       state: ThreadState,
-      threadId: ThreadId,
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
       // Unlike T3's own endpoint, the user's servers do not depend on reaching
       // T3, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
-      if (servers.length === 0 && state.userMcp.length === 0) return;
-      const prefix = yield* userMcpPrefixFor(threadId);
-      const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
-      // One whose removal fails stays tracked, so the next turn or Stop retries it.
-      state.userMcp = yield* Effect.filter(
-        state.userMcp,
-        (mcp) =>
-          mcp.directory === directory && wanted.has(mcp.name)
-            ? Effect.succeed(true)
-            : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-        { concurrency: 8 },
+      if (servers.length === 0 && state.userMcp.length === 0 && !hasStrandedUserMcp()) return;
+      const toAdd = yield* Effect.forEach(servers, (server) =>
+        userMcpServerNameFor(server).pipe(Effect.map((name) => ({ server, name }))),
       );
-      let fresh = false;
-      const toAdd = servers.map((server) => {
-        const name = `${prefix}-${server.name}`;
-        // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
-          state.userMcp.push({ name, directory });
-          fresh = true;
+      const wanted = new Set(toAdd.map(({ name }) => name));
+      const previouslyStranded = [...userMcpRegistry.values()].filter(
+        (entry) =>
+          entry.stranded &&
+          entry.owners.size === 0 &&
+          entry.op === undefined &&
+          !(entry.directory === directory && wanted.has(entry.name)),
+      );
+      const kept: Array<{ readonly name: string; readonly directory: string }> = [];
+      const toRelease: Array<{ readonly name: string; readonly directory: string }> = [];
+      for (const mcp of state.userMcp) {
+        if (mcp.directory === directory && wanted.has(mcp.name)) {
+          kept.push(mcp);
+        } else {
+          toRelease.push(mcp);
         }
-        return { server, name };
-      });
-      // Re-adding an unchanged config keeps its existing connection.
+      }
+      state.userMcp = kept;
+      // One whose removal fails stays stranded, so the next turn or Stop retries it.
       yield* Effect.forEach(
-        toAdd,
-        ({ server, name }) =>
-          client.mcp
-            .add({
-              server: name,
-              location: { directory },
-              config:
-                server.transport.type === "stdio"
-                  ? new Mcp.LocalConfig({
-                      type: "local",
-                      command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
-                    })
-                  : new Mcp.RemoteConfig({
-                      type: "remote",
-                      url: server.transport.url,
-                      headers: mcpServerVariableRecord(server.transport.headers),
-                    }),
-            })
-            .pipe(
-              Effect.timeout(INVENTORY_TIMEOUT),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                  server: server.name,
-                  errorTag: causeErrorTag(cause),
-                  reasonCount: cause.reasons.length,
-                }),
-              ),
+        toRelease,
+        (mcp) =>
+          releaseUserMcp(state, mcp).pipe(
+            Effect.tap((released) =>
+              Effect.sync(() => {
+                if (
+                  !released &&
+                  !state.staleUserMcp.some(
+                    (stale) => stale.name === mcp.name && stale.directory === mcp.directory,
+                  )
+                ) {
+                  state.staleUserMcp.push(mcp);
+                }
+              }),
             ),
+          ),
         { concurrency: 8, discard: true },
       );
-      // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
-      if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
-        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+      if (previouslyStranded.length > 0) {
+        yield* Effect.forEach(previouslyStranded, removeSharedUserMcp, {
+          concurrency: 8,
+          discard: true,
+        });
       }
+      state.staleUserMcp = state.staleUserMcp.filter(
+        (mcp) => userMcpRegistry.get(userMcpKey(mcp.directory, mcp.name))?.stranded === true,
+      );
+      yield* Effect.forEach(
+        toAdd,
+        ({ server, name }) => acquireUserMcp(state, directory, server, name),
+        { concurrency: 8, discard: true },
+      );
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
@@ -4970,7 +5161,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
-      yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      yield* prepareUserMcp(state, directory, mcpSession);
       const instructions = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
@@ -5684,7 +5875,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     }),
                   },
                   "broken",
-                ).pipe(Effect.andThen(Effect.sync(() => threads.delete(sessionId)))),
+                ).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      threads.delete(sessionId);
+                      const owned = state.userMcp;
+                      state.userMcp = [];
+                      state.staleUserMcp = [];
+                      for (const mcp of owned) {
+                        const entry = userMcpRegistry.get(userMcpKey(mcp.directory, mcp.name));
+                        if (entry === undefined) continue;
+                        entry.owners.delete(state);
+                        if (entry.owners.size === 0) entry.stranded = true;
+                      }
+                    }),
+                  ),
+                ),
             }),
             Effect.tapError((cause) =>
               state.active === turn
@@ -5996,13 +6202,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           threads.delete(child);
         }
         if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
-        );
+        const owned = state.userMcp;
+        state.userMcp = [];
+        state.staleUserMcp = [];
+        yield* Effect.forEach(owned, (mcp) => releaseUserMcp(state, mcp), {
+          concurrency: 8,
+          discard: true,
+        });
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {

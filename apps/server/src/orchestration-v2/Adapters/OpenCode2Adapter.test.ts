@@ -29,6 +29,7 @@ import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
   t3McpServerName,
+  userMcpServerName,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
@@ -717,10 +718,11 @@ const imgAttach = (hex: string, name: string, mimeType = "image/png") =>
 const setMcpSession = (
   mcp: McpProviderSessions.McpProviderSessions["Service"],
   tools?: Parameters<typeof mcp.set>[0]["tools"],
+  targetThreadId: ThreadId = threadId,
 ) =>
   mcp.set({
     environmentId: EnvironmentId.make("environment:opencode2-adapter"),
-    threadId,
+    threadId: targetThreadId,
     providerSessionId: "mcp:opencode2-adapter",
     providerInstanceId: instanceId,
     endpoint: "http://127.0.0.1:3773/mcp",
@@ -2965,13 +2967,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const httpServer = (name: string) => ({
+        name,
+        transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+      });
+      const uMcpNames = new Map(
+        yield* Effect.forEach(["docs", "docs_wiki"], (name) =>
+          userMcpServerName(httpServer(name)).pipe(
+            Effect.map((registered) => [name, registered] as const),
+          ),
+        ),
+      );
+      const uMcp = (s: string) => uMcpNames.get(s)!;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
-          servers: servers.map((name) => ({
-            name,
-            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
-          })),
+          servers: servers.map(httpServer),
           disabledSkills,
           fingerprint: [...servers, ...disabledSkills].join(","),
         });
@@ -3048,13 +3058,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
         const servers = ["alpha", "beta", "gamma", "delta"];
+        const httpServer = (name: string) => ({
+          name,
+          transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+        });
+        const uMcpNames = new Map(
+          yield* Effect.forEach(servers, (name) =>
+            userMcpServerName(httpServer(name)).pipe(
+              Effect.map((registered) => [name, registered] as const),
+            ),
+          ),
+        );
+        const uMcp = (s: string) => uMcpNames.get(s)!;
         yield* setMcpSession(mcp, {
-          servers: servers.map((name) => ({
-            name,
-            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
-          })),
+          servers: servers.map(httpServer),
           disabledSkills: [],
           fingerprint: servers.join(","),
         });
@@ -3110,6 +3128,226 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         if (Option.isSome(turn)) {
           assert.equal((yield* turn.value.awaitTerminal()).status, "completed");
         }
+      }),
+  );
+
+  it.effect(
+    "shares identical user MCP registrations across threads, coalesces concurrent adds, and removes only after the last owner releases",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        const thread2Id = ThreadId.make("thread:opencode2-adapter:sibling");
+        const SESSION_2 = "ses_f148ca2deffeSibling0000000";
+        yield* Effect.addFinalizer(() =>
+          mcp.clear(threadId).pipe(Effect.andThen(mcp.clear(thread2Id))),
+        );
+        const sharedServer = {
+          name: "proxy-cli",
+          transport: {
+            type: "stdio" as const,
+            command: "proxy-cli",
+            args: ["mcp", "serve"],
+            env: [
+              { name: "B", value: "2", sensitive: false },
+              { name: "A", value: "1", sensitive: false },
+            ],
+          },
+        };
+        const reorderedServer = {
+          ...sharedServer,
+          transport: {
+            ...sharedServer.transport,
+            env: [
+              { name: "A", value: "1", sensitive: false },
+              { name: "B", value: "2", sensitive: false },
+              { name: "UNSET", value: "", sensitive: true, valueRedacted: true },
+            ],
+          },
+        };
+        const sharedName = yield* userMcpServerName(sharedServer);
+        assert.equal(yield* userMcpServerName(reorderedServer), sharedName);
+        assert.match(sharedName, /^t3u-[0-9a-f]{8}-proxy-cli$/);
+        // Distinct server names sharing the exact same endpoint stay on distinct prefixes.
+        const docsA = yield* userMcpServerName({
+          name: "docs",
+          transport: { type: "http", url: "https://same.example/mcp", headers: [] },
+        });
+        const docsWikiA = yield* userMcpServerName({
+          name: "docs_wiki",
+          transport: { type: "http", url: "https://same.example/mcp", headers: [] },
+        });
+        assert.notEqual(docsA.slice(0, 12), docsWikiA.slice(0, 12));
+        // The same server name with a different config gets its own registration.
+        const docsB = yield* userMcpServerName({
+          name: "docs",
+          transport: { type: "http", url: "https://other.example/mcp", headers: [] },
+        });
+        assert.notEqual(docsA, docsB);
+
+        const t3Server2 = yield* t3McpServerName(thread2Id);
+        const t3Rules2 = [
+          rule("*", "*", "allow"),
+          rule("t3-code-*", "*", "deny"),
+          rule(`${t3Server2}_*`, "*", "allow"),
+          rule("t3u-*", "*", "deny"),
+        ];
+        const addStarted = yield* Deferred.make<void>();
+        const releaseAdd = yield* Deferred.make<void>();
+        const thread2RulesWritten = yield* Deferred.make<void>();
+        const promptSessions: Array<string> = [];
+        let session2Calls = 0;
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION_2 },
+              sessionInfo({ id: SESSION_2, permissions: t3Rules2 }),
+            ),
+            ...openRequests([], [], SESSION_2),
+            // Warm instructions on both threads first so the concurrent turn only runs rules -> mcp.add -> prompt.
+            ...req("session.instructions.entry.put", {
+              sessionID: SESSION,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            ...promptSeq("<any>", undefined, SESSION),
+            execOk(SESSION),
+            ...req("session.instructions.entry.put", {
+              sessionID: SESSION_2,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            ...promptSeq("<any>", undefined, SESSION_2),
+            execOk(SESSION_2),
+            // Turn 2 (concurrent): both threads allow the shared server, only ONE mcp.add is sent.
+            ...req("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, rule(`${sharedName}_*`, "*", "allow")],
+            }),
+            ...req("mcp.add", {
+              server: sharedName,
+              "location[directory]": WORK,
+              config: {
+                type: "local",
+                command: ["proxy-cli", "mcp", "serve"],
+                environment: { A: "1", B: "2" },
+              },
+            }),
+            ...req("session.update", {
+              sessionID: SESSION_2,
+              permissions: [...t3Rules2, rule(`${sharedName}_*`, "*", "allow")],
+            }),
+            ...reqData(
+              "session.prompt",
+              { sessionID: "<any>", text: "<any>" },
+              {
+                id: PROMPT_ID,
+                sessionID: SESSION,
+                time: { created: 1790656601410 },
+                type: "user",
+                payload: { text: "hi" },
+                delivery: "steer",
+              },
+            ),
+            ...reqData(
+              "session.prompt",
+              { sessionID: "<any>", text: "<any>" },
+              {
+                id: "msg_0eb735d41001NJee1EvVePJAK6",
+                sessionID: SESSION_2,
+                time: { created: 1790656601411 },
+                type: "user",
+                payload: { text: "hi" },
+                delivery: "steer",
+              },
+            ),
+            execOk(SESSION),
+            execOk(SESSION_2),
+            // Unloading thread 1 does NOT remove the shared server; unloading thread 2 removes it once.
+            ...req("mcp.remove", { server: sharedName, "location[directory]": WORK }),
+          ],
+          {
+            external: true,
+            onPrompt: (input) => {
+              if (typeof input === "object" && input !== null && "sessionID" in input) {
+                promptSessions.push(String(input.sessionID));
+              }
+            },
+            beforeResponse: (path) => {
+              if (path === `/api/experimental/mcp/${sharedName}`) {
+                return Deferred.succeed(addStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseAdd)),
+                );
+              }
+              if (path === `/api/session/${SESSION_2}`) {
+                session2Calls += 1;
+                if (session2Calls === 2) {
+                  return Deferred.succeed(thread2RulesWritten, undefined).pipe(Effect.asVoid);
+                }
+              }
+              return Effect.void;
+            },
+          },
+        );
+        const now = yield* DateTime.now;
+        const thread1 = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(now),
+        });
+        const thread2 = yield* harness.ensureThread({
+          threadId: thread2Id,
+          existingProviderThread: baseProviderThread(now, {
+            id: ProviderThreadId.make("provider-thread:opencode2-adapter:sibling"),
+            appThreadId: thread2Id,
+            nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: SESSION_2, strength: "strong" },
+          }),
+        });
+        // Warm instructions with no user MCP servers yet.
+        yield* setMcpSession(
+          mcp,
+          { servers: [], disabledSkills: [], fingerprint: "empty-1" },
+          threadId,
+        );
+        yield* setMcpSession(
+          mcp,
+          { servers: [], disabledSkills: [], fingerprint: "empty-2" },
+          thread2Id,
+        );
+        assert.equal((yield* thread1.turn("warm 1")).terminal.status, "completed");
+        assert.equal((yield* thread2.turn("warm 2")).terminal.status, "completed");
+        promptSessions.length = 0;
+
+        // Now enable the identical server (with reordered env + unmaterialized secret) on both threads.
+        yield* setMcpSession(
+          mcp,
+          { servers: [sharedServer], disabledSkills: [], fingerprint: "shared-1" },
+          threadId,
+        );
+        yield* setMcpSession(
+          mcp,
+          { servers: [reorderedServer], disabledSkills: [], fingerprint: "shared-2" },
+          thread2Id,
+        );
+        const turn1Fiber = yield* thread1.startTurn("hi 1").pipe(Effect.forkScoped);
+        yield* Deferred.await(addStarted);
+        const turn2Fiber = yield* thread2.startTurn("hi 2").pipe(Effect.forkScoped);
+        yield* Deferred.await(thread2RulesWritten);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseAdd, undefined);
+        yield* Effect.yieldNow;
+        // Both leader and joiner wait for the < 2.2.6 250ms MCP tool reload settle before prompting.
+        yield* TestClock.adjust("249 millis");
+        assert.lengthOf(promptSessions, 0);
+        yield* TestClock.adjust("1 millis");
+        assert.equal((yield* (yield* Fiber.join(turn1Fiber)).awaitTerminal()).status, "completed");
+        assert.equal((yield* (yield* Fiber.join(turn2Fiber)).awaitTerminal()).status, "completed");
+        assert.deepEqual([...promptSessions].toSorted(), [SESSION, SESSION_2].toSorted());
+        // Unload thread 1 first: shared server stays live for thread 2.
+        yield* harness.session.unloadThread!({ providerThread: thread1.currentProviderThread() });
+        // Unload thread 2 last: shared server is removed once.
+        yield* harness.session.unloadThread!({ providerThread: thread2.currentProviderThread() });
       }),
   );
 
