@@ -112,7 +112,8 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   copyThreadReference: "link",
 };
 
-function itemIcon(item: CommandPaletteItem): AppSymbolName {
+function itemIcon(item: CommandPaletteItem & { readonly archived?: boolean }): AppSymbolName {
+  if (item.archived) return "archivebox";
   if (item.kind === "thread") return "text.bubble";
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
@@ -296,11 +297,10 @@ export function CommandPalette(props: {
         : undefined,
     [environments.length, savedConnectionsById, searchEnvironmentIds],
   );
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    includeArchived: true,
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
   // Without providers, so a provider status push leaves the palette alone.
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const startTriage = useStartTriage();
@@ -322,12 +322,12 @@ export function CommandPalette(props: {
   const contentMatchByKey = useMemo(
     () =>
       new Map(
-        search.matches.map((match) => [
+        [...search.matches, ...search.archivedMatches].map((match) => [
           scopedThreadKey(match.environmentId, match.threadId),
           match,
         ]),
       ),
-    [search.matches],
+    [search.archivedMatches, search.matches],
   );
   const items = useMemo(() => {
     const actions: CommandPaletteItem[] = [
@@ -628,6 +628,66 @@ export function CommandPalette(props: {
     () => messageOrder.keys.slice(0, messageOrder.shown),
     [messageOrder.keys, messageOrder.shown],
   );
+  const archivedItems = useMemo((): CommandPaletteResult[] => {
+    if (!query.trim() || query.startsWith(">") || search.archivedThreads.length === 0) return [];
+    const activeKeys = new Set(
+      items.filter((item) => item.kind === "thread").map((item) => item.key),
+    );
+    const archivedMatchByKey = new Map(
+      search.archivedMatches.map((match) => [
+        scopedThreadKey(match.environmentId, match.threadId),
+        match,
+      ]),
+    );
+    const archivedProjectByKey = new Map(
+      projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
+    );
+    const seen = new Set<string>();
+    return search.archivedThreads
+      .flatMap((thread): CommandPaletteResult[] => {
+        const key = scopedThreadKey(thread.environmentId, thread.id);
+        if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
+        seen.add(key);
+        const project = archivedProjectByKey.get(
+          scopedProjectKey(thread.environmentId, thread.projectId),
+        );
+        const environment =
+          savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+        const match = archivedMatchByKey.get(key);
+        return [
+          {
+            key,
+            kind: "thread",
+            title: thread.title || gt`Untitled thread`,
+            detail: [gt`Archived`, project?.title, environment]
+              .filter(Boolean)
+              .map((label) => `\u2068${label}\u2069`)
+              .join(" · "),
+            searchTerms: [],
+            archived: true,
+            ...(match ? { fromMessages: true } : {}),
+            run: () =>
+              selectDetail({
+                name: "Thread",
+                params: {
+                  environmentId: String(thread.environmentId),
+                  threadId: String(thread.id),
+                },
+              }),
+          },
+        ];
+      })
+      .slice(0, PALETTE_MESSAGE_LIMIT);
+  }, [
+    gt,
+    items,
+    projects,
+    query,
+    savedConnectionsById,
+    search.archivedMatches,
+    search.archivedThreads,
+    selectDetail,
+  ]);
   const results = useMemo(() => {
     const ranked = filterCommandPaletteItems(
       items,
@@ -635,16 +695,26 @@ export function CommandPalette(props: {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
+      archivedItems,
     );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [
+    activeThread,
+    archivedItems,
+    contentMatchByKey,
+    items,
+    messageMatchKeys,
+    now,
+    query,
+    search.query,
+  ]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
-      item.kind === "thread" && query.trim() && !query.startsWith(">")
+      !item.archived && item.kind === "thread" && query.trim() && !query.startsWith(">")
         ? threads.find(
             (candidate) => scopedThreadKey(candidate.environmentId, candidate.id) === item.key,
           )

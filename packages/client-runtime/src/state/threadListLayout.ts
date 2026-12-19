@@ -1155,6 +1155,8 @@ export function buildThreadListItems(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
+  readonly archivedThreads?: ReadonlyArray<EnvironmentThreadShell>;
+  readonly archivedMatchedThreadKeys?: ReadonlySet<string>;
   /** Titles a search also matches, by `environmentId:projectId`; leave scratch projects out. */
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
@@ -1213,25 +1215,26 @@ export function buildThreadListItems(input: {
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
+    const searchOpts = {
+      ...(projectTitleByKey === undefined
+        ? {}
+        : {
+            projectTitleOf: (thread: EnvironmentThreadShell) =>
+              projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+          }),
+      ...(environmentLabelById === undefined
+        ? {}
+        : {
+            environmentLabelOf: (thread: EnvironmentThreadShell) =>
+              environmentLabelById.get(thread.environmentId) ?? null,
+          }),
+    };
     const { titleMatches, contentMatches } = searchThreadList(
       filterSearchableThreads(partition.searchableThreads),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
-      {
-        ...(projectTitleByKey === undefined
-          ? {}
-          : {
-              projectTitleOf: (thread) =>
-                projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            }),
-        ...(environmentLabelById === undefined
-          ? {}
-          : {
-              environmentLabelOf: (thread) =>
-                environmentLabelById.get(thread.environmentId) ?? null,
-            }),
-      },
+      searchOpts,
     );
     const contentOnlyThreadKeys = new Set(
       contentMatches.map((thread) =>
@@ -1241,14 +1244,53 @@ export function buildThreadListItems(input: {
     const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
     const snoozedThreads = new Set(partition.snoozedThreads);
     const pinnedThreads = new Set(partition.pinnedThreads);
-    const results = [...titleMatches, ...contentMatches];
+    const activeResults = [...titleMatches, ...contentMatches];
+    const activeKeys = new Set(
+      activeResults.map((thread) =>
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
+    );
+    const archivedCandidates = (input.archivedThreads ?? []).filter(
+      (thread) =>
+        thread.archivedAt !== null &&
+        !activeKeys.has(
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ) &&
+        (input.environmentId === null || thread.environmentId === input.environmentId) &&
+        (scopedProjectKeys === null ||
+          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+    );
+    const archivedSearch =
+      archivedCandidates.length === 0
+        ? {
+            titleMatches: [] as EnvironmentThreadShell[],
+            contentMatches: [] as EnvironmentThreadShell[],
+          }
+        : searchThreadList(
+            archivedCandidates,
+            input.searchQuery,
+            input.archivedMatchedThreadKeys,
+            Date.parse(now),
+            searchOpts,
+          );
+    for (const thread of archivedSearch.contentMatches) {
+      contentOnlyThreadKeys.add(
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      );
+    }
+    const archivedResults = [...archivedSearch.titleMatches, ...archivedSearch.contentMatches];
+    const results = [...activeResults, ...archivedResults];
+    const archivedSet = new Set(archivedResults);
     return {
       items: results.map((thread, index) => ({
         thread,
-        variant: slim.has(thread) ? "slim" : "card",
+        variant: slim.has(thread) || archivedSet.has(thread) ? "slim" : "card",
         snoozed: snoozedThreads.has(thread),
         pinned: pinnedThreads.has(thread),
-        wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
+        wokeAt:
+          slim.has(thread) || archivedSet.has(thread)
+            ? null
+            : resolveThreadListWokeAt(thread, { now }),
         isLast: index === results.length - 1,
       })),
       hiddenSettledCount: 0,

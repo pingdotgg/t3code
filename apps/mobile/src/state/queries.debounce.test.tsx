@@ -28,6 +28,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
+vi.mock("./server", () => ({
+  environmentServerConfigsAtom: Atom.make(new Map()),
+  serverEnvironment: { hiddenThreadTagsAtom: () => Atom.make(null) },
+}));
 vi.mock("./presentation", () => ({
   useEnvironmentConnection: () => ({
     isReady: true,
@@ -46,6 +50,11 @@ vi.mock("./orchestration", () => ({
 }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
+  environmentThreadShells: {
+    hiddenThreadKeysAtom: Atom.make(new Set<string>()),
+    threadRefsAtom: Atom.make([]),
+    anyEnvironmentHidingAtom: Atom.make(false),
+  },
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));

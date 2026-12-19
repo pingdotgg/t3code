@@ -13,6 +13,7 @@ import Mncode008Training from "./Migrations/Mncode008_Training.ts";
 import Mncode009StretchDelegateLeases from "./Migrations/Mncode009_StretchDelegateLeases.ts";
 import Mncode010HotQueryIndexes from "./Migrations/Mncode010_HotQueryIndexes.ts";
 import Mncode011ThreadContinuity from "./Migrations/Mncode011_ThreadContinuity.ts";
+import Mncode012ArchivedMessageSearch from "./Migrations/Mncode012_ArchivedMessageSearch.ts";
 
 // One id sequence and one table schema for every fork branch.
 const mncodeMigrationEntries = [
@@ -27,6 +28,7 @@ const mncodeMigrationEntries = [
   [9, "StretchDelegateLeases", Mncode009StretchDelegateLeases],
   [10, "HotQueryIndexes", Mncode010HotQueryIndexes],
   [11, "ThreadContinuity", Mncode011ThreadContinuity],
+  [12, "ArchivedMessageSearch", Mncode012ArchivedMessageSearch],
 ] as const;
 
 export const mncodeMigrationManifest = mncodeMigrationEntries.map(

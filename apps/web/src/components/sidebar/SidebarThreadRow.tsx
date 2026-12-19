@@ -45,6 +45,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
@@ -2423,6 +2424,7 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
+  isArchived?: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
@@ -2592,7 +2594,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {props.isArchived ? (
+          <ArchiveIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/70" />
+        ) : props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}
@@ -2611,10 +2615,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
                 "min-w-0 flex-1 truncate",
-                props.isSettled ? "font-normal" : "font-medium",
+                props.isSettled || props.isArchived ? "font-normal" : "font-medium",
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
-                  : props.isSettled && !props.isHighlighted && !props.isRouteActive
+                  : (props.isSettled || props.isArchived) &&
+                      !props.isHighlighted &&
+                      !props.isRouteActive
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
               )}

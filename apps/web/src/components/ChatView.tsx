@@ -261,7 +261,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/key
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -423,6 +423,9 @@ import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullReq
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
+import { ArchiveIcon } from "lucide-react";
+import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
+import { Button } from "./ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
@@ -649,6 +652,10 @@ export default function ChatView(props: ChatViewProps) {
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const unarchiveThreadCommand = useOrchestrationCommand(threadEnvironment.unarchive, {
+    reportFailure: false,
+  });
+  const [unarchivingThread, setUnarchivingThread] = useState(false);
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
@@ -1091,6 +1098,7 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
+  const isArchivedThread = isServerThread && serverThread.archivedAt !== null;
   const serverThreadProviders = serverThread
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
     : [];
@@ -1141,6 +1149,7 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
   const canResume =
+    !isArchivedThread &&
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
   const parentSubagentThreadId =
@@ -3228,7 +3237,60 @@ export default function ChatView(props: ChatViewProps) {
     threadId: isServerThread && activeThreadShell !== null ? activeThreadShell.id : null,
     threadTitle: activeThreadShell?.title ?? "",
   });
+  const archivedBannerItem: ComposerBannerStackItem | null =
+    isArchivedThread && activeThreadRef !== null
+      ? {
+          id: `thread-archived:${activeThreadRef.threadId}`,
+          variant: "info",
+          icon: <ArchiveIcon />,
+          title: gt`This thread is archived`,
+          description: gt`Restore it to continue the conversation.`,
+          ...(canOperateThread
+            ? {
+                actions: (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={unarchivingThread}
+                    onClick={() => {
+                      const target = activeThreadRef;
+                      setUnarchivingThread(true);
+                      void unarchiveThreadCommand({
+                        environmentId: target.environmentId,
+                        input: { threadId: target.threadId },
+                      })
+                        .then((result) => {
+                          if (result._tag === "Success") {
+                            refreshArchivedThreadsForEnvironment(target.environmentId);
+                            return;
+                          }
+                          if (isAtomCommandInterrupted(result)) return;
+                          const error = squashAtomCommandFailure(result);
+                          toastManager.add(
+                            stackedThreadToast({
+                              type: "error",
+                              title: gt`Failed to unarchive thread`,
+                              ...(error instanceof Error
+                                ? {
+                                    description:
+                                      thrownErrorMessage(error, messages) ?? error.message,
+                                  }
+                                : {}),
+                            }),
+                          );
+                        })
+                        .finally(() => setUnarchivingThread(false));
+                    }}
+                  >
+                    {gt`Unarchive`}
+                  </Button>
+                ),
+              }
+            : {}),
+        }
+      : null;
   const composerBannerItems = (() => {
+    const archivedItems = archivedBannerItem === null ? [] : [archivedBannerItem];
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const continuityItems =
       continuityBanner.bannerItem === null ? [] : [continuityBanner.bannerItem];
@@ -3311,6 +3373,7 @@ export default function ChatView(props: ChatViewProps) {
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
+        ...archivedItems,
         ...handoffItems,
         ...continuityItems,
       ];
@@ -3325,6 +3388,7 @@ export default function ChatView(props: ChatViewProps) {
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
+      ...archivedItems,
       ...handoffItems,
       ...continuityItems,
       branchMismatchBannerItem(
@@ -3534,6 +3598,7 @@ export default function ChatView(props: ChatViewProps) {
     !embedded &&
     // A pop-out shows one conversation.
     !poppedOut &&
+    !isArchivedThread &&
     canOperateThread &&
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
@@ -4576,7 +4641,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : ((isArchivedThread ? gt`This thread is archived` : null) ??
+                                      (missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
@@ -5021,7 +5087,7 @@ export default function ChatView(props: ChatViewProps) {
       {embedded || backgroundThread || poppedOut ? null : (
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
+      {isArchivedThread ? null : <ThreadVisitWatermark threadRef={routeThreadRef} />}
       {continuityBanner.contractDialog}
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}

@@ -461,10 +461,12 @@ function useThreadListSearchMatches(input: {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const scope = useMemo(
-    () =>
-      projectRefs === null
+    () => ({
+      includeArchived: true,
+      ...(projectRefs === null
         ? {}
-        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
+        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) }),
+    }),
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
@@ -492,17 +494,35 @@ function useThreadListSearchMatches(input: {
     locked: search.isSettled,
   });
   if (order !== shownOrder) setShownOrder(order);
-  const searchMatches = useMemo(() => {
-    if (order.keys.length === 0) return NO_MATCHES;
-    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
+  const archivedMatchesByKey = useMemo(() => {
+    if (search.archivedMatches.length === 0) return NO_MATCHES;
     return new Map(
-      order.keys.flatMap((key) => {
-        const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
-      }),
+      search.archivedMatches.map((match) => [threadSearchMatchKey(match), match] as const),
     );
-  }, [order, search.matches]);
-  return { search, searchMatches };
+  }, [search.archivedMatches]);
+  const archivedMatchedThreadKeys = useMemo(
+    () => new Set(archivedMatchesByKey.keys()),
+    [archivedMatchesByKey],
+  );
+  const searchMatches = useMemo(() => {
+    if (order.keys.length === 0 && archivedMatchesByKey.size === 0) return NO_MATCHES;
+    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
+    const merged = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const key of order.keys) {
+      const match = matchByKey.get(key);
+      if (match) merged.set(key, match);
+    }
+    for (const [key, match] of archivedMatchesByKey) {
+      if (!merged.has(key)) merged.set(key, match);
+    }
+    return merged;
+  }, [archivedMatchesByKey, order, search.matches]);
+  return {
+    search,
+    searchMatches,
+    archivedThreads: search.archivedThreads,
+    archivedMatchedThreadKeys,
+  };
 }
 
 /** Takes the grace-expiry version so a memo keyed on it re-observes when a grace ends. */
@@ -778,7 +798,12 @@ function ChatsContent() {
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
-  const { search: threadSearch, searchMatches } = useThreadListSearchMatches({
+  const {
+    search: threadSearch,
+    searchMatches,
+    archivedThreads: archivedSearchThreads,
+    archivedMatchedThreadKeys,
+  } = useThreadListSearchMatches({
     threads,
     environmentIds: searchEnvironmentIds,
     projectRefs,
@@ -925,6 +950,8 @@ function ChatsContent() {
         projectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
+        archivedThreads: archivedSearchThreads,
+        archivedMatchedThreadKeys,
         projectTitleByKey: searchProjectTitleByKey,
         ...(searchEnvironmentLabelById === undefined
           ? {}
@@ -950,6 +977,8 @@ function ChatsContent() {
       projectRefs,
       query,
       searchMatches,
+      archivedSearchThreads,
+      archivedMatchedThreadKeys,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,

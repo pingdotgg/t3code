@@ -1088,6 +1088,199 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       assert.deepEqual(yield* threadIds("검색"), [ko]);
     }),
   );
+
+  it.effect(
+    "indexes archived threads separately across archive, unarchive, delete, and rebuild",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:archived");
+        const otherProject = ProjectId.make("project:archived-other");
+        yield* createProject(project);
+        yield* createProject(otherProject);
+
+        const activeThread = ThreadId.make("thread:active-url");
+        const archivedThread = ThreadId.make("thread:archived-url");
+        const cjkArchived = ThreadId.make("thread:archived-cjk");
+        const deployUrl = "https://deploy.example.com/release-notes";
+        yield* Effect.forEach(
+          [
+            thread(activeThread, project, { title: "Active deploy" }),
+            message(activeThread, "active-url-1", "assistant", `Live at ${deployUrl}`),
+            thread(archivedThread, otherProject, { title: "Old deploy note" }),
+            message(archivedThread, "archived-url-1", "assistant", `Deployed to ${deployUrl}`),
+            thread(cjkArchived, project, { title: "CJK archive" }),
+            message(cjkArchived, "archived-cjk-1", "user", "部署 archived check"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        // Before archiving, both threads live in active FTS only.
+        const countRows = (table: string, threadId: ThreadId) =>
+          sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count
+            FROM ${sql.literal(table)}
+            WHERE rowid IN (
+              SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId}
+            )
+          `.pipe(Effect.map((rows) => rows[0]?.count ?? 0));
+
+        assert.equal(yield* countRows("orchestration_v2_message_search", archivedThread), 1);
+        assert.equal(
+          yield* countRows("orchestration_v2_archived_message_search", archivedThread),
+          0,
+        );
+
+        // Archiving moves index rows out of active FTS and into archived FTS.
+        yield* projections.apply(thread(archivedThread, otherProject, { archivedAt: at(10) }));
+        yield* projections.apply(thread(cjkArchived, project, { archivedAt: at(11) }));
+        assert.equal(yield* countRows("orchestration_v2_message_search", archivedThread), 0);
+        assert.equal(
+          yield* countRows("orchestration_v2_archived_message_search", archivedThread),
+          1,
+        );
+        assert.equal(
+          yield* countRows("orchestration_v2_archived_message_cjk_search", cjkArchived),
+          1,
+        );
+
+        // Active query plan still uses active shell + active FTS index untouched.
+        const plan = yield* sql<{
+          readonly detail: string;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"release-notes"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+        assert.isTrue(
+          plan.some((row) =>
+            row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+          ),
+          plan.map((row) => row.detail).join("\n"),
+        );
+
+        // Archived search matches full URL and two-character CJK bigrams.
+        const archivedUrl = yield* search.search({ query: deployUrl, archived: true });
+        assert.deepEqual(
+          archivedUrl.matches.map((match) => match.threadId),
+          [archivedThread],
+        );
+        assert.include(archivedUrl.matches[0]?.snippet ?? "", "deploy.example.com/release-notes");
+
+        const archivedCjk = yield* search.search({ query: "部署", archived: true });
+        assert.deepEqual(
+          archivedCjk.matches.map((match) => match.threadId),
+          [cjkArchived],
+        );
+
+        // searchThreads with includeArchived + allProjects returns archived hits with archived: true and respects limit.
+        const mcpAll = yield* search.searchThreads({
+          query: deployUrl,
+          projectId: project,
+          allProjects: true,
+          includeArchived: true,
+          limit: 4,
+        });
+        assert.isTrue(
+          mcpAll.matches.some((match) => match.threadId === activeThread && !match.archived),
+        );
+        assert.isTrue(
+          mcpAll.matches.some((match) => match.threadId === archivedThread && match.archived),
+        );
+        assert.isAtMost(mcpAll.matches.length, 4);
+
+        // searchThreadsWithOlderSettledRows keeps archived shells strictly out of `threads`.
+        const archivedOnly = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: { query: deployUrl, archivedOnly: true },
+          search: search.search,
+          searchOlderSettled: search.searchOlderSettled,
+          searchArchived: search.searchArchived,
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          readArchivedThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "archive", threadIds }),
+          latestSequence: Effect.succeed(12),
+        });
+        assert.deepEqual(
+          archivedOnly.matches.map((match) => match.threadId),
+          [archivedThread],
+        );
+        assert.isUndefined(archivedOnly.threads);
+
+        const combined = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: {
+            query: deployUrl,
+            olderSettledBefore: DateTime.formatIso(at(20)),
+            includeArchived: true,
+          },
+          search: search.search,
+          searchOlderSettled: search.searchOlderSettled,
+          searchArchived: search.searchArchived,
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          readArchivedThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "archive", threadIds }),
+          latestSequence: Effect.succeed(12),
+        });
+        assert.deepEqual(
+          combined.matches.map((match) => match.threadId),
+          [activeThread],
+        );
+        assert.notInclude(
+          (combined.threads ?? []).map((row) => row.id),
+          archivedThread,
+        );
+        assert.deepEqual(
+          (combined.archivedMatches ?? []).map((match) => match.threadId),
+          [archivedThread],
+        );
+        assert.deepEqual(
+          (combined.archivedThreads ?? []).map((row) => row.id),
+          [archivedThread],
+        );
+
+        // Clearing archived FTS5 and running rebuildMessageSearch refills it.
+        yield* sql`
+          INSERT INTO orchestration_v2_archived_message_search (orchestration_v2_archived_message_search)
+          VALUES ('delete-all')
+        `;
+        assert.deepEqual((yield* search.search({ query: deployUrl, archived: true })).matches, []);
+        yield* rebuildMessageSearch(sql);
+        assert.deepEqual(
+          (yield* search.search({ query: deployUrl, archived: true })).matches.map(
+            (match) => match.threadId,
+          ),
+          [archivedThread],
+        );
+
+        // Unarchiving moves rows back to active FTS; re-archiving and deleting removes them.
+        yield* projections.apply(thread(archivedThread, otherProject));
+        assert.equal(yield* countRows("orchestration_v2_message_search", archivedThread), 1);
+        assert.equal(
+          yield* countRows("orchestration_v2_archived_message_search", archivedThread),
+          0,
+        );
+        yield* projections.apply(thread(archivedThread, otherProject, { archivedAt: at(15) }));
+        yield* projections.apply(
+          thread(archivedThread, otherProject, { archivedAt: at(15), deletedAt: at(16) }),
+        );
+        assert.equal(
+          yield* countRows("orchestration_v2_archived_message_search", archivedThread),
+          0,
+        );
+
+        // Dropping both archived FTS5 tables falls back to scanning archived messages.
+        yield* sql`DROP TABLE orchestration_v2_archived_message_search`;
+        yield* sql`DROP TABLE orchestration_v2_archived_message_cjk_search`;
+        assert.deepEqual(
+          (yield* search.search({ query: "部署", archived: true })).matches.map(
+            (match) => match.threadId,
+          ),
+          [cjkArchived],
+        );
+      }),
+  );
 });
 
 it.effect("starts snippets a few words before the match so one line shows it", () =>

@@ -141,9 +141,12 @@ export function ThreadRouteView({
     unlistedThreadRef?.environmentId ?? null,
     unlistedThreadRef?.threadId ?? null,
   );
-  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
+  useOpenThreadFamily(
+    serverThreadRef,
+    bootstrapComplete && unlistedThreadRef !== null && unlistedThread?.archivedAt == null,
+  );
   const unlistedParentKey =
     unlistedThreadRef === null || unlistedThread === null
       ? null
@@ -171,6 +174,7 @@ export function ThreadRouteView({
     unlistedThreadDetail,
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
+    allowArchived: true,
   });
   const loadFailure = useThreadLoadFailure(
     unlistedThreadRef,

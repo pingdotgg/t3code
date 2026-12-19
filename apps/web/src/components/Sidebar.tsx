@@ -159,15 +159,18 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
+  useHiddenThreadKeys,
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
+import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
@@ -1079,6 +1082,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reorderActiveThread,
     markThreadUnread,
     archiveThread,
+    unarchiveThread,
+    confirmAndDeleteThread,
     deleteThread,
   } = useThreadActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1281,6 +1286,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     botOwnedThreadIds.size === 0
       ? rawThreads
       : filterOutBotOwnedSidebarThreads(rawThreads, botOwnedThreadIds);
+  const hiddenThreadKeys = useHiddenThreadKeys();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the Bot Mode keybinding with the shared shortcut dispatcher while Bots are enabled
   useEffect(() => {
@@ -1409,6 +1415,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
+    includeArchived: true,
     ...(scopedProjectGroups.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
@@ -1700,9 +1707,87 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return match ? [[key, match] as const] : [];
     }),
   );
+  const activeSearchKeySet = new Set(
+    threadSearchResults.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    ),
+  );
+  const archivedCandidates = isSearchingThreads
+    ? threadSearch.archivedThreads.filter((thread) => {
+        if (thread.archivedAt === null) return false;
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
+        if (hiddenThreadKeys.has(threadKey(ref))) return false;
+        if (activeSearchKeySet.has(scopedThreadKey(ref))) return false;
+        if (
+          scopedProjectKeys !== null &&
+          !scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+        ) {
+          return false;
+        }
+        return true;
+      })
+    : [];
+  const archivedCandidateByMatchKey =
+    archivedCandidates.length === 0 || threadSearch.archivedMatches.length === 0
+      ? null
+      : new Map(
+          archivedCandidates.map((thread) => [
+            threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            thread,
+          ]),
+        );
+  const rankedArchivedMatches =
+    archivedCandidateByMatchKey === null
+      ? []
+      : rankMessageMatches(
+          threadSearch.archivedMatches,
+          (match) => {
+            const thread = archivedCandidateByMatchKey.get(threadSearchMatchKey(match));
+            return thread
+              ? threadSearchSubject(
+                  thread,
+                  searchProjectTitleOf(thread),
+                  searchEnvironmentLabelOf?.(thread),
+                )
+              : undefined;
+          },
+          foldSearchQuery(threadSearchQuery),
+          // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when archived search matches change; the compiler recomputes it only then.
+          Date.now(),
+          { picks: false },
+        );
+  const archivedServerMatchByKey = new Map(
+    rankedArchivedMatches.map((match) => [threadSearchMatchKey(match), match] as const),
+  );
+  const { titleMatches: archivedTitleResults, contentMatches: archivedContentResults } =
+    searchThreadList(
+      archivedCandidates,
+      threadSearchQuery,
+      new Set(archivedServerMatchByKey.keys()),
+      undefined,
+      {
+        projectTitleOf: searchProjectTitleOf,
+        ...(searchEnvironmentLabelOf === undefined
+          ? {}
+          : { environmentLabelOf: searchEnvironmentLabelOf }),
+        titleLimit: 25,
+      },
+    );
+  const archivedSearchResults = [...archivedTitleResults, ...archivedContentResults];
+  const archivedSearchMatchByKey = new Map(
+    archivedContentResults.flatMap((thread) => {
+      const key = threadSearchMatchKey({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      const match = archivedServerMatchByKey.get(key);
+      return match ? [[key, match] as const] : [];
+    }),
+  );
+  const allSearchResults = [...threadSearchResults, ...archivedSearchResults];
   const searchResultKeys = showRecentSearches
     ? recentSearches
-    : threadSearchResults.map((thread) =>
+    : allSearchResults.map((thread) =>
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
       );
 
@@ -1827,11 +1912,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     changeThreadSearch("");
   };
-  const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
+  const selectThreadSearchResult = (thread: EnvironmentThreadShell, isArchived = false) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     // A row listed for a message match opens find on it, as the palette does.
-    const match = threadSearchMatchByKey.get(
+    const match = (isArchived ? archivedSearchMatchByKey : threadSearchMatchByKey).get(
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
@@ -1866,8 +1951,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         changeThreadSearch(recentSearches[activeSearchResultIndex]!);
         return;
       }
-      const result = threadSearchResults[activeSearchResultIndex];
-      if (result) selectThreadSearchResult(result);
+      const result = allSearchResults[activeSearchResultIndex];
+      if (result) {
+        selectThreadSearchResult(result, activeSearchResultIndex >= threadSearchResults.length);
+      }
     }
   };
 
@@ -3933,6 +4020,72 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
       handleThreadContextMenu(threadRef, position, source, true),
   );
+  const archivedSearchResultsRef = useRef(archivedSearchResults);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps archived search rows readable inside the stable context menu callback
+  useEffect(() => {
+    archivedSearchResultsRef.current = archivedSearchResults;
+  });
+  const handleArchivedSearchResultContextMenu = useStableCallback(
+    (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const target = archivedSearchResultsRef.current.find(
+        (thread) =>
+          thread.environmentId === threadRef.environmentId && thread.id === threadRef.threadId,
+      );
+      if (!target) return;
+      const canOperate = canOperateThreads([target]);
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              { id: "open", label: gt`Open` },
+              ...(canOperate
+                ? [
+                    { id: "unarchive", label: gt`Unarchive` },
+                    {
+                      id: "delete",
+                      label: gt({ context: "verb, deletes a thread" })`Delete`,
+                      destructive: true,
+                    },
+                  ]
+                : []),
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure") return;
+        switch (clicked.value) {
+          case "open":
+            selectThreadSearchResult(target, true);
+            return;
+          case "unarchive": {
+            const result = await unarchiveThread(threadRef);
+            if (result._tag === "Success") {
+              refreshArchivedThreadsForEnvironment(threadRef.environmentId);
+            } else if (!isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to unarchive thread`,
+                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
+          case "delete": {
+            const result = await confirmAndDeleteThread(threadRef, target.title);
+            if (result._tag === "Success")
+              refreshArchivedThreadsForEnvironment(threadRef.environmentId);
+            return;
+          }
+        }
+      })();
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
@@ -4208,7 +4361,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </>
             ) : null}
             {isSearchingThreads ? (
-              threadSearchResults.length > 0 ? (
+              allSearchResults.length > 0 ? (
                 <DndContext
                   sensors={dndSensors}
                   autoScroll={false}
@@ -4277,6 +4430,78 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       );
                     })}
+                    {archivedSearchResults.length > 0 ? (
+                      <>
+                        <li
+                          role="presentation"
+                          className={cn(
+                            "px-2.5 pb-1 text-2xs font-medium text-sidebar-muted-foreground/70 uppercase tracking-wide",
+                            threadSearchResults.length > 0 ? "pt-3" : "pt-1",
+                          )}
+                        >
+                          <T>Archived</T>
+                        </li>
+                        {archivedSearchResults.map((thread, archivedIndex) => {
+                          const index = threadSearchResults.length + archivedIndex;
+                          const threadKey = scopedThreadKey(
+                            scopeThreadRef(thread.environmentId, thread.id),
+                          );
+                          const isHighlighted = activeSearchResultIndex === index;
+                          return (
+                            <SidebarSearchResultRow
+                              isSettled
+                              isArchived
+                              key={`archived:${threadKey}`}
+                              thread={thread}
+                              project={
+                                projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                                null
+                              }
+                              projectIconFallbacks={projectIconFallbacksByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              )}
+                              projectDisplayName={
+                                projectDisplayNameByKey.get(
+                                  `${thread.environmentId}:${thread.projectId}`,
+                                ) ?? null
+                              }
+                              environmentLabel={
+                                environmentLabelById.get(thread.environmentId) ?? null
+                              }
+                              environmentMachine={
+                                environmentMachineById.get(thread.environmentId) ?? "server"
+                              }
+                              providerEntryByInstanceId={
+                                providerEntriesByEnvironment.get(thread.environmentId) ??
+                                EMPTY_PROVIDER_ENTRIES
+                              }
+                              isHighlighted={isHighlighted}
+                              isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
+                              scrollIntoView={isHighlighted && scrollActiveSearchResult}
+                              isRouteActive={routeRowThreadKey === threadKey}
+                              resultId={threadSearchResultId(index)}
+                              searchMatch={
+                                archivedSearchMatchByKey.get(
+                                  threadSearchMatchKey({
+                                    environmentId: thread.environmentId,
+                                    threadId: thread.id,
+                                  }),
+                                ) ?? null
+                              }
+                              searchQuery={threadSearchQuery}
+                              searchMatchQuery={threadSearch.query}
+                              onHighlight={() => {
+                                if (activeSearchResultIndex === index) return;
+                                highlightSearchResult(index, false);
+                              }}
+                              onSelect={() => selectThreadSearchResult(thread, true)}
+                              onContextMenu={handleArchivedSearchResultContextMenu}
+                              onFileDropThreads={handleFileDrop}
+                            />
+                          );
+                        })}
+                      </>
+                    ) : null}
                   </ul>
                 </DndContext>
               ) : (

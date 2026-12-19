@@ -19,26 +19,33 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
 `);
 
-const excludedThreadSql = (alias: string) => `
-  ${alias}.deleted_at IS NOT NULL
-  OR ${alias}.archived_at IS NOT NULL
-  OR (
-    json_valid(${alias}.payload_json) IS 1
-    AND (
-      json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-      OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
-      OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
-      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
-      OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
-    )
+const nonListedLineageSql = (alias: string) => `
+  json_valid(${alias}.payload_json) IS 1
+  AND (
+    json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+    OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
+    OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+    OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+    OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
   )
 `;
 
-/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
-export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+const excludedThreadSql = (alias: string) => `
+  ${alias}.deleted_at IS NOT NULL
+  OR ${alias}.archived_at IS NOT NULL
+  OR (${nonListedLineageSql(alias)})
+`;
+
+const excludedArchivedThreadSql = (alias: string) => `
+  ${alias}.deleted_at IS NOT NULL
+  OR ${alias}.archived_at IS NULL
+  OR (${nonListedLineageSql(alias)})
+`;
+
+const searchableThreadConditionFor = (sql: SqlClient.SqlClient, alias: string, archived: boolean) =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
-  AND ${alias}.archived_at IS NULL
+  AND ${alias}.archived_at IS ${archived ? "NOT NULL" : "NULL"}
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
   AND NOT (
@@ -51,12 +58,19 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
   )
 )`);
 
-/**
- * Exclude attachment placeholders, generated notices, and non-searchable threads
- * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
- * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
- */
-export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  searchableThreadConditionFor(sql, alias, false);
+
+/** Archived threads eligible for archived thread search (archived, not deleted, delegated, subagent, side chat, workflow step, or departed). */
+export const searchableArchivedThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  searchableThreadConditionFor(sql, alias, true);
+
+const indexedMessageConditionFor = (
+  sql: SqlClient.SqlClient,
+  row: string,
+  excludedSql: (alias: string) => string,
+) =>
   sql`
   ${sql.literal(`
   ${row}.streaming = 0
@@ -71,11 +85,23 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
   AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS excluded_threads
     WHERE excluded_threads.thread_id = ${row}.thread_id
-      AND (${excludedThreadSql("excluded_threads")})
+      AND (${excludedSql("excluded_threads")})
   )
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
 `;
+
+/**
+ * Exclude attachment placeholders, generated notices, and non-searchable threads
+ * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
+ * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
+ */
+export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  indexedMessageConditionFor(sql, row, excludedThreadSql);
+
+/** Same settled-message rules as `indexedMessageCondition`, scoped to archived searchable threads. */
+export const indexedArchivedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  indexedMessageConditionFor(sql, row, excludedArchivedThreadSql);
 
 // Curly apostrophes straight, as search folds a query, since iOS keyboards
 // type "’" and others type "'".
@@ -329,26 +355,27 @@ export const cjkSearchPairs = (text: string): string | null => {
   return pairs.size === 0 ? null : Array.from(pairs).join(" ");
 };
 
-const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(function* (
-  sql: SqlClient.SqlClient,
-) {
-  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
-  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_update`;
-  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_delete`;
-  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude`;
-  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include`;
-});
-
-export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
-  function* (sql: SqlClient.SqlClient) {
-    yield* dropMessageSearchTriggers(sql);
+const createTrigramSearchTriggers = Effect.fn("MessageSearchIndex.createTrigramTriggers")(
+  function* (
+    sql: SqlClient.SqlClient,
+    table: "orchestration_v2_message_search" | "orchestration_v2_archived_message_search",
+    excludedSql: (alias: string) => string,
+    condition: (sql: SqlClient.SqlClient, row?: string) => unknown,
+  ) {
+    const tbl = sql.literal(table);
+    const prefix = (name: string) => sql.literal(`${table}_${name}`);
+    yield* sql`DROP TRIGGER IF EXISTS ${prefix("insert")}`;
+    yield* sql`DROP TRIGGER IF EXISTS ${prefix("update")}`;
+    yield* sql`DROP TRIGGER IF EXISTS ${prefix("delete")}`;
+    yield* sql`DROP TRIGGER IF EXISTS ${prefix("thread_exclude")}`;
+    yield* sql`DROP TRIGGER IF EXISTS ${prefix("thread_include")}`;
     const text = yield* indexedText(sql);
     yield* sql`
-      CREATE TRIGGER orchestration_v2_message_search_insert
+      CREATE TRIGGER ${prefix("insert")}
       AFTER INSERT ON orchestration_v2_projection_messages
-      WHEN ${indexedMessageCondition(sql, "new")}
+      WHEN ${condition(sql, "new")}
       BEGIN
-        INSERT INTO orchestration_v2_message_search (rowid, text)
+        INSERT INTO ${tbl} (rowid, text)
         SELECT new.rowid, ${text("new")}
         WHERE json_extract(new.payload_json, '$.text') IS NOT NULL;
       END
@@ -358,7 +385,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
     // the index stores changed; migration 81's backfill writes only search_text.
     // Deleting a rowid the index never held is a no-op.
     yield* sql`
-      CREATE TRIGGER orchestration_v2_message_search_update
+      CREATE TRIGGER ${prefix("update")}
       AFTER UPDATE ON orchestration_v2_projection_messages
       WHEN (old.streaming = 0 OR new.streaming = 0)
         AND (
@@ -370,29 +397,28 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
             IS NOT json_extract(new.payload_json, '$.createdBy')
         )
       BEGIN
-        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;
-        INSERT INTO orchestration_v2_message_search (rowid, text)
+        DELETE FROM ${tbl} WHERE rowid = old.rowid AND old.streaming = 0;
+        INSERT INTO ${tbl} (rowid, text)
         SELECT new.rowid, ${text("new")}
-        WHERE ${indexedMessageCondition(sql, "new")}
+        WHERE ${condition(sql, "new")}
           AND json_extract(new.payload_json, '$.text') IS NOT NULL;
       END
     `;
     yield* sql`
-      CREATE TRIGGER orchestration_v2_message_search_delete
+      CREATE TRIGGER ${prefix("delete")}
       AFTER DELETE ON orchestration_v2_projection_messages
       WHEN old.streaming = 0
       BEGIN
-        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid;
+        DELETE FROM ${tbl} WHERE rowid = old.rowid;
       END
     `;
-    // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
     yield* sql`
-      CREATE TRIGGER orchestration_v2_message_search_thread_exclude
+      CREATE TRIGGER ${prefix("thread_exclude")}
       AFTER UPDATE ON orchestration_v2_projection_threads
-      WHEN NOT (${sql.literal(excludedThreadSql("old"))})
-        AND (${sql.literal(excludedThreadSql("new"))})
+      WHEN NOT (${sql.literal(excludedSql("old"))})
+        AND (${sql.literal(excludedSql("new"))})
       BEGIN
-        DELETE FROM orchestration_v2_message_search
+        DELETE FROM ${tbl}
         WHERE rowid IN (
           SELECT messages.rowid
           FROM orchestration_v2_projection_messages AS messages
@@ -402,31 +428,142 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
       END
     `;
     yield* sql`
-      CREATE TRIGGER orchestration_v2_message_search_thread_include
+      CREATE TRIGGER ${prefix("thread_include")}
       AFTER UPDATE ON orchestration_v2_projection_threads
-      WHEN (${sql.literal(excludedThreadSql("old"))})
-        AND NOT (${sql.literal(excludedThreadSql("new"))})
+      WHEN (${sql.literal(excludedSql("old"))})
+        AND NOT (${sql.literal(excludedSql("new"))})
       BEGIN
-        DELETE FROM orchestration_v2_message_search
+        DELETE FROM ${tbl}
         WHERE rowid IN (
           SELECT messages.rowid
           FROM orchestration_v2_projection_messages AS messages
           WHERE messages.thread_id = new.thread_id
             AND messages.streaming = 0
         );
-        INSERT INTO orchestration_v2_message_search (rowid, text)
+        INSERT INTO ${tbl} (rowid, text)
         SELECT messages.rowid, ${text("messages")}
         FROM orchestration_v2_projection_messages AS messages
         WHERE messages.thread_id = new.thread_id
-          AND ${indexedMessageCondition(sql, "messages")}
+          AND ${condition(sql, "messages")}
           AND json_extract(messages.payload_json, '$.text') IS NOT NULL;
       END
     `;
   },
 );
 
+export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* createTrigramSearchTriggers(
+      sql,
+      "orchestration_v2_message_search",
+      excludedThreadSql,
+      indexedMessageCondition,
+    );
+  },
+);
+
+/** Keeps the archived trigram index aligned with archived searchable threads without affecting active candidate caps. */
+export const createArchivedMessageSearchTriggers = Effect.fn(
+  "MessageSearchIndex.createArchivedTriggers",
+)(function* (sql: SqlClient.SqlClient) {
+  yield* createTrigramSearchTriggers(
+    sql,
+    "orchestration_v2_archived_message_search",
+    excludedArchivedThreadSql,
+    indexedArchivedMessageCondition,
+  );
+});
+
 const hasTable = (sql: SqlClient.SqlClient, name: string) =>
   sql`SELECT 1 FROM sqlite_master WHERE name = ${name}`.pipe(Effect.map((rows) => rows.length > 0));
+
+const createCjkSearchTriggers = Effect.fn("MessageSearchIndex.createCjkTriggersFor")(function* (
+  sql: SqlClient.SqlClient,
+  table: "orchestration_v2_message_cjk_search" | "orchestration_v2_archived_message_cjk_search",
+  excludedSql: (alias: string) => string,
+  condition: (sql: SqlClient.SqlClient, row?: string) => unknown,
+) {
+  const tbl = sql.literal(table);
+  const prefix = (name: string) => sql.literal(`${table}_${name}`);
+  yield* sql`DROP TRIGGER IF EXISTS ${prefix("insert")}`;
+  yield* sql`DROP TRIGGER IF EXISTS ${prefix("update")}`;
+  yield* sql`DROP TRIGGER IF EXISTS ${prefix("delete")}`;
+  yield* sql`DROP TRIGGER IF EXISTS ${prefix("thread_exclude")}`;
+  yield* sql`DROP TRIGGER IF EXISTS ${prefix("thread_include")}`;
+  yield* sql`
+    CREATE TRIGGER ${prefix("insert")}
+    AFTER INSERT ON orchestration_v2_projection_messages
+    WHEN new.cjk_bigrams IS NOT NULL AND ${condition(sql, "new")}
+    BEGIN
+      INSERT INTO ${tbl} (rowid, text)
+      VALUES (new.rowid, new.cjk_bigrams);
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER ${prefix("update")}
+    AFTER UPDATE ON orchestration_v2_projection_messages
+    WHEN (old.cjk_bigrams IS NOT NULL OR new.cjk_bigrams IS NOT NULL)
+      AND (
+        old.cjk_bigrams IS NOT new.cjk_bigrams
+        OR old.streaming IS NOT new.streaming
+        OR old.role IS NOT new.role
+        OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
+        OR json_extract(old.payload_json, '$.createdBy')
+          IS NOT json_extract(new.payload_json, '$.createdBy')
+      )
+    BEGIN
+      DELETE FROM ${tbl}
+      WHERE rowid = old.rowid AND old.cjk_bigrams IS NOT NULL;
+      INSERT INTO ${tbl} (rowid, text)
+      SELECT new.rowid, new.cjk_bigrams
+      WHERE new.cjk_bigrams IS NOT NULL AND ${condition(sql, "new")};
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER ${prefix("delete")}
+    AFTER DELETE ON orchestration_v2_projection_messages
+    WHEN old.cjk_bigrams IS NOT NULL
+    BEGIN
+      DELETE FROM ${tbl} WHERE rowid = old.rowid;
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER ${prefix("thread_exclude")}
+    AFTER UPDATE ON orchestration_v2_projection_threads
+    WHEN NOT (${sql.literal(excludedSql("old"))})
+      AND (${sql.literal(excludedSql("new"))})
+    BEGIN
+      DELETE FROM ${tbl}
+      WHERE rowid IN (
+        SELECT messages.rowid
+        FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = new.thread_id
+          AND messages.cjk_bigrams IS NOT NULL
+      );
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER ${prefix("thread_include")}
+    AFTER UPDATE ON orchestration_v2_projection_threads
+    WHEN (${sql.literal(excludedSql("old"))})
+      AND NOT (${sql.literal(excludedSql("new"))})
+    BEGIN
+      DELETE FROM ${tbl}
+      WHERE rowid IN (
+        SELECT messages.rowid
+        FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = new.thread_id
+          AND messages.cjk_bigrams IS NOT NULL
+      );
+      INSERT INTO ${tbl} (rowid, text)
+      SELECT messages.rowid, messages.cjk_bigrams
+      FROM orchestration_v2_projection_messages AS messages
+      WHERE messages.thread_id = new.thread_id
+        AND messages.cjk_bigrams IS NOT NULL
+        AND ${condition(sql, "messages")};
+    END
+  `;
+});
 
 /**
  * Keeps the CJK pair index in step with settled messages' cjk_bigrams, under the same
@@ -434,86 +571,26 @@ const hasTable = (sql: SqlClient.SqlClient, name: string) =>
  */
 export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.createCjkTriggers")(
   function* (sql: SqlClient.SqlClient) {
-    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_insert`;
-    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_update`;
-    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_delete`;
-    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_thread_exclude`;
-    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_thread_include`;
-    yield* sql`
-      CREATE TRIGGER orchestration_v2_message_cjk_search_insert
-      AFTER INSERT ON orchestration_v2_projection_messages
-      WHEN new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")}
-      BEGIN
-        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
-        VALUES (new.rowid, new.cjk_bigrams);
-      END
-    `;
-    yield* sql`
-      CREATE TRIGGER orchestration_v2_message_cjk_search_update
-      AFTER UPDATE ON orchestration_v2_projection_messages
-      WHEN (old.cjk_bigrams IS NOT NULL OR new.cjk_bigrams IS NOT NULL)
-        AND (
-          old.cjk_bigrams IS NOT new.cjk_bigrams
-          OR old.streaming IS NOT new.streaming
-          OR old.role IS NOT new.role
-          OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
-          OR json_extract(old.payload_json, '$.createdBy')
-            IS NOT json_extract(new.payload_json, '$.createdBy')
-        )
-      BEGIN
-        DELETE FROM orchestration_v2_message_cjk_search
-        WHERE rowid = old.rowid AND old.cjk_bigrams IS NOT NULL;
-        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
-        SELECT new.rowid, new.cjk_bigrams
-        WHERE new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")};
-      END
-    `;
-    yield* sql`
-      CREATE TRIGGER orchestration_v2_message_cjk_search_delete
-      AFTER DELETE ON orchestration_v2_projection_messages
-      WHEN old.cjk_bigrams IS NOT NULL
-      BEGIN
-        DELETE FROM orchestration_v2_message_cjk_search WHERE rowid = old.rowid;
-      END
-    `;
-    yield* sql`
-      CREATE TRIGGER orchestration_v2_message_cjk_search_thread_exclude
-      AFTER UPDATE ON orchestration_v2_projection_threads
-      WHEN NOT (${sql.literal(excludedThreadSql("old"))})
-        AND (${sql.literal(excludedThreadSql("new"))})
-      BEGIN
-        DELETE FROM orchestration_v2_message_cjk_search
-        WHERE rowid IN (
-          SELECT messages.rowid
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE messages.thread_id = new.thread_id
-            AND messages.cjk_bigrams IS NOT NULL
-        );
-      END
-    `;
-    yield* sql`
-      CREATE TRIGGER orchestration_v2_message_cjk_search_thread_include
-      AFTER UPDATE ON orchestration_v2_projection_threads
-      WHEN (${sql.literal(excludedThreadSql("old"))})
-        AND NOT (${sql.literal(excludedThreadSql("new"))})
-      BEGIN
-        DELETE FROM orchestration_v2_message_cjk_search
-        WHERE rowid IN (
-          SELECT messages.rowid
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE messages.thread_id = new.thread_id
-            AND messages.cjk_bigrams IS NOT NULL
-        );
-        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
-        SELECT messages.rowid, messages.cjk_bigrams
-        FROM orchestration_v2_projection_messages AS messages
-        WHERE messages.thread_id = new.thread_id
-          AND messages.cjk_bigrams IS NOT NULL
-          AND ${indexedMessageCondition(sql, "messages")};
-      END
-    `;
+    yield* createCjkSearchTriggers(
+      sql,
+      "orchestration_v2_message_cjk_search",
+      excludedThreadSql,
+      indexedMessageCondition,
+    );
   },
 );
+
+/** Keeps the archived CJK pair index aligned with archived searchable threads. */
+export const createArchivedMessageCjkSearchTriggers = Effect.fn(
+  "MessageSearchIndex.createArchivedCjkTriggers",
+)(function* (sql: SqlClient.SqlClient) {
+  yield* createCjkSearchTriggers(
+    sql,
+    "orchestration_v2_archived_message_cjk_search",
+    excludedArchivedThreadSql,
+    indexedArchivedMessageCondition,
+  );
+});
 
 /** Replaces the search triggers with their current definition, for each index that exists. */
 export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recreateTriggers")(
@@ -523,6 +600,12 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
     }
     if (yield* hasTable(sql, "orchestration_v2_message_cjk_search")) {
       yield* createMessageCjkSearchTriggers(sql);
+    }
+    if (yield* hasTable(sql, "orchestration_v2_archived_message_search")) {
+      yield* createArchivedMessageSearchTriggers(sql);
+    }
+    if (yield* hasTable(sql, "orchestration_v2_archived_message_cjk_search")) {
+      yield* createArchivedMessageCjkSearchTriggers(sql);
     }
   },
 );
@@ -536,15 +619,16 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const text = (yield* hasTable(sql, "orchestration_v2_message_search"))
-    ? yield* indexedText(sql)
-    : null;
+  const hasActiveIndex = yield* hasTable(sql, "orchestration_v2_message_search");
+  const hasArchivedIndex = yield* hasTable(sql, "orchestration_v2_archived_message_search");
+  const text = hasActiveIndex || hasArchivedIndex ? yield* indexedText(sql) : null;
   const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
+  const hasArchivedCjkIndex = yield* hasTable(sql, "orchestration_v2_archived_message_cjk_search");
   // One transaction: an interrupt between clear and refill would leave an
   // empty index that nothing repairs, since search only checks the table exists.
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      if (text !== null) {
+      if (hasActiveIndex && text !== null) {
         yield* sql`
           INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
           VALUES ('delete-all')
@@ -554,6 +638,19 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
           SELECT messages.rowid, ${text("messages")}
           FROM orchestration_v2_projection_messages AS messages
           WHERE ${indexedMessageCondition(sql)}
+            AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+        `;
+      }
+      if (hasArchivedIndex && text !== null) {
+        yield* sql`
+          INSERT INTO orchestration_v2_archived_message_search (orchestration_v2_archived_message_search)
+          VALUES ('delete-all')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_archived_message_search (rowid, text)
+          SELECT messages.rowid, ${text("messages")}
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE ${indexedArchivedMessageCondition(sql)}
             AND json_extract(messages.payload_json, '$.text') IS NOT NULL
         `;
       }
@@ -568,6 +665,19 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
           FROM orchestration_v2_projection_messages AS messages
           WHERE messages.cjk_bigrams IS NOT NULL
             AND ${indexedMessageCondition(sql)}
+        `;
+      }
+      if (hasArchivedCjkIndex) {
+        yield* sql`
+          INSERT INTO orchestration_v2_archived_message_cjk_search (orchestration_v2_archived_message_cjk_search)
+          VALUES ('delete-all')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_archived_message_cjk_search (rowid, text)
+          SELECT messages.rowid, messages.cjk_bigrams
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.cjk_bigrams IS NOT NULL
+            AND ${indexedArchivedMessageCondition(sql)}
         `;
       }
     }),

@@ -2512,6 +2512,7 @@ export const layerServerConfigWsRpc = (options: {
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
+          archivedThreadSearch: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           threadFind: true,
@@ -3893,9 +3894,12 @@ const layerWsRpc = (
               request: input,
               search: threadSearch.search,
               searchOlderSettled: threadSearch.searchOlderSettled,
+              searchArchived: threadSearch.searchArchived,
               sql,
               readThreads: (threadIds) =>
                 threadManagement.readShellSnapshot({ location: "active", threadIds }),
+              readArchivedThreads: (threadIds) =>
+                threadManagement.readShellSnapshot({ location: "archive", threadIds }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.mapError(

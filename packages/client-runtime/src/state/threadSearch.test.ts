@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -81,6 +82,8 @@ it("merges successful environments, and reports a failure only when none answere
     isLoading: false,
     failed: false,
     rows: [],
+    archivedMatches: [],
+    archivedThreads: [],
   });
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
   // With no environment answering, an empty result must not read as "no matches".
@@ -89,6 +92,8 @@ it("merges successful environments, and reports a failure only when none answere
     isLoading: false,
     failed: true,
     rows: [],
+    archivedMatches: [],
+    archivedThreads: [],
   });
 
   registry.dispose();
@@ -341,4 +346,189 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
       "Laptop",
     ).untouchedAutomated,
   ).toBeUndefined();
+});
+
+it("gates archived search on server capability and keeps archived threads out of rows", () => {
+  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const stamp = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+  const archivedShell = {
+    id: ThreadId.make("thread-archived"),
+    projectId: ProjectId.make("project-a"),
+    title: "Deploy release notes",
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    lineage: {
+      rootThreadId: ThreadId.make("thread-archived"),
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    status: "idle",
+    latestUserMessageAt: stamp,
+    pendingRuntimeRequest: null,
+    hasActionableProposedPlan: false,
+    itemCount: 1,
+    visibleItemCount: 1,
+    createdAt: stamp,
+    updatedAt: stamp,
+    archivedAt: stamp,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+  } as unknown as OrchestrationV2ThreadShell;
+  const archivedMatch = {
+    threadId: archivedShell.id,
+    projectId: archivedShell.projectId,
+    source: "assistant" as const,
+    snippet: "https://deploy.example.com/release-notes",
+    messageCreatedAt: "2026-10-04T00:00:00.000Z",
+  };
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push([environmentId, input]);
+      return Atom.make(
+        AsyncResult.success({
+          matches: [],
+          ...(input.includeArchived === true
+            ? { archivedMatches: [archivedMatch], archivedThreads: [archivedShell] }
+            : {}),
+          ...(input.archivedOnly === true ? { matches: [archivedMatch] } : {}),
+        }),
+      );
+    },
+    supportsArchivedSearch: (environmentId) => Atom.make(environmentId === envA),
+    labelPrefix: "test:thread-search-archived",
+  });
+  const registry = AtomRegistry.make();
+  try {
+    // includeArchived sends the flag only to capable servers and never leaks into rows.
+    const combined = registry.get(
+      search.results(
+        makeThreadSearchKey([envA, envB], "release-notes", {
+          includeArchived: true,
+          environmentLabels: { [envA]: "Home", [envB]: "Legacy" },
+        }),
+      ),
+    );
+    expect(inputs).toEqual([
+      [envA, { query: "release-notes", includeArchived: true, environmentLabel: "Home" }],
+      [envB, { query: "release-notes" }],
+    ]);
+    expect(combined.rows).toEqual([]);
+    expect(combined.archivedMatches).toEqual([{ ...archivedMatch, environmentId: envA }]);
+    expect(combined.archivedThreads.map((thread) => thread.id)).toEqual([archivedShell.id]);
+
+    // Two-character queries ask capable servers for archived titles only.
+    inputs.length = 0;
+    registry.get(
+      search.results(
+        makeThreadSearchKey([envA, envB], "ui", {
+          includeArchived: true,
+          environmentLabels: { [envA]: "Home" },
+        }),
+      ),
+    );
+    expect(inputs).toEqual([
+      [
+        envA,
+        {
+          query: "ui",
+          titlesOnly: true,
+          includeArchived: true,
+          environmentLabel: "Home",
+        },
+      ],
+    ]);
+
+    // archivedOnly skips unsupported environments and omits olderSettledBefore.
+    inputs.length = 0;
+    const onlyArchived = registry.get(
+      search.results(makeThreadSearchKey([envA, envB], "release-notes", { archivedOnly: true })),
+    );
+    expect(inputs).toEqual([[envA, { query: "release-notes", archivedOnly: true }]]);
+    expect(onlyArchived.matches).toEqual([{ ...archivedMatch, environmentId: envA }]);
+    expect(onlyArchived.rows).toEqual([]);
+  } finally {
+    registry.dispose();
+  }
+});
+
+it("excludes archived threads and matches hidden by hiddenThreadTags", () => {
+  const stamp = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+  const makeArchivedShell = (id: string, tags: ReadonlyArray<string>) =>
+    ({
+      id: ThreadId.make(id),
+      projectId: ProjectId.make("project-a"),
+      title: `Archived ${id}`,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      tags,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      forkedFrom: null,
+      activeProviderThreadId: null,
+      latestRunId: null,
+      status: "idle",
+      latestUserMessageAt: stamp,
+      pendingRuntimeRequest: null,
+      hasActionableProposedPlan: false,
+      itemCount: 1,
+      visibleItemCount: 1,
+      createdAt: stamp,
+      updatedAt: stamp,
+      archivedAt: stamp,
+      settledOverride: null,
+      settledAt: null,
+      deletedAt: null,
+    }) as unknown as OrchestrationV2ThreadShell;
+  const hiddenShell = makeArchivedShell("hidden-1", ["private"]);
+  const visibleShell = makeArchivedShell("visible-1", ["public"]);
+  const makeMatch = (shell: OrchestrationV2ThreadShell) => ({
+    threadId: shell.id,
+    projectId: shell.projectId,
+    source: "assistant" as const,
+    snippet: "https://deploy.example.com/release-notes",
+    messageCreatedAt: "2026-10-04T00:00:00.000Z",
+  });
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: () =>
+      Atom.make(
+        AsyncResult.success({
+          matches: [],
+          archivedThreads: [hiddenShell, visibleShell],
+          archivedMatches: [makeMatch(hiddenShell), makeMatch(visibleShell)],
+        }),
+      ),
+    supportsArchivedSearch: () => Atom.make(true),
+    archivedTagFilter: {
+      hiddenThreadTagsAtom: () => Atom.make(["private"]),
+      hiddenThreadKeysAtom: Atom.make(new Set<string>()),
+      liveThreadRefsAtom: Atom.make([]),
+      anyEnvironmentHidingAtom: Atom.make(true),
+    },
+    labelPrefix: "test:thread-search-archived-tags",
+  });
+  const registry = AtomRegistry.make();
+  try {
+    const state = registry.get(
+      search.results(makeThreadSearchKey([envA], "release-notes", { includeArchived: true })),
+    );
+    expect(state.archivedThreads.map((thread) => thread.id)).toEqual([visibleShell.id]);
+    expect(state.archivedMatches.map((match) => match.threadId)).toEqual([visibleShell.id]);
+  } finally {
+    registry.dispose();
+  }
 });

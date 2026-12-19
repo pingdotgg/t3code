@@ -321,6 +321,59 @@ describe("buildThreadActionItems", () => {
 
     expect(groups).toEqual([]);
   });
+
+  it("lists archived threads in their own Archived group after active and message matches", () => {
+    const [active] = buildThreadActionItems({
+      threads: [makeThread({ id: ThreadId.make("active-1"), title: "Deploy site" })],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const messageItem = {
+      kind: "action" as const,
+      value: "thread:environment-local:msg-1",
+      searchTerms: ["Older deploy"],
+      title: "Older deploy",
+      icon: null,
+      run: async () => undefined,
+    };
+    const archivedItem = {
+      kind: "action" as const,
+      value: "thread:environment-local:arch-1",
+      searchTerms: ["Archived deploy"],
+      title: "Archived deploy",
+      icon: null,
+      run: async () => undefined,
+    };
+
+    const withActive = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "deploy",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [active!],
+      threadMessageItems: [messageItem],
+      archivedThreadItems: [archivedItem],
+    });
+    expect(withActive.map((group) => group.value)).toEqual([
+      "threads-search",
+      "threads-messages",
+      "threads-archived",
+    ]);
+    expect(withActive[2]?.label).toBe("Archived");
+
+    const archivedOnly = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "release-notes",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+      archivedThreadItems: [archivedItem],
+    });
+    expect(archivedOnly.map((group) => [group.value, group.label])).toEqual([
+      ["threads-archived", "Archived"],
+    ]);
+  });
 });
 
 it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
