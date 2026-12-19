@@ -93,7 +93,7 @@ internal object AttachmentImporter {
         copyUriToFile(context, uri, source)
         val sourceBytes = source.length()
         if (sourceBytes <= 0L) return null
-        if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && sourceBytes > options.maxImageBytes.toLong() * 8) {
+        if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && sourceBytes > options.maxImageBytes.toLong()) {
           return savePlainFile(source, outDir, displayName, mime)
         }
         return saveFittedImage(source, outDir, displayName, mime, options, allowedImageMimes)
