@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
 import { ClockIcon } from "lucide-react";
 
@@ -113,8 +114,8 @@ export function TimeInput({
         }}
         onBlur={() => commitDraft()}
         onKeyDown={(event) => {
-          // A submit in the same event would read the value from before this commit.
-          if (event.key === "Enter" && commitDraft() !== "unchanged") event.preventDefault();
+          // Flushed so the form submit this Enter triggers reads the new time; unreadable text blocks it.
+          if (event.key === "Enter" && flushSync(commitDraft) === "invalid") event.preventDefault();
           if (event.key === "Escape" && draft !== null) {
             event.preventDefault();
             event.stopPropagation();
