@@ -52,6 +52,7 @@ function AccountSummary({
       {account.plan ? ` · ${account.plan}` : null}
       {showEmail && account.email && !label.includes("@") ? (
         <RedactedSensitiveText
+          key={account.email}
           value={account.email}
           ariaLabel={gt`Toggle account email visibility`}
           revealTooltip={gt`Click to reveal email`}
