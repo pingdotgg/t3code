@@ -4602,6 +4602,27 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("keeps MCP app context on a prompt that starts with a path", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
+      const path = "/private/var/tmp/traces";
+      const appContext = [{ key: "mcp_app_item-1", text: "Look at trace 42" }];
+      yield* h.startTurn(`/review ${path}`, { appContext });
+      assert.equal(h.claude.offers()[0]?.message.content, `/review ${path}`);
+      yield* h.finishTurn();
+      const turn = yield* h.startTurn(path, { appContext });
+      assert.deepEqual(h.claude.offers()[1]?.message.content, [
+        {
+          type: "text",
+          text: "<external_mcp_app_item-1>Look at trace 42</external_mcp_app_item-1>",
+        },
+        { type: "text", text: path },
+      ]);
+      yield* h.steerTurn(turn, path, { appContext });
+      assert.equal(h.claude.offers()[2]?.message.content, path);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps each held notice owed until the wake turn naming its run ends", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
