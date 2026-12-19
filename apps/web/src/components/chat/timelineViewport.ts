@@ -47,7 +47,7 @@ export type TimelineScrollDirection = "up" | "down";
 export type TimelineNavigation =
   | { readonly source: "wheel"; readonly direction: TimelineScrollDirection }
   | { readonly source: "touch" }
-  | { readonly source: "pointer"; readonly startsScroll: boolean }
+  | { readonly source: "pointer"; readonly onScrollbar: boolean }
   | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
   | { readonly source: "scroll" }
   | { readonly source: "command"; readonly releasesFollow: boolean };
@@ -108,8 +108,15 @@ export function attachTimelineViewport(
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+  // Chromium can keep autoscrolling after middle-button release. A press alone
+  // must not unpin a streaming chat, so wait for the timeline itself to move up.
+  let middleScrollPending = false;
+  const cancelMiddleScroll = () => {
+    middleScrollPending = false;
+  };
   let lastDiagonalWheel = -Infinity;
   const handleWheel = (event: WheelEvent) => {
+    cancelMiddleScroll();
     lastDiagonalWheel = -Infinity;
     if (event.ctrlKey || event.shiftKey) return;
     // A sideways swipe can scroll a table or move the timeline up. Wait for the native scroll.
@@ -136,25 +143,28 @@ export function attachTimelineViewport(
       scrollNode.contains(selection.anchorNode)
     );
   };
-  // Scrollbar drags and middle-button autoscroll produce no wheel/touch events. The scroll
-  // node's own padding also targets it. Middle-clicking a link opens it instead of scrolling.
+  // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
+  // also targets it, so only a press at its trailing edge counts.
   const handlePointerDown = (event: PointerEvent) => {
+    middleScrollPending =
+      event.pointerType === "mouse" &&
+      event.button === 1 &&
+      isElementOfAnyWindow(event.target) &&
+      !event.target.closest("a[href]");
     mouseHeld = event.button === 0 && event.pointerType === "mouse";
     emit({
       source: "pointer",
-      startsScroll:
-        (event.button === 1 &&
-          isElementOfAnyWindow(event.target) &&
-          !event.target.closest("a[href]")) ||
-        (event.target === scrollNode &&
-          scrollNode.getBoundingClientRect().right - event.clientX <=
-            Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth)),
+      onScrollbar:
+        event.target === scrollNode &&
+        scrollNode.getBoundingClientRect().right - event.clientX <=
+          Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
     });
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
+    cancelMiddleScroll();
     const shiftSpace = event.key === " " && event.shiftKey;
     const direction =
       UP_KEYS.has(event.key) || shiftSpace ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
@@ -196,7 +206,8 @@ export function attachTimelineViewport(
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-      (event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
+      (middleScrollPending ||
+        event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
         selectingText() ||
         frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
@@ -206,6 +217,7 @@ export function attachTimelineViewport(
         scrollLength: scrollNode.clientHeight,
       }) === false
     ) {
+      cancelMiddleScroll();
       emit({ source: "scroll" });
     }
   };
@@ -231,6 +243,9 @@ export function attachTimelineViewport(
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
   view.addEventListener("pointerup", releaseMouse, true);
+  view.addEventListener("pointerdown", cancelMiddleScroll, true);
+  view.addEventListener("pointercancel", cancelMiddleScroll, true);
+  view.addEventListener("blur", cancelMiddleScroll);
   view.addEventListener("pointercancel", releaseMouse, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
@@ -265,6 +280,9 @@ export function attachTimelineViewport(
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
       view.removeEventListener("pointerup", releaseMouse, true);
+      view.removeEventListener("pointerdown", cancelMiddleScroll, true);
+      view.removeEventListener("pointercancel", cancelMiddleScroll, true);
+      view.removeEventListener("blur", cancelMiddleScroll);
       view.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
     },
@@ -287,7 +305,7 @@ export function navigationReleasesFollow(
     case "key":
       return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "pointer":
-      return navigation.startsScroll ? viewport.contentScrollsUp() : viewport.awayFromEnd();
+      return navigation.onScrollbar ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "touch":
       // Touch direction is not observable; an upward flick leaves the end
       // band within its first few events.
