@@ -14,6 +14,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as SourceUpdater from "../electron/SourceUpdater.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -22,7 +23,6 @@ import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
-import { checkGitHubReleaseUpdate } from "../updates/githubReleaseUpdate.ts";
 import { pickCustomFrontend } from "./DesktopFrontendPicker.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
@@ -86,9 +86,16 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
     ? m(msg({ context: "release track" })`Nightly`)
     : m(msg({ context: "release track" })`Stable`);
 
+const checkForUpdatesLabel = () =>
+  Option.match(SourceUpdater.readSourceUpdateLabel(), {
+    onNone: () => m(msg("Check for Updates...")),
+    onSome: (label) => m(msg`Check for ${{ label }} Updates...`),
+  });
+
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const sourceLabel = SourceUpdater.readSourceUpdateLabel();
   let updateState = (yield* updates.check("menu")).state;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
@@ -141,17 +148,37 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
-      title: m(msg("Update available")),
+      title: Option.match(sourceLabel, {
+        onNone: () => m(msg("Update available")),
+        onSome: (label) => m(msg`${{ label }} update available`),
+      }),
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is available."))
           : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
       detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
-      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
+      buttons: [
+        Option.match(sourceLabel, {
+          onNone: () => m(msg({ context: "button, downloads an app update" })`Download`),
+          onSome: (label) => m(msg`Update ${{ label }}`),
+        }),
+        m(msg("Later")),
+      ],
       defaultId: 0,
       cancelId: 1,
     });
-    if (response === 0) yield* updates.download;
+    if (response === 0) {
+      const downloaded = yield* updates.download;
+      if (downloaded.state.errorContext === "download" && Option.isSome(sourceLabel)) {
+        yield* electronDialog.showMessageBox({
+          type: "warning",
+          title: m(msg`${{ label: sourceLabel.value }} update failed`),
+          message: m(msg("The update stopped before anything was installed.")),
+          detail: downloaded.state.message ?? m(msg("Check the desktop log for details.")),
+          buttons: [m(msg("OK"))],
+        });
+      }
+    }
   } else if (updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
       type: "info",
@@ -178,65 +205,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   }
 }).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));
 
-const checkForReleaseDownload = Effect.fn("desktop.menu.checkForReleaseDownload")(function* (
-  appName: string,
-  currentVersion: string,
-) {
-  const dialog = yield* ElectronDialog.ElectronDialog;
-  const client = yield* HttpClient.HttpClient;
-  const release = yield* checkGitHubReleaseUpdate(currentVersion, client).pipe(Effect.option);
-  if (Option.isNone(release)) {
-    yield* dialog.showMessageBox({
-      type: "warning",
-      title: m(msg("Update check failed")),
-      message: m(msg("Could not check for updates.")),
-    });
-    return;
-  }
-  const installed = m(msg`Installed version: ${{ version: currentVersion }}`);
-  const result = release.value;
-  if (result._tag === "Available") {
-    const { response } = yield* dialog.showMessageBox({
-      type: "info",
-      title: m(msg("Update available")),
-      message: m(msg`${{ appName }} ${{ version: result.version }} is available.`),
-      detail: m(
-        msg(
-          "Open the downloaded disk image, quit the app, and drag the new copy into Applications.",
-        ),
-      ),
-      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) {
-      const shell = yield* ElectronShell.ElectronShell;
-      if (!(yield* shell.openExternal(result.downloadUrl))) {
-        yield* dialog.showMessageBox({
-          type: "warning",
-          message: m(msg("Could not open the download in your browser.")),
-        });
-      }
-    }
-    return;
-  }
-  const message =
-    result._tag === "Current"
-      ? m(msg("You're up to date!"))
-      : result._tag === "Publishing"
-        ? m(msg`Version ${{ version: result.version }} is being published. Check again shortly.`)
-        : m(msg("No releases have been published yet."));
-  yield* dialog.showMessageBox({ type: "info", message, detail: installed });
-});
-
 const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  if (yield* updates.canCheckReleaseDownload) {
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    yield* checkForReleaseDownload(environment.branding.baseName, environment.appVersion);
-    return;
-  }
   const disabledReason = yield* updates.disabledReason;
   if (Option.isSome(disabledReason)) {
     yield* logUpdaterInfo("manual update check requested, but updates are disabled", {
@@ -331,7 +302,7 @@ export const make = Effect.gen(function* () {
         submenu: [
           { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
           {
-            label: m(msg("Check for Updates...")),
+            label: checkForUpdatesLabel(),
             click: checkForUpdatesClick,
           },
           { type: "separator" },
@@ -533,7 +504,7 @@ export const make = Effect.gen(function* () {
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
           {
-            label: m(msg("Check for Updates...")),
+            label: checkForUpdatesLabel(),
             click: checkForUpdatesClick,
           },
         ],

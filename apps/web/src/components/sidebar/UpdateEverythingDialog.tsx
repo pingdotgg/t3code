@@ -19,6 +19,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
+import { getSourceBuildLabel } from "../desktopUpdate.logic";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
@@ -133,6 +134,7 @@ function UpdateEverythingDialogContent({
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
+  const sourceLabel = getSourceBuildLabel(version);
   const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
 
   return (
@@ -167,6 +169,7 @@ function UpdateEverythingDialogContent({
             ) : (
               <>
                 T3 Code <span className="font-mono text-xs">{version}</span>
+                {sourceLabel === null ? null : ` (${sourceLabel})`}
               </>
             )}
             {version !== null && providerCount > 0 ? " · " : null}

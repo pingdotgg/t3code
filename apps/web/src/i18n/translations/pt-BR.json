@@ -8619,6 +8619,7 @@
   "592fa6b64e637926": "Atualizações automáticas não estão disponíveis nesta versão.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "785d723afe13e35d": "Verificar atualizações",
+  "dac7ea2d3cbeae58": ["Check for ", ["label"], " updates"],
   "f1db4339a19ab6c7": "Não foi possível abrir as notas da versão",
   "bb8efb117b692fd9": "Atualização baixada",
   "cfd874b32f0c1855": "Saiba mais",
@@ -19168,9 +19169,12 @@
   "3ef224a6d1edb064": "Não foi possível verificar atualizações",
   "3bd99f4244a51051": "A verificação de atualizações falhou.",
   "a2574f8f3909bcee": "Baixar",
+  "6c33c72c86c2086e": ["Update ", ["label"]],
   "4785cb44c3a35f8c": "Atualizado",
   "93a0de7f3ff8287b": "Verificar atualizações",
+  "d1bbabc60e6631a9": ["Check for ", ["label"], " Updates"],
   "68898ceffcc969e0": "Atualização disponível.",
+  "3379bf14722ff0dc": [["label"], " update available."],
   "074d225fd9ccdd66": "Versão atual do aplicativo.",
   "57c78e9c8d07f649": [
     ["policy"],
@@ -21753,6 +21757,7 @@
   "9dd53d8800e2c835": "Build Intel no Apple Silicon",
   "e5c53813e256fccc": "hoje",
   "9775810a912ece0a": ["há ", ["days"], " d"],
+  "6085199b1bba6a73": ["View commit ", ["sha"], " on GitHub"],
   "1e6116e85bb1f518": "Ver versão no GitHub",
   "bc16a7ddd4f105fc": [
     [

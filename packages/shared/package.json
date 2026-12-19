@@ -598,6 +598,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./sourceUpdate": {
+      "types": "./src/sourceUpdate.ts",
+      "import": "./src/sourceUpdate.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"

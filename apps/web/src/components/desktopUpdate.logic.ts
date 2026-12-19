@@ -5,6 +5,8 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { isSourceBuildVersion } from "@t3tools/shared/sourceUpdate";
+import { desktopFork } from "@t3tools/shared/desktopDistribution";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -31,6 +33,33 @@ function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   return `https://github.com/${releaseRepository}/releases`;
 }
 
+/**
+ * A build that updates by rebuilding from its checkout names that source in its update copy.
+ * Without a configured label there is nothing to name, so the copy stays the generic one.
+ */
+export function getDesktopUpdateSourceLabel(
+  state: DesktopUpdateState | null,
+  label: string | undefined = import.meta.env.T3CODE_DESKTOP_SOURCE_UPDATE_LABEL,
+): string | null {
+  if (!state || !isSourceBuildVersion(state.currentVersion)) return null;
+  return label?.trim() || null;
+}
+
+/** The short sha a note's commit link points at; null for a release link. */
+export function getReleaseNoteCommitSha(url: string | undefined): string | null {
+  const match = url === undefined ? null : /\/commit\/([0-9a-f]{7,40})\/?$/.exec(url);
+  return match === null ? null : match[1]!.slice(0, 7);
+}
+
+/** Names the source a version was, or will be, built from; null for a release-feed version. */
+export function getSourceBuildLabel(
+  version: string | null,
+  label: string | undefined = import.meta.env.T3CODE_DESKTOP_SOURCE_UPDATE_LABEL,
+): string | null {
+  if (version === null || !isSourceBuildVersion(version)) return null;
+  return label?.trim() || null;
+}
+
 /** The download RPC can beat the updater's downloadedVersion event; fall back to the requested version. */
 export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): string | null {
   return state.downloadedVersion ?? state.availableVersion;
@@ -39,16 +68,25 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  fork: {
+    readonly releaseTagPrefix: string;
+    readonly repositoryUrl: string;
+  } | null = desktopFork ?? null,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
+  // The fork tags releases with its own prefix and publishes to its own repository.
+  if (fork) {
+    return `${fork.repositoryUrl}/releases/tag/${encodeURIComponent(`${fork.releaseTagPrefix}${normalizedVersion}`)}`;
+  }
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  fork: { readonly repositoryUrl: string } | undefined = desktopFork,
 ): string {
-  return desktopReleaseRepositoryUrl(repository);
+  return fork ? `${fork.repositoryUrl}/releases` : desktopReleaseRepositoryUrl(repository);
 }
 
 export function resolveDesktopUpdateButtonAction(
@@ -300,8 +338,12 @@ export function getDesktopUpdateIdleTooltip(
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
   }
+  const label = getDesktopUpdateSourceLabel(state);
   return {
-    title: resolve(msg("Check for updates")),
+    title:
+      label === null
+        ? resolve(msg("Check for updates"))
+        : resolve(msg`Check for ${{ label }} updates`),
     // A failed check leaves no offer to show, so the idle button says why.
     detail: state?.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
   };

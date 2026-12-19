@@ -7830,6 +7830,7 @@
   "592fa6b64e637926": "此版本不支持自动更新。",
   "21f3082feec7a4a3": "更新不可用",
   "785d723afe13e35d": "检查更新",
+  "dac7ea2d3cbeae58": ["Check for ", ["label"], " updates"],
   "f1db4339a19ab6c7": "无法打开发行说明",
   "bb8efb117b692fd9": "已下载更新",
   "cfd874b32f0c1855": "了解更多",
@@ -17822,9 +17823,12 @@
   "3ef224a6d1edb064": "无法检查更新",
   "3bd99f4244a51051": "检查更新失败。",
   "a2574f8f3909bcee": "下载",
+  "6c33c72c86c2086e": ["Update ", ["label"]],
   "4785cb44c3a35f8c": "已是最新版本",
   "93a0de7f3ff8287b": "检查更新",
+  "d1bbabc60e6631a9": ["Check for ", ["label"], " Updates"],
   "68898ceffcc969e0": "有可用更新。",
+  "3379bf14722ff0dc": [["label"], " update available."],
   "074d225fd9ccdd66": "应用的当前版本。",
   "57c78e9c8d07f649": [["policy"], " 无法使用 Nightly 版本；切换到 Stable 以继续获取更新。"],
   "ca076b96fd7c5815": [["policy"], " 无法使用 Nightly 版本。"],
@@ -20296,6 +20300,7 @@
   "9dd53d8800e2c835": "Apple Silicon 上的 Intel 版本",
   "e5c53813e256fccc": "今天",
   "9775810a912ece0a": [["days"], " 天前"],
+  "6085199b1bba6a73": ["View commit ", ["sha"], " on GitHub"],
   "1e6116e85bb1f518": "在 GitHub 上查看发行说明",
   "bc16a7ddd4f105fc": [
     [

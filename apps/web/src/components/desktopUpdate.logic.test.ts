@@ -4,6 +4,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -99,5 +101,24 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("desktop update release links", () => {
+  const fork = {
+    releaseTagPrefix: "trogonai-code-desktop@v",
+    repositoryUrl: "https://github.com/TrogonStack/t3code",
+  };
+
+  it("links the upstream tag, or the fork's own tag in the fork's repository", () => {
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "owner/repo", null)).toBe(
+      "https://github.com/owner/repo/releases/tag/v1.2.3",
+    );
+    expect(getDesktopUpdateReleaseUrl("2026.1207.10", "owner/repo", fork)).toBe(
+      "https://github.com/TrogonStack/t3code/releases/tag/trogonai-code-desktop%40v2026.1207.10",
+    );
+    expect(getDesktopUpdateReleaseHistoryUrl("owner/repo", fork)).toBe(
+      "https://github.com/TrogonStack/t3code/releases",
+    );
   });
 });

@@ -8013,6 +8013,7 @@
   "592fa6b64e637926": "이 빌드에서는 자동 업데이트를 사용할 수 없습니다.",
   "21f3082feec7a4a3": "업데이트를 사용할 수 없음",
   "785d723afe13e35d": "업데이트 확인",
+  "dac7ea2d3cbeae58": ["Check for ", ["label"], " updates"],
   "f1db4339a19ab6c7": "릴리스 노트를 열 수 없습니다",
   "bb8efb117b692fd9": "업데이트 다운로드됨",
   "cfd874b32f0c1855": "자세히 보기",
@@ -18130,9 +18131,12 @@
   "3ef224a6d1edb064": "업데이트를 확인할 수 없습니다",
   "3bd99f4244a51051": "업데이트 확인에 실패했습니다.",
   "a2574f8f3909bcee": "다운로드",
+  "6c33c72c86c2086e": ["Update ", ["label"]],
   "4785cb44c3a35f8c": "최신 상태",
   "93a0de7f3ff8287b": "업데이트 확인",
+  "d1bbabc60e6631a9": ["Check for ", ["label"], " Updates"],
   "68898ceffcc969e0": "업데이트가 있습니다.",
+  "3379bf14722ff0dc": [["label"], " update available."],
   "074d225fd9ccdd66": "애플리케이션의 현재 버전입니다.",
   "57c78e9c8d07f649": [
     ["policy"],
@@ -20653,6 +20657,7 @@
   "9dd53d8800e2c835": "Apple Silicon의 Intel 빌드",
   "e5c53813e256fccc": "오늘",
   "9775810a912ece0a": [["days"], "일 전"],
+  "6085199b1bba6a73": ["View commit ", ["sha"], " on GitHub"],
   "1e6116e85bb1f518": "GitHub에서 릴리스 보기",
   "bc16a7ddd4f105fc": [
     [

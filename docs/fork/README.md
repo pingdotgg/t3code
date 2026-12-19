@@ -95,3 +95,7 @@ Each entry uses these sections:
   active, [#330](https://github.com/TrogonStack/t3code/pull/330)
 - **0062** [Search shows a thread's newest match](./0062-search-shows-the-newest-match.md)
   active, [#336](https://github.com/TrogonStack/t3code/pull/336)
+- **0063** [The desktop app updates itself from the fork's attested release DMGs](./0063-desktop-updates-from-attested-release-dmgs.md)
+  active
+- **0064** [The update button rebuilds a local build from its checkout](./0064-the-update-button-rebuilds-from-source.md)
+  active, [#290](https://github.com/TrogonStack/t3code/pull/290)

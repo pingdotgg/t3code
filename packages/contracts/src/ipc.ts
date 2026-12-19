@@ -315,6 +315,8 @@ export interface DesktopUpdateReleaseNote {
   /** Generated summaries only, for example "275 changes from 22 contributors". */
   stats?: string;
   footer?: string;
+  /** Where the note's "view on GitHub" link goes when it is not a release tag. */
+  url?: string;
 }
 
 export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
@@ -325,6 +327,8 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
   intro: Schema.optionalKey(Schema.String),
   stats: Schema.optionalKey(Schema.String),
   footer: Schema.optionalKey(Schema.String),
+  /** Where the note's "view on GitHub" link goes when it is not a release tag. */
+  url: Schema.optionalKey(Schema.String),
 });
 
 export const DesktopUpdateStateSchema = Schema.Struct({

@@ -8537,6 +8537,7 @@
   "592fa6b64e637926": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "785d723afe13e35d": "Sök efter uppdateringar",
+  "dac7ea2d3cbeae58": ["Check for ", ["label"], " updates"],
   "f1db4339a19ab6c7": "Det gick inte att öppna versionsinformationen",
   "bb8efb117b692fd9": "Uppdateringen har laddats ned",
   "cfd874b32f0c1855": "Läs mer",
@@ -19028,9 +19029,12 @@
   "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
   "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
   "a2574f8f3909bcee": "Ladda ned",
+  "6c33c72c86c2086e": ["Update ", ["label"]],
   "4785cb44c3a35f8c": "Uppdaterad",
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
+  "d1bbabc60e6631a9": ["Check for ", ["label"], " Updates"],
   "68898ceffcc969e0": "Uppdatering tillgänglig.",
+  "3379bf14722ff0dc": [["label"], " update available."],
   "074d225fd9ccdd66": "Programmets aktuella version.",
   "57c78e9c8d07f649": [
     ["policy"],
@@ -21616,6 +21620,7 @@
   "9dd53d8800e2c835": "Intel-version på Apple Silicon",
   "e5c53813e256fccc": "i dag",
   "9775810a912ece0a": ["för ", ["days"], " d sedan"],
+  "6085199b1bba6a73": ["View commit ", ["sha"], " on GitHub"],
   "1e6116e85bb1f518": "Visa versionen på GitHub",
   "bc16a7ddd4f105fc": [
     [

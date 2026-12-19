@@ -209,11 +209,13 @@ export function normalizeDesktopUpdateReleaseNotes(
     const note = extractReleaseNoteItems(entry.note);
     if (note.totalItems === 0 && !note.stats) return [];
     const releasedAt = resolveReleasedAt(entry.version, fallbackVersion, releaseDate);
+    const { url } = entry as { readonly url?: unknown };
     return [
       {
         version: entry.version,
         ...note,
         ...(releasedAt ? { releasedAt } : {}),
+        ...(typeof url === "string" ? { url } : {}),
       },
     ];
   });
