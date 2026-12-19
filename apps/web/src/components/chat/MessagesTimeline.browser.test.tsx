@@ -1497,6 +1497,42 @@ describe("MessagesTimeline citations", () => {
     );
   }
 
+  it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-wheel-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    const start = viewport.scrollTop;
+    const reached: WheelEvent[] = [];
+    const record = (event: WheelEvent) => reached.push(event);
+    viewport.addEventListener("wheel", record);
+    using _listener = { [Symbol.dispose]: () => viewport.removeEventListener("wheel", record) };
+
+    await userEvent.wheel(screen.button(/^Jump to message/), { delta: { x: 180, y: -100 } });
+
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start));
+    expect(
+      reached.map((event) => [
+        event.isTrusted,
+        event.target instanceof Element &&
+          event.target.closest('[data-testid="timeline-minimap"]') !== null,
+        event.defaultPrevented,
+      ]),
+    ).toEqual([[true, true, false]]);
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+  });
+
   it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-remount-${Math.random().toString(36).slice(2)}`;
@@ -2776,35 +2812,6 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
   });
-});
-
-it("lets the browser scroll the timeline for a wheel over the minimap", async () => {
-  setup();
-  const props = baseProps();
-  const entries = Array.from({ length: 16 }, (_, index) => [
-    message(`Question ${index}`, {}, `user-${index}`),
-    message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
-  ]).flat();
-  await using screen = await renderTimeline(entries, props);
-  const viewport = props.listRef.current!.getScrollableNode()!;
-  await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
-  const start = viewport.scrollTop;
-  const reached: WheelEvent[] = [];
-  const record = (event: WheelEvent) => reached.push(event);
-  viewport.addEventListener("wheel", record);
-  using _listener = { [Symbol.dispose]: () => viewport.removeEventListener("wheel", record) };
-
-  await userEvent.wheel(screen.button(/^Jump to message/), { delta: { y: -100 } });
-
-  await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start));
-  expect(
-    reached.map((event) => [
-      event.isTrusted,
-      event.target instanceof Element &&
-        event.target.closest('[data-testid="timeline-minimap"]') !== null,
-      event.defaultPrevented,
-    ]),
-  ).toEqual([[true, true, false]]);
 });
 
 it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
