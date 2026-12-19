@@ -70,7 +70,7 @@ import {
 
 const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 
-// Below this the jump pill would stick out above the feed.
+// Below this the jump pill would stick out above the part of the feed the dock leaves.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
 // do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
@@ -161,6 +161,7 @@ export function FloatingBotFeed({
   onGeometryChange,
   onGeometryFrame,
   footer,
+  dock,
   endInset = 0,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -173,6 +174,11 @@ export function FloatingBotFeed({
    * it, so the feed and its scrollbar still span the whole pane.
    */
   readonly footer?: ReactNode;
+  /**
+   * The floating panel's dock. It floats over the feed's bottom edge, outside the scroller and its
+   * fade: the bubbles scroll behind it, and the newest one stops above it.
+   */
+  readonly dock?: ReactNode;
   /** The height the host draws over the feed's bottom edge, kept below the footer. */
   readonly endInset?: number;
   /**
@@ -209,6 +215,7 @@ export function FloatingBotFeed({
   const contentRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const pendingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
@@ -229,6 +236,9 @@ export function FloatingBotFeed({
 
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
+  const hasDock = dock !== undefined;
+  const [dockInset, setDockInset] = useState(0);
+  const [dockCovering, setDockCovering] = useState(false);
 
   const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
@@ -318,8 +328,12 @@ export function FloatingBotFeed({
       !jumpingToLatestRef.current &&
       distanceFromBottom > 72 &&
       scroller.scrollHeight - scroller.clientHeight > 60 &&
-      viewportHeight >= JUMP_LATEST_MIN_FEED_HEIGHT_PX;
+      viewportHeight - dockInset >= JUMP_LATEST_MIN_FEED_HEIGHT_PX;
     setShowJumpLatest((current) => (current === nextJump ? current : nextJump));
+
+    // Off its end the feed runs on behind the dock.
+    const nextCovering = hasDock && distanceFromBottom > 1;
+    setDockCovering((current) => (current === nextCovering ? current : nextCovering));
 
     const scrollbarWidth = scroller.offsetWidth - scroller.clientWidth;
     if (scrollbarWidth !== appliedScrollbarWidthRef.current) {
@@ -519,6 +533,13 @@ export function FloatingBotFeed({
     onGeometryChange();
   });
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the dock's height in the frame it changes, so the newest bubble always stops above the dock
+  useLayoutEffect(() => {
+    const element = hasDock ? dockRef.current : null;
+    if (element === null) return;
+    return observeResize(element, () => setDockInset(element.offsetHeight));
+  }, [hasDock]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens on the place the reader left above the newest message, or on the newest message, and records that place when the feed closes
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -713,9 +734,10 @@ export function FloatingBotFeed({
   const jumpLatest = showJumpLatest ? (
     <div
       className={cn(
-        "pointer-events-none absolute inset-x-0 z-20 flex justify-center",
-        hasFooter ? "bottom-full mb-1.5" : "bottom-1.5",
+        "pointer-events-none absolute inset-x-0 z-20 mb-1.5 flex justify-center",
+        hasFooter && "bottom-full",
       )}
+      style={hasFooter ? undefined : { bottom: dockInset }}
     >
       <button
         type="button"
@@ -813,6 +835,9 @@ export function FloatingBotFeed({
               ))
             )}
             {showWorking ? <FloatingBotWorkingBubble /> : null}
+            {hasDock ? (
+              <div aria-hidden className="shrink-0" style={{ height: dockInset }} />
+            ) : null}
           </div>
         </div>
         {hasFooter ? (
@@ -830,6 +855,16 @@ export function FloatingBotFeed({
       </div>
 
       {hasFooter ? null : jumpLatest}
+      {hasDock ? (
+        <div
+          ref={dockRef}
+          data-floating-bot-feed-dock=""
+          data-covering={dockCovering ? "" : undefined}
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col gap-1.5"
+        >
+          {dock}
+        </div>
+      ) : null}
     </div>
   );
 }
