@@ -3197,23 +3197,24 @@ function* rtf(source: string): Generator<TextPart, void> {
 
 interface RtfCharacterStyle {
   basedOn?: number;
-  hiddenText?: boolean;
-  deleted?: boolean;
+  // null caches a chain with no setting. An explicit false overrides the enclosing style.
+  hiddenText?: boolean | null;
+  deleted?: boolean | null;
 }
 
 function rtfStyleFlag(
   styles: Map<number, RtfCharacterStyle>,
   id: number,
   flag: "hiddenText" | "deleted",
-): boolean {
+): boolean | null {
   let style = styles.get(id);
-  if (!style || style[flag] !== undefined) return style?.[flag] ?? false;
+  if (!style || style[flag] !== undefined) return style?.[flag] ?? null;
   const visited = new Set<RtfCharacterStyle>();
   while (style && style[flag] === undefined && !visited.has(style)) {
     visited.add(style);
     style = style.basedOn === undefined ? undefined : styles.get(style.basedOn);
   }
-  const value = style?.[flag] ?? false;
+  const value = style?.[flag] ?? null;
   for (const entry of visited) entry[flag] = value;
   return value;
 }
@@ -3232,6 +3233,8 @@ function* rtfParts(
     hiddenText: false,
     styleHidden: false,
     styleDeleted: false,
+    inheritedHidden: false,
+    inheritedDeleted: false,
     inTable: false,
     uc: 1,
     font: 0,
@@ -3246,6 +3249,8 @@ function* rtfParts(
   const openGroup = () => {
     stack.push({ ...state });
     state.definedStyle = undefined;
+    state.inheritedHidden = state.styleHidden;
+    state.inheritedDeleted = state.styleDeleted;
     if (stack.length > MAX_RTF_DEPTH) throw new Truncation("RTF depth limit");
   };
   // A font's \cpg, else its \fcharset, not the document code page, encodes the bytes written in
@@ -3388,8 +3393,10 @@ function* rtfParts(
             state.definedStyle = {};
             characterStyles.set(value, state.definedStyle);
           } else {
-            state.styleHidden = rtfStyleFlag(characterStyles, value, "hiddenText");
-            state.styleDeleted = rtfStyleFlag(characterStyles, value, "deleted");
+            state.styleHidden =
+              rtfStyleFlag(characterStyles, value, "hiddenText") ?? state.inheritedHidden;
+            state.styleDeleted =
+              rtfStyleFlag(characterStyles, value, "deleted") ?? state.inheritedDeleted;
           }
         } else if (state.definedStyle && control === "sbasedon" && Number.isSafeInteger(value))
           state.definedStyle.basedOn = value;
@@ -3425,15 +3432,15 @@ function* rtfParts(
         const visibility = state.definedStyle ?? state;
         if (control === "deleted") {
           visibility.deleted = value !== 0;
-          state.styleDeleted = false;
+          state.styleDeleted = state.inheritedDeleted = false;
         } else if (control === "v") {
           visibility.hiddenText = value !== 0;
-          state.styleHidden = false;
+          state.styleHidden = state.inheritedHidden = false;
         } else if (control === "plain") {
           visibility.deleted = false;
           visibility.hiddenText = false;
-          state.styleDeleted = false;
-          state.styleHidden = false;
+          state.styleDeleted = state.inheritedDeleted = false;
+          state.styleHidden = state.inheritedHidden = false;
           state.font = defaultFont;
           state.script = false;
         }
