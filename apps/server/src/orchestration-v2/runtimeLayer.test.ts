@@ -1108,6 +1108,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       yield* deleteThread(sourceThreadId);
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
 
+      // `first` still shows the deleted source's inherited response, but nothing shows its later one.
+      yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
+      const forkOfUnshown = yield* fork(
+        sourceThreadId,
+        later.runId,
+        ThreadId.make("html-fork-of-unshown"),
+      ).pipe(Effect.flip);
+      assert.include(String("cause" in forkOfUnshown && forkOfUnshown.cause), "was deleted");
+
       // `first`'s delete pauses after reading what to free. A fork of it and the project delete,
       // which reaches `second`, must each wait on a lock it holds rather than decide on the same
       // state; `blocked` hears each request for one.
