@@ -1138,6 +1138,7 @@ export function NewTaskDraftScreen(props: {
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
         onChangeDraftMessage={flow.setPrompt}
+        onUpdateModelOptions={flow.setSelectedModelOptions}
         onPickDraftMedia={handlePickMedia}
         onPickDraftFiles={handlePickFiles}
         onNativePasteImages={handleNativePasteImages}

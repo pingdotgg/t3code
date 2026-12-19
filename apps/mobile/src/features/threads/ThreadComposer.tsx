@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -106,7 +107,10 @@ import {
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerEffortControl, ComposerModelControl } from "../../components/ComposerModelControl";
+import { resolveReasoningEffortOption } from "../../lib/providerOptions";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import { rememberModelOptions } from "../../state/use-model-option-memory";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -228,6 +232,7 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  readonly onUpdateModelOptions?: (options: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -501,11 +506,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const selectedModel = findSelectedModel(
+    selectedProviderStatus ?? undefined,
+    currentModelSelection.model,
+  );
   const acceptsAudio =
     hasEnvironmentVoiceCapture &&
     maxAudioBytes !== undefined &&
-    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
-      ?.supportsAudioInput === true;
+    selectedModel?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
@@ -616,11 +624,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
+  const reasoningEffort =
+    Platform.OS === "android"
+      ? resolveReasoningEffortOption({
+          capabilities: selectedModel?.capabilities,
+          selection: currentModelSelection,
+          reportedSelection: props.reportedModelSelection,
+          prompt: draftMessage,
+        })
+      : null;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
+    reasoningEffort !== null,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -893,6 +911,42 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const effortDisabled =
+    isEditorLocked ||
+    modelUnavailable ||
+    currentModelOption?.isUnavailable === true ||
+    (props.isDraft === true && !props.onUpdateModelOptions);
+  const handleSelectEffort = (choiceId: string) => {
+    if (effortDisabled || !reasoningEffort) return;
+    if (reasoningEffort.ultrathinkInBodyText) {
+      Dialog.alert(
+        gt`Reasoning controlled by prompt`,
+        gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+      );
+      return;
+    }
+    const change = reasoningEffort.select(choiceId);
+    if (!change) return;
+    if (change.prompt !== draftMessage) {
+      props.onChangeDraftMessage(change.prompt);
+    }
+    const options = change.modelOptions ?? [];
+    if (props.onUpdateModelOptions) {
+      props.onUpdateModelOptions(options);
+      return;
+    }
+    rememberModelOptions(currentModelSelection.instanceId, currentModelSelection.model, options);
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      { ...currentModelSelection, options },
+      messages,
+    );
+  };
+
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -905,10 +959,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
+        hideSummary={reasoningEffort !== null}
         onPress={openSettings}
       />
     </View>
   );
+  const effortControl = reasoningEffort ? (
+    <View className="shrink-0">
+      <ComposerEffortControl
+        effort={reasoningEffort}
+        size={usesLargeControls ? "large" : "regular"}
+        disabled={effortDisabled}
+        onSelect={handleSelectEffort}
+      />
+    </View>
+  ) : null;
 
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
@@ -1284,6 +1349,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {modelControl}
+                  {effortControl}
                 </Animated.View>
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}
