@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
+  assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -44,6 +45,12 @@ function readProviderContext(expanded: string): unknown {
 }
 
 describe("assistant citation references", () => {
+  it("never cuts a long label inside a flag or joined emoji", () => {
+    const label = (text: string) => assistantCitationLabel({ ...citation, text });
+    expect(label(`${"a".repeat(62)}🇯🇵 tail`)).toBe(`${"a".repeat(62)}…`);
+    expect(label(`${"a".repeat(60)}👩‍👧 tail`)).toBe(`${"a".repeat(60)}…`);
+  });
+
   it("preserves legacy v1 link bytes without adding a comment", () => {
     expect(parseAssistantCitationHref(legacyHref)).toStrictEqual(legacyCitation);
     expect(formatAssistantCitationHref(legacyCitation)).toBe(legacyHref);
