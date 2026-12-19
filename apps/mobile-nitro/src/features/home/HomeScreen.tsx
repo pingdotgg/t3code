@@ -96,6 +96,7 @@ import {
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import {
+  useAtomValueBatchedWhileHidden,
   useAtomValueWhileVisible,
   useSyncExternalStoreWhileVisible,
 } from "../../lib/useAtomValueWhileVisible.ts";
@@ -620,7 +621,8 @@ function ChatsContent() {
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
-  const shells = useAtomValueWhileVisible(
+  // The rows keep following the server under a thread, so going back shows a current list.
+  const shells = useAtomValueBatchedWhileHidden(
     searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
       : steadyNavigationThreadShellsAtom,

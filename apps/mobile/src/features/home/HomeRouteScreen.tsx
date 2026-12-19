@@ -34,7 +34,7 @@ import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
-  useAtomValueWhileVisible,
+  useAtomValueBatchedWhileHidden,
   useHomeRouteVisible,
 } from "./home-route-visibility";
 import {
@@ -63,7 +63,7 @@ export function HomeRouteScreen() {
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
-  // Stop rebuilding the streaming thread list while Thread covers Home.
+  // Under a Thread the list follows the server in batches, not with each streamed change.
   const visible = useHomeRouteVisible();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
@@ -79,7 +79,7 @@ export function HomeRouteScreen() {
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
   const threads = useLaunchingThreads(
-    useAtomValueWhileVisible(
+    useAtomValueBatchedWhileHidden(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
       visible,
     ),

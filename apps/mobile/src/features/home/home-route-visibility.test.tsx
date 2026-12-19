@@ -18,6 +18,7 @@ import {
   recordHomeFocus,
   recordHomeTransitionEnd,
   recordHomeTransitionStart,
+  useAtomValueBatchedWhileHidden,
   useAtomValueWhileVisible,
   useHomeRouteVisible,
 } from "./home-route-visibility";
@@ -136,3 +137,42 @@ it.each([
     expect(home.latest, "the list under a Thread holds its rows").toBe(3);
   },
 );
+
+it("a covered list follows the server in batches", () => {
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  let latest: number | undefined;
+  let renders = 0;
+  function Probe() {
+    const value = useAtomValueBatchedWhileHidden(shellsAtom, false);
+    renders += 1;
+    useLayoutEffect(() => {
+      latest = value;
+    });
+    return null;
+  }
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  try {
+    act(() => registry.set(shellsAtom, 10));
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Probe />
+        </RegistryContext.Provider>,
+      ),
+    );
+    const mounted = renders;
+    act(() => registry.set(shellsAtom, 11));
+    act(() => registry.set(shellsAtom, 12));
+    expect(latest, "streamed changes do not rebuild the covered list").toBe(10);
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(latest).toBe(12);
+    expect(renders - mounted, "one rebuild for the whole batch").toBe(1);
+  } finally {
+    act(() => root.unmount());
+    registry.dispose();
+    vi.useRealTimers();
+  }
+});
