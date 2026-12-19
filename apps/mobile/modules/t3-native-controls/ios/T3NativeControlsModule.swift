@@ -59,6 +59,15 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    View(T3PasteButtonView.self) {
+      ViewName("PasteButton")
+      Events("onPaste")
+      Prop("iconColor") { (view: T3PasteButtonView, value: UIColor) in view.iconColor = value }
+      Prop("fillColor") { (view: T3PasteButtonView, value: UIColor) in view.fillColor = value }
+      Prop("enabled") { (view: T3PasteButtonView, value: Bool) in view.isPasteEnabled = value }
+      Prop("appearance") { (view: T3PasteButtonView, value: String) in view.appearance = value }
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
