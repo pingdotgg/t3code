@@ -1873,4 +1873,205 @@ describe("sidebar project sections", () => {
       document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
     ).toBe("false");
   });
+
+  it("handles flat-mode sectioned projects without dead chevrons, toggles scope on click, and aggregates collapsed status dots", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarWorkingShelfEnabled: true,
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    useUiStateStore.setState({ sidebarSectionExpandedById: {}, sidebarProjectScopeKeys: [] });
+    stack.defer(() =>
+      useUiStateStore.setState({
+        sidebarSectionExpandedById: previousExpanded,
+        sidebarProjectScopeKeys: previousScopeKeys,
+      }),
+    );
+
+    createMockSectionsStore({
+      sections: [{ id: "sec_flat", name: "Robotics", parentId: null, order: 0 }],
+      projectSectionByKey: { "local:/projects/alpha": "sec_flat" },
+    });
+
+    const alpha = project("alpha");
+    const alphaThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-flat-working"),
+      projectId: alpha.id,
+      title: "Flat working thread",
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    vi.mocked(useProjects).mockReturnValue([alpha]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    const alphaButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-project-folder="local:/projects/alpha"]`,
+    )!;
+    await expect.element(alphaButton).toBeVisible();
+    // Flat-mode non-coordinator project has no misleading aria-expanded or chevron.
+    expect(alphaButton.hasAttribute("aria-expanded")).toBe(false);
+    expect(alphaButton.querySelector("svg.lucide-chevron-down")).toBeNull();
+
+    // Clicking toggles project scope filter on and off.
+    await userEvent.click(alphaButton);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(["local:/projects/alpha"]);
+    expect(alphaButton.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(alphaButton);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+
+    // Collapsing Robotics aggregates flat-mode working thread status dot.
+    const sectionButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="section:sec_flat"]`,
+    )!;
+    await userEvent.click(sectionButton);
+    await expect.element(sectionButton).toHaveAttribute("aria-expanded", "false");
+    const sectionLi = sectionButton.closest("li")!;
+    expect(sectionLi.querySelector('[data-testid="sidebar-section-count"]')?.textContent).toBe("1");
+    expect(
+      sectionLi
+        .querySelector('[data-testid="sidebar-section-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("working");
+  });
+
+  it("does not swallow clicks after scope menu context menu and preserves collapse state when clicking sections during search", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarProjectSortOrder: "manual",
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    useUiStateStore.setState({
+      sidebarSectionExpandedById: { sec_hw: false },
+      sidebarProjectScopeKeys: [],
+    });
+    stack.defer(() =>
+      useUiStateStore.setState({
+        sidebarSectionExpandedById: previousExpanded,
+        sidebarProjectScopeKeys: previousScopeKeys,
+      }),
+    );
+
+    createMockSectionsStore({
+      sections: [{ id: "sec_hw", name: "Hardware", parentId: null, order: 0 }],
+      projectSectionByKey: { "local:/projects/foc-drive": "sec_hw" },
+    });
+
+    const foc = project("foc-drive");
+    const blog = project("personal-blog");
+    let nextMenuChoice: string | null = null;
+    vi.mocked(useProjects).mockReturnValue([foc, blog]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(foc.id, 0)]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: {
+        show: vi.fn(async () => nextMenuChoice),
+      },
+    } as never);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    const searchInput = page.getByPlaceholder("Search projects...");
+    await expect.element(searchInput).toBeVisible();
+
+    // 1. Clicking section row during search must NOT mutate persisted collapse state.
+    await userEvent.fill(searchInput, "foc-drive");
+    const searchSectionOption = page.getByRole("option", { name: /Hardware/ });
+    await expect.element(searchSectionOption).toBeVisible();
+    await userEvent.click(searchSectionOption);
+    expect(useUiStateStore.getState().sidebarSectionExpandedById.sec_hw).toBe(false);
+    await userEvent.clear(searchInput);
+    expect(
+      document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // 2. Right-clicking section (dismissed without choosing modal) must NOT swallow the next click.
+    nextMenuChoice = null;
+    document.querySelector<HTMLElement>('[data-scope-section-id="sec_hw"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 16,
+        clientY: 16,
+      }),
+    );
+    await userEvent.click(page.getByRole("option", { name: /Hardware/ }));
+    expect(useUiStateStore.getState().sidebarSectionExpandedById.sec_hw).toBe(true);
+    await expect.element(page.getByRole("option", { name: /foc-drive/ })).toBeVisible();
+
+    // 3. Choosing a modal action from section context menu closes the ComboboxPopup before opening Dialog.
+    nextMenuChoice = "section:edit";
+    document.querySelector<HTMLElement>('[data-scope-section-id="sec_hw"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 16,
+        clientY: 16,
+      }),
+    );
+    await expect.element(page.getByLabelText("Section name")).toBeVisible();
+    await expect.element(searchInput).not.toBeInTheDocument();
+  });
 });

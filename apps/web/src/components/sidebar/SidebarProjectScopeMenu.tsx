@@ -122,11 +122,13 @@ export interface SidebarProjectScopeMenuProps {
     section: SidebarProjectSection,
     position: { x: number; y: number },
     source: ContextMenuSource,
+    onBeforeOpenDialog?: () => void,
   ) => void;
   readonly onProjectContextMenu?: (
     projectGroup: SidebarProjectSnapshot,
     position: { x: number; y: number },
     source: ContextMenuSource,
+    onBeforeOpenDialog?: () => void,
   ) => void;
 }
 
@@ -352,6 +354,11 @@ export function SidebarProjectScopeMenu({
     onOpenProjectCoordinatorHub?.(projectGroup);
   };
 
+  const closePopupBeforeModal = () => {
+    combobox.clearHighlight();
+    dispatchMenu({ type: "open-changed", open: false });
+  };
+
   const commitKeySelection = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
       dispatchMenu({ type: "open-changed", open: false });
@@ -409,7 +416,9 @@ export function SidebarProjectScopeMenu({
         const sectionNode = sectionNodeByItemKey.get(key);
         if (sectionNode) {
           eventDetails.cancel();
-          setSidebarSectionExpanded(sectionNode.section.id, !sectionNode.expanded);
+          if (normalizedQuery.length === 0 && !sectionNode.forcedExpandedBySearch) {
+            setSidebarSectionExpanded(sectionNode.section.id, !sectionNode.expanded);
+          }
           return;
         }
         if (
@@ -608,11 +617,11 @@ export function SidebarProjectScopeMenu({
                     if (!onSectionContextMenu) return;
                     event.preventDefault();
                     event.stopPropagation();
-                    suppressNextScopeChangeRef.current = true;
                     onSectionContextMenu(
                       section,
                       { x: event.clientX, y: event.clientY },
                       contextMenuSourceOf(event),
+                      closePopupBeforeModal,
                     );
                   }}
                 >
@@ -659,8 +668,7 @@ export function SidebarProjectScopeMenu({
                         onClick={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
-                          suppressNextScopeChangeRef.current = true;
-                          dispatchMenu({ type: "open-changed", open: false });
+                          closePopupBeforeModal();
                           onCreateSubSection(section);
                         }}
                       >
@@ -678,12 +686,12 @@ export function SidebarProjectScopeMenu({
                         onClick={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
-                          suppressNextScopeChangeRef.current = true;
                           const rect = event.currentTarget.getBoundingClientRect();
                           onSectionContextMenu(
                             section,
                             { x: rect.left, y: rect.bottom + 4 },
                             contextMenuSourceOf(event),
+                            closePopupBeforeModal,
                           );
                         }}
                       >
@@ -716,11 +724,11 @@ export function SidebarProjectScopeMenu({
                   if (onProjectContextMenu) {
                     event.preventDefault();
                     event.stopPropagation();
-                    suppressNextScopeChangeRef.current = true;
                     onProjectContextMenu(
                       project,
                       { x: event.clientX, y: event.clientY },
                       contextMenuSourceOf(event),
+                      closePopupBeforeModal,
                     );
                     return;
                   }

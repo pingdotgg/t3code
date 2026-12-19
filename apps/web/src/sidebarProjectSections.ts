@@ -1,8 +1,18 @@
+import {
+  deriveLogicalProjectKeyFromSettings,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type {
+  EnvironmentId,
   ProjectIconColor,
+  ProjectId,
+  RepositoryIdentity,
   SidebarProjectSection,
   SidebarProjectSectionsConfig,
 } from "@t3tools/contracts";
+
+/** Maximum number of nesting levels allowed in the section tree (depths 0..15). */
+export const SIDEBAR_PROJECT_SECTION_MAX_DEPTH = 16;
 
 export type SidebarSectionStatusDot = "attention" | "failed" | "working" | "unread" | null;
 
@@ -74,10 +84,8 @@ function compareSections(left: SidebarProjectSection, right: SidebarProjectSecti
 }
 
 /**
- * Normalizes a persisted section config into a cycle-free forest:
- * - deduplicates sections by id
- * - lifts dangling `parentId` references and cyclic links to root (`null`)
- * - drops `projectSectionByKey` entries pointing at missing sections
+ * Normalizes a section config into a cycle-free, depth-bounded forest (<= 16 levels)
+ * and drops assignments pointing at missing sections.
  */
 export function normalizeSidebarProjectSections(
   config: SidebarProjectSectionsConfig | undefined,
@@ -139,6 +147,34 @@ export function normalizeSidebarProjectSections(
     }
     for (const visitedId of path) {
       visitState.set(visitedId, "visited");
+    }
+  }
+
+  // Enforce max nesting depth iteratively (BFS) so deep chains never cause stack overflow.
+  const childrenByParent = new Map<string | null, string[]>();
+  for (const section of deduped) {
+    const parentId = resolvedParentById.get(section.id) ?? null;
+    const children = childrenByParent.get(parentId) ?? [];
+    children.push(section.id);
+    childrenByParent.set(parentId, children);
+  }
+  const maxAllowedDepth = SIDEBAR_PROJECT_SECTION_MAX_DEPTH - 1;
+  const depthQueue: Array<{
+    readonly id: string;
+    readonly parentId: string | null;
+    readonly depth: number;
+  }> = [];
+  for (const rootId of childrenByParent.get(null) ?? []) {
+    depthQueue.push({ id: rootId, parentId: null, depth: 0 });
+  }
+  for (let head = 0; head < depthQueue.length; head += 1) {
+    const current = depthQueue[head]!;
+    const atLimit = current.depth >= maxAllowedDepth;
+    const childParentId = atLimit ? current.parentId : current.id;
+    const childDepth = atLimit ? maxAllowedDepth : current.depth + 1;
+    for (const childId of childrenByParent.get(current.id) ?? []) {
+      resolvedParentById.set(childId, childParentId);
+      depthQueue.push({ id: childId, parentId: childParentId, depth: childDepth });
     }
   }
 
@@ -465,6 +501,106 @@ export function assignProjectToSidebarSection(
   };
 }
 
+export interface SidebarProjectSectionKeyMember {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  readonly workspaceRoot: string;
+  readonly physicalProjectKey: string;
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly isScratch?: true;
+}
+
+const REPO_PATH_GROUPING_SETTINGS: ProjectGroupingSettings = {
+  sidebarProjectGroupingMode: "repository_path",
+  sidebarProjectGroupingOverrides: {},
+};
+
+const REPO_GROUPING_SETTINGS: ProjectGroupingSettings = {
+  sidebarProjectGroupingMode: "repository",
+  sidebarProjectGroupingOverrides: {},
+};
+
+/**
+ * Resolves the canonical key under which a project group's section assignment is stored.
+ * Scratch groups use their stable cross-environment `projectKey` (`\0no-project`) so
+ * filtering out the representative environment never detaches them from their section.
+ */
+export function sidebarProjectSectionStorageKey(input: {
+  readonly isScratch?: boolean | undefined;
+  readonly projectKey: string;
+  readonly settingsKey: string;
+}): string {
+  return input.isScratch ? input.projectKey : input.settingsKey;
+}
+
+/**
+ * Returns ordered fallback keys for matching a project group's section assignment across
+ * grouping-mode switches (`repository` / `repository_path` / `separate`) and multi-environment
+ * scratch filtering.
+ */
+export function sidebarProjectSectionLookupKeys(input: {
+  readonly isScratch?: boolean | undefined;
+  readonly projectKey: string;
+  readonly settingsKey: string;
+  readonly memberProjects: readonly SidebarProjectSectionKeyMember[];
+}): string[] {
+  const keys: string[] = [];
+  const add = (value: string | null | undefined) => {
+    if (value && value.length > 0 && !keys.includes(value)) {
+      keys.push(value);
+    }
+  };
+  if (input.isScratch) {
+    add(input.projectKey);
+    add(input.settingsKey);
+    for (const member of input.memberProjects) {
+      add(member.physicalProjectKey);
+    }
+    return keys;
+  }
+  add(input.settingsKey);
+  add(input.projectKey);
+  for (const member of input.memberProjects) {
+    add(member.physicalProjectKey);
+  }
+  for (const member of input.memberProjects) {
+    if (!member.repositoryIdentity) continue;
+    const projectForGrouping = {
+      environmentId: member.environmentId,
+      id: member.id,
+      workspaceRoot: member.workspaceRoot,
+      repositoryIdentity: member.repositoryIdentity,
+    };
+    add(deriveLogicalProjectKeyFromSettings(projectForGrouping, REPO_PATH_GROUPING_SETTINGS));
+    add(deriveLogicalProjectKeyFromSettings(projectForGrouping, REPO_GROUPING_SETTINGS));
+  }
+  return keys;
+}
+
+/**
+ * Pure guard for whether dropping `draggedProject` onto `targetProject` is allowed:
+ * - cross-section drops are always allowed when sections exist (moves project to target's section)
+ * - same-section drops only allow manual reordering within the same pin/archive bucket
+ */
+export function canDropProjectOnProjectFolder(input: {
+  readonly hasSections: boolean;
+  readonly manualProjectOrder: boolean;
+  readonly draggedProjectKey: string | null;
+  readonly targetProjectKey: string;
+  readonly draggedSectionId: string | null;
+  readonly targetSectionId: string | null;
+  readonly draggedBucket: "archived" | "pinned" | "open";
+  readonly targetBucket: "archived" | "pinned" | "open";
+}): boolean {
+  if (input.draggedProjectKey === null || input.draggedProjectKey === input.targetProjectKey) {
+    return false;
+  }
+  if (input.hasSections && input.draggedSectionId !== input.targetSectionId) {
+    return true;
+  }
+  return input.manualProjectOrder && input.draggedBucket === input.targetBucket;
+}
+
 export function resolveProjectSectionId(
   config: SidebarProjectSectionsConfig,
   projectKeys: string | readonly string[],
@@ -523,59 +659,77 @@ export function buildSidebarSectionTree<TProject>(input: {
     projectsBySection.set(sectionId, bucket);
   }
 
-  const buildNode = (
+  // Iterative post-order construction so arbitrarily deep inputs never overflow the call stack.
+  interface BuildFrame {
+    readonly section: SidebarProjectSection;
+    readonly depth: number;
+    readonly sectionNameMatched: boolean;
+    readonly ancestorMatchedSearch: boolean;
+    readonly keepWholeSubtreeForSearch: boolean;
+    readonly directProjects: readonly TProject[];
+    readonly children: readonly SidebarProjectSection[];
+    childIndex: number;
+    readonly builtChildren: SidebarSectionTreeNode<TProject>[];
+    anyChildMatched: boolean;
+  }
+
+  const makeFrame = (
     section: SidebarProjectSection,
     depth: number,
     ancestorMatchedSearch: boolean,
-  ): {
-    readonly node: SidebarSectionTreeNode<TProject>;
-    readonly matched: boolean;
-  } | null => {
+  ): BuildFrame => {
     const sectionNameMatched = isSearching && matchesSearch(section.name, query);
     const keepWholeSubtreeForSearch = ancestorMatchedSearch || sectionNameMatched;
-
     const rawDirectProjects = projectsBySection.get(section.id) ?? [];
     const directProjects =
       isSearching && !keepWholeSubtreeForSearch
         ? rawDirectProjects.filter((project) => matchesSearch(getProjectSearchText(project), query))
         : rawDirectProjects;
+    return {
+      section,
+      depth,
+      sectionNameMatched,
+      ancestorMatchedSearch,
+      keepWholeSubtreeForSearch,
+      directProjects,
+      children: sectionsByParent.get(section.id) ?? [],
+      childIndex: 0,
+      builtChildren: [],
+      anyChildMatched: false,
+    };
+  };
 
-    const rawChildren = sectionsByParent.get(section.id) ?? [];
-    const childSections: SidebarSectionTreeNode<TProject>[] = [];
-    let anyChildMatched = false;
-
-    for (const child of rawChildren) {
-      const built = buildNode(child, depth + 1, keepWholeSubtreeForSearch);
-      if (!built) continue;
-      childSections.push(built.node);
-      if (built.matched) anyChildMatched = true;
-    }
-
-    const directProjectMatched = isSearching && directProjects.length > 0;
+  const finalizeFrame = (
+    frame: BuildFrame,
+  ): {
+    readonly node: SidebarSectionTreeNode<TProject>;
+    readonly matched: boolean;
+  } | null => {
+    const directProjectMatched = isSearching && frame.directProjects.length > 0;
     const matched = isSearching
-      ? sectionNameMatched || directProjectMatched || anyChildMatched
+      ? frame.sectionNameMatched || directProjectMatched || frame.anyChildMatched
       : true;
 
-    let projectCount = directProjects.length;
+    let projectCount = frame.directProjects.length;
     let threadCount = 0;
     let dot: SidebarSectionStatusDot = null;
 
     if (input.getProjectStatus) {
-      for (const project of directProjects) {
+      for (const project of frame.directProjects) {
         const status = input.getProjectStatus(project);
         threadCount += status.threadCount;
         dot = mergeSidebarSectionStatusDot(dot, status.dot);
       }
     }
 
-    for (const childNode of childSections) {
+    for (const childNode of frame.builtChildren) {
       projectCount += childNode.aggregate.projectCount;
       threadCount += childNode.aggregate.threadCount;
       dot = mergeSidebarSectionStatusDot(dot, childNode.aggregate.dot);
     }
 
     if (isSearching) {
-      if (!matched && !ancestorMatchedSearch) return null;
+      if (!matched && !frame.ancestorMatchedSearch) return null;
       if (input.hideEmptySections && projectCount === 0) return null;
     } else if (input.hideEmptySections && projectCount === 0) {
       return null;
@@ -584,17 +738,18 @@ export function buildSidebarSectionTree<TProject>(input: {
     const forcedExpandedBySearch =
       isSearching &&
       (directProjectMatched ||
-        anyChildMatched ||
-        (sectionNameMatched && (childSections.length > 0 || directProjects.length > 0)));
-    const expanded = forcedExpandedBySearch || (input.expandedById[section.id] ?? true);
+        frame.anyChildMatched ||
+        (frame.sectionNameMatched &&
+          (frame.builtChildren.length > 0 || frame.directProjects.length > 0)));
+    const expanded = forcedExpandedBySearch || (input.expandedById[frame.section.id] ?? true);
 
     return {
       node: {
-        section,
-        depth,
-        parentId: section.parentId,
-        childSections,
-        directProjects,
+        section: frame.section,
+        depth: frame.depth,
+        parentId: frame.section.parentId,
+        childSections: frame.builtChildren,
+        directProjects: frame.directProjects,
         expanded,
         forcedExpandedBySearch,
         aggregate: {
@@ -608,9 +763,27 @@ export function buildSidebarSectionTree<TProject>(input: {
   };
 
   const rootSections: SidebarSectionTreeNode<TProject>[] = [];
-  for (const section of sectionsByParent.get(null) ?? []) {
-    const built = buildNode(section, 0, false);
-    if (built) rootSections.push(built.node);
+  for (const rootSection of sectionsByParent.get(null) ?? []) {
+    const stack: BuildFrame[] = [makeFrame(rootSection, 0, false)];
+    while (stack.length > 0) {
+      const top = stack.at(-1)!;
+      if (top.childIndex < top.children.length) {
+        const nextChild = top.children[top.childIndex]!;
+        top.childIndex += 1;
+        stack.push(makeFrame(nextChild, top.depth + 1, top.keepWholeSubtreeForSearch));
+        continue;
+      }
+      stack.pop();
+      const result = finalizeFrame(top);
+      if (!result) continue;
+      if (stack.length === 0) {
+        rootSections.push(result.node);
+      } else {
+        const parent = stack.at(-1)!;
+        parent.builtChildren.push(result.node);
+        if (result.matched) parent.anyChildMatched = true;
+      }
+    }
   }
 
   const rawUnsectioned = projectsBySection.get(null) ?? [];
@@ -628,26 +801,49 @@ export function flattenSidebarSectionTree<TProject>(
   tree: SidebarSectionTreeResult<TProject>,
 ): FlatSidebarSectionTreeRow<TProject>[] {
   const rows: FlatSidebarSectionTreeRow<TProject>[] = [];
+  const stack: Array<
+    | { readonly kind: "node"; readonly node: SidebarSectionTreeNode<TProject> }
+    | {
+        readonly kind: "projects";
+        readonly projects: readonly TProject[];
+        readonly sectionId: string;
+        readonly depth: number;
+      }
+  > = [];
 
-  const visit = (node: SidebarSectionTreeNode<TProject>) => {
-    rows.push({ kind: "section", node, depth: node.depth });
-    if (!node.expanded) return;
-    for (const child of node.childSections) {
-      visit(child);
+  for (let index = tree.rootSections.length - 1; index >= 0; index -= 1) {
+    stack.push({ kind: "node", node: tree.rootSections[index]! });
+  }
+
+  while (stack.length > 0) {
+    const entry = stack.pop()!;
+    if (entry.kind === "projects") {
+      for (const project of entry.projects) {
+        rows.push({
+          kind: "project",
+          project,
+          sectionId: entry.sectionId,
+          depth: entry.depth,
+        });
+      }
+      continue;
     }
-    for (const project of node.directProjects) {
-      rows.push({
-        kind: "project",
-        project,
+    const { node } = entry;
+    rows.push({ kind: "section", node, depth: node.depth });
+    if (!node.expanded) continue;
+    if (node.directProjects.length > 0) {
+      stack.push({
+        kind: "projects",
+        projects: node.directProjects,
         sectionId: node.section.id,
         depth: node.depth + 1,
       });
     }
-  };
-
-  for (const root of tree.rootSections) {
-    visit(root);
+    for (let index = node.childSections.length - 1; index >= 0; index -= 1) {
+      stack.push({ kind: "node", node: node.childSections[index]! });
+    }
   }
+
   for (const project of tree.unsectionedProjects) {
     rows.push({
       kind: "project",
@@ -681,13 +877,19 @@ export function listSidebarSectionMoveTargets(
   }
 
   const targets: SidebarSectionMoveTarget[] = [];
-  const visit = (parentId: string | null, depth: number) => {
-    for (const section of sectionsByParent.get(parentId) ?? []) {
-      if (excludeId !== undefined && section.id === excludeId) continue;
-      targets.push({ section, depth });
-      visit(section.id, depth + 1);
+  const stack: Array<{ readonly section: SidebarProjectSection; readonly depth: number }> = [];
+  const roots = sectionsByParent.get(null) ?? [];
+  for (let index = roots.length - 1; index >= 0; index -= 1) {
+    stack.push({ section: roots[index]!, depth: 0 });
+  }
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (excludeId !== undefined && current.section.id === excludeId) continue;
+    targets.push({ section: current.section, depth: current.depth });
+    const children = sectionsByParent.get(current.section.id) ?? [];
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ section: children[index]!, depth: current.depth + 1 });
     }
-  };
-  visit(null, 0);
+  }
   return targets;
 }

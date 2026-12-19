@@ -146,10 +146,13 @@ import {
 import {
   assignProjectToSidebarSection,
   buildSidebarSectionTree,
+  canDropProjectOnProjectFolder,
   canMoveSidebarProjectSection,
   flattenSidebarSectionTree,
   moveSidebarProjectSection,
   resolveProjectSectionId,
+  sidebarProjectSectionLookupKeys,
+  sidebarProjectSectionStorageKey,
   type SidebarSectionTreeNode,
 } from "../sidebarProjectSections";
 import { useSidebarProjectSections } from "../hooks/useSidebarProjectSections";
@@ -1497,17 +1500,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hasProjectSections = projectSectionsConfig.sections.length > 0;
   const projectSectionLookupKeys = (group: SidebarProjectSnapshot): readonly string[] => {
     const settingsKey = getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
-    return settingsKey === group.projectKey ? [settingsKey] : [settingsKey, group.projectKey];
+    return sidebarProjectSectionLookupKeys({
+      isScratch: group.isScratch,
+      projectKey: group.projectKey,
+      settingsKey,
+      memberProjects: group.memberProjects,
+    });
   };
   const projectSectionLookupKeysStable = useStableCallback(projectSectionLookupKeys);
-  const projectSectionStorageKey = (group: SidebarProjectSnapshot): string =>
-    getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
+  const projectSectionStorageKey = (group: SidebarProjectSnapshot): string => {
+    const settingsKey = getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
+    return sidebarProjectSectionStorageKey({
+      isScratch: group.isScratch,
+      projectKey: group.projectKey,
+      settingsKey,
+    });
+  };
   const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
   const [draggedSectionId, setDraggedSectionId] = useState<string | null>(null);
   const draggedProject =
     draggedProjectKey === null
       ? undefined
       : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+  const draggedProjectSectionId =
+    draggedProject === undefined
+      ? null
+      : resolveProjectSectionId(projectSectionsConfig, projectSectionLookupKeys(draggedProject));
   const draggedSection =
     draggedSectionId === null
       ? undefined
@@ -1515,9 +1533,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const assignProjectGroupToSection = useStableCallback(
     (group: SidebarProjectSnapshot, sectionId: string | null) => {
       const storageKey = projectSectionStorageKey(group);
-      const next = assignProjectToSidebarSection(projectSectionsConfig, storageKey, sectionId, [
-        group.projectKey,
-      ]);
+      const aliasKeys = projectSectionLookupKeys(group);
+      const next = assignProjectToSidebarSection(
+        projectSectionsConfig,
+        storageKey,
+        sectionId,
+        aliasKeys,
+      );
       if (sectionId !== null) {
         setSidebarSectionExpanded(sectionId, true);
       }
@@ -1557,6 +1579,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       section: SidebarProjectSection,
       position: { x: number; y: number },
       source: ContextMenuSource,
+      onBeforeOpenDialog?: () => void,
     ) => {
       const api = readLocalApi();
       if (!api) return;
@@ -1571,14 +1594,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (clicked._tag === "Failure" || !clicked.value) return;
         const actionId = clicked.value;
         if (actionId === SECTION_MENU_NEW_SUB) {
+          onBeforeOpenDialog?.();
           openCreateSubSectionDialog(section);
           return;
         }
         if (actionId === SECTION_MENU_EDIT) {
+          onBeforeOpenDialog?.();
           openSidebarProjectSectionDialog({ kind: "edit", section });
           return;
         }
         if (actionId === SECTION_MENU_DELETE) {
+          onBeforeOpenDialog?.();
           const directChildCount = projectSectionsConfig.sections.filter(
             (candidate) => candidate.parentId === section.id,
           ).length;
@@ -1629,15 +1655,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
-    const draggedSectionKey = resolveProjectSectionId(
-      projectSectionsConfig,
-      projectSectionLookupKeys(draggedProject),
-    );
     const targetSectionKey = resolveProjectSectionId(
       projectSectionsConfig,
       projectSectionLookupKeys(target),
     );
-    if (draggedSectionKey !== targetSectionKey) {
+    const draggedBucket = draggedProject.archived
+      ? "archived"
+      : draggedProject.pinned
+        ? "pinned"
+        : "open";
+    const targetBucket = target.archived ? "archived" : target.pinned ? "pinned" : "open";
+    if (
+      !canDropProjectOnProjectFolder({
+        hasSections: hasProjectSections,
+        manualProjectOrder,
+        draggedProjectKey: draggedProject.projectKey,
+        targetProjectKey: target.projectKey,
+        draggedSectionId: draggedProjectSectionId,
+        targetSectionId: targetSectionKey,
+        draggedBucket,
+        targetBucket,
+      })
+    ) {
+      setDraggedProjectKey(null);
+      return;
+    }
+    if (draggedProjectSectionId !== targetSectionKey) {
       assignProjectGroupToSection(draggedProject, targetSectionKey);
       setDraggedProjectKey(null);
       return;
@@ -1652,6 +1695,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
     }
     setDraggedProjectKey(null);
+  });
+  const selectFlatProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (projectScopeKeys.length === 1 && projectScopeKeys[0] === group.projectKey) {
+      setProjectScopeKeys([]);
+      return;
+    }
+    setProjectScopeKeys([group.projectKey]);
   });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
@@ -1670,6 +1720,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       group: SidebarProjectSnapshot,
       position: { x: number; y: number },
       source: ContextMenuSource,
+      onBeforeOpenDialog?: () => void,
     ) => {
       const api = readLocalApi();
       if (!api) return;
@@ -1702,11 +1753,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const sectionAction = parseProjectSectionTarget(clicked.value);
         if (sectionAction !== null) {
           if (sectionAction.kind === "new") {
+            onBeforeOpenDialog?.();
             openSidebarProjectSectionDialog({
               kind: "create",
               parentId: null,
               assignProjectKey: projectSectionStorageKey(group),
-              assignProjectAliasKeys: [group.projectKey],
+              assignProjectAliasKeys: projectSectionLookupKeys(group),
             });
           } else {
             assignProjectGroupToSection(group, sectionAction.sectionId);
@@ -1715,9 +1767,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         switch (clicked.value) {
           case "coordinator-hub":
+            onBeforeOpenDialog?.();
             openProjectCoordinatorHub(group);
             return;
           case "new-thread":
+            onBeforeOpenDialog?.();
             startThreadInProjectFolder(group);
             return;
           case "copy-path":
@@ -1728,6 +1782,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             setProjectGroupPinned(group, clicked.value === "pin");
             return;
           case "project-settings":
+            onBeforeOpenDialog?.();
             openProjectSettings(group);
             return;
         }
@@ -4642,6 +4697,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           const canDragProject = manualProjectOrder || hasProjectSections;
+                          const hasCoordinator = coordinators.byProject.has(
+                            folder.group.projectKey,
+                          );
                           items.push(
                             <SidebarProjectFolderHeader
                               key={`project-folder:${folder.group.projectKey}`}
@@ -4650,21 +4708,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               navigationParent={
                                 sectionId ? sidebarSectionRowId(sectionId) : undefined
                               }
-                              allowCrossSectionDrop={hasProjectSections}
+                              hasSections={hasProjectSections}
+                              manualProjectOrder={manualProjectOrder}
+                              draggedProjectSectionId={draggedProjectSectionId}
+                              sectionId={sectionId}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
                               isCoordinatorHubActive={
                                 activeCoordinatorProjectKey === folder.group.projectKey
                               }
+                              isSelected={
+                                projectFolders === null &&
+                                !hasCoordinator &&
+                                projectScopeKeys.includes(folder.group.projectKey)
+                              }
                               onDragProject={canDragProject ? setDraggedProjectKey : undefined}
                               draggedProject={draggedProject}
                               onDropProject={dropProject}
-                              {...(projectFolders ? { onToggle: toggleProjectFolder } : {})}
+                              {...(projectFolders
+                                ? { onToggle: toggleProjectFolder }
+                                : hasCoordinator
+                                  ? {}
+                                  : { onSelect: selectFlatProjectFolder })}
                               coordinatorAttention={
                                 coordinators.byProject.get(folder.group.projectKey)?.attention ??
                                 null
                               }
-                              {...(coordinators.byProject.has(folder.group.projectKey)
+                              {...(hasCoordinator
                                 ? { onOpenCoordinatorHub: enterCoordinator }
                                 : {})}
                               onNewThread={startThreadInProjectFolder}
@@ -4723,6 +4793,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
 
                         if (flatProjectRows !== null) {
+                          const flatThreadsByProjectRef =
+                            projectFolders === null
+                              ? (() => {
+                                  const byRef = new Map<string, EnvironmentThreadShell[]>();
+                                  for (const thread of [...activeThreads, ...workingThreads]) {
+                                    const refKey = `${thread.environmentId}:${thread.projectId}`;
+                                    const list = byRef.get(refKey) ?? [];
+                                    list.push(thread);
+                                    byRef.set(refKey, list);
+                                  }
+                                  return byRef;
+                                })()
+                              : null;
+
+                          // Iterative traversal avoids call-stack growth on deeply nested section trees.
                           const collectCollapsedSubtreeStatus = (
                             node: SidebarSectionTreeNode<(typeof visibleFolders)[number]>,
                           ): {
@@ -4731,11 +4816,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           } => {
                             const collectedThreads: EnvironmentThreadShell[] = [];
                             let attention: "attention" | "failed" | null = null;
-                            const visitNode = (
-                              current: SidebarSectionTreeNode<(typeof visibleFolders)[number]>,
-                            ) => {
+                            const stack: SidebarSectionTreeNode<(typeof visibleFolders)[number]>[] =
+                              [node];
+                            while (stack.length > 0) {
+                              const current = stack.pop()!;
                               for (const folder of current.directProjects) {
-                                collectedThreads.push(...folder.threads, ...folder.hiddenThreads);
+                                if (flatThreadsByProjectRef !== null) {
+                                  for (const ref of folder.group.memberProjectRefs) {
+                                    const refThreads = flatThreadsByProjectRef.get(
+                                      `${ref.environmentId}:${ref.projectId}`,
+                                    );
+                                    if (refThreads) collectedThreads.push(...refThreads);
+                                  }
+                                } else {
+                                  collectedThreads.push(...folder.threads, ...folder.hiddenThreads);
+                                }
                                 const folderAttention =
                                   coordinators.byProject.get(folder.group.projectKey)?.attention ??
                                   null;
@@ -4746,10 +4841,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 }
                               }
                               for (const child of current.childSections) {
-                                visitNode(child);
+                                stack.push(child);
                               }
-                            };
-                            visitNode(node);
+                            }
                             return { threads: collectedThreads, coordinatorAttention: attention };
                           };
 

@@ -111,11 +111,22 @@ export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 
 export const SIDEBAR_PROJECT_SECTION_NAME_MAX_LENGTH = 128;
+export const SIDEBAR_PROJECT_SECTIONS_MAX_COUNT = 256;
+export const SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT = 2000;
+const SIDEBAR_PROJECT_SECTION_ID_MAX_LENGTH = 128;
+const SIDEBAR_PROJECT_SECTION_PROJECT_KEY_MAX_LENGTH = 512;
+
+const SidebarProjectSectionId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_ID_MAX_LENGTH),
+);
+const SidebarProjectSectionProjectKey = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_PROJECT_KEY_MAX_LENGTH),
+);
 
 export const SidebarProjectSection = Schema.Struct({
-  id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  id: SidebarProjectSectionId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_NAME_MAX_LENGTH)),
-  parentId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  parentId: Schema.NullOr(SidebarProjectSectionId),
   order: Schema.Number.check(Schema.isFinite()),
   color: ForwardCompatibleOptional(ProjectIconColor),
   icon: ForwardCompatibleOptional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
@@ -123,12 +134,18 @@ export const SidebarProjectSection = Schema.Struct({
 export type SidebarProjectSection = typeof SidebarProjectSection.Type;
 
 export const SidebarProjectSectionsConfig = Schema.Struct({
-  sections: Schema.Array(SidebarProjectSection).pipe(
-    Schema.withDecodingDefault(Effect.succeed([])),
-  ),
-  projectSectionByKey: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
+  sections: Schema.Array(SidebarProjectSection)
+    .check(Schema.isMaxLength(SIDEBAR_PROJECT_SECTIONS_MAX_COUNT))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  projectSectionByKey: Schema.Record(SidebarProjectSectionProjectKey, SidebarProjectSectionId)
+    .check(
+      Schema.makeFilter(
+        (entries) =>
+          Object.keys(entries).length <= SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT ||
+          `At most ${SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT} project section assignments are allowed.`,
+      ),
+    )
+    .pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type SidebarProjectSectionsConfig = typeof SidebarProjectSectionsConfig.Type;
 

@@ -1,10 +1,16 @@
-import type { SidebarProjectSectionsConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  type SidebarProjectSectionsConfig,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   addSidebarProjectSection,
   assignProjectToSidebarSection,
   buildSidebarSectionTree,
+  canDropProjectOnProjectFolder,
   canMoveSidebarProjectSection,
   deleteSidebarProjectSection,
   flattenSidebarSectionTree,
@@ -13,6 +19,10 @@ import {
   moveSidebarProjectSection,
   normalizeSidebarProjectSections,
   reorderSidebarProjectSection,
+  resolveProjectSectionId,
+  SIDEBAR_PROJECT_SECTION_MAX_DEPTH,
+  sidebarProjectSectionLookupKeys,
+  sidebarProjectSectionStorageKey,
   updateSidebarProjectSection,
   type SidebarSectionStatusDot,
 } from "./sidebarProjectSections";
@@ -285,5 +295,171 @@ describe("sidebarProjectSections", () => {
       expandedById: {},
     });
     expect(tree.rootSections.map((node) => node.section.id)).toEqual(["s2", "s1"]);
+  });
+
+  it("caps very deep chains iteratively at SIDEBAR_PROJECT_SECTION_MAX_DEPTH without stack overflow", () => {
+    const chainLength = 400;
+    const sections = Array.from({ length: chainLength }, (_, index) => ({
+      id: `deep-${index}`,
+      name: `Deep ${index}`,
+      parentId: index === 0 ? null : `deep-${index - 1}`,
+      order: 0,
+    }));
+    const config: SidebarProjectSectionsConfig = {
+      sections,
+      projectSectionByKey: { "local:/leaf": `deep-${chainLength - 1}` },
+    };
+
+    const normalized = normalizeSidebarProjectSections(config);
+    expect(normalized.sections).toHaveLength(chainLength);
+
+    const tree = buildSidebarSectionTree<TestProject>({
+      config: normalized,
+      projects: [{ key: "local:/leaf", name: "Leaf" }],
+      getProjectKeys: (p) => p.key,
+      expandedById: {},
+    });
+    const rows = flattenSidebarSectionTree(tree);
+    const maxSectionDepth = rows
+      .filter((row) => row.kind === "section")
+      .reduce((max, row) => Math.max(max, row.depth), 0);
+    expect(maxSectionDepth).toBe(SIDEBAR_PROJECT_SECTION_MAX_DEPTH - 1);
+    expect(rows.some((row) => row.kind === "project" && row.project.key === "local:/leaf")).toBe(
+      true,
+    );
+
+    const targets = listSidebarSectionMoveTargets(normalized);
+    expect(targets).toHaveLength(chainLength);
+    expect(Math.max(...targets.map((entry) => entry.depth))).toBe(
+      SIDEBAR_PROJECT_SECTION_MAX_DEPTH - 1,
+    );
+  });
+
+  it("preserves section membership across grouping modes and scratch environment filtering, and cleans alias keys", () => {
+    const repoIdentity = {
+      canonicalKey: "github.com/org/mono",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/org/mono.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "org",
+      name: "mono",
+      displayName: "org/mono",
+      rootPath: "/projects/mono",
+    };
+    const member = {
+      environmentId: EnvironmentId.make("local"),
+      id: ProjectId.make("proj-web"),
+      workspaceRoot: "/projects/mono/apps/web",
+      physicalProjectKey: "local:/projects/mono/apps/web",
+      repositoryIdentity: repoIdentity,
+    };
+
+    let config = addSidebarProjectSection(emptyConfig, {
+      id: "sec-1",
+      name: "Apps",
+      parentId: null,
+    });
+    // Assigned while in repository grouping mode (`github.com/org/mono`)
+    config = assignProjectToSidebarSection(config, "github.com/org/mono", "sec-1");
+
+    // Switching to separate mode still resolves via canonical repository fallback key.
+    const separateLookupKeys = sidebarProjectSectionLookupKeys({
+      projectKey: "local:/projects/mono/apps/web",
+      settingsKey: "local:/projects/mono/apps/web",
+      memberProjects: [member],
+    });
+    expect(resolveProjectSectionId(config, separateLookupKeys)).toBe("sec-1");
+
+    // Moving to root clears old alias keys so it does not snap back into "sec-1".
+    const cleared = assignProjectToSidebarSection(
+      config,
+      "local:/projects/mono/apps/web",
+      null,
+      separateLookupKeys,
+    );
+    expect(cleared.projectSectionByKey).toEqual({});
+    expect(resolveProjectSectionId(cleared, separateLookupKeys)).toBeNull();
+
+    // Scratch project uses stable `\0no-project` storage key across environment filters.
+    const scratchStorageKey = sidebarProjectSectionStorageKey({
+      isScratch: true,
+      projectKey: "\0no-project",
+      settingsKey: "env-a:/scratch",
+    });
+    expect(scratchStorageKey).toBe("\0no-project");
+    const scratchConfig = assignProjectToSidebarSection(config, scratchStorageKey, "sec-1");
+    const filteredScratchLookup = sidebarProjectSectionLookupKeys({
+      isScratch: true,
+      projectKey: "\0no-project",
+      settingsKey: "env-b:/scratch",
+      memberProjects: [
+        {
+          environmentId: EnvironmentId.make("env-b"),
+          id: ProjectId.make("scratch-b"),
+          workspaceRoot: "/scratch",
+          physicalProjectKey: "env-b:/scratch",
+          repositoryIdentity: null,
+          isScratch: true,
+        },
+      ],
+    });
+    expect(resolveProjectSectionId(scratchConfig, filteredScratchLookup)).toBe("sec-1");
+  });
+
+  it("enforces same-section manual/bucket boundaries while allowing cross-section project drops", () => {
+    // Non-manual sort: same-section drop rejected, cross-section drop allowed.
+    expect(
+      canDropProjectOnProjectFolder({
+        hasSections: true,
+        manualProjectOrder: false,
+        draggedProjectKey: "local:/a",
+        targetProjectKey: "local:/b",
+        draggedSectionId: "sec-1",
+        targetSectionId: "sec-1",
+        draggedBucket: "open",
+        targetBucket: "open",
+      }),
+    ).toBe(false);
+    expect(
+      canDropProjectOnProjectFolder({
+        hasSections: true,
+        manualProjectOrder: false,
+        draggedProjectKey: "local:/a",
+        targetProjectKey: "local:/b",
+        draggedSectionId: "sec-1",
+        targetSectionId: null,
+        draggedBucket: "open",
+        targetBucket: "open",
+      }),
+    ).toBe(true);
+
+    // Manual sort, same section: pinned vs open rejected, open vs open allowed.
+    expect(
+      canDropProjectOnProjectFolder({
+        hasSections: true,
+        manualProjectOrder: true,
+        draggedProjectKey: "local:/a",
+        targetProjectKey: "local:/b",
+        draggedSectionId: "sec-1",
+        targetSectionId: "sec-1",
+        draggedBucket: "pinned",
+        targetBucket: "open",
+      }),
+    ).toBe(false);
+    expect(
+      canDropProjectOnProjectFolder({
+        hasSections: true,
+        manualProjectOrder: true,
+        draggedProjectKey: "local:/a",
+        targetProjectKey: "local:/b",
+        draggedSectionId: "sec-1",
+        targetSectionId: "sec-1",
+        draggedBucket: "open",
+        targetBucket: "open",
+      }),
+    ).toBe(true);
   });
 });

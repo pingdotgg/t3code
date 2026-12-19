@@ -12,6 +12,7 @@ import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
+import { canDropProjectOnProjectFolder } from "../../sidebarProjectSections";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -51,15 +52,20 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   depth?: number;
   navigationParent?: string | undefined;
-  allowCrossSectionDrop?: boolean;
+  hasSections?: boolean;
+  manualProjectOrder?: boolean;
+  draggedProjectSectionId?: string | null;
+  sectionId?: string | null;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   isCoordinatorHubActive?: boolean;
+  isSelected?: boolean;
   coordinatorAttention: "attention" | "failed" | null;
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
   onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle?: (group: SidebarProjectSnapshot) => void;
+  onSelect?: (group: SidebarProjectSnapshot) => void;
   onOpenCoordinatorHub?: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -74,19 +80,30 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     group,
     depth = 0,
     navigationParent,
-    allowCrossSectionDrop = false,
+    hasSections = false,
+    manualProjectOrder = false,
+    draggedProjectSectionId = null,
+    sectionId = null,
     collapsed,
     hiddenThreads,
     isCoordinatorHubActive = false,
+    isSelected = false,
     onOpenCoordinatorHub,
   } = props;
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
-    props.onDragProject &&
-    props.draggedProject &&
-    props.draggedProject !== group &&
-    (allowCrossSectionDrop || folderSection(props.draggedProject) === folderSection(group));
+    Boolean(props.onDragProject && props.draggedProject) &&
+    canDropProjectOnProjectFolder({
+      hasSections,
+      manualProjectOrder,
+      draggedProjectKey: props.draggedProject?.projectKey ?? null,
+      targetProjectKey: group.projectKey,
+      draggedSectionId: draggedProjectSectionId,
+      targetSectionId: sectionId,
+      draggedBucket: props.draggedProject ? folderSection(props.draggedProject) : "open",
+      targetBucket: folderSection(group),
+    });
   if (dragOver && !canDrop) setDragOver(false);
   const indentPx = Math.min(depth, 6) * 12;
   const rowId = sidebarFolderRowId(group.projectKey);
@@ -122,8 +139,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-sidebar-row={rowId}
         data-sidebar-parent={navigationParent}
         data-project-folder={group.projectKey}
-        aria-expanded={onOpenCoordinatorHub ? undefined : !collapsed}
+        aria-expanded={onOpenCoordinatorHub || !props.onToggle ? undefined : !collapsed}
         aria-current={isCoordinatorHubActive ? "page" : undefined}
+        aria-pressed={
+          !onOpenCoordinatorHub && !props.onToggle && props.onSelect ? isSelected : undefined
+        }
         draggable={!!props.onDragProject}
         onDragStart={(event) => {
           event.dataTransfer.setData(PROJECT_DRAG_TYPE, "");
@@ -152,9 +172,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           props.onDropProject(group);
         }}
         data-thread-move-over={dragOver ? "" : undefined}
-        onClick={() =>
-          onOpenCoordinatorHub ? onOpenCoordinatorHub(group) : props.onToggle?.(group)
-        }
+        onClick={() => {
+          if (onOpenCoordinatorHub) onOpenCoordinatorHub(group);
+          else if (props.onToggle) props.onToggle(group);
+          else props.onSelect?.(group);
+        }}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -167,7 +189,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           "flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
           onOpenCoordinatorHub && props.onToggle && "pr-8",
           !props.onToggle && "pr-8",
-          isCoordinatorHubActive &&
+          (isCoordinatorHubActive || isSelected) &&
             "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
         )}
       >
@@ -221,7 +243,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </span>
           ) : null}
         </span>
-        {onOpenCoordinatorHub ? null : (
+        {onOpenCoordinatorHub || !props.onToggle ? null : (
           <ChevronDownIcon
             aria-hidden
             className={cn(
