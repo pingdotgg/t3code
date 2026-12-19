@@ -136,6 +136,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  // The gdb frame is offered before the bare paths found earlier on the row, so an overlap check
+  // against only the last accepted link would also keep `/tmp/https://h/p` over the URL.
+  it("drops a path that overlaps a stack frame offered before it", () => {
+    expect(extractTerminalLinks("/tmp/https://h/p #0  main (argc=1) at src/main.c:3")).toEqual([
+      { kind: "url", text: "https://h/p", start: 5, end: 16 },
+      { kind: "path", text: "src/main.c:3", start: 38, end: 50 },
+    ]);
+  });
+
   it("trims trailing punctuation from links", () => {
     const line = "(https://example.com/docs), ./src/main.ts:12.";
     expect(extractTerminalLinks(line)).toEqual([
