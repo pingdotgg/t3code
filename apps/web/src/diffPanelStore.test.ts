@@ -66,11 +66,7 @@ describe("diffPanelStore", () => {
       filePath: "src/app.ts",
     });
     expect(persistWrite).toHaveBeenCalledOnce();
-  });
 
-  it("drops a turn selection once the thread has no turns left", () => {
-    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
-    const store = useDiffPanelStore.getState();
     store.selectBranchBaseRef(ref, "origin/dev");
     store.selectTurn(ref, latestTurnId);
     store.reconcileTurnSelection(ref, []);
