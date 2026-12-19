@@ -129,16 +129,18 @@ it("steers every send while the bot works, whatever the follow-up setting or the
   const { input } = setup("Use staging instead", true);
   const enter = keyEvent("Enter", false);
   const modEnter = { ...enter, [isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey"]: true };
-  for (const [alwaysSteer, plain, opposite] of [
-    [false, "queue", "steer"],
-    [true, "steer", "steer"],
+  for (const [overrides, plain, opposite] of [
+    [{ followUpBehavior: "steer", alwaysSteer: false }, "steer", "queue"],
+    [{ followUpBehavior: "queue", alwaysSteer: true }, "steer", "steer"],
+    [{ followUpBehavior: "steer", alwaysSteer: true }, "steer", "steer"],
+    [{ followUpBehavior: "steer", alwaysSteer: true, canSteer: false }, "queue", "queue"],
   ] as const) {
     const submitComposer = vi.fn();
     const onKey = composerCommandKeyHandler({
       ...input,
+      ...overrides,
       routeKind: "server",
       phase: "running",
-      alwaysSteer,
       submitComposer,
     });
     expect(onKey("Enter", enter)).toBe(true);
