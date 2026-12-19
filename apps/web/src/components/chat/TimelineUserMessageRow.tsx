@@ -604,11 +604,14 @@ export function FoldedMessageHeader(props: {
           "shrink-0 text-muted-foreground",
           props.fitLabel !== true && "max-w-1/2 truncate",
         )}
+        dir={props.fitLabel === true ? undefined : textDirection(props.label)}
       >
         {props.label}
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
+      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
+        {props.summary.normalize("NFC")}
+      </span>
       <ChevronDownIcon
         className={cn(
           "size-3.5 shrink-0 text-muted-foreground transition-transform",
