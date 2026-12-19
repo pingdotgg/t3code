@@ -1329,6 +1329,36 @@ describe("RpcSessionFactory", () => {
   );
 
   it.effect(
+    "shares one idle ping burst across environments and skips a socket heard just now",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const open = Effect.fn("open")(function* (index: number) {
+          const session = yield* factory.connect(PREPARED);
+          const ready = yield* Effect.forkChild(session.ready);
+          const socket = yield* awaitSocket(sockets, index);
+          socket.open();
+          yield* completeInitialConfig(socket);
+          yield* Fiber.join(ready);
+          yield* TestClock.adjust(0);
+          return () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}').length;
+        });
+        const first = yield* open(0);
+        yield* TestClock.adjust("4 seconds");
+        const second = yield* open(1);
+        yield* TestClock.adjust("5500 millis");
+        const third = yield* open(2);
+        expect([first(), second(), third()]).toEqual([0, 0, 0]);
+
+        yield* TestClock.adjust("500 millis");
+        expect([first(), second(), third()]).toEqual([1, 1, 0]);
+
+        yield* TestClock.adjust("9500 millis");
+        expect(third()).toBe(1);
+      }),
+  );
+
+  it.effect(
     "coalesces count-windowed stream Acks when wsAckWindow is advertised while keeping byte-windowed terminal streams 1-for-1",
     () =>
       Effect.gen(function* () {
