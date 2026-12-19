@@ -700,7 +700,11 @@ const make = Effect.gen(function* () {
       http
         .execute(
           HttpClientRequest.get(
-            guestUrl("stream", shareId, "&compactTurnItems=1&dedupeBodies=1&compactIds=1"),
+            guestUrl(
+              "stream",
+              shareId,
+              "&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1",
+            ),
           ),
         )
         .pipe(
@@ -746,14 +750,10 @@ const make = Effect.gen(function* () {
   // The project reads come from the root's shells (`makeShellReads`).
   const api: Omit<OnboardingApi["Service"], "projectAt" | "awaitProject"> = {
     guestSession: Effect.fn("OnboardingApi.guestSession")(function* (shareId: GuestShareId) {
+      // Offline, an invite still needs the name form.
       return yield* http.execute(HttpClientRequest.get(guestUrl("session", shareId))).pipe(
         Effect.as(true),
-        Effect.catch((error) =>
-          Effect.succeed(
-            // Offline: the stream says what it finds once the network is back.
-            !(error instanceof HttpClientError.HttpClientError && error.response !== undefined),
-          ),
-        ),
+        Effect.orElseSucceed(() => false),
       );
     }),
     guestRedeem: Effect.fn("OnboardingApi.guestRedeem")(function* (input: {
@@ -779,7 +779,7 @@ const make = Effect.gen(function* () {
       const response = yield* http
         .execute(
           HttpClientRequest.get(
-            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}&compactIds=1`,
+            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}&compactIds=1&compactItemBodies=1`,
           ),
         )
         .pipe(Effect.catchTags({ HttpClientError: (error) => guestFailure("history", error) }));
