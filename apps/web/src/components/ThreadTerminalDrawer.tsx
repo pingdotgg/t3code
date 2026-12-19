@@ -50,7 +50,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -1534,31 +1534,22 @@ function TerminalActionButton({
   disabled,
 }: TerminalActionButtonProps) {
   return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        render={
-          <button
-            type="button"
-            className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
-            onClick={disabled ? undefined : onClick}
-            aria-label={label}
-            aria-disabled={disabled}
-          />
-        }
-      >
-        {children}
-      </PopoverTrigger>
-      <PopoverPopup
-        tooltipStyle
-        side="bottom"
-        sideOffset={6}
-        align="center"
-        className="pointer-events-none select-none"
-      >
-        {label}
-      </PopoverPopup>
-    </Popover>
+    <SharedTooltipTrigger
+      label={label}
+      side="bottom"
+      sideOffset={6}
+      render={
+        <button
+          type="button"
+          className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
+          onClick={disabled ? undefined : onClick}
+          aria-label={label}
+          aria-disabled={disabled}
+        />
+      }
+    >
+      {children}
+    </SharedTooltipTrigger>
   );
 }
 
