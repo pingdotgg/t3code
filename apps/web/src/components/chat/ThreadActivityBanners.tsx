@@ -151,6 +151,8 @@ export function goalNowItem(
         </PopoverTrigger>
         <PopoverPopup
           side="top"
+          // A long objective would otherwise flip beside the line and overflow the window.
+          collisionAvoidance={{ fallbackAxisSide: "none" }}
           width="md"
           padding="compact"
           aria-label={resolve(msg("Goal objective"))}
