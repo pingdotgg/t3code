@@ -170,6 +170,13 @@ export function useEnvironmentMachines() {
   return useAtomValue(environmentSummaries.machineByIdAtom);
 }
 
+export function useEnvironmentMachine(environmentId: EnvironmentId) {
+  return useAtomValue(
+    environmentSummaries.machineByIdAtom,
+    (machines) => machines.get(environmentId) ?? "server",
+  );
+}
+
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
 }
