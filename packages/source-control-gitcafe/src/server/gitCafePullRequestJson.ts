@@ -9,7 +9,7 @@ import {
   TrimmedNonEmptyString,
   type PullRequestActor,
   type PullRequestCheck,
-  type PullRequestChecksState,
+  type PullRequestChecksRollup,
   type PullRequestComment,
   type PullRequestReaction,
   type PullRequestReactionContent,
@@ -722,9 +722,10 @@ export function toChecks(checks: typeof GitCafeChecks.Type): ReadonlyArray<PullR
 
 export function checksStateOf(
   checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
+): PullRequestChecksRollup | null {
   const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+  if (statuses.has("failure")) return "failing";
+  if (statuses.has("cancelled")) return "cancelled";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
   return statuses.has("success") ? "passing" : null;
 }

@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import { pullRequestChecksRollup, type ThreadPullRequestLink } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
@@ -69,8 +69,8 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
   const open = snapshot === null || snapshot.state === "open";
-  const checks =
-    open && snapshot?.checksState ? pullRequestChecksStatus(snapshot.checksState) : null;
+  const rollup = open && snapshot ? pullRequestChecksRollup(snapshot) : null;
+  const checks = rollup ? pullRequestChecksStatus(rollup) : null;
   const review =
     open && snapshot?.reviewDecision
       ? pullRequestListReviewStatus(
@@ -120,11 +120,13 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
         watching ? gt`watching` : undefined,
         checks === null
           ? undefined
-          : snapshot?.checksState === "passing"
+          : rollup === "passing"
             ? gt`checks passing`
-            : snapshot?.checksState === "failing"
+            : rollup === "failing"
               ? gt`checks failing`
-              : gt`checks pending`,
+              : rollup === "cancelled"
+                ? gt`checks cancelled`
+                : gt`checks pending`,
         review?.accessibleLabel,
       ]
         .filter(Boolean)

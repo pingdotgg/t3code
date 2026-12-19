@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   ProjectId,
   type PullRequestActivity,
+  type PullRequestCheck,
   type PullRequestComment,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -30,6 +31,8 @@ import {
 } from "./pullRequestList.ts";
 import {
   canPerformPullRequestAction,
+  pullRequestChecksSummary,
+  pullRequestListChecks,
   pullRequestReviewSummary,
   resolveMergeMethod,
 } from "./pullRequestPresentation.ts";
@@ -342,5 +345,31 @@ describe("pull request actions", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});
+
+describe("cancelled checks", () => {
+  const check = (status: PullRequestCheck["status"]): PullRequestCheck => ({
+    name: "ci",
+    status,
+    description: null,
+    url: null,
+  });
+
+  it("shows a list row's cancelled rollup as cancelled, where older clients read failing", () => {
+    expect(pullRequestListChecks({ checksState: "failing", checksCancelled: true })).toEqual({
+      icon: "minus",
+      tone: "muted",
+    });
+    expect(pullRequestListChecks({ checksState: "failing" })?.tone).toBe("danger");
+  });
+
+  it("counts cancelled checks apart from failed ones in the overview", () => {
+    expect(pullRequestChecksSummary([check("success"), check("cancelled")], mSource)).toMatchObject(
+      { title: "1 check cancelled", tone: "muted" },
+    );
+    expect(pullRequestChecksSummary([check("failure"), check("cancelled")], mSource)).toMatchObject(
+      { title: "1 check failing", tone: "danger" },
+    );
   });
 });

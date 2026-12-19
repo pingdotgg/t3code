@@ -1,7 +1,7 @@
 import type {
   PullRequestCheck,
   PullRequestCheckStatus,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -57,9 +57,10 @@ function isAtLeastAsNew(
 
 export function rollupCheckStatuses(
   statuses: ReadonlyArray<PullRequestCheckStatus>,
-): PullRequestChecksState | null {
+): PullRequestChecksRollup | null {
   if (statuses.length === 0) return null;
-  if (statuses.includes("failure") || statuses.includes("cancelled")) return "failing";
+  if (statuses.includes("failure")) return "failing";
+  if (statuses.includes("cancelled")) return "cancelled";
   if (statuses.includes("pending") || statuses.includes("action-required")) return "pending";
   return statuses.includes("success") ? "passing" : null;
 }

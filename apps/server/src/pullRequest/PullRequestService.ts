@@ -81,6 +81,7 @@ import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
   type ThreadPullRequestKey,
+  pullRequestChecksRollupFields,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
@@ -1723,7 +1724,8 @@ const make = Effect.gen(function* () {
           : item.reviewDecision === filters.review)) &&
       (filters.checks === undefined ||
         item.checksState === undefined ||
-        item.checksState === filters.checks) &&
+        (item.checksState !== null &&
+          pullRequestChecksRollupFields(item.checksState).checksState === filters.checks)) &&
       (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
       (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
       (filters.author === undefined ||
@@ -1766,7 +1768,7 @@ const make = Effect.gen(function* () {
       observedAt: input.observedAt,
       ...(input.item.checksState === undefined || input.item.checksState === null
         ? {}
-        : { checksState: input.item.checksState }),
+        : pullRequestChecksRollupFields(input.item.checksState)),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
         input.item.author?.login.toLowerCase() !== viewer &&
@@ -2284,7 +2286,11 @@ const make = Effect.gen(function* () {
     ...(changeRequest.reviewDecision === undefined
       ? {}
       : { reviewDecision: changeRequest.reviewDecision }),
-    ...(changeRequest.checksState === undefined ? {} : { checksState: changeRequest.checksState }),
+    ...(changeRequest.checksState === undefined
+      ? {}
+      : changeRequest.checksState === null
+        ? { checksState: null }
+        : pullRequestChecksRollupFields(changeRequest.checksState)),
     ...(changeRequest.mergeability === undefined
       ? {}
       : { mergeability: changeRequest.mergeability }),

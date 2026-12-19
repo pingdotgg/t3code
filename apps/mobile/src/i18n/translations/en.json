@@ -1533,6 +1533,7 @@
   "c269e209043238c5": "Show more",
   "9ff8fea51677383d": "Checks completed",
   "157fff4c984665e4": "Checks failing",
+  "f91dca795a2985f4": "Checks cancelled",
   "e4069c27c3532b77": "Checks running",
   "27e71ebb36b13ff4": "Checks",
   "ce1b5bbd4fb7b003": "Reviews",
@@ -1925,6 +1926,13 @@
         "one": [["count"], " pending"],
         "other": [["count"], " pending"]
       }
+    ]
+  ],
+  "d33e58d2f0120af7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " check cancelled"], "other": [["count"], " checks cancelled"] }
     ]
   ],
   "6ec90227c1607200": "All checks passed",
@@ -11583,6 +11591,7 @@
   "00fc5b2c45e1e66c": "Failing checks",
   "02a2c1ebc7233b0e": "checks passing",
   "4456903b0fe7a3e5": "checks failing",
+  "abb19e368dc660ad": "checks cancelled",
   "1ccdf4fc5e883bf8": "checks pending",
   "5c1d2b6a4c2adc66": "Checks passing",
   "0ebc3a7fd7185e43": "Checks pending",

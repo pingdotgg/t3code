@@ -9,7 +9,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId, ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  pullRequestChecksRollup,
+  type EnvironmentId,
+  type ThreadId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
@@ -361,8 +366,8 @@ function WatchRow({
   const gt = useGT();
   const pr = link.snapshot;
   const state = pr ? pullRequestStatus(pr, m) : null;
-  const checks =
-    pr?.state === "open" && pr.checksState ? pullRequestChecksStatus(pr.checksState) : null;
+  const rollup = pr?.state === "open" ? pullRequestChecksRollup(pr) : null;
+  const checks = rollup ? pullRequestChecksStatus(rollup) : null;
   const conflict = pr ? pullRequestConflict(pr, m) : null;
   const review =
     pr?.state === "open" && pr.reviewDecision
@@ -385,11 +390,13 @@ function WatchRow({
         conflict?.label,
         review?.accessibleLabel,
         checks
-          ? pr?.checksState === "passing"
+          ? rollup === "passing"
             ? gt`checks passing`
-            : pr?.checksState === "failing"
+            : rollup === "failing"
               ? gt`checks failing`
-              : gt`checks pending`
+              : rollup === "cancelled"
+                ? gt`checks cancelled`
+                : gt`checks pending`
           : null,
       ]
         .filter(Boolean)

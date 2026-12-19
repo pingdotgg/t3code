@@ -1,4 +1,4 @@
-import type { PullRequestAction } from "@t3tools/contracts";
+import { pullRequestChecksRollup, type PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -97,10 +97,11 @@ function PullRequestRowStatusWord({
  */
 function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
   if (entry.state !== "open") return null;
+  const rollup = pullRequestChecksRollup(entry);
   const checks = (label: ReactNode) =>
-    entry.checksState === undefined ? null : (
+    rollup === null ? null : (
       <PullRequestChecksPopover
-        checksState={entry.checksState}
+        checksState={rollup}
         environmentId={entry.environmentId}
         reference={{
           ...pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() }),
@@ -109,7 +110,8 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
         label={<span className="truncate">{label}</span>}
       />
     );
-  if (entry.checksState === "failing") return checks(<T>Checks failing</T>);
+  if (rollup === "failing") return checks(<T>Checks failing</T>);
+  if (rollup === "cancelled") return checks(<T>Checks cancelled</T>);
   // A draft's conflict outranks the draft here; the shared resolver hides it for other callers.
   const conflict = resolvePullRequestConflict({ ...entry, isDraft: false }, resolve);
   if (conflict) {
@@ -147,7 +149,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
       </PullRequestRowStatusWord>
     );
   }
-  if (entry.checksState === "pending") return checks(<T>Checks running</T>);
+  if (rollup === "pending") return checks(<T>Checks running</T>);
   if (review && entry.reviewDecision === "review-required") {
     return (
       <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>

@@ -1019,10 +1019,104 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("reads a failing rollup that holds only cancelled checks as cancelled", () =>
+    Effect.gen(function* () {
+      const pullRequest = (number: number) => ({
+        number,
+        id: `PR_${number}`,
+        title: `Pull request ${number}`,
+        url: `https://github.com/acme/web/pull/${number}`,
+        author: null,
+        baseRefName: "main",
+        headRefName: `feat/${number}`,
+        state: "OPEN",
+        isDraft: false,
+        mergeable: "MERGEABLE",
+        reviewDecision: null,
+        latestReviews: { nodes: [] },
+        additions: 1,
+        deletions: 0,
+        changedFiles: 1,
+        updatedAt: "2026-08-24T12:34:56.000Z",
+        mergedAt: null,
+        closedAt: null,
+        commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] },
+        stack: null,
+        stackEntry: null,
+      });
+      const counts = (id: string, runs: Record<string, number>) => ({
+        __typename: "PullRequest",
+        id,
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  contexts: {
+                    checkRunCountsByState: Object.entries(runs).map(([state, count]) => ({
+                      state,
+                      count,
+                    })),
+                    statusContextCountsByState: [],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  _0_repository: { pullRequest: pullRequest(7) },
+                  _1_repository: { pullRequest: pullRequest(8) },
+                },
+              }),
+            ),
+          ),
+        )
+        .mockReturnValue(
+          Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  nodes: [
+                    counts("PR_7", { CANCELLED: 19, SKIPPED: 5, SUCCESS: 1 }),
+                    counts("PR_8", { CANCELLED: 1, FAILURE: 1 }),
+                  ],
+                },
+              }),
+            ),
+          ),
+        );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const reads = yield* Effect.forEach(
+        [7, 8],
+        (number) =>
+          cli.getPullRequestSummary({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            number,
+          }),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const [seven, eight] = yield* Fiber.join(reads);
+
+      assert.deepStrictEqual([seven?.checksState, eight?.checksState], ["cancelled", "failing"]);
+    }),
+  );
+
   it.effect("reads linked pull requests on one host together, filed back by position", () =>
     Effect.gen(function* () {
       const node = (number: number) => ({
         number,
+        id: `PR_${number}`,
         title: `Pull request ${number}`,
         url: `https://github.com/acme/web/pull/${number}`,
         author: {
@@ -1156,7 +1250,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
   it.effect("sends Enterprise Server no pull request stack fields", () =>
     Effect.gen(function* () {
       const host = "ghe.example.com";
-      const summarized = coreResponse({ latestReviews: { nodes: [] } }).data.repository;
+      const summarized = coreResponse({ id: "PR_7", latestReviews: { nodes: [] } }).data.repository;
       mockedExecute
         // An empty first search sends the listing on to the repository's own list.
         .mockReturnValueOnce(Effect.succeed(emptySearch()))
@@ -1212,6 +1306,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   _0_repository: { pullRequest: null },
                   _1_repository: {
                     pullRequest: {
+                      id: "PR_8",
                       number: 8,
                       title: "Still here",
                       url: "https://github.com/acme/web/pull/8",

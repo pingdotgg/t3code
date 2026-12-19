@@ -52,6 +52,29 @@ export type PullRequestListFilters = typeof PullRequestListFilters.Type;
 export const PullRequestChecksState = Schema.Literals(["passing", "failing", "pending"]);
 export type PullRequestChecksState = typeof PullRequestChecksState.Type;
 
+/**
+ * A rollup that tells cancellation from failure. It travels as `failing` plus `checksCancelled`
+ * because clients that predate the flag refuse a state they do not know.
+ */
+export type PullRequestChecksRollup = PullRequestChecksState | "cancelled";
+
+export function pullRequestChecksRollup(entry: {
+  readonly checksState?: PullRequestChecksState | null | undefined;
+  readonly checksCancelled?: boolean | undefined;
+}): PullRequestChecksRollup | null {
+  const state = entry.checksState ?? null;
+  return state === "failing" && entry.checksCancelled === true ? "cancelled" : state;
+}
+
+export function pullRequestChecksRollupFields(rollup: PullRequestChecksRollup): {
+  readonly checksState: PullRequestChecksState;
+  readonly checksCancelled?: true;
+} {
+  return rollup === "cancelled"
+    ? { checksState: "failing", checksCancelled: true }
+    : { checksState: rollup };
+}
+
 export const PullRequestMergeability = Schema.Literals(["mergeable", "conflicting", "unknown"]);
 export type PullRequestMergeability = typeof PullRequestMergeability.Type;
 
@@ -400,6 +423,8 @@ export const PullRequestListEntry = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
+  /** With `failing`: nothing failed, and at least one check was cancelled. */
+  checksCancelled: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
 });
@@ -590,6 +615,7 @@ export const PullRequestSummary = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  checksCancelled: Schema.optional(Schema.Boolean),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Null when the host says the pull request is in no stack; absent when the read did not ask. */

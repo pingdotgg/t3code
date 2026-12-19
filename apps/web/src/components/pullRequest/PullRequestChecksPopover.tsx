@@ -2,7 +2,7 @@ import type * as React from "react";
 import type {
   EnvironmentId,
   PullRequestCheck,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -154,7 +154,7 @@ export function PullRequestChecksPopover({
   className,
   render,
 }: {
-  checksState: PullRequestChecksState;
+  checksState: PullRequestChecksRollup;
   checks?: ReadonlyArray<PullRequestCheck>;
   stale?: boolean;
   environmentId?: EnvironmentId;

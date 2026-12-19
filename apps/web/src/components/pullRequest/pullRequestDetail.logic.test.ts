@@ -22,6 +22,7 @@ import {
 
 import {
   buildAddSelectionToAgentHandoff,
+  describePullRequestChecks,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
@@ -945,6 +946,13 @@ describe("the compact row's single action slot", () => {
         openDetail({ checks: [check("failure"), check("pending")] }),
       ),
     ).toBe("fix");
+  });
+
+  it("offers neither a fix nor a merge when checks were only cancelled", () => {
+    const checks = [check("success"), check("cancelled")];
+    expect(resolveThreadPanelPullRequestAction(openDetail({ checks }))).toBeNull();
+    expect(describePullRequestChecks(checks)).toBe("1 of 2 cancelled");
+    expect(describePullRequestChecks([...checks, check("failure")])).toBe("1 of 3 failing");
   });
 });
 

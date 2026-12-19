@@ -15426,6 +15426,8 @@
   "d9d94f6262580527": [["actionRequired"], " sur ", ["total"], " en attente d’action"],
   "e9b143ff56fcc911": [["failed"], " en échec"],
   "65188586054eb059": [["failed"], " sur ", ["total"], " en échec"],
+  "7be2ab9542691991": [["cancelled"], " annulées"],
+  "97fc7f2efb7d84db": [["cancelled"], " sur ", ["total"], " annulées"],
   "6ec90227c1607200": "Tous les checks sont passés",
   "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " réussis"],
   "e8e00a75a64613fd": [
@@ -15498,8 +15500,10 @@
   "0b232608131cc08f": "En attente d’approbation",
   "573791b020560b33": "Tous les checks sont passés",
   "0e5132973ebc16b0": "Certains checks ont échoué",
+  "2c93a9a4e7b1c0ce": "Certains checks ont été annulés",
   "9aac6b5a4c32e535": "Certains checks ne sont pas encore terminés",
   "f123603fdca4349c": "Vérifications en échec",
+  "a90f6d32c41fe5d0": "Vérifications annulées",
   "f73f0112ae73e143": "Votre revue",
   "a96d64f451f486ff": "Vérifications en cours",
   "c4da46c1c7f9360f": "Revue requise",
@@ -15538,6 +15542,9 @@
         "other": [["count"], " en cours"]
       }
     ]
+  ],
+  "21a4c8cfb4a84040": [
+    ["count", "plural", { "one": [["count"], " annulée"], "other": [["count"], " annulées"] }]
   ],
   "343cc712edff0d9a": [
     [

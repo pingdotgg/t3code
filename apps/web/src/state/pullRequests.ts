@@ -27,7 +27,9 @@ import {
   PullRequestUnavailableError,
   type EnvironmentId,
   type ProjectId,
-  type PullRequestChecksState,
+  pullRequestChecksRollup,
+  pullRequestChecksRollupFields,
+  type PullRequestChecksRollup,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
   type PullRequestFilterOptionsInput,
@@ -109,6 +111,7 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
     author: entry.author,
     ...(entry.reviewDecision === undefined ? {} : { reviewDecision: entry.reviewDecision }),
     ...(entry.checksState === undefined ? {} : { checksState: entry.checksState }),
+    ...(entry.checksCancelled === undefined ? {} : { checksCancelled: entry.checksCancelled }),
     mergeability: entry.mergeability,
   };
 }
@@ -196,16 +199,24 @@ export function newestPullRequestObservation(
         incoming.summary.reviewDecision === undefined
           ? current.summary.reviewDecision
           : incoming.summary.reviewDecision,
-      checksState:
-        incoming.summary.checksState === undefined
-          ? current.summary.checksState
-          : incoming.summary.checksState,
+      ...(incoming.summary.checksState === undefined
+        ? {
+            checksState: current.summary.checksState,
+            checksCancelled: current.summary.checksCancelled,
+          }
+        : {}),
     },
   };
 }
 
+/** Both wire fields, so a rollup laid over a summary also clears a flag it no longer has. */
+const checksRollupFields = (rollup: PullRequestChecksRollup | null) =>
+  rollup === null
+    ? { checksState: null, checksCancelled: false }
+    : { checksCancelled: false, ...pullRequestChecksRollupFields(rollup) };
+
 export interface ObservedPullRequestChecks {
-  readonly checksState: PullRequestChecksState | null;
+  readonly checksState: PullRequestChecksRollup | null;
   /** Server read time, when the server reports one. */
   readonly readAt: number | undefined;
   /** Client arrival time. */
@@ -271,11 +282,10 @@ export function observePullRequestMetadata(
 ): PullRequestObservations {
   const metadata = newestPullRequestObservation(current.metadata, incoming);
   const next = metadata === current.metadata ? current : { ...current, metadata };
-  const { checksState } = incoming.summary;
-  return checksState === undefined
+  return incoming.summary.checksState === undefined
     ? next
     : observePullRequestChecks(next, {
-        checksState,
+        checksState: pullRequestChecksRollup(incoming.summary),
         readAt: incoming.summary.observedAt,
         observedAt: incoming.observedAt,
       });
@@ -294,8 +304,8 @@ export function observedPullRequestSummary(
   if (metadata === null) return null;
   if (checks === null) return metadata.summary;
   const cached = summariesWithChecks.get(metadata.summary);
-  if (cached?.checksState === checks.checksState) return cached;
-  const summary = { ...metadata.summary, checksState: checks.checksState };
+  if (cached !== undefined && pullRequestChecksRollup(cached) === checks.checksState) return cached;
+  const summary = { ...metadata.summary, ...checksRollupFields(checks.checksState) };
   summariesWithChecks.set(metadata.summary, summary);
   return summary;
 }
@@ -547,7 +557,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        { ...detail, checksState: pullRequestChecksState(detail.checks) },
+        { ...detail, ...checksRollupFields(pullRequestChecksState(detail.checks)) },
         at,
       );
     }),

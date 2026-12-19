@@ -11,7 +11,7 @@ import type {
   PullRequestPreview,
   PullRequestCheck,
   PullRequestCheckStatus,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestComment,
   PullRequestCommit,
   PullRequestFileViewedState,
@@ -47,6 +47,7 @@ import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
+  PullRequestCheckCounts,
   PullRequestSummaryFields,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
@@ -388,7 +389,7 @@ export interface GitHubPullRequestListItem {
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
-  readonly checksState: PullRequestChecksState | null;
+  readonly checksState: PullRequestChecksRollup | null;
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
@@ -737,7 +738,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
 
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
-): PullRequestChecksState | null {
+): PullRequestChecksRollup | null {
   return rollupCheckStatuses([
     ...toChecks(raw).map((check) => check.status),
     ...(raw ?? []).filter(isNamelessCheck).map((check) => toCheckStatus(check)),
@@ -995,6 +996,28 @@ function rollupStates(commits: {
   });
 }
 
+const FAILED_CHECK_STATES = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"]);
+
+/** Node ids of the pull requests whose failing rollup holds cancellations and no failure. */
+export function cancelledOnlyNodeIds(result: PullRequestCheckCounts.Result): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const node of result.nodes) {
+    if (node?.__typename !== "PullRequest") continue;
+    const contexts = nodesOf(node.commits)[0]?.commit.statusCheckRollup?.contexts;
+    const counts = [
+      ...(contexts?.checkRunCountsByState ?? []),
+      ...(contexts?.statusContextCountsByState ?? []),
+    ].filter(({ count }) => count > 0);
+    if (
+      counts.some(({ state }) => state === "CANCELLED") &&
+      !counts.some(({ state }) => FAILED_CHECK_STATES.has(state))
+    ) {
+      ids.add(node.id);
+    }
+  }
+  return ids;
+}
+
 export interface GitHubPullRequestSearchItem extends GitHubPullRequestListItem {
   readonly repository: string;
 }
@@ -1034,6 +1057,7 @@ export function pullRequestLookup(changeRequest: {
 }
 
 export interface GitHubPullRequestSummary {
+  readonly nodeId: string;
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -1049,7 +1073,7 @@ export interface GitHubPullRequestSummary {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewDecision: PullRequestReviewDecision | null;
-  readonly checksState: PullRequestChecksState | null;
+  readonly checksState: PullRequestChecksRollup | null;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
@@ -1059,6 +1083,7 @@ export function toPullRequestSummary(
   pr: PullRequestSummaryFields & Parameters<typeof toStackMembership>[0],
 ): GitHubPullRequestSummary {
   return {
+    nodeId: pr.id,
     number: pr.number,
     title: pr.title,
     url: pr.url,
@@ -1416,7 +1441,7 @@ export function toPullRequestCheckContextsPage(
 
 export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubCheckContext>): {
   readonly checks: ReadonlyArray<PullRequestCheck>;
-  readonly checksState: PullRequestChecksState | null;
+  readonly checksState: PullRequestChecksRollup | null;
 } {
   return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
 }

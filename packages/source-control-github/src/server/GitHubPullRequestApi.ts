@@ -12,6 +12,7 @@ import {
   type GitHubStackBranchedError,
   type GitHubStackTooTallError,
 } from "./githubStackLink.ts";
+import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -42,6 +43,7 @@ import {
   type PullRequestInvolvement,
   type PullRequestListFilters,
   type PullRequestListState,
+  type PullRequestChecksRollup,
   type PullRequestMergeCapabilities,
   type PullRequestOmittedFileStat,
   type PullRequestReactionContent,
@@ -63,7 +65,7 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import {
   PullRequestBatchesGraphQLGroup,
-  type NodesPullRequest,
+  type PullRequestMergeabilityNodesPullRequest as NodesPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
   PullRequestMutationsGraphQLGroup,
@@ -83,6 +85,7 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   applyPullRequestMergeRules,
+  cancelledOnlyNodeIds,
   buildReviewSubmission,
   buildReviewerRequest,
   decodeCommitFilesJson,
@@ -524,6 +527,7 @@ const PULL_REQUEST_FALLBACK_MAX_ROWS = 1_000;
 const DIFF_FILES_PAGE_SIZE = 30;
 const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
+const NODES_PER_REQUEST = 100;
 
 const NODE_ID_CACHE_CAPACITY = 128;
 
@@ -1121,6 +1125,7 @@ function matchesFilters(
       (filters.review === "none"
         ? item.reviewDecision === null
         : item.reviewDecision === filters.review)) &&
+    // Runs before cancelled rollups are told apart, so a cancelled row still matches `failing`.
     (filters.checks === undefined || item.checksState === filters.checks) &&
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
@@ -2149,6 +2154,47 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // GitHub's rollup state reports a cancelled run as a failure; its per-state counts tell the two
+  // apart. A row whose counts cannot be read keeps the state GitHub gave it.
+  const tellCancelledChecks = <
+    Item extends {
+      readonly nodeId?: string;
+      readonly checksState: PullRequestChecksRollup | null;
+    },
+  >(
+    input: { readonly cwd: string; readonly host: string },
+    items: ReadonlyArray<Item>,
+  ): Effect.Effect<ReadonlyArray<Item>> => {
+    const ids = items.flatMap((item) =>
+      item.checksState === "failing" && item.nodeId !== undefined ? [item.nodeId] : [],
+    );
+    if (ids.length === 0) return Effect.succeed(items);
+    return Effect.forEach(
+      Arr.chunksOf(ids, NODES_PER_REQUEST),
+      (chunk) =>
+        client.PullRequestCheckCounts({ ids: chunk }, { partial: true }).pipe(
+          graphql({ ...input, operation: "listPullRequestCheckCounts" }),
+          Effect.map(({ data }) => cancelledOnlyNodeIds(data)),
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map((cancelled) =>
+        items.map((item) =>
+          item.nodeId !== undefined && cancelled.some((ids) => ids.has(item.nodeId!))
+            ? { ...item, checksState: "cancelled" as const }
+            : item,
+        ),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Pull request check counts read failed", {
+          operation: "listPullRequestCheckCounts",
+          host: input.host,
+          error: error._tag,
+        }).pipe(Effect.as(items)),
+      ),
+    );
+  };
+
   // Batch by host/credential; isolate missing PRs.
   const summaryResolver = GraphQLResolver.aliased(client.PullRequestSummary, {
     batchKey: GitHubGraphQlClient.batchKey,
@@ -2185,7 +2231,9 @@ export const make = Effect.gen(function* () {
           ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
-      return toPullRequestSummary(pullRequest);
+      const summary = toPullRequestSummary(pullRequest);
+      const [told = summary] = yield* tellCancelledChecks(input, [summary]);
+      return told;
     },
     (effect, input) =>
       effect.pipe((effect) =>
@@ -2360,6 +2408,11 @@ export const make = Effect.gen(function* () {
               Effect.map((items) => ({ ...batch, items })),
             ),
         ),
+        Effect.flatMap((batch) =>
+          tellCancelledChecks(input, batch.items).pipe(
+            Effect.map((items) => ({ ...batch, items })),
+          ),
+        ),
       );
       // GitHub answers a private repository the token cannot see as missing, and its error names
       // the credential that request carried. A personal credential is pinned for the whole
@@ -2437,7 +2490,7 @@ export const make = Effect.gen(function* () {
           !seenAt.has(`${item.repository.trim().toLowerCase()}#${item.number}`),
       );
       return {
-        items: items.slice(0, input.limit),
+        items: yield* tellCancelledChecks(input, items.slice(0, input.limit)),
         truncated:
           truncated || endedShort || rawCount - (rawItems.length - items.length) > input.limit,
       };

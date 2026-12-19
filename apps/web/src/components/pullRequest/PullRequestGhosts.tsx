@@ -1,4 +1,9 @@
-import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  pullRequestChecksRollup,
+  type PullRequestListEntry,
+  type PullRequestSummary,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { textDirection } from "~/textDirection";
 import {
   ArrowLeftIcon,
@@ -144,9 +149,10 @@ export function PullRequestDetailGhost({
       )
     : null;
   // Passing list rollups can omit workflows awaiting approval; wait for detail.
+  const seedChecks = seed ? pullRequestChecksRollup(seed) : null;
   const checksPresentation =
-    seed?.checksState === "failing" || seed?.checksState === "pending"
-      ? pullRequestChecksStatePresentation(seed.checksState, resolve)
+    seedChecks !== null && seedChecks !== "passing"
+      ? pullRequestChecksStatePresentation(seedChecks, resolve)
       : null;
   const checkout = checkoutCommand ?? null;
   const changedFiles = summary?.changedFiles ?? null;

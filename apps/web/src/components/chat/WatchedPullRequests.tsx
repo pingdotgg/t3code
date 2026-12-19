@@ -206,7 +206,12 @@ export function WatchedPullRequests({
   const ranked = rows
     .map((row, i) => {
       const pr = row.link ? watchDetails(row.link, summaries[i] ?? null) : null;
-      return { ...row, pr, priority: pr ? pullRequestAuthorPriority(pr) : Infinity };
+      // A cancelled rollup ranks where it travels: with the failing ones.
+      const ranked = pr && {
+        ...pr,
+        checksState: pr.checksState === "cancelled" ? ("failing" as const) : pr.checksState,
+      };
+      return { ...row, pr, priority: ranked ? pullRequestAuthorPriority(ranked) : Infinity };
     })
     .sort((a, b) => a.priority - b.priority);
   const showRepository = new Set(rows.map((row) => row.link?.repository)).size > 1;

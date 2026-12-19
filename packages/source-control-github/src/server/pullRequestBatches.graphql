@@ -2,6 +2,7 @@
 # pull request, so a batch is one request and a missing pull request fails only its own slice.
 
 fragment PullRequestSummaryFields on PullRequest {
+  id
   number
   title
   url
@@ -79,6 +80,34 @@ query PullRequestMergeability($ids: [ID!]!) {
       updatedAt
       headRefName
       baseRefName
+    }
+  }
+}
+
+# The rollup `state` a row carries reports a cancelled run as FAILURE. These counts tell the two
+# apart, read only for rows that state calls failing: a credential may be refused `contexts`.
+query PullRequestCheckCounts($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts {
+                checkRunCountsByState {
+                  state
+                  count
+                }
+                statusContextCountsByState {
+                  state
+                  count
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -11,7 +11,7 @@ import type {
   PullRequestActor,
   PullRequestCheck,
   PullRequestCheckStatus,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestMergeability,
   PullRequestState,
 } from "@t3tools/contracts";
@@ -343,17 +343,11 @@ export function originCheck(
 
 export function checksState(
   checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
+): PullRequestChecksRollup | null {
   if (checks.length === 0) return null;
-  if (
-    checks.some(
-      (check) =>
-        check.status === "failure" ||
-        check.status === "cancelled" ||
-        check.status === "action-required",
-    )
-  )
+  if (checks.some((check) => check.status === "failure" || check.status === "action-required"))
     return "failing";
+  if (checks.some((check) => check.status === "cancelled")) return "cancelled";
   if (checks.some((check) => check.status === "pending")) return "pending";
   return "passing";
 }

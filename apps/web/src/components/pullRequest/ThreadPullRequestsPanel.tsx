@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type {
+  PullRequestChecksRollup,
   PullRequestRef,
   EnvironmentId,
   PullRequestSummary,
@@ -115,11 +116,7 @@ const LINKED_SORT_OPTIONS = [
   },
 ] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<LinkedPullRequestSort>>>;
 
-function ChecksGlyph({
-  state,
-}: {
-  state: NonNullable<ThreadPullRequestLink["snapshot"]>["checksState"] & string;
-}) {
+function ChecksGlyph({ state }: { state: PullRequestChecksRollup }) {
   const resolve = useMessages();
   const presentation = pullRequestChecksStatePresentation(state, resolve);
   return (

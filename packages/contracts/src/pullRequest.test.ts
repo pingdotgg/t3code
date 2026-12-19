@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  pullRequestChecksRollup,
+  pullRequestChecksRollupFields,
   type PullRequestDetail,
   PullRequestListResult,
   resolvePullRequestAuthorFilter,
@@ -82,6 +84,16 @@ describe("PullRequestListResult", () => {
     const decoded = Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(LIST_RESULT));
 
     expect(decoded).toStrictEqual(LIST_RESULT);
+  });
+});
+
+describe("pullRequestChecksRollup", () => {
+  it("sends a cancelled rollup as failing, so a client without the flag still sees it not pass", () => {
+    const fields = pullRequestChecksRollupFields("cancelled");
+
+    expect(fields).toStrictEqual({ checksState: "failing", checksCancelled: true });
+    expect(pullRequestChecksRollup(fields)).toBe("cancelled");
+    expect(pullRequestChecksRollup(pullRequestChecksRollupFields("failing"))).toBe("failing");
   });
 });
 

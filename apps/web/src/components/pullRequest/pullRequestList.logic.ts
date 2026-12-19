@@ -5,7 +5,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
-import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
+import { pullRequestChecksRollup, resolvePullRequestAuthorFilter } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
@@ -1053,7 +1053,12 @@ export function linkedPullRequestRowDetails(
   snapshot: ThreadPullRequestSnapshot | null,
 ) {
   return {
-    checksState: summary?.checksState !== undefined ? summary.checksState : snapshot?.checksState,
+    checksState:
+      summary?.checksState !== undefined
+        ? pullRequestChecksRollup(summary)
+        : snapshot?.checksState === undefined
+          ? undefined
+          : pullRequestChecksRollup(snapshot),
     reviewDecision:
       summary?.reviewDecision !== undefined ? summary.reviewDecision : snapshot?.reviewDecision,
     author: summary?.author !== undefined ? summary.author : snapshot?.author,

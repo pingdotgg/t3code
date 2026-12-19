@@ -1,6 +1,10 @@
 import { Chip } from "../../components/ui/Chip";
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
-import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts";
+import {
+  pullRequestChecksRollup,
+  type PullRequestListEntry,
+  type PullRequestSummary,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import { PullRequestCardGroup, PullRequestCardRow } from "./PullRequestControls";
@@ -28,6 +32,7 @@ export function PullRequestOverviewLoading({
     },
     m,
   );
+  const checks = pullRequestChecksRollup(summary);
   const conflicting = summary.mergeability === "conflicting";
   const clean = summary.mergeability === "mergeable";
   return (
@@ -41,25 +46,29 @@ export function PullRequestOverviewLoading({
         <PullRequestCardRow
           compact
           title={
-            summary.checksState === "passing"
+            checks === "passing"
               ? gt`Checks completed`
-              : summary.checksState === "failing"
+              : checks === "failing"
                 ? gt`Checks failing`
-                : summary.checksState === "pending"
-                  ? gt`Checks running`
-                  : gt({ context: "CI checks row" })`Checks`
+                : checks === "cancelled"
+                  ? gt`Checks cancelled`
+                  : checks === "pending"
+                    ? gt`Checks running`
+                    : gt({ context: "CI checks row" })`Checks`
           }
           icon={
-            summary.checksState === "passing"
+            checks === "passing"
               ? "checkmark.circle"
-              : summary.checksState === "failing"
+              : checks === "failing"
                 ? "exclamationmark.circle"
-                : "clock"
+                : checks === "cancelled"
+                  ? "minus"
+                  : "clock"
           }
           tint={
-            summary.checksState === "passing"
+            checks === "passing"
               ? "accent-adaptive-emerald-600-400"
-              : summary.checksState === "failing"
+              : checks === "failing"
                 ? "accent-danger-foreground"
                 : "accent-icon-muted"
           }

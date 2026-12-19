@@ -1,11 +1,12 @@
-import type {
-  PullRequestAction,
-  PullRequestActivity,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-  PullRequestListEntry,
-  PullRequestMergeMethod,
+import {
+  pullRequestChecksRollup,
+  type PullRequestAction,
+  type PullRequestActivity,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestListEntry,
+  type PullRequestMergeMethod,
 } from "@t3tools/contracts";
 import { msg, plural, part, select } from "gt-i18n";
 
@@ -126,8 +127,7 @@ export const CHECK_PRIORITY = {
   success: 6,
 } as const satisfies Record<PullRequestCheck["status"], number>;
 
-export const isFailingCheck = (check: PullRequestCheck) =>
-  check.status === "failure" || check.status === "cancelled";
+export const isFailingCheck = (check: PullRequestCheck) => check.status === "failure";
 
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(
@@ -137,6 +137,7 @@ export function pullRequestChecksSummary(
   const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
   const pending = checks.filter((c) => c.status === "pending").length;
+  const cancelled = checks.filter((c) => c.status === "cancelled").length;
   const passed = checks.filter((c) => c.status === "success").length;
   const total = checks.length;
   const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
@@ -148,6 +149,15 @@ export function pullRequestChecksSummary(
       count,
       icon: "exclamationmark.circle",
       tone: "danger",
+    } as const;
+  if (cancelled)
+    return {
+      title: resolve(
+        msg`${plural({ count: cancelled }, { one: part`${{ count: cancelled }} check cancelled`, other: part`${{ count: cancelled }} checks cancelled` })}`,
+      ),
+      count,
+      icon: "minus",
+      tone: "muted",
     } as const;
   if (required)
     return {
@@ -399,9 +409,13 @@ export function mergeUnavailableReason(
 }
 
 /** A list row's checks glyph, like apps/mobile's `pullRequestChecksStatus`. */
-export function pullRequestListChecks(state: PullRequestListEntry["checksState"]) {
+export function pullRequestListChecks(
+  entry: Parameters<typeof pullRequestChecksRollup>[0] | null | undefined,
+) {
+  const state = entry == null ? null : pullRequestChecksRollup(entry);
   if (state === "passing") return { icon: "checkmark.circle", tone: "success" } as const;
   if (state === "failing") return { icon: "xmark.circle.fill", tone: "danger" } as const;
+  if (state === "cancelled") return { icon: "minus", tone: "muted" } as const;
   if (state === "pending") return { icon: "clock", tone: "warning" } as const;
   return null;
 }

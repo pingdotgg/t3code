@@ -7,7 +7,7 @@ import type {
   PullRequestActor,
   PullRequestCheck,
   PullRequestCheckStatus,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestComment,
   PullRequestCommit,
   PullRequestLabel,
@@ -1687,17 +1687,18 @@ const decodeListStates = decodeJsonResult(RawListStatesSchema);
 export interface GitLabMergeRequestListState {
   /** Absent when the approval state can't be judged. */
   readonly reviewDecision?: PullRequestReviewDecision | null;
-  readonly checksState: PullRequestChecksState | null;
+  readonly checksState: PullRequestChecksRollup | null;
 }
 
-function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
+function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksRollup | null {
   if (pipelineStatus == null) return null;
   switch (toPipelineStatus(pipelineStatus)) {
     case "success":
       return "passing";
     case "failure":
-    case "cancelled":
       return "failing";
+    case "cancelled":
+      return "cancelled";
     case "pending":
       return "pending";
     default:

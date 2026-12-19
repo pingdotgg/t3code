@@ -15388,6 +15388,8 @@
   "d9d94f6262580527": [["actionRequired"], " de ", ["total"], " aguardando ação"],
   "e9b143ff56fcc911": [["failed"], " com falha"],
   "65188586054eb059": [["failed"], " de ", ["total"], " falhando"],
+  "7be2ab9542691991": [["cancelled"], " canceladas"],
+  "97fc7f2efb7d84db": [["cancelled"], " de ", ["total"], " canceladas"],
   "6ec90227c1607200": "Todas as verificações passaram",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " passando"],
   "e8e00a75a64613fd": [
@@ -15461,8 +15463,10 @@
   "0b232608131cc08f": "Aguardando aprovação",
   "573791b020560b33": "Todas as verificações passaram",
   "0e5132973ebc16b0": "Algumas verificações não tiveram sucesso",
+  "2c93a9a4e7b1c0ce": "Algumas verificações foram canceladas",
   "9aac6b5a4c32e535": "Algumas verificações ainda não terminaram",
   "f123603fdca4349c": "Verificações falhando",
+  "a90f6d32c41fe5d0": "Verificações canceladas",
   "f73f0112ae73e143": "Sua revisão",
   "a96d64f451f486ff": "Verificações em execução",
   "c4da46c1c7f9360f": "Revisão necessária",
@@ -15501,6 +15505,9 @@
         "other": [["count"], " em execução"]
       }
     ]
+  ],
+  "21a4c8cfb4a84040": [
+    ["count", "plural", { "one": [["count"], " cancelada"], "other": [["count"], " canceladas"] }]
   ],
   "343cc712edff0d9a": [
     [

@@ -486,6 +486,7 @@ describe("decodeListStatesJson", () => {
   it.each([
     { pipeline: { status: "SUCCESS" }, checksState: "passing" },
     { pipeline: { status: "FAILED" }, checksState: "failing" },
+    { pipeline: { status: "CANCELED" }, checksState: "cancelled" },
     { pipeline: { status: "RUNNING" }, checksState: "pending" },
     { pipeline: { status: "MANUAL" }, checksState: null },
   ])(

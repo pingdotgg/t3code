@@ -20,6 +20,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type PullRequestAction,
+  pullRequestChecksRollup,
   type PullRequestDetail,
   type PullRequestMergeMethod,
   type PullRequestListEntry,
@@ -1634,10 +1635,13 @@ export function PullRequestDetailPanel({
     detail.viewerPermissions.actions.includes(action);
   const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
   const latestChecksState =
-    sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
+    sharedSummary?.checksState === undefined
+      ? detailChecksState
+      : pullRequestChecksRollup(sharedSummary);
   // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
   const checksState =
     latestChecksState !== "failing" &&
+    latestChecksState !== "cancelled" &&
     detail?.checks.some((check) => check.status === "action-required")
       ? "pending"
       : latestChecksState;

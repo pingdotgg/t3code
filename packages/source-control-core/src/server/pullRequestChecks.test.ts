@@ -1,7 +1,7 @@
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { dedupeChecks } from "./pullRequestChecks.ts";
+import { dedupeChecks, rollupCheckStatuses } from "./pullRequestChecks.ts";
 
 function entry(
   name: string,
@@ -24,6 +24,13 @@ function entry(
     ...(extra.sequence === undefined ? {} : { sequence: extra.sequence }),
   };
 }
+
+describe("rollupCheckStatuses", () => {
+  it("reports cancellations apart from failures, and a failure beside them as failing", () => {
+    expect(rollupCheckStatuses(["success", "skipped", "cancelled"])).toBe("cancelled");
+    expect(rollupCheckStatuses(["cancelled", "failure"])).toBe("failing");
+  });
+});
 
 describe("dedupeChecks", () => {
   // regression: #20094 runs were compared as timestamp text, picking the older run

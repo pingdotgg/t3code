@@ -15284,6 +15284,8 @@
   "d9d94f6262580527": [["actionRequired"], " av ", ["total"], " väntar på åtgärd"],
   "e9b143ff56fcc911": [["failed"], " misslyckades"],
   "65188586054eb059": [["failed"], " av ", ["total"], " misslyckas"],
+  "7be2ab9542691991": [["cancelled"], " avbrutna"],
+  "97fc7f2efb7d84db": [["cancelled"], " av ", ["total"], " avbrutna"],
   "6ec90227c1607200": "Alla kontroller godkända",
   "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
   "e8e00a75a64613fd": [
@@ -15356,8 +15358,10 @@
   "0b232608131cc08f": "Väntar på godkännande",
   "573791b020560b33": "Alla kontroller har godkänts",
   "0e5132973ebc16b0": "Vissa kontroller lyckades inte",
+  "2c93a9a4e7b1c0ce": "Vissa kontroller avbröts",
   "9aac6b5a4c32e535": "Vissa kontroller är inte klara än",
   "f123603fdca4349c": "Kontroller misslyckas",
+  "a90f6d32c41fe5d0": "Kontroller avbrutna",
   "f73f0112ae73e143": "Din granskning",
   "a96d64f451f486ff": "Kontrollerna körs",
   "c4da46c1c7f9360f": "Granskning krävs",
@@ -15396,6 +15400,9 @@
         "other": [["count"], " körs"]
       }
     ]
+  ],
+  "21a4c8cfb4a84040": [
+    ["count", "plural", { "one": [["count"], " avbruten"], "other": [["count"], " avbrutna"] }]
   ],
   "343cc712edff0d9a": [
     [

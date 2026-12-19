@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { pullRequestChecksRollup } from "@t3tools/contracts";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
 import { memo } from "react";
@@ -85,21 +86,24 @@ export const PullRequestListRow = memo(
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
-    const checksSpoken = item.checksState
+    const rollup = pullRequestChecksRollup(item);
+    const checksSpoken = rollup
       ? {
           passing: gt`checks passing`,
           failing: gt`checks failing`,
+          cancelled: gt`checks cancelled`,
           pending: gt`checks pending`,
-        }[item.checksState]
+        }[rollup]
       : null;
-    const checksLabel = item.checksState
+    const checksLabel = rollup
       ? {
           passing: gt`Checks passing`,
           failing: gt`Checks failing`,
+          cancelled: gt`Checks cancelled`,
           pending: gt`Checks pending`,
-        }[item.checksState]
+        }[rollup]
       : undefined;
-    const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
+    const checks = rollup ? pullRequestChecksStatus(rollup) : null;
     return (
       <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu

@@ -1,6 +1,10 @@
 import type { PullRequestActivity, PullRequestCheck, PullRequestComment } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
+import {
+  pullRequestChecksStatus,
+  pullRequestChecksSummary,
+  pullRequestReviewSummary,
+} from "./pullRequestStatus";
 
 const author = { login: "julius", name: null, avatarUrl: null };
 function review(state: string, at: string): PullRequestComment {
@@ -83,7 +87,17 @@ describe("mobile overview check status", () => {
       pullRequestChecksSummary({ checks: [check("success"), check("pending"), check("failure")] }),
     ).toMatchObject({ title: "1 check failing", count: "1 of 3" });
     expect(
-      pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
+      pullRequestChecksSummary({ checks: [check("failure"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
+  });
+
+  it("reports cancelled checks as cancelled, not failing", () => {
+    expect(
+      pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
+    ).toMatchObject({ title: "1 check cancelled", tint: "accent-icon-muted" });
+    expect(pullRequestChecksStatus("cancelled")).toEqual({
+      icon: "minus",
+      tint: "accent-icon-muted",
+    });
   });
 });

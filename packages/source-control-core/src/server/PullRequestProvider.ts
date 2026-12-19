@@ -13,7 +13,7 @@ import type {
   PullRequestReferenceSigil,
   PullRequestBaseComparison,
   PullRequestCapabilities,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestCheck,
   PullRequestChecks,
   PullRequestFileViewed,
@@ -110,7 +110,7 @@ export interface ProviderChangeRequest {
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
-  readonly checksState?: PullRequestChecksState | null | undefined;
+  readonly checksState?: PullRequestChecksRollup | null | undefined;
   /** Absent where the host has no private change requests or names no visibility. */
   readonly visibility?: PullRequestVisibility;
 }
@@ -131,7 +131,7 @@ export interface ProviderChangeRequestSummary {
   readonly deletions?: number | undefined;
   readonly changedFiles?: number | undefined;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
-  readonly checksState?: PullRequestChecksState | null | undefined;
+  readonly checksState?: PullRequestChecksRollup | null | undefined;
   readonly mergeability?: PullRequestMergeability | undefined;
   readonly rebaseRequired?: boolean | undefined;
   /** Null means no stack; absent means not requested. */

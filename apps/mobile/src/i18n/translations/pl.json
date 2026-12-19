@@ -1638,6 +1638,7 @@
   "c269e209043238c5": "Pokaż więcej",
   "9ff8fea51677383d": "Kontrole zakończone",
   "157fff4c984665e4": "Kontrole nie przechodzą",
+  "f91dca795a2985f4": "Kontrole anulowane",
   "e4069c27c3532b77": "Kontrole trwają",
   "27e71ebb36b13ff4": "Kontrole",
   "ce1b5bbd4fb7b003": "Przeglądy",
@@ -2047,6 +2048,18 @@
         "many": [["count"], " oczekujących"],
         "one": [["count"], " oczekująca"],
         "other": [["count"], " oczekujących"]
+      }
+    ]
+  ],
+  "d33e58d2f0120af7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " kontrole anulowane"],
+        "many": [["count"], " kontroli anulowanych"],
+        "one": [["count"], " kontrola anulowana"],
+        "other": [["count"], " kontroli anulowanych"]
       }
     ]
   ],
@@ -12785,6 +12798,7 @@
   "00fc5b2c45e1e66c": "Nieprzechodzące kontrole",
   "02a2c1ebc7233b0e": "kontrole przechodzą",
   "4456903b0fe7a3e5": "kontrole nie przechodzą",
+  "abb19e368dc660ad": "kontrole anulowane",
   "1ccdf4fc5e883bf8": "kontrole oczekują",
   "5c1d2b6a4c2adc66": "Kontrole przechodzą",
   "0ebc3a7fd7185e43": "Kontrole oczekują",

@@ -1,7 +1,7 @@
 import type {
   PullRequestActivity,
   PullRequestCheck,
-  PullRequestChecksState,
+  PullRequestChecksRollup,
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestMergeability,
@@ -119,7 +119,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
 }
 
 export function isFailingCheck(check: PullRequestCheck) {
-  return check.status === "failure" || check.status === "cancelled";
+  return check.status === "failure";
 }
 
 export function pullRequestChecksSummary(
@@ -129,6 +129,7 @@ export function pullRequestChecksSummary(
   const failed = pr.checks.filter(isFailingCheck).length;
   const required = pr.checks.filter((check) => check.status === "action-required").length;
   const pending = pr.checks.filter((check) => check.status === "pending").length;
+  const cancelled = pr.checks.filter((check) => check.status === "cancelled").length;
   const passed = pr.checks.filter((check) => check.status === "success").length;
   const total = pr.checks.length;
   const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
@@ -148,6 +149,24 @@ export function pullRequestChecksSummary(
       count,
       icon: "exclamationmark.circle",
       tint: "accent-danger-foreground",
+    } as const;
+  }
+  if (cancelled) {
+    const stopped = resolve(
+      msg`${plural(
+        { count: cancelled },
+        {
+          one: part`${{ count: cancelled }} check cancelled`,
+          other: part`${{ count: cancelled }} checks cancelled`,
+        },
+      )}`,
+    );
+    return {
+      label: stopped,
+      title: stopped,
+      count,
+      icon: "minus",
+      tint: "accent-icon-muted",
     } as const;
   }
   if (required)
@@ -362,10 +381,11 @@ export function pullRequestBranchSummary(
     : resolve(msg("Not reported"));
 }
 
-export function pullRequestChecksStatus(state: PullRequestChecksState) {
+export function pullRequestChecksStatus(state: PullRequestChecksRollup) {
   if (state === "passing")
     return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
+  if (state === "cancelled") return { icon: "minus", tint: "accent-icon-muted" } as const;
   return { icon: "clock", tint: "accent-warning-foreground" } as const;
 }

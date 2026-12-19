@@ -1,13 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  PullRequestAction,
-  PullRequestActivity,
-  PullRequestDetail,
-  PullRequestListEntry,
-  PullRequestMergeMethod,
-  PullRequestSummary,
+import {
+  pullRequestChecksRollup,
+  type PullRequestAction,
+  type PullRequestActivity,
+  type PullRequestDetail,
+  type PullRequestListEntry,
+  type PullRequestMergeMethod,
+  type PullRequestSummary,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
@@ -1134,6 +1135,7 @@ export function PullRequestOverviewLoading(props: {
   const m = useMessages();
   const { summary } = props;
   if (summary != null) {
+    const checks = pullRequestChecksRollup(summary);
     const review = pullRequestListReview({
       reviewDecision: summary.reviewDecision ?? undefined,
       viewerReviewRequested: "viewerReviewRequested" in summary && summary.viewerReviewRequested,
@@ -1149,25 +1151,29 @@ export function PullRequestOverviewLoading(props: {
             <CardRow
               key="checks"
               title={
-                summary.checksState === "passing"
+                checks === "passing"
                   ? m(msg("Checks completed"))
-                  : summary.checksState === "failing"
+                  : checks === "failing"
                     ? m(msg("Checks failing"))
-                    : summary.checksState === "pending"
-                      ? m(msg("Checks running"))
-                      : m(msg({ context: "CI checks row" })`Checks`)
+                    : checks === "cancelled"
+                      ? m(msg("Checks cancelled"))
+                      : checks === "pending"
+                        ? m(msg("Checks running"))
+                        : m(msg({ context: "CI checks row" })`Checks`)
               }
               icon={
-                summary.checksState === "passing"
+                checks === "passing"
                   ? "checkmark.circle"
-                  : summary.checksState === "failing"
+                  : checks === "failing"
                     ? "exclamationmark.circle"
-                    : "clock"
+                    : checks === "cancelled"
+                      ? "minus"
+                      : "clock"
               }
               tint={
-                summary.checksState === "passing"
+                checks === "passing"
                   ? theme.online
-                  : summary.checksState === "failing"
+                  : checks === "failing"
                     ? theme.danger
                     : theme.iconMuted
               }

@@ -1563,6 +1563,7 @@
   "c269e209043238c5": "Afficher plus",
   "9ff8fea51677383d": "Vérifications terminées",
   "157fff4c984665e4": "Vérifications en échec",
+  "f91dca795a2985f4": "Vérifications annulées",
   "e4069c27c3532b77": "Vérifications en cours",
   "27e71ebb36b13ff4": "Vérifications",
   "ce1b5bbd4fb7b003": "Revues",
@@ -1955,6 +1956,16 @@
       {
         "one": [["count"], " en attente"],
         "other": [["count"], " en attente"]
+      }
+    ]
+  ],
+  "d33e58d2f0120af7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification annulée"],
+        "other": [["count"], " vérifications annulées"]
       }
     ]
   ],
@@ -11836,6 +11847,7 @@
   "00fc5b2c45e1e66c": "Vérifications en échec",
   "02a2c1ebc7233b0e": "vérifications réussies",
   "4456903b0fe7a3e5": "vérifications en échec",
+  "abb19e368dc660ad": "vérifications annulées",
   "1ccdf4fc5e883bf8": "vérifications en attente",
   "5c1d2b6a4c2adc66": "Vérifications réussies",
   "0ebc3a7fd7185e43": "Vérifications en attente",
