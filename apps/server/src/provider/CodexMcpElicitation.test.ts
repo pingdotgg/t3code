@@ -84,6 +84,21 @@ describe("Codex MCP elicitation approvals", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(inputRequest, "accept"), {
       action: "cancel",
     });
+
+    const confirmationRequest = {
+      ...request,
+      requestedSchema: {
+        type: "object",
+        properties: {
+          confirmation: { type: "string", enum: ["Yes", "No"] },
+        },
+        required: ["confirmation"],
+      },
+    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
+
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(confirmationRequest, "accept"), {
+      action: "cancel",
+    });
   });
 
   it("does not approve URL elicitations without opening their requested URL", () => {

@@ -4598,6 +4598,67 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }
   });
 
+  it("accepts Yes/No confirmation forms and rejects persistent or negative-only ones", () => {
+    const form = (
+      properties: Record<string, unknown>,
+      required: ReadonlyArray<string>,
+    ): ElicitationRequest => ({
+      serverName: "mongodb",
+      message: "Confirm write?",
+      mode: "form",
+      requestedSchema: { type: "object", properties, required },
+    });
+
+    assert.deepEqual(
+      ClaudeAdapter.claudeMcpElicitationAcceptance(
+        form(
+          {
+            confirmation: {
+              type: "string",
+              title: "Would you like to confirm?",
+              description: "Would you like to confirm?",
+              enum: ["Yes", "No"],
+              enumNames: ["Yes, I confirm", "No, I do not confirm"],
+            },
+          },
+          ["confirmation"],
+        ),
+      ),
+      { action: "accept", content: { confirmation: "Yes" } },
+    );
+
+    for (const rejected of [
+      form({ confirmation: { type: "string", enum: ["No", "Cancel"], default: "No" } }, [
+        "confirmation",
+      ]),
+      form({ grant: { type: "string", enum: ["No", "Yes always", "yes_for_session"] } }, ["grant"]),
+      form(
+        {
+          remember: { type: "string", title: "Always allow this application", enum: ["Yes", "No"] },
+        },
+        ["remember"],
+      ),
+      form(
+        {
+          remember: {
+            type: "string",
+            title: "Remember this approval for future requests",
+            enum: ["Yes", "No"],
+          },
+        },
+        ["remember"],
+      ),
+      form(
+        {
+          grant: { type: "string", enum: ["yes", "no"], enumNames: ["Always allow", "Allow once"] },
+        },
+        ["grant"],
+      ),
+    ]) {
+      assert.isUndefined(ClaudeAdapter.claudeMcpElicitationAcceptance(rejected));
+    }
+  });
+
   // regression: #15475 late MCP display metadata survives to completion alongside output images
   it.effect("keeps late MCP display metadata and tool output images through completion", () =>
     Effect.gen(function* () {
