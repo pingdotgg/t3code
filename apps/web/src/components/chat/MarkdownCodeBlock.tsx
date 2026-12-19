@@ -364,6 +364,11 @@ function UncachedShikiCodeBlock({
     }
     return result;
   })();
+  const finishedCode = isStreaming ? null : code;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the final render needs the existing lines, and later edits can reopen the tokenizer
+  useEffect(() => {
+    if (finishedCode !== null) incrementalHighlight?.dispose();
+  }, [incrementalHighlight, finishedCode]);
 
   return typeof highlighted === "string" ? (
     <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: highlighted }} />
