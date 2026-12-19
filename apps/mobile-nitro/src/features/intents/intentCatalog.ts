@@ -1,4 +1,5 @@
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-list";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -59,8 +60,8 @@ export function buildIntentCatalog(
   const projectTitles = new Map(
     source.projects.map((project) => [`${project.environmentId}/${project.id}`, project.title]),
   );
-  const live = source.threads.filter(
-    (thread) => thread.archivedAt === null && label(thread.environmentId) !== undefined,
+  const live = filterSearchableThreads(source.threads).filter(
+    (thread) => label(thread.environmentId) !== undefined,
   );
 
   const needYou: string[] = [];
