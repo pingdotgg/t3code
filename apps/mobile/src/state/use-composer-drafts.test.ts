@@ -1752,6 +1752,21 @@ describe("mobile composer drafts", () => {
     });
   });
 
+  it("restores a returning account with nothing archived without writing to a full disk", async () => {
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {},
+      cloudAccountId: "account-a",
+    });
+    await waitForComposerDraftsLoaded();
+    composerDraftFileMocks.setWriteError(
+      Object.assign(new Error("No space left on device"), { code: "ENOSPC" }),
+    );
+
+    await expect(restoreCloudComposerDrafts("account-a")).resolves.toBeUndefined();
+    expect(composerDraftFileMocks.getWrites()).toEqual([]);
+  });
+
   it("restores the pre-merge snapshot when the draft is untouched since the merge", () => {
     const draftKey = "environment-1:thread-1";
     const snapshot: ComposerDraft = { text: "typed before", attachments: [] };
