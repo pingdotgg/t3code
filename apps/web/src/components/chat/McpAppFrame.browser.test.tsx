@@ -241,6 +241,79 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       open.mockRestore();
     }
   });
+
+  const linkApp = (target: string) =>
+    injectMcpAppDocumentBootstrap(
+      `<script>
+addEventListener("message", (event) => {
+  if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "link", method: "ui/open-link", params: { url: ${JSON.stringify(target)} } }, "*");
+  else if (event.data?.id === "init") ${sizeChanged(200)}
+  else if (event.data?.id === "link") parent.postMessage({ answered: event.data }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+      DOCUMENT_PROOF,
+    );
+
+  const tapLink = async (target: string) => {
+    setup(linkApp(target));
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+    const answered = new Promise<{ result?: unknown; error?: unknown }>((resolve) =>
+      addEventListener("message", (event) => event.data?.answered && resolve(event.data.answered)),
+    );
+    frame.focus();
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    try {
+      frame.contentWindow!.postMessage("tap", "*");
+      return await answered;
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+    }
+  };
+
+  it("tells the app a link failed when the browser blocks the new tab", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      const answer = await tapLink("https://example.com/docs");
+      expect(open).toHaveBeenCalled();
+      expect(answer.error).toBeDefined();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("does not open an environment's localhost link at this browser's own loopback", async () => {
+    const target = "http://127.0.0.1:4978/#/f/abc";
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      const answer = await tapLink(target);
+      // Like a chat link: the environment's loopback is not this browser's, so it is routed or refused.
+      expect(open).not.toHaveBeenCalledWith(target, expect.anything(), expect.anything());
+      expect(answer.error).toBeDefined();
+    } finally {
+      open.mockRestore();
+    }
+  });
 });
 
 describe("McpApp document link", () => {
