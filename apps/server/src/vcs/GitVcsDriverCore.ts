@@ -11346,14 +11346,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     clearWorktreeCheckoutCache: checkoutCache.clear,
     warmWorktreeCheckoutCache: Effect.fnUntraced(function* (cwd: string) {
       const generation = yield* checkoutCache.currentGeneration;
-      const repository = yield* resolveRepositoryPaths(cwd).pipe(Effect.orElseSucceed(() => null));
-      if (!repository?.worktreeRoot) return;
-      const configuredCheckoutWorkers = yield* readConfigValue(
-        repository.worktreeRoot,
-        "checkout.workers",
-      ).pipe(Effect.orElseSucceed(() => null));
-      const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
-      yield* checkoutCache.schedule(repository.worktreeRoot, generation, checkoutWorkers);
+      yield* Effect.gen(function* () {
+        const repository = yield* resolveRepositoryPaths(cwd).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (!repository?.worktreeRoot) return;
+        const configuredCheckoutWorkers = yield* readConfigValue(
+          repository.worktreeRoot,
+          "checkout.workers",
+        ).pipe(Effect.orElseSucceed(() => null));
+        const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
+        yield* checkoutCache.schedule(repository.worktreeRoot, generation, checkoutWorkers);
+      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serviceScope), Effect.asVoid);
     }),
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));

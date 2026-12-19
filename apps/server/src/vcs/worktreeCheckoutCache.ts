@@ -775,6 +775,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
     checkoutWorkers: string,
   ) {
+    if (generation !== generationAtStart) return;
     if (!(yield* gitSupported)) return;
     // Always run from the worktree root so `ls-files` and `check-attr` cover the entire tree.
     const root = (yield* git("topLevel", worktreePath, [
