@@ -210,6 +210,13 @@ function PullRequestRowImpl({
   const m = useMessages();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
+  // A pull request synced from a fork can name its head only by the host's synthetic pull ref.
+  const headBranch =
+    entry.headBranch !== "" &&
+    entry.headBranch !==
+      sourceControlClients.get(entry.provider).changeRequestHeadRef?.(entry.number)
+      ? entry.headBranch
+      : null;
   return (
     <div
       ref={statsRef}
@@ -335,6 +342,14 @@ function PullRequestRowImpl({
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
               {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
+              {headBranch ? (
+                <SharedTooltipTrigger
+                  render={<span className="min-w-12 truncate font-mono" />}
+                  label={headBranch}
+                >
+                  {headBranch}
+                </SharedTooltipTrigger>
+              ) : null}
               {environmentLabel ? (
                 <span className="min-w-0 max-w-32 truncate">{environmentLabel}</span>
               ) : null}
