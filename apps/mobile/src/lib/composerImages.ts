@@ -434,8 +434,9 @@ export async function pickComposerFiles(input: {
           continue;
         }
         let fileUri = attachment.fileUri;
+        let candidate: { readonly sizeBytes: number; readonly uri: string } | null = null;
         try {
-          const candidate = await fitComposerImageFile({
+          candidate = await fitComposerImageFile({
             uri: fileUri,
             mimeType,
             resize: input.resizeImages,
@@ -457,6 +458,9 @@ export async function pickComposerFiles(input: {
         } catch (cause) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           throw cause;
+        } finally {
+          // The owned copy replaces the resized file, and a resize over the limit is discarded.
+          if (candidate !== null) await removeTemporaryCapture(candidate.uri);
         }
         attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
       } catch (cause) {

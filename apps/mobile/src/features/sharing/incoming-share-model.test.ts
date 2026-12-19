@@ -139,6 +139,7 @@ describe("incoming native shares", () => {
     ]);
     expect(draft.warnings).toEqual([]);
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
+    expect(removeOwnedFile).toHaveBeenCalledWith("file:///cache/resized.png");
   });
 
   it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
