@@ -141,4 +141,40 @@ it.layer(layer)("HomeWidgetService", (it) => {
       assert.deepStrictEqual(skipped, { applied: 0 });
     }),
   );
+
+  it.effect("skips unknown element types when listing or streaming widgets", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const content = { title: "Future", elements: [{ type: "text", text: "kept" }] } as const;
+      const partial = yield* widgets.set({ content });
+      const onlyUnknown = yield* widgets.set({ content: { ...content, title: "Only future" } });
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"text","text":"kept"},{"type":"from-a-newer-version"}]' WHERE widget_id = ${partial.id}`;
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"from-a-newer-version"}]' WHERE widget_id = ${onlyUnknown.id}`;
+
+      const listed = (yield* widgets.list()).widgets;
+      assert.deepStrictEqual(listed.find((widget) => widget.id === partial.id)?.elements, [
+        { type: "text", text: "kept" },
+      ]);
+      assert.deepStrictEqual(listed.find((widget) => widget.id === onlyUnknown.id)?.elements, []);
+      const streamed = yield* widgets.subscribeList().pipe(Stream.runHead);
+      if (streamed._tag !== "Some") assert.fail("expected initial widget list");
+      assert.deepStrictEqual(
+        streamed.value.widgets.find((widget) => widget.id === partial.id)?.elements,
+        [{ type: "text", text: "kept" }],
+      );
+
+      const editError = yield* widgets
+        .applyEdits({ id: partial.id, items: [], counters: [] })
+        .pipe(Effect.flip);
+      assert.strictEqual(editError.message, "Could not save the widget's changes.");
+
+      yield* sql`UPDATE home_widgets SET elements_json = '{not-json' WHERE widget_id = ${onlyUnknown.id}`;
+      const corruptError = yield* widgets.list().pipe(Effect.flip);
+      assert.strictEqual(corruptError.message, "Stored Home Screen widgets are unreadable.");
+
+      yield* widgets.delete(partial.id);
+      yield* widgets.delete(onlyUnknown.id);
+    }),
+  );
 });
