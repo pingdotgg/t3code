@@ -180,7 +180,14 @@ export interface FloatingBotFeedClip {
 const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 
 export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFrame {
-  return { rects: [], feedRects: [], feedMask: null, interactiveRect: null, isDark };
+  return {
+    rects: [],
+    feedRects: [],
+    feedMask: null,
+    interactiveRect: null,
+    backdrop: null,
+    isDark,
+  };
 }
 
 export function buildFloatingBotGlassFrame(input: {
@@ -188,6 +195,8 @@ export function buildFloatingBotGlassFrame(input: {
   readonly feedClip: FloatingBotFeedClip | null;
   /** The islands' box. The panel takes the mouse inside it, air included, and nowhere else. */
   readonly box: FloatingBotInteractiveRect | null;
+  /** The box's outline while the pointer is in the box, or null. */
+  readonly backdrop: FloatingBotGlassFrame["backdrop"];
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
@@ -236,6 +245,7 @@ export function buildFloatingBotGlassFrame(input: {
     feedRects: feedRects.slice(0, Math.max(0, MAX_FLOATING_BOT_GLASS_RECTS - rects.length)),
     feedMask,
     interactiveRect: input.box,
+    backdrop: input.backdrop,
     isDark: input.isDark,
   };
 }

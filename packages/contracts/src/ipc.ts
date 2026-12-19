@@ -145,6 +145,8 @@ export interface FloatingBotGlassFrame {
   readonly feedMask: FloatingBotFeedMask | null;
   /** The islands' box: the panel takes the mouse inside it, and clicks outside it pass through. */
   readonly interactiveRect: FloatingBotInteractiveRect | null;
+  /** The box's outline while the pointer is in it, filled behind the islands; null fades it out. */
+  readonly backdrop: (FloatingBotInteractiveRect & { readonly cornerRadius: number }) | null;
   readonly isDark: boolean;
 }
 

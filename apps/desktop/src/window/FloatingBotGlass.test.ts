@@ -248,6 +248,7 @@ describe("FloatingBotGlass", () => {
         feedRects: [{ x: 12, y: 20, width: 300, height: 90, cornerRadius: 16, opacity: 1 }],
         feedMask,
         interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
+        backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: -4 },
         isDark: true,
       }),
     ).toEqual({
@@ -258,7 +259,20 @@ describe("FloatingBotGlass", () => {
       feedRects: [{ x: 12, y: 20, width: 300, height: 90, cornerRadius: 16, opacity: 1 }],
       feedMask,
       interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
+      backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: 0 },
       isDark: true,
     });
+    // A frame without a backdrop leaves it out, and a broken one rejects the frame.
+    expect(
+      parseFloatingBotGlassFrame({ rects: [], feedRects: [], isDark: false })?.backdrop,
+    ).toBeNull();
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [],
+        backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: Number.NaN },
+        isDark: false,
+      }),
+    ).toBeNull();
   });
 });
