@@ -12851,6 +12851,8 @@
   "79977d0c5da9592a": ["Cancelada: ", ["reason"]],
   "8add4081e25298b3": "Respondida",
   "3c759bd460fcd593": ["Respuesta: ", ["answer"]],
+  "80f7630ac601bc2b": "Mostrar en la conversación",
+  "1599432631d231b2": "No se encontró el mensaje de esta pregunta",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
   "667bf02685203ecc": "Cerrar Organizar hilos",

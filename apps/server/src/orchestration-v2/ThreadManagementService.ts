@@ -2018,7 +2018,10 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.archiveOlderThreads",
   )(
     function* (input) {
-      const plan = yield* orchestrator.planArchiveOlderThreads(input.target);
+      const plan = yield* orchestrator.planArchiveOlderThreads(
+        input.target,
+        input.dryRun ? undefined : input.limit,
+      );
       const skipped = { ...plan.skipped };
       const anchorStatus = plan.anchorStatus;
       if (input.dryRun) {
@@ -2090,6 +2093,7 @@ const make = Effect.gen(function* () {
         skipped,
         ...(anchorStatus === null ? {} : { anchorStatus }),
         anchorArchived,
+        ...(plan.next === null ? {} : { next: plan.next }),
       };
     },
     (effect, input) =>

@@ -10867,6 +10867,7 @@
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "97979066245a093e": ["Visa ", ["count"], " till"],
   "76f336fffe09d3f4": [["count"], " finns inte i listan"],
+  "1599432631d231b2": "Det gick inte att hitta meddelandet för den här frågan",
   "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
   "32a0adeb7a2e63cf": "Skicka svar",
   "6ed0d92c93f6b161": [
@@ -10882,6 +10883,7 @@
   "ef5edd2b47698b04": "Väntar på ditt svar",
   "c6fda216837ebf4e": "Skickat till boten",
   "639348f571c60d8b": "Stängda frågor",
+  "80f7630ac601bc2b": "Visa i konversationen",
   "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
   "64464b63d87c3af8": "Svara igen",
   "8ae9247689a73694": "Utelämnas vid nästa sändning",
@@ -23816,19 +23818,53 @@
     ],
     " Restore archived threads in Settings → Archive."
   ],
-  "4b6172890cda1538": [
-    "Archived ",
+  "db31012bb4a6e7ea": "Anslutningen bröts.",
+  "7f915be588985bc5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "one": ["Upp till ", ["count"], " tråd arkiverades inte."],
+        "other": ["Upp till ", ["count"], " trådar arkiverades inte."]
+      }
+    ]
+  ],
+  "65d33e344d8ff609": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd arkiverades inte."],
+        "other": [["count"], " trådar arkiverades inte."]
+      }
+    ]
+  ],
+  "d7168085c40678f4": [
+    "Arkiverade ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
       }
     ],
-    ", but another environment failed"
+    ", men ",
+    ["environment"],
+    " misslyckades"
   ],
-  "f2326310d961b93b": "Failed to archive older threads",
+  "f318075b3fa226a7": ["Det gick inte att arkivera trådar på ", ["environment"]],
+  "6fa17d8847740204": [
+    "Stoppade efter att ha arkiverat ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
   "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
   "2cf8c7d6f8692bdb": "Awaiting commit",
   "da1a0ddf8f0d5cea": "Awaiting push",
@@ -23861,6 +23897,7 @@
     ]
   ],
   "9d675686afab38bc": "Will archive",
+  "9e0e71048f2e77ca": "Arkiverat",
   "d0ff4099e6940fbe": [
     "Also archive “",
     {
@@ -23878,6 +23915,7 @@
   "0bd329de7750c1c2": "This thread cannot be archived right now.",
   "22842290546b5d97": "Not included from this scope:",
   "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "aba7e8025f1ab49b": "Stoppar…",
   "2d7cdf1c5ee9f0aa": "Archiving…",
   "c6e1d4f94545dc5a": "Archive",
   "cc53b5d390836046": ["Ton i botmeddelande: ", ["emotion"]],

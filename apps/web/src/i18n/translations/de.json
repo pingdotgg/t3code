@@ -11033,6 +11033,7 @@
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "76f336fffe09d3f4": [["count"], " nicht in der Liste"],
+  "1599432631d231b2": "Die Nachricht zu dieser Frage wurde nicht gefunden",
   "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
   "32a0adeb7a2e63cf": "Antworten senden",
   "6ed0d92c93f6b161": [
@@ -11048,6 +11049,7 @@
   "ef5edd2b47698b04": "Wartet auf deine Antwort",
   "c6fda216837ebf4e": "An den Bot gesendet",
   "639348f571c60d8b": "Geschlossene Fragen",
+  "80f7630ac601bc2b": "Im Gespräch anzeigen",
   "1cb79e944d17b42f": ["„", ["answer"], "“ gesendet, wartet darauf, dass der Bot sie erfasst"],
   "64464b63d87c3af8": "Erneut antworten",
   "8ae9247689a73694": "Wird beim nächsten Senden ausgelassen",
@@ -24046,19 +24048,52 @@
     ],
     " Restore archived threads in Settings → Archive."
   ],
-  "4b6172890cda1538": [
-    "Archived ",
+  "db31012bb4a6e7ea": "Die Verbindung wurde unterbrochen.",
+  "7f915be588985bc5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "one": ["Bis zu ", ["count"], " Thread wurde nicht archiviert."],
+        "other": ["Bis zu ", ["count"], " Threads wurden nicht archiviert."]
+      }
+    ]
+  ],
+  "65d33e344d8ff609": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wurde nicht archiviert."],
+        "other": [["count"], " Threads wurden nicht archiviert."]
+      }
+    ]
+  ],
+  "d7168085c40678f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
       }
     ],
-    ", but another environment failed"
+    " archiviert, aber ",
+    ["environment"],
+    " ist fehlgeschlagen"
   ],
-  "f2326310d961b93b": "Failed to archive older threads",
+  "f318075b3fa226a7": ["Threads auf ", ["environment"], " konnten nicht archiviert werden"],
+  "6fa17d8847740204": [
+    "Gestoppt nach ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivierten Thread"],
+        "other": [["count"], " archivierten Threads"]
+      }
+    ]
+  ],
   "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
   "2cf8c7d6f8692bdb": "Awaiting commit",
   "da1a0ddf8f0d5cea": "Awaiting push",
@@ -24091,6 +24126,7 @@
     ]
   ],
   "9d675686afab38bc": "Will archive",
+  "9e0e71048f2e77ca": "Archiviert",
   "d0ff4099e6940fbe": [
     "Also archive “",
     {
@@ -24108,6 +24144,7 @@
   "0bd329de7750c1c2": "This thread cannot be archived right now.",
   "22842290546b5d97": "Not included from this scope:",
   "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "aba7e8025f1ab49b": "Wird gestoppt…",
   "2d7cdf1c5ee9f0aa": "Archiving…",
   "c6e1d4f94545dc5a": "Archive",
   "cc53b5d390836046": ["Ton der Bot-Nachricht: ", ["emotion"]],
