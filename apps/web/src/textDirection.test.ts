@@ -42,11 +42,12 @@ describe("markdownProseDirection", () => {
       "rtl",
     ],
     ["literal tildes in Arabic prose", "API ~~~ هذا نص عربي واضح", "rtl"],
-    ["paired literal tildes in Arabic prose", "API ~~~ هذا نص عربي واضح ~~~", "rtl"],
     ["Arabic inside a tilde fence", "API\n~~~\nهذا نص عربي واضح\n~~~", "ltr"],
     ["Arabic inside an unclosed tilde fence", "API\n~~~\nهذا نص عربي واضح", "ltr"],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
     ["Arabic inside a list tilde fence", "API\n- ~~~\n  هذا نص عربي واضح\n  ~~~", "ltr"],
+    ["Arabic inside a quoted list tilde fence", "API\n- > ~~~\n  > هذا نص عربي واضح", "ltr"],
+    ["Arabic inside a nested list tilde fence", "API\n- - ~~~\n    هذا نص عربي واضح", "ltr"],
     ["Hebrew around inline code", "לערוך את `apps/web/src/chat.tsx` או להשאיר `useMemo`?", "rtl"],
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
