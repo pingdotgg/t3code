@@ -318,12 +318,19 @@ interface ThreadState {
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
-  mcp:
-    | { readonly name: string; readonly directory: string; readonly credential: string }
-    | undefined;
+  mcp: T3Mcp | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
+}
+
+interface T3Mcp {
+  readonly threadId: ThreadId;
+  /** The T3 provider session whose credential this registration carries. */
+  readonly providerSessionId: string;
+  readonly name: string;
+  readonly directory: string;
+  readonly credential: string;
 }
 
 type TurnTerminal =
@@ -4262,16 +4269,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       currentScope = scope;
       yield* Scope.close(previous, Exit.void);
-      // A restarted server forgot T3's MCP servers; the next turn adds them again.
-      // The user's stay tracked for removal: a server that only dropped its stream still holds them.
+      // The user's MCP servers stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
-        state.mcp = undefined;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
         for (const prompt of state.externalPrompts.values()) prompt.leads = false;
       }
+      yield* restoreT3Mcp;
       if (supportsNativeGoals()) {
         yield* Effect.forEach(
           [...threads.values()],
@@ -4826,6 +4832,70 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // User servers an unloaded thread failed to remove, retried at shutdown.
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    // OpenCode can start turns in an unloaded thread's session (automations), so T3's server stays until shutdown.
+    const unloadedMcp = new Map<string, T3Mcp>();
+
+    const addT3Mcp = (mcp: T3Mcp, endpoint: string) =>
+      Effect.suspend(() =>
+        client.mcp.add({
+          server: mcp.name,
+          location: { directory: mcp.directory },
+          config: new Mcp.RemoteConfig({
+            type: "remote",
+            url: endpoint,
+            headers: { Authorization: mcp.credential },
+            oauth: false,
+          }),
+        }),
+      ).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+
+    // A restarted server forgot T3's MCP servers, and OpenCode may start a turn in a thread's
+    // session before T3 does, so loaded and idle-unloaded threads get theirs back now.
+    // Only while the registering provider session still owns the thread, so no other session's credential leaks here.
+    const restoreT3Mcp = Effect.gen(function* () {
+      const loaded = [...threads.values()].filter((state) => state.mcp !== undefined);
+      const restore = [
+        ...loaded.map((state) => ({ mcp: state.mcp!, state })),
+        ...[...unloadedMcp.values()].map((mcp) => ({ mcp, state: undefined })),
+      ];
+      for (const state of loaded) state.mcp = undefined;
+      let restored = false;
+      yield* Effect.forEach(
+        restore,
+        ({ mcp, state }) =>
+          Effect.gen(function* () {
+            const mcpSession = yield* mcpSessions.read(mcp.threadId);
+            if (
+              mcpSession === undefined ||
+              mcpSession.providerSessionId !== mcp.providerSessionId ||
+              connection.external
+            ) {
+              return;
+            }
+            const fresh = { ...mcp, credential: mcpSession.authorizationHeader };
+            if (!(yield* addT3Mcp(fresh, mcpSession.endpoint))) return;
+            restored = true;
+            if (state !== undefined) state.mcp = fresh;
+          }),
+        { concurrency: 4, discard: true },
+      ).pipe(
+        // Reconnect, and the turns waiting on it, must not wait on every add; the rest come with their next turn.
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.ignore({ log: true }),
+      );
+      // As in prepareTurn: before 2.2.6 a new server's tools load 100 ms after it connects.
+      if (restored && compareSemverVersions(connection.version, "2.2.6") < 0) {
+        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+      }
+    });
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -4834,6 +4904,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
+          ...unloadedMcp.values(),
           ...strandedUserMcp,
         ],
         removeMcp,
@@ -4929,7 +5000,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const wanted =
         mcpSession === undefined || connection.external
           ? undefined
-          : { name, directory, credential: mcpSession.authorizationHeader };
+          : {
+              threadId: turnInput.threadId,
+              providerSessionId: mcpSession.providerSessionId,
+              name,
+              directory,
+              credential: mcpSession.authorizationHeader,
+            };
       if (
         state.mcp !== undefined &&
         (wanted === undefined ||
@@ -4944,26 +5021,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let mcpAvailable = false;
       if (wanted !== undefined) {
         const fresh = state.mcp === undefined;
-        mcpAvailable = yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config: new Mcp.RemoteConfig({
-              type: "remote",
-              url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
-              oauth: false,
-            }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.as(true),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
-                Effect.as(false),
-              ),
-            ),
-          );
+        mcpAvailable = yield* addT3Mcp(wanted, mcpSession!.endpoint);
         if (mcpAvailable) state.mcp = wanted;
         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
@@ -5995,7 +6053,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
+        if (state.mcp !== undefined) {
+          unloadedMcp.set(`${state.mcp.directory}\0${state.mcp.name}`, state.mcp);
+        }
         strandedUserMcp.push(
           ...(yield* Effect.filter(
             state.userMcp,
