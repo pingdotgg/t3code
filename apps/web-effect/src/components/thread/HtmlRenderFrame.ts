@@ -17,7 +17,8 @@ import { LucideIcon } from "../../ui/Lucide.ts";
 import * as Toast from "../../ui/Toast.ts";
 import * as Tooltip from "../../ui/Tooltip.ts";
 
-import { MountHtmlRender, nativeTitlebarHeight } from "./frames.ts";
+import { nativeTitlebarHeight } from "../../lib/nativeTitlebar.ts";
+import { MountHtmlRender } from "./frames.ts";
 
 // apps/web HtmlRenderFrame + HtmlRenderDialog: an agent's page inline, with a full-screen viewer.
 

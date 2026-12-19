@@ -16,6 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { appModalTitlebarInsets } from "../lib/nativeTitlebar.ts";
 import * as Stream from "effect/Stream";
 
 import type { M } from "gt-i18n";
@@ -1970,8 +1971,9 @@ const SettingsViewDialog = Html.component({
               .viewport(
                 h.div
                   .attr("data-slot", "dialog-viewport")
+                  .attr("style", appModalTitlebarInsets())
                   .class(
-                    "fixed inset-0 z-50 flex items-center justify-center [--app-modal-sm-top:1.5rem] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10",
+                    "fixed inset-0 z-50 flex items-center justify-center sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10 lg:pt-(--app-modal-lg-top)",
                   ),
               )
               .children(
