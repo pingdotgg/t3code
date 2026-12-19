@@ -91,6 +91,7 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
@@ -208,7 +209,7 @@ export function waitForComposerDraftsLoaded(): Promise<void> {
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
   void load();
-  return useAtomValue(state, (value) => value.ready);
+  return useAtomValue(composerDraftsReadyAtom);
 }
 
 export function setNewChatTarget(

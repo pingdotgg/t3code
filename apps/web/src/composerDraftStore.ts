@@ -71,6 +71,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import { invalidatePendingSubmit } from "./components/chat/preparingComposerImages";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
@@ -878,7 +879,8 @@ interface ComposerDraftStoreState {
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
   /** Moves all user content into a destination that has none; otherwise leaves both drafts alone. */
-  moveComposerContent: (from: ComposerThreadTarget, to: ComposerThreadTarget) => void;
+  /** Whether `from`'s content moved; it stays put when `to` has content of its own. */
+  moveComposerContent: (from: ComposerThreadTarget, to: ComposerThreadTarget) => boolean;
 }
 
 export interface EffectiveComposerModelState {
@@ -4824,14 +4826,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const fromKey = resolveComposerDraftKey(get(), from) ?? "";
           const toKey = resolveComposerDraftKey(get(), to) ?? "";
           if (fromKey.length === 0 || toKey.length === 0 || fromKey === toKey) {
-            return;
+            return false;
           }
+          let moved = false;
           set((state) => {
             const source = state.draftsByThreadKey[fromKey];
             const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
             if (!source || composerDraftHasUserContent(destination)) {
               return state;
             }
+            moved = true;
             const destinationEnvironmentId =
               typeof to === "string"
                 ? (state.draftThreadsByThreadKey[toKey]?.environmentId ??
@@ -4861,6 +4865,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          return moved;
         },
       };
     },
@@ -4985,7 +4990,11 @@ export function subscribeMovedComposerDrafts(
   const unsubscribeMoves = subscribeMovedThreadDrafts({
     ...input,
     draftKeysAtom,
-    move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
+    move: (from, to) => {
+      if (!composerDraftStore.getState().moveComposerContent(from, to)) return;
+      // A send queued behind a dictation there was pressed without the moved draft in view.
+      invalidatePendingSubmit(scopedThreadKey(to));
+    },
   });
   return () => {
     unsubscribeMoves();

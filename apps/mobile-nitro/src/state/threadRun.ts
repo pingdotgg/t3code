@@ -36,6 +36,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -43,11 +44,13 @@ import {
   clearDraftAttachments,
   draftAttachmentKeysAtom,
   moveDraftAttachments,
+  pendingImportsAtom,
   readDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
@@ -321,11 +324,14 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
+  // Until the saved drafts are read, a destination that has one looks empty.
+  if (!get(composerDraftsReadyAtom)) return [];
   const keys = new Set(get(draftAttachmentKeysAtom));
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
   }
-  return [...keys];
+  // A move cancels the draft's imports, so it waits for them.
+  return [...keys].filter((key) => get(pendingImportsAtom(key)).length === 0);
 });
 
 /** Takes a thread's unsent draft and attachments along when it moves to another machine. */
@@ -347,8 +353,13 @@ export function installMovedThreadDrafts(): () => void {
       ) {
         return;
       }
+      // A send queued behind a dictation there was pressed without this draft in view. One queued
+      // while editing a queued message saves that edit, which the moved text does not enter.
+      if (composerDraftKey(to) === toKey) globalVoiceSession.cancelPendingSend(toKey);
       moveComposerDraft(fromKey, toKey);
       moveDraftAttachments(fromKey, toKey, to.environmentId);
+      // An open composer holds its own text. "append" leaves a dictation under way there running.
+      queueComposerDraft(to, readComposerDraft(toKey).text, "append");
     },
   });
 }

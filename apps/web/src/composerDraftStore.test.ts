@@ -60,6 +60,7 @@ import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import { composerAttachmentCancelGeneration } from "./components/chat/preparingComposerImages";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
@@ -1431,6 +1432,8 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   const store = useComposerDraftStore.getState();
   store.setPrompt(here, "Half-written message");
   expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
+  // A send queued behind a dictation there holds this generation and fires only if it is unchanged.
+  const queuedSend = composerAttachmentCancelGeneration(scopedThreadKey(there));
 
   registry.set(shellAtom, {
     handoff: { ...move, state: "departed", threadId: there.threadId },
@@ -1438,6 +1441,13 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
 
   expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
   expect(store.getComposerDraft(here)).toBeNull();
+  expect(composerAttachmentCancelGeneration(scopedThreadKey(there))).not.toBe(queuedSend);
+
+  // A destination with its own draft takes nothing, so a send queued there still goes out.
+  const keptSend = composerAttachmentCancelGeneration(scopedThreadKey(there));
+  store.setPrompt(here, "Typed after the move");
+  expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
+  expect(composerAttachmentCancelGeneration(scopedThreadKey(there))).toBe(keptSend);
 });
 
 describe("composerDraftStore draft promotion", () => {
