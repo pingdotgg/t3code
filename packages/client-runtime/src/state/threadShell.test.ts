@@ -1366,4 +1366,107 @@ describe("runningSubagentCount", () => {
     disposeLive();
     registry.dispose();
   });
+
+  it("isolates keyed thread shell cells across single-thread patches and clears deleted or removed rows", () => {
+    const { registry, snapshotAtom, catalogValueAtom, threads } = makeHarness();
+    const runId = RunId.make("run-isolated");
+    const active: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-active"),
+      latestRunId: runId,
+      activeRunId: runId,
+      activityRunStatus: "running",
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const sibling: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-sibling"),
+      title: "Sibling",
+    };
+    let snapshot: OrchestrationV2ShellSnapshot = {
+      ...v2ShellSnapshot,
+      snapshotSequence: 1,
+      threads: [active, sibling],
+    };
+    registry.set(snapshotAtom(environmentId), snapshot);
+
+    const activeRef = { environmentId, threadId: active.id };
+    const siblingRef = { environmentId, threadId: sibling.id };
+    const activeAtom = threads.threadShellAtom(activeRef);
+    const siblingAtom = threads.threadShellAtom(siblingRef);
+    let activeNotifies = 0;
+    let siblingNotifies = 0;
+    const unsubActive = registry.subscribe(activeAtom, () => {
+      activeNotifies += 1;
+    });
+    const unsubSibling = registry.subscribe(siblingAtom, () => {
+      siblingNotifies += 1;
+    });
+
+    try {
+      const siblingNode = (
+        registry as unknown as {
+          getNodes(): Map<unknown, { readonly atom: { read: (...args: unknown[]) => unknown } }>;
+        }
+      )
+        .getNodes()
+        .get(siblingAtom);
+      expect(siblingNode).toBeDefined();
+      let siblingRebuilds = 0;
+      const origRead = siblingNode!.atom.read;
+      siblingNode!.atom.read = function (this: unknown, ...args: unknown[]) {
+        siblingRebuilds += 1;
+        return origRead.apply(this, args);
+      };
+
+      // Streaming patch on active must update active without waking or rebuilding sibling.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.patched",
+        sequence: 2,
+        location: "active",
+        threadId: active.id,
+        patch: {
+          itemCount: 5,
+          visibleItemCount: 4,
+          updatedAt: DateTime.add(v2Now, { seconds: 2 }),
+        },
+      });
+      registry.set(snapshotAtom(environmentId), snapshot);
+      expect(registry.get(activeAtom)?.itemCount).toBe(5);
+      expect(activeNotifies).toBe(1);
+      expect(siblingNotifies).toBe(0);
+      expect(siblingRebuilds).toBe(0);
+
+      // Removing a thread delivers null, and re-adding it restores its live value.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.removed",
+        sequence: 3,
+        location: "active",
+        threadId: sibling.id,
+      });
+      registry.set(snapshotAtom(environmentId), snapshot);
+      expect(registry.get(siblingAtom)).toBeNull();
+      expect(siblingNotifies).toBe(1);
+
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.updated",
+        sequence: 4,
+        location: "active",
+        thread: { ...sibling, title: "Restored" },
+      });
+      registry.set(snapshotAtom(environmentId), snapshot);
+      expect(registry.get(siblingAtom)?.title).toBe("Restored");
+
+      // Removing the environment drops cell reads cleanly to null.
+      registry.set(catalogValueAtom, { isReady: true, entries: new Map() });
+      expect(registry.get(activeAtom)).toBeNull();
+      expect(registry.get(siblingAtom)).toBeNull();
+    } finally {
+      unsubActive();
+      unsubSibling();
+      registry.dispose();
+    }
+  });
 });
