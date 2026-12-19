@@ -3388,6 +3388,30 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("keeps the detail with unknown checks when the whole check rollup is refused", () =>
+    Effect.gen(function* () {
+      const refusedRollup = {
+        type: "FORBIDDEN",
+        message: "Resource not accessible by personal access token",
+        path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"],
+      };
+      const partial = coreResponse({
+        body: "Keep the description",
+        commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+      });
+      mockedExecute.mockReturnValue(
+        Effect.succeed(output(encodeJson({ ...partial, errors: [refusedRollup] }))),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        repository: "acme/rollup-refused",
+      });
+      expect(detail.body).toBe("Keep the description");
+      expect(detail.checksState).toBeUndefined();
+    }),
+  );
+
   it.effect.each([
     { name: "generic-forbidden", errors: [refusedChecks([], "Forbidden")] },
     { name: "unrelated-path", errors: [refusedChecks(["totalCount"])] },
