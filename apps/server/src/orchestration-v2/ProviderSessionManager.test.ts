@@ -3027,3 +3027,62 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 marks a shared session stopped after its last thread detaches",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-shared-detach-stop");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: "native-shared-detach-stop",
+          }),
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "provider-session.detached",
+              threadId,
+              driver: runtime.driver,
+              providerInstanceId: runtime.instanceId,
+              occurredAt: now,
+              payload: { providerSessionId, detachedAt: now },
+            },
+          ],
+        });
+        yield* manager.detach({ providerSessionId, threadId });
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* manager.release({ providerSessionId, reason: "idle_timeout" });
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.deepEqual(yield* projectionStore.getRecoveryThreadIds("runtime"), []);
+        assert.deepEqual(
+          (yield* projectionStore.getThreadProjection(threadId)).providerSessions,
+          [],
+        );
+      }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+    }),
+);
