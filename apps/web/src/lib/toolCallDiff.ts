@@ -23,9 +23,9 @@ function toolCallPatch(
   // OpenCode 1 omits lone add/delete changes; OpenCode 2 keeps one `added`/`deleted` entry.
   const added = item.operation === "create";
   const op = added ? "added" : item.operation === "delete" ? "deleted" : "";
-  const single = !change || (item.changes?.length === 1 && change.operation === op);
+  const loneChange = !change || (item.changes?.length === 1 && change.operation === op);
   const header =
-    op && single && !patch.includes("\ndiff --git ")
+    op && loneChange && !patch.includes("\ndiff --git ")
       ? /^Index: [^\r\n]+\r?\n=+\r?\n--- ([^\r\n]+)\r?\n\+\+\+ ([^\r\n]+)(\r?\n|$)/.exec(patch)
       : null;
   if (header) {
@@ -35,8 +35,8 @@ function toolCallPatch(
     if (isNull || /^(?:Binary files .+ differ|GIT binary patch)\r?$/m.test(body)) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
     const file = parsed?.kind === "files" && parsed.files.length === 1 ? parsed.files[0] : null;
-    const bad = added ? file?.deletionLines.length : file?.additionLines.length;
-    if (file?.type !== "change" || bad) return patch;
+    const oppositeLines = added ? file?.deletionLines.length : file?.additionLines.length;
+    if (file?.type !== "change" || oppositeLines) return patch;
     const eol = header[3] || "\n";
     const [a, b] = [JSON.stringify(`a/${file.name}`), JSON.stringify(`b/${file.name}`)];
     return `diff --git ${a} ${b}${eol}${added ? "new" : "deleted"} file mode 100644${eol}--- ${added ? "/dev/null" : a}${eol}+++ ${added ? b : "/dev/null"}${eol}${body}`;
