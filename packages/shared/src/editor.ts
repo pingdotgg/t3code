@@ -29,6 +29,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
+  zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
