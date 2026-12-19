@@ -30,6 +30,7 @@ import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { makeMissingRepositories } from "./missingRepositories.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
@@ -131,6 +132,7 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const missingRepositories = makeMissingRepositories();
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -174,6 +176,7 @@ export const make = Effect.gen(function* () {
   ) {
     const tracked = project.trackedFolders ?? [];
     if (tracked.length === 0 || thread.archivedAt !== null) return;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const { checkpointScopes } = yield* orchestrator.getThreadRecords(thread.id, [
       "checkpointScopes",
     ]);
@@ -194,10 +197,15 @@ export const make = Effect.gen(function* () {
           // A worktree thread's repositories are on its branch. A scope recorded before the
           // thread moved still names the shared checkout, whose branch is someone else's.
           if (thread.worktreePath !== null && local.refName !== thread.branch) return;
-          const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
-            { refresh, confirmTerminal: false },
-          );
+          // Each tracked folder is its own repository checkout.
+          if (missingRepositories.has(cwd, nowMs)) return;
+          const detected = yield* git
+            .branchPullRequest({ cwd, branch: local.refName }, { refresh, confirmTerminal: false })
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => missingRepositories.record(cwd, nowMs, error)),
+              ),
+            );
           if (detected === null || detected.state !== "open") return;
           const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
           // A link the user removed from a stack stays as a tombstone and is not added back.
@@ -329,15 +337,28 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          const repositoryKey =
+            resolvedProject.repositoryIdentity == null
+              ? null
+              : sourceControlDefinitions.canonicalRepositoryKey(
+                  resolvedProject.repositoryIdentity.canonicalKey,
+                );
+          if (first.branch !== null && missingRepositories.has(repositoryKey, nowMs)) return;
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
               ? null
-              : yield* git.branchPullRequest(
-                  { cwd, branch: first.branch },
-                  { refresh: request.refresh, confirmTerminal: false },
-                );
+              : yield* git
+                  .branchPullRequest(
+                    { cwd, branch: first.branch },
+                    { refresh: request.refresh, confirmTerminal: false },
+                  )
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.sync(() => missingRepositories.record(repositoryKey, nowMs, error)),
+                    ),
+                  );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);

@@ -49,6 +49,7 @@ import {
   threadPullRequestKeysEqual,
   threadPullRequestKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
+import { makeMissingRepositories } from "./missingRepositories.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
@@ -393,6 +394,7 @@ export const make = Effect.gen(function* () {
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const missingRepositories = makeMissingRepositories();
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
@@ -705,12 +707,17 @@ export const make = Effect.gen(function* () {
       if (scheduledLookups !== null && !refresh && !hasDeferred && !scheduledLookups.has(key)) {
         return undefined;
       }
+      // A project's checkouts share its repository.
+      if (missingRepositories.has(thread.projectId, nowMs)) return undefined;
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
-      const remembered = yield* git.branchPullRequest(
-        { cwd, branch: thread.branch },
-        { refresh, confirmTerminal: false },
-      );
+      const remembered = yield* git
+        .branchPullRequest({ cwd, branch: thread.branch }, { refresh, confirmTerminal: false })
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => missingRepositories.record(thread.projectId, nowMs, error)),
+          ),
+        );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
       if (refresh || remembered === null || remembered.state === "open") {
         return ownedByAnotherThread(remembered) ? undefined : remembered;

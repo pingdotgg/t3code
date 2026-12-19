@@ -344,6 +344,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const project = defaultProject({ id: first.projectId });
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const lookups: Array<string> = [];
+      let repositoryMissing = false;
       const startupSweep = yield* Deferred.make<void>();
       const dependencies = makeHarnessLayer({
         projects: [project],
@@ -354,6 +355,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: (input) =>
             Effect.suspend(() => {
               lookups.push(input.branch);
+              if (!repositoryMissing) return Effect.succeed(null);
               return Effect.fail(
                 new SourceControlProviderError({
                   provider: SourceControlProviderKind.make("github"),
@@ -375,6 +377,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* Deferred.await(startupSweep);
         yield* service.drain;
         lookups.length = 0;
+        repositoryMissing = true;
 
         yield* Queue.offer(domainEvents, checkpointCapturedEvent(first.id));
         yield* service.drain;
