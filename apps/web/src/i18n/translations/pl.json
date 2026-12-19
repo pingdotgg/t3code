@@ -8107,6 +8107,7 @@
   "f1f3d81d2a97f0ed": "Inicjalizowanie...",
   "463a465f7da99e88": "Zainicjalizuj git",
   "f138b297bd462725": "Opcje działań git",
+  "2f138fe15b316411": "Wczytywanie sum",
   "52a49c91029053f0": "Folder",
   "49ab62abc64e7594": "Domyślna gałąź",
   "105f99a4e5b6c362": "Pliki",
@@ -11035,7 +11036,6 @@
   "1b701d046029f013": "Nie można otworzyć pliku w przeglądarce",
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
-  "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
   "c0da2587fc795ced": "Podejrzyj multimedia",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
@@ -13842,6 +13842,7 @@
   "6040bfe66c32b5d2": "Zapytanie do obszaru roboczego nie powiodło się.",
   "ba30c99f384b47e2": ["'", ["path"], "' nie istnieje."],
   "889dc706634b035f": "Nie udało się wczytać folderu.",
+  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
@@ -19012,6 +19013,7 @@
   "7654e172ff3b2511": "Nie udało się usunąć skrótu klawiszowego",
   "f8c163a469780599": "Skrót klawiszowy nie został usunięty.",
   "0d1271defa812dae": "Otwórz keybindings.json",
+  "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
   "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
@@ -20467,7 +20469,7 @@
     " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "086f5a6d6476d383": [
     "Usunąć ",
     {
@@ -22727,7 +22729,6 @@
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
-  "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "ef28651b439c7ef2": "Zapisane na tym urządzeniu. Wybierz Wszystkie projekty, aby to zmienić.",
   "4bec371d2bc40155": "Mieszane na wybranych środowiskach",
   "3e5dfaef8d5cc08a": "Nadpisane dla tego projektu",
@@ -25475,5 +25476,6 @@
   "db7510b9fd01d062": "Nadpisania",
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-  "d474542c17ada902": "Dodaj nadpisanie"
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń"
 }
