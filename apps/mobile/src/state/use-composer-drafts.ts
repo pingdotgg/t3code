@@ -1979,6 +1979,26 @@ function mergeReferencedComposerContext(
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
 
+// Each image in a share gets its own ID, so repeated bytes are caught by content.
+function newMergedAttachments(
+  existing: ReadonlyArray<DraftComposerAttachment>,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
+): DraftComposerAttachment[] {
+  const seen = [...existing];
+  return incoming.filter((attachment) => {
+    const repeated = seen.some(
+      (other) =>
+        other.id === attachment.id ||
+        (attachment.type === "image" &&
+          other.type === "image" &&
+          isSameAttachment(other, attachment)),
+    );
+    if (repeated) return false;
+    seen.push(attachment);
+    return true;
+  });
+}
+
 export function mergeComposerDraftContentState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
@@ -1988,14 +2008,7 @@ export function mergeComposerDraftContentState(
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
     return current;
   }
-  const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
-  const incomingAttachments = content.attachments.filter((attachment) => {
-    if (attachmentIds.has(attachment.id)) {
-      return false;
-    }
-    attachmentIds.add(attachment.id);
-    return true;
-  });
+  const incomingAttachments = newMergedAttachments(existing.attachments, content.attachments);
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -2047,16 +2060,13 @@ export async function mergeComposerDraftContent(
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
   const next = mergeComposerDraftContentState(current, draftKey, content);
-  const currentAttachmentIds = new Set(
-    normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
-  );
   const nextAttachmentIds = new Set(
     normalizeDraft(next[draftKey]).attachments.map((attachment) => attachment.id),
   );
-  const skippedAttachmentCount = content.attachments.filter(
-    (attachment) =>
-      !currentAttachmentIds.has(attachment.id) && !nextAttachmentIds.has(attachment.id),
-  ).length;
+  const skippedAttachmentCount = newMergedAttachments(
+    normalizeDraft(current[draftKey]).attachments,
+    content.attachments,
+  ).filter((attachment) => !nextAttachmentIds.has(attachment.id)).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
     appAtomRegistry.set(composerDraftsAtom, next);

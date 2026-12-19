@@ -49,6 +49,7 @@ import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { splitRepeatedImages } from "./repeatedImages.ts";
 import {
   environmentSession,
   readEnvironmentScope,
@@ -765,6 +766,30 @@ export function previewDraftAttachments(
   );
 }
 
+async function cacheFileDigest(path: string): Promise<string> {
+  const bytes = await t3Platform().readCacheFileBytes(path);
+  return Array.from(new Uint8Array(t3Platform().digest("SHA-256", bytes)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** Drops images already in the draft; null, with every copy discarded, once no longer current. */
+async function withoutRepeatedImages(
+  key: string,
+  attachments: ReadonlyArray<PickedAttachment>,
+  isCurrent: () => boolean,
+): Promise<PickedAttachment[] | null> {
+  const { unique, repeated } = await splitRepeatedImages(
+    readDraftAttachments(key),
+    attachments,
+    cacheFileDigest,
+  );
+  discardAttachmentFiles(repeated);
+  if (isCurrent()) return unique;
+  discardAttachmentFiles(unique);
+  return null;
+}
+
 /**
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
@@ -817,13 +842,15 @@ async function importPickedAttachments(
     return;
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
+  const picks = await withoutRepeatedImages(key, result.attachments, isCurrent);
+  if (picks === null) return;
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of picks) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= remaining
@@ -895,12 +922,14 @@ async function importSharedAttachments(
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
+  const shared = await withoutRepeatedImages(input.key, result.attachments, isCurrent);
+  if (shared === null) return { addedCount: 0, warnings: [] };
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of shared) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= remaining

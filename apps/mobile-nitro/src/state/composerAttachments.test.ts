@@ -20,6 +20,7 @@ import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -32,17 +33,29 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  pickMedia,
+  removeCacheFiles,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  pickMedia: vi.fn(),
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: vi.fn(function () {
+    return { pickMedia };
+  }),
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
@@ -53,7 +66,10 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
+    // Every copy of the test photo holds the same bytes.
+    readCacheFileBytes: async () => new ArrayBuffer(1),
+    digest: () => new Uint8Array([1, 2]).buffer,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -139,6 +155,35 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("drops a photo picked again under a new cache path", async () => {
+  const { environmentId } = environment("repick", "connected", {
+    environment: { capabilities: {} },
+  });
+  const photo = (path: string) => ({
+    kind: "image",
+    path,
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  pickMedia
+    .mockResolvedValueOnce({ attachments: [photo("composer-attachments/a.png")], failedNames: [] })
+    .mockResolvedValueOnce({ attachments: [photo("composer-attachments/b.png")], failedNames: [] });
+  removeCacheFiles.mockClear();
+
+  const input = { key: "repick-draft", environmentId, source: "media" } as const;
+  await pickDraftAttachments(input);
+  await pickDraftAttachments(input);
+
+  expect(readDraftAttachments("repick-draft").map((attachment) => attachment.path)).toEqual([
+    "composer-attachments/a.png",
+  ]);
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/b.png");
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {

@@ -1730,7 +1730,7 @@ describe("mobile composer drafts", () => {
     };
     const content = {
       text: "Shared note",
-      attachments: [sharedAttachment],
+      attachments: [sharedAttachment, { ...sharedAttachment, id: "share-1-image-1" }],
       sourceShareId: "share-1",
     };
 
