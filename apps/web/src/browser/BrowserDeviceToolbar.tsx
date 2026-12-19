@@ -273,6 +273,7 @@ export function BrowserDeviceToolbar({
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
         />
+        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
       <SharedTooltipTrigger
