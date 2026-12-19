@@ -306,6 +306,30 @@ function WrappedLaunchScreen({
   const connectedCount = uniqueEnvironments.filter((env) => env.isConnected).length;
   const offlineCount = Math.max(0, totalCount - connectedCount);
 
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key !== "Enter" || !canStart) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, input, textarea, select, [role='button']")) {
+      return;
+    }
+    event.preventDefault();
+    onStart();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind Enter/Escape keyboard shortcuts while launch screen is mounted
+  useEffect(() => {
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   return (
     <GraphicWrappedShell isPulling={isPulling} showHeader={false}>
       {/* Upper zone sitting directly on the 66.5% horizon — matches Gabriel's CoverBeat */}

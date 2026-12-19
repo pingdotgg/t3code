@@ -19,7 +19,6 @@ import {
   DAY_HUE,
   T3_BOX,
   T3_PATH,
-  buildFleetGroups,
   busyTailStart,
   deriveCadence,
   deriveHourly,
@@ -1113,64 +1112,130 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
 
 const SKY = "#7DE3FF";
 
-const FLEET_THREAD_START = [
-  0.0, 0.08, 0.03, 0.14, 0.22, 0.05, 0.18, 0.11, 0.02, 0.16, 0.09, 0.25, 0.04, 0.19,
-] as const;
-const FLEET_THREAD_END = [
-  1.0, 0.91, 0.97, 0.84, 0.94, 0.79, 0.88, 1.0, 0.86, 0.95, 0.82, 0.98, 0.9, 0.85,
-] as const;
+function formatPeakParts(
+  iso: string | null,
+  timeZone: string,
+): {
+  readonly isLateNight: boolean;
+  readonly weekdayDate: string;
+  readonly timeStr: string;
+} | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    hour12: false,
+  }).format(ms);
+  const hour = Number.parseInt(hourStr, 10) % 24;
+  const weekdayDate = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  })
+    .format(ms)
+    .toUpperCase();
+  const timeStr = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(ms);
+  return { isLateNight: hour >= 0 && hour < 5, weekdayDate, timeStr };
+}
 
-function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
+function FleetBeat({ model, vp, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, hero, statement } = vp;
-  const [active, setActive] = useState<number | null>(null);
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
   const peakThreads = Math.max(1, model.peakConcurrentThreads);
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
-  const groups = buildFleetGroups(peakThreads, peakSubagents, portrait ? 10 : 14);
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
-  const peakFrac = portrait ? 0.56 : 0.62;
-  const peakX = Math.round(rw * peakFrac);
   const fleetHero = portrait ? hero : Math.round(hero * 0.86);
-  const statNum = clamp(40, Math.min(w * 0.048, h * 0.082), 82);
-  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * 1.2;
-  const lanesTop = Math.round(copyBottom + (portrait ? 34 : 36));
-  const lanesBottom = hy - (portrait ? 16 : 20);
-  const chartTop = lanesTop - 10;
-  const chartH = Math.max(48, hy - chartTop);
-  const lanes: {
-    readonly key: string;
-    readonly groupIndex: number;
-    readonly isSubagent: boolean;
-    readonly startFrac: number;
-    readonly endFrac: number;
-  }[] = [];
-  groups.forEach((subCount, g) => {
-    lanes.push({
-      key: `t-${g}`,
-      groupIndex: g,
-      isSubagent: false,
-      startFrac: FLEET_THREAD_START[g % FLEET_THREAD_START.length]!,
-      endFrac: FLEET_THREAD_END[g % FLEET_THREAD_END.length]!,
-    });
-    for (let k = 0; k < subCount; k++) {
-      const spread = 0.045 * ((k + g) % 4);
-      lanes.push({
-        key: `s-${g}-${k}`,
-        groupIndex: g,
-        isSubagent: true,
-        startFrac: Math.max(0.08, peakFrac - 0.26 + spread),
-        endFrac: Math.min(0.96, peakFrac + 0.16 + spread * 0.8),
-      });
-    }
-  });
-  const availH = Math.max(36, lanesBottom - lanesTop);
-  const rowPitch = lanes.length <= 1 ? Math.min(28, availH) : availH / lanes.length;
-  const barH = Math.round(clamp(4, rowPitch * 0.52, portrait ? 11 : 13));
-  const barRx = Math.round(barH / 2);
-  const peakAxis = derivePeakAxis(model, m + peakX, w, copy);
+  const statNum = clamp(44, Math.min(w * 0.056, h * 0.092), 92);
+  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * 1.25;
+  const peakParts = formatPeakParts(model.peakConcurrentAt, model.timeZone);
+  const peakAxis = derivePeakAxis(model, w / 2, w, copy);
   const agentsLine = copy.agentsAtOnce(peakAgents);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(11px, 0.95cqw, 14px)";
+
+  const avgConcurrency =
+    model.wallClockActiveSeconds > 60 ? model.activeAgentSeconds / model.wallClockActiveSeconds : 1;
+  const showInnerArc = peakAgents >= 3 && avgConcurrency >= 1.15;
+
+  const availH = Math.max(104, hy - copyBottom - (portrait ? 22 : 24));
+  const rx = Math.round(rw / 2);
+  const ry = Math.round(availH);
+  const cx = Math.round(w / 2);
+  const rayCount = Math.min(peakAgents, 48);
+  const spanDeg = rayCount <= 1 ? 0 : clamp(64, (rayCount - 1) * 14, 170);
+  const spanRad = (spanDeg * Math.PI) / 180;
+  const approxArc = spanRad * Math.sqrt((rx * rx + ry * ry) / 2);
+  const arcPitch = rayCount <= 1 ? 24 : approxArc / Math.max(1, rayCount - 1);
+  const rayW = clamp(2.5, Math.round(arcPitch * 0.24 * 2) / 2, 8);
+  const innerFrac = 0.14;
+  const hubR = Math.round(clamp(8, ry * 0.055, 16));
+  const splitColors = peakThreads >= 2 && peakSubagents >= 2;
+  const subRayCount = splitColors
+    ? Math.max(1, Math.round((peakSubagents / peakAgents) * rayCount))
+    : 0;
+  const mid = (rayCount - 1) / 2;
+
+  const ellipseArc = (ex: number, ey: number, deg = 176) => {
+    const half = ((deg / 2) * Math.PI) / 180;
+    const x1 = cx - ex * Math.sin(half);
+    const y1 = hy - ey * Math.cos(half);
+    const x2 = cx + ex * Math.sin(half);
+    const y2 = hy - ey * Math.cos(half);
+    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${ex.toFixed(1)} ${ey.toFixed(1)} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  };
+  const innerArcScale = clamp(0.28, avgConcurrency / peakAgents, 0.82);
+
+  const rays = Array.from({ length: rayCount }, (_, i) => {
+    const theta = rayCount <= 1 ? 0 : -spanRad / 2 + (i / (rayCount - 1)) * spanRad;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    const wave = 0.84 + 0.16 * Math.abs(Math.cos(i * 1.15));
+    const dxFull = rx * sinT;
+    const dyFull = ry * cosT;
+    const fullLen = Math.hypot(dxFull, dyFull);
+    const angleDeg = (Math.atan2(dxFull, dyFull) * 180) / Math.PI;
+    const startLen = fullLen * innerFrac;
+    const beamLen = Math.max(14, fullLen * wave - startLen);
+    const tipX = cx + dxFull * wave;
+    const tipY = hy - dyFull * wave;
+    const rimX = cx + dxFull;
+    const rimY = hy - dyFull;
+    const startX = cx + dxFull * innerFrac;
+    const startY = hy - dyFull * innerFrac;
+    const distFromCenter = mid > 0 ? Math.abs(i - mid) / mid : 0;
+    const delay = 260 + Math.round(distFromCenter * 320);
+    const isSub = subRayCount > 0 && i >= rayCount - subRayCount;
+    return {
+      i,
+      angleDeg,
+      fullLen,
+      startLen,
+      beamLen,
+      startX,
+      startY,
+      rimX,
+      rimY,
+      tipX,
+      tipY,
+      delay,
+      isSub,
+      opacity: 0.78 + 0.22 * wave,
+    };
+  });
+
+  const showFanOutTop = model.maxSubagentFanOut >= 2;
+  const showWorktreesTop = !showFanOutTop && model.worktreeThreads >= 2;
+  const showPortraitFanOut = portrait && showFanOutTop;
+  const showFooterWorktrees = model.worktreeThreads >= 2 && !showWorktreesTop;
+  const showFooterSteers = model.liveSteers >= 2 && !(showPortraitFanOut && showFooterWorktrees);
+  const hasRightFooter = showPortraitFanOut || showFooterWorktrees || showFooterSteers;
 
   return (
     <>
@@ -1184,41 +1249,53 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
           </Mask>
         </div>
         <p className="hz-statement hz-fade" style={{ marginTop: portrait ? 6 : 10, ...d(300) }}>
-          <b>{agentsLine}</b>
+          <b>{agentsLine}</b>{" "}
+          {peakAgents >= 2 ? (
+            <span style={{ color: "rgba(255,255,255,0.72)" }}>
+              {peakParts?.isLateNight ? (
+                <T>
+                  At <Var>{peakParts.timeStr}</Var>.
+                </T>
+              ) : (
+                <T>One of you.</T>
+              )}
+            </span>
+          ) : null}
         </p>
       </div>
 
-      {!portrait && model.subagentsSpawned > 0 ? (
+      {!portrait && (showFanOutTop || showWorktreesTop) ? (
         <div
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: Math.round(top + fleetHero * 0.06),
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-end",
-            gap: 18,
+            top: Math.round(top + fleetHero * 0.08),
+            textAlign: "right",
             ...d(420),
           }}
         >
-          <div style={{ textAlign: "right" }}>
-            <div
-              className="hg-num"
-              style={{
-                fontSize: statNum,
-                fontWeight: 700,
-                letterSpacing: "-0.055em",
-                lineHeight: 0.94,
-              }}
-            >
-              <Count to={model.subagentsSpawned} ms={320} dur={800} />
-            </div>
-            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
-              <T>SUBAGENTS SPAWNED</T>
-            </div>
-          </div>
-          {model.maxSubagentFanOut >= 2 ? (
-            <div style={{ textAlign: "right" }}>
+          {showFanOutTop ? (
+            <>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: statNum,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                }}
+              >
+                1→
+                <span style={{ color: SKY }}>
+                  <Count to={model.maxSubagentFanOut} ms={380} dur={700} />
+                </span>
+              </div>
+              <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+                <T>FROM A SINGLE PROMPT</T>
+              </div>
+            </>
+          ) : (
+            <>
               <div
                 className="hg-num"
                 style={{
@@ -1229,91 +1306,150 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
                   color: SKY,
                 }}
               >
-                <Count to={model.maxSubagentFanOut} ms={420} dur={700} />×
+                <Count to={model.worktreeThreads} ms={380} dur={700} />
               </div>
-              <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
-                <T>MOST FROM ONE PROMPT</T>
+              <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+                <T>ISOLATED WORKTREES</T>
               </div>
-            </div>
-          ) : null}
+            </>
+          )}
         </div>
       ) : null}
 
-      <svg
+      {/* Side-to-side Horizon Radar: 1-to-N radial sweep spanning m..w-m directly on hy */}
+      <div
         className="hz-abs"
-        style={{ left: m, top: chartTop, contain: "layout style paint" }}
-        width={rw}
-        height={chartH}
-        viewBox={`0 0 ${rw} ${chartH}`}
-        onPointerEnter={() => onHold(true)}
-        onPointerLeave={() => {
-          onHold(false);
-          setActive(null);
+        aria-hidden="true"
+        style={{
+          left: 0,
+          top: 0,
+          width: w,
+          height: hy,
+          overflow: "hidden",
+          contain: "layout style paint",
         }}
       >
-        <g className="hz-fade" style={d(520)}>
-          <rect x={peakX - 18} y={0} width={36} height={chartH} fill="rgba(125,227,255,0.08)" />
-        </g>
+        <svg
+          width={w}
+          height={hy}
+          viewBox={`0 0 ${w} ${hy}`}
+          className="hz-abs"
+          style={{ inset: 0 }}
+        >
+          <defs>
+            <radialGradient id="hg-fleet-dome" cx="50%" cy="100%" r="100%">
+              <stop offset="0%" stopColor={SKY} stopOpacity="0.22" />
+              <stop offset="55%" stopColor={SKY} stopOpacity="0.06" />
+              <stop offset="100%" stopColor={SKY} stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse
+            className="hz-in"
+            cx={cx}
+            cy={hy}
+            rx={rx}
+            ry={ry}
+            fill="url(#hg-fleet-dome)"
+            style={d(220)}
+          />
+          {rayCount >= 2 ? (
+            <>
+              <path
+                className="hz-in"
+                d={ellipseArc(rx, ry)}
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.25"
+                style={d(580)}
+              />
+              <path
+                className="hz-in"
+                d={ellipseArc(rx * 0.66, ry * 0.66)}
+                fill="none"
+                stroke="rgba(255,255,255,0.11)"
+                strokeWidth="1"
+                style={d(620)}
+              />
+            </>
+          ) : null}
+          {showInnerArc ? (
+            <path
+              className="hz-in"
+              d={ellipseArc(rx * innerArcScale, ry * innerArcScale)}
+              fill="none"
+              stroke={SKY}
+              strokeOpacity="0.48"
+              strokeWidth="1.25"
+              strokeDasharray="3 5"
+              style={d(680)}
+            />
+          ) : null}
+          {rays.map((ray) => (
+            <line
+              key={`guide-${ray.i}`}
+              className="hz-in"
+              x1={ray.startX}
+              y1={ray.startY}
+              x2={ray.rimX}
+              y2={ray.rimY}
+              stroke="rgba(255,255,255,0.11)"
+              strokeWidth="1"
+              style={d(ray.delay + 120)}
+            />
+          ))}
+          {rays.map((ray) => (
+            <circle
+              key={`tip-${ray.i}`}
+              className="hz-in"
+              cx={ray.tipX}
+              cy={ray.tipY}
+              r={Math.max(2.2, rayW * 0.65)}
+              fill={SKY}
+              style={d(ray.delay + 260)}
+            />
+          ))}
+          <circle
+            className="hz-in"
+            cx={cx}
+            cy={hy}
+            r={hubR * 1.9}
+            fill="rgba(125,227,255,0.2)"
+            style={d(200)}
+          />
+          <circle className="hz-in" cx={cx} cy={hy} r={hubR} fill={SKY} style={d(220)} />
+        </svg>
 
-        {lanes.map((lane, i) => {
-          const yCenter =
-            lanes.length <= 1
-              ? lanesTop - chartTop + availH / 2
-              : lanesTop - chartTop + (i + 0.5) * rowPitch;
-          const barY = Math.round(yCenter - barH / 2);
-          const barX = Math.round(lane.startFrac * rw);
-          const barW = Math.max(barH * 2, Math.round((lane.endFrac - lane.startFrac) * rw));
-          const isDim = active !== null && active !== lane.groupIndex;
-          const stagger = 260 + Math.round((i / Math.max(1, lanes.length - 1)) * 280);
-          return (
-            <g
-              key={lane.key}
+        {rays.map((ray) => (
+          <div
+            key={ray.i}
+            style={{
+              position: "absolute",
+              left: cx - rayW / 2,
+              bottom: 0,
+              width: rayW,
+              height: Math.ceil(ray.fullLen),
+              transformOrigin: "center bottom",
+              transform: `rotate(${ray.angleDeg.toFixed(2)}deg)`,
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              className="hz-bar"
               style={{
-                opacity: isDim ? 0.24 : 1,
-                transition: "opacity 180ms ease",
-                cursor: "pointer",
+                position: "absolute",
+                left: 0,
+                bottom: Math.round(ray.startLen),
+                width: rayW,
+                height: Math.round(ray.beamLen),
+                borderRadius: rayW / 2,
+                background: ray.isSub ? SKY : "#FFFFFF",
+                opacity: ray.opacity,
+                ...d(ray.delay),
               }}
-              onPointerEnter={(e: ReactPointerEvent<SVGGElement>) => {
-                if (e.pointerType === "mouse") setActive(lane.groupIndex);
-              }}
-              onClick={() => setActive((cur) => (cur === lane.groupIndex ? null : lane.groupIndex))}
-            >
-              <rect
-                x={0}
-                y={barY}
-                width={rw}
-                height={barH}
-                rx={barRx}
-                fill="rgba(255,255,255,0.06)"
-              />
-              <rect
-                className="hz-growx"
-                x={barX}
-                y={barY}
-                width={barW}
-                height={barH}
-                rx={barRx}
-                fill={lane.isSubagent ? SKY : "#FFFFFF"}
-                style={{
-                  transformOrigin: `${barX}px ${yCenter}px`,
-                  ...d(stagger),
-                }}
-              />
-              <rect
-                x={0}
-                y={Math.max(0, yCenter - rowPitch / 2)}
-                width={rw}
-                height={Math.max(barH + 4, rowPitch)}
-                fill="transparent"
-              />
-            </g>
-          );
-        })}
-
-        <g className="hz-scan" style={{ ...cssVars({ "--from": `${-peakX}px` }), ...d(420) }}>
-          <rect x={peakX - 1} y={0} width={2} height={chartH} fill={SKY} />
-        </g>
-      </svg>
+            />
+          </div>
+        ))}
+      </div>
 
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
 
@@ -1323,46 +1459,70 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
           left: m,
           right: m,
           top: hy + rule + 18,
-          display: "flex",
-          flexDirection: portrait ? "column" : "row",
-          justifyContent: "space-between",
+          display: portrait ? "flex" : "grid",
+          flexDirection: portrait ? "column" : undefined,
+          gridTemplateColumns: portrait ? undefined : "1fr auto 1fr",
           alignItems: portrait ? "flex-start" : "baseline",
           gap: portrait ? 8 : 16,
           ...d(740),
         }}
       >
         <span className="hz-mono" style={{ fontSize: labelSize, color: SKY }}>
-          {peakAxis.pillLabel}
+          {peakParts
+            ? copy.peakAt(
+                peakParts.isLateNight
+                  ? peakParts.weekdayDate
+                  : `${peakParts.weekdayDate} · ${peakParts.timeStr.toUpperCase()}`,
+              )
+            : peakAxis.pillLabel}
         </span>
-        {portrait && model.subagentsSpawned > 0 ? (
+        {!portrait ? (
+          <span
+            className="hz-mono"
+            style={{
+              fontSize: labelSize,
+              color: "rgba(255,255,255,0.58)",
+              textAlign: "center",
+            }}
+          >
+            <T>YOU</T>
+          </span>
+        ) : null}
+        {hasRightFooter ? (
           <span
             className="hz-mono"
             style={{
               fontSize: labelSize,
               color: "rgba(255,255,255,0.78)",
-              textAlign: "left",
+              textAlign: portrait ? "left" : "right",
             }}
           >
-            {model.maxSubagentFanOut >= 2 ? (
+            {showPortraitFanOut ? (
+              <T>
+                1→<Var>{model.maxSubagentFanOut}</Var> FROM ONE PROMPT
+              </T>
+            ) : null}
+            {showPortraitFanOut && (showFooterWorktrees || showFooterSteers) ? " · " : null}
+            {showFooterWorktrees ? (
               <T>
                 <b>
-                  <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
+                  <Var>{model.worktreeThreads.toLocaleString("en-US")}</Var>
                 </b>{" "}
-                subagents spawned · up to{" "}
-                <b style={{ color: SKY }}>
-                  <Var>{model.maxSubagentFanOut}</Var>×
-                </b>{" "}
-                from one prompt
+                WORKTREES
               </T>
-            ) : (
+            ) : null}
+            {showFooterWorktrees && showFooterSteers ? " · " : null}
+            {showFooterSteers ? (
               <T>
                 <b>
-                  <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
+                  <Var>{model.liveSteers.toLocaleString("en-US")}</Var>
                 </b>{" "}
-                subagents spawned all year
+                LIVE STEERS
               </T>
-            )}
+            ) : null}
           </span>
+        ) : !portrait ? (
+          <span />
         ) : null}
       </div>
     </>
@@ -2241,17 +2401,6 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
                 ...d(560 + idx * 75),
               }}
             >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: portrait ? 8 : 10,
-                  height: portrait ? 8 : 10,
-                  borderRadius: 2,
-                  flex: "none",
-                  alignSelf: "center",
-                  background: graphicModelInk(entry.provider, idx + 1)[0],
-                }}
-              />
               <span
                 className="hg-num"
                 style={{

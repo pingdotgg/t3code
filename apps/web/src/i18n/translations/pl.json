@@ -24835,35 +24835,27 @@
     " ",
     "served from prompt cache"
   ],
-  "6d236078d45bf7a4": "URUCHOMIONE SUBAGENTY",
-  "10454701ef1a9e0a": "NAJWIĘCEJ Z JEDNEGO PROMPTU",
-  "327aab42a8316858": [
+  "35f0ba92f7950c77": [
+    "O ",
     {
-      "t": "b",
       "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
+      "v": "v"
     },
-    " ",
-    "subagentów uruchomionych · do",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        {
-          "i": 4,
-          "v": "v"
-        },
-        "×"
-      ]
-    },
-    " ",
-    "z jednego promptu"
+    "."
   ],
-  "6f9a09daa80b137d": [
+  "0e5e5509d5990ada": "Jedna osoba.",
+  "5476fa76d698965a": "Z JEDNEGO PROMPTU",
+  "6b24057fd23925ad": "IZOLOWANE WORKTREE",
+  "1d027b364552b4e1": "TY",
+  "2f5db33632f12784": [
+    "1→",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Z JEDNEGO PROMPTU"
+  ],
+  "83879504b9095bcd": [
     {
       "t": "b",
       "i": 1,
@@ -24873,7 +24865,19 @@
       }
     },
     " ",
-    "subagentów uruchomionych w całym roku"
+    "WORKTREE"
+  ],
+  "06f6ddafa2a56b0f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "KOREKT NA ŻYWO"
   ],
   "b1a10c2f5d147cbc": [
     "of agent work in ",

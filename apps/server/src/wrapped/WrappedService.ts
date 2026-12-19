@@ -1272,6 +1272,7 @@ const make = Effect.gen(function* () {
     string,
     { readonly cachedAtMs: number; readonly stats: WrappedUsageStats }
   >();
+  const inFlightUsage = new Map<string, Effect.Effect<WrappedUsageStats>>();
   const USAGE_CACHE_TTL_MS = 10 * 60_000;
 
   const readUsageStats = Effect.fn("WrappedService.readUsageStats")(function* (
@@ -1298,29 +1299,49 @@ const make = Effect.gen(function* () {
       };
     }
 
-    const summary = yield* usageService
-      .readSummary({
-        sinceDay: UsageDay.make(`${input.year}-01-01`),
-        untilDay: UsageDay.make(`${input.year}-12-31`),
-        timeZone: input.timeZone,
-        resolution: "day",
-        ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
-        ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
-        ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
-      })
-      .pipe(
-        Effect.catchTags({
-          UsageReadError: () => Effect.succeed(null),
-        }),
-      );
-
-    const stats =
-      summary === null ? emptyUsageStats("unavailable") : aggregateUsageSummaryForWrapped(summary);
-    const doneMs = yield* Clock.currentTimeMillis;
-    if (stats.status === "ok") {
-      usageCache.set(cacheKey, { cachedAtMs: doneMs, stats });
+    const flightKey = `${cacheKey}:${input.provisional === true ? "p" : "s"}`;
+    let pending = inFlightUsage.get(flightKey);
+    if (!pending) {
+      const compute = usageService
+        .readSummary({
+          sinceDay: UsageDay.make(`${input.year}-01-01`),
+          untilDay: UsageDay.make(`${input.year}-12-31`),
+          timeZone: input.timeZone,
+          resolution: "day",
+          ...(input.provisional !== undefined ? { provisional: input.provisional } : {}),
+          ...(input.awaitRefresh !== undefined ? { awaitRefresh: input.awaitRefresh } : {}),
+          ...(input.maxStaleMs !== undefined ? { maxStaleMs: input.maxStaleMs } : {}),
+        })
+        .pipe(
+          Effect.catchTags({
+            UsageReadError: () => Effect.succeed(null),
+          }),
+          Effect.map((summary) =>
+            summary === null
+              ? emptyUsageStats("unavailable")
+              : aggregateUsageSummaryForWrapped(summary),
+          ),
+          Effect.tap((stats) =>
+            stats.status === "ok"
+              ? Clock.currentTimeMillis.pipe(
+                  Effect.map((doneMs) => {
+                    usageCache.set(cacheKey, { cachedAtMs: doneMs, stats });
+                  }),
+                )
+              : Effect.void,
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              inFlightUsage.delete(flightKey);
+            }),
+          ),
+        );
+      pending = yield* Effect.cached(compute);
+      inFlightUsage.set(flightKey, pending);
     }
 
+    const stats = yield* pending;
+    const doneMs = yield* Clock.currentTimeMillis;
     return {
       stats,
       usageMs: Math.max(0, doneMs - startMs),
@@ -1336,6 +1357,10 @@ const make = Effect.gen(function* () {
     Effect.Effect<WrappedOrchestrationStats, WrappedReadError>
   >();
   const SQLITE_CACHE_TTL_MS = 10 * 60_000;
+  const summaryCache = new Map<
+    string,
+    { readonly cachedAtMs: number; readonly summary: WrappedSummary }
+  >();
 
   const getOrComputeSqliteStats = Effect.fn("WrappedService.getOrComputeSqliteStats")(function* (
     cacheKey: string,
@@ -1382,11 +1407,21 @@ const make = Effect.gen(function* () {
     input: WrappedSummaryInput,
   ) {
     const totalStartMs = yield* Clock.currentTimeMillis;
+    const cacheKey = `${input.year}:${input.timeZone}`;
+    const summaryKey = `${cacheKey}:${input.includeUsage === false ? "no-usage" : "usage"}`;
+    const maxAgeMs =
+      input.maxStaleMs !== undefined
+        ? Math.min(input.maxStaleMs, SQLITE_CACHE_TTL_MS)
+        : SQLITE_CACHE_TTL_MS;
+    const cachedSummary = summaryCache.get(summaryKey);
+    if (cachedSummary && maxAgeMs > 0 && totalStartMs - cachedSummary.cachedAtMs <= maxAgeMs) {
+      return cachedSummary.summary;
+    }
+
     const calendar = yield* Effect.try({
       try: () => getFastYearCalendar(input.year, input.timeZone),
       catch: (cause) => new WrappedReadError({ stage: "validation", cause }),
     });
-    const cacheKey = `${input.year}:${input.timeZone}`;
 
     const [sqliteResult, usageResult] = yield* Effect.all(
       [
@@ -1396,9 +1431,10 @@ const make = Effect.gen(function* () {
       { concurrency: 2 },
     );
 
-    const totalMs = Math.max(0, (yield* Clock.currentTimeMillis) - totalStartMs);
+    const doneMs = yield* Clock.currentTimeMillis;
+    const totalMs = Math.max(0, doneMs - totalStartMs);
     const generatedAt = DateTime.formatIso(yield* DateTime.now);
-    return {
+    const summary = {
       contractVersion: WRAPPED_CONTRACT_VERSION,
       year: input.year,
       timeZone: input.timeZone,
@@ -1411,6 +1447,18 @@ const make = Effect.gen(function* () {
         totalMs,
       },
     } satisfies WrappedSummary;
+
+    if (input.includeUsage === false || usageResult.stats.status === "ok") {
+      summaryCache.set(summaryKey, {
+        cachedAtMs: doneMs,
+        summary: {
+          ...summary,
+          timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 },
+        },
+      });
+    }
+
+    return summary;
   });
 
   return WrappedService.of({ readSummary });
