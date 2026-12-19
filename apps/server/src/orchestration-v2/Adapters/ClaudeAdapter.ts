@@ -8135,6 +8135,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             goalCheckedTurns.add(input.context.providerTurnId);
           }
+          // Claude Code overrode a blocking Stop hook to end the turn; the goal was not judged met.
+          if (
+            input.message.type === "system" &&
+            input.message.subtype === "notification" &&
+            input.message.key === "stop-hook-block-cap"
+          ) {
+            goalCheckedTurns.delete(input.context.providerTurnId);
+          }
           const next = nextClaudeGoal(current, input.message);
           if (next === undefined || providerGoalsEqual(current, next)) return;
           goalsByNativeThread.set(input.nativeThreadId, next);
