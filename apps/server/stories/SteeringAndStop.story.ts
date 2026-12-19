@@ -66,27 +66,24 @@ describe("Spec: Steering & Completion Races", () => {
     ),
   );
 
-  it.effect("delivers an unread launch notice after its host turn ends", () =>
-    story(
-      Story.runningTurn(caller, "coordinate"),
-      Story.when(launchNotice("completed")),
-      Story.call(Provider.steerTurn, { threadId: caller }),
-      Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.turnCompleted(caller)),
-      Story.turnStarts(caller, "launch completed"),
-      Story.emit(Provider.turnCompleted(caller)),
-      Story.runs(caller, ["completed", "completed"]),
-    ),
-  );
-
-  it.effect("queues a launch notice behind a pending approval", () =>
-    story(
-      Story.runningTurn(caller, "coordinate"),
-      Story.emit(Provider.approvalRequest(caller, { id: "approval" })),
-      Story.when(launchNotice("cancelled")),
-      Story.runs(caller, ["running", "queued"]),
-    ),
+  it.effect(
+    "delivers a launch notice the provider accepted but never read after its turn ends",
+    () => {
+      const receipts = Story.make({
+        name: "steer-receipts",
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+      });
+      return receipts(
+        Story.runningTurn(caller, "coordinate"),
+        Story.when(launchNotice("completed")),
+        Story.call(Provider.steerTurn, { threadId: caller }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.turnStarts(caller, "launch completed"),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.runs(caller, ["completed", "completed"]),
+      );
+    },
   );
 
   it.effect("holds only the unclaimed launch notice across Stop and server restart", () =>

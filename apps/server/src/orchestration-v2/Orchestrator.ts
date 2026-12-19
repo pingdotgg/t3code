@@ -4185,7 +4185,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const firstSteer = firstSteers.get(message.id);
       if (item.status === "waiting") {
         if (firstSteer?.status === "pending" || firstSteer?.status === "running") continue;
-        // Before a provider reports buffering, only an unclaimed effect proves it never saw the notice.
+        // Without receipts, only an unclaimed effect proves the provider never saw the notice.
         if (firstSteer?.status !== "cancelled" || firstSteer.attemptCount !== 0) {
           const now = yield* DateTime.now;
           yield* writeSystemEvents([
@@ -7726,12 +7726,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           createdAt: now,
           updatedAt: now,
         };
+        const launchNotice = isLaunchCompletion(message);
+        // Without receipts, a launch notice waits for the steer effect's acceptance instead.
         const awaitingReceipt =
           messageInput.providerTurnId !== null &&
           session.reportsSteerAcceptance &&
           message.delegatedCompletion === undefined &&
-          message.notification === undefined;
-        const waitsForDelivery = isLaunchCompletion(message);
+          (message.notification === undefined || launchNotice);
+        const waitsForDelivery = launchNotice && !awaitingReceipt;
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -18346,7 +18348,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           itemId: idAllocator.derive.userTurnItem({ messageId: message.id }),
         })
         .pipe(mapDispatchError(command));
-      // A provider that buffers steers reports pending until the model actually reads it.
+      // Only a provider without steer receipts leaves the item waiting; receipts settle the rest.
       if (
         item?.type === "notification" &&
         item.status === "waiting" &&
