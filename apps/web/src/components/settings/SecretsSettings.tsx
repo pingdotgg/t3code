@@ -119,7 +119,7 @@ function EnvironmentSecretProviders({
       >
         {projectScoped ? (
           <p className="px-4 pt-3 text-xs text-muted-foreground">
-            <T>Environment-wide setting. Select an environment to change it.</T>
+            <T>Environment-wide setting. Select All projects to change it.</T>
           </p>
         ) : null}
         {entries.length === 0 ? (
