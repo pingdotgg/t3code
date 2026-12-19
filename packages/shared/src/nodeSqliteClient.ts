@@ -45,11 +45,29 @@ const ReadOnly = Context.Reference<typeof Effect.interruptible | undefined>(
   { defaultValue: () => undefined },
 );
 
+const InteractiveRead = Context.Reference<boolean>(
+  "@t3tools/shared/nodeSqliteClient/InteractiveRead",
+  { defaultValue: () => false },
+);
+
 /** Wrap the whole transaction; existing write transactions retain the writer, and writes on the reader fail as readonly. */
 export const readOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.uninterruptibleMask((restore) =>
     restore(Effect.provideService(effect, ReadOnly, restore)),
   );
+
+/** Route nested `readOnly` transactions to reserved reader slots that background reads never occupy. */
+export const withInteractiveReadPriority = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => Effect.provideService(effect, InteractiveRead, true);
+
+export const withInteractiveReadPriorityStream = <A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+): Stream.Stream<A, E, R> => Stream.provideService(stream, InteractiveRead, true);
+
+export const readOnlyInteractive = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => readOnly(withInteractiveReadPriority(effect));
 
 interface Acquired {
   readonly connection: "writer" | "reader";
@@ -434,6 +452,8 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+// Extra lazy readers only interactive reads use, so scans cannot queue a thread switch.
+const INTERACTIVE_READER_POOL_SIZE = 2;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -1102,19 +1122,24 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const readerPool = { unavailable: false };
   const readers =
     options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
-          Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
-            ([acquire, lock]) => ({
-              acquire,
-              lock,
-              claimed: false,
-            }),
-          ),
+      ? yield* Effect.forEach(
+          Array.from({ length: READER_POOL_SIZE + INTERACTIVE_READER_POOL_SIZE }),
+          () =>
+            Effect.map(
+              Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+              ([acquire, lock]) => ({
+                acquire,
+                lock,
+                claimed: false,
+              }),
+            ),
         )
       : [];
   // One permit per slot, so a queued read waits for any reader, not one it picked while all were busy.
-  const readerAdmission = yield* Semaphore.make(readers.length);
+  const makeReaderPool = (slots: typeof readers) =>
+    Effect.map(Semaphore.make(slots.length), (admission) => ({ slots, admission }));
+  const backgroundReaders = yield* makeReaderPool(readers.slice(0, READER_POOL_SIZE));
+  const interactiveReaders = yield* makeReaderPool(readers.slice(READER_POOL_SIZE));
 
   interface Target {
     readonly name: Acquired["connection"];
@@ -1137,17 +1162,20 @@ const make = Effect.fn("makeWithDatabase")(function* (
       if (readers.length === 0 || readerPool.unavailable || !Context.get(fiber.context, ReadOnly)) {
         return writer;
       }
+      const pool = Context.get(fiber.context, InteractiveRead)
+        ? interactiveReaders
+        : backgroundReaders;
       const claim = Effect.andThen(
-        restore(readerAdmission.take(1)),
+        restore(pool.admission.take(1)),
         Effect.suspend(() => {
           // Holding a permit leaves a slot idle; the lowest wins, so idle slots never start a worker.
-          const reader = readers.find((slot) => !slot.claimed)!;
+          const reader = pool.slots.find((slot) => !slot.claimed)!;
           reader.claimed = true;
           const release = Effect.andThen(
             Effect.sync(() => {
               reader.claimed = false;
             }),
-            readerAdmission.release(1),
+            pool.admission.release(1),
           );
           return Effect.as(claimed(release), reader);
         }),

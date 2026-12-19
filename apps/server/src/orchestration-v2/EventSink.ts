@@ -1397,10 +1397,14 @@ const layerBase: Layer.Layer<
         }
         return yield* PubSub.subscribe(pubsub);
       });
+      const latestSequence =
+        input?.threadId === undefined
+          ? eventStore.latestSequence()
+          : eventStore.latestSequence({ threadId: input.threadId });
       if (input?.bounded === true) {
         return replayAndBufferProjectedLiveEvents({
           subscribe,
-          latestSequence: eventStore.latestSequence(),
+          latestSequence,
           afterSequence,
           filter: matches,
           replay,
@@ -1410,12 +1414,12 @@ const layerBase: Layer.Layer<
       return Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* subscribe;
-          const highWater = yield* eventStore.latestSequence();
+          const highWater = yield* latestSequence;
           const live = Stream.fromSubscription(subscription).pipe(
             Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),
             Stream.filter(matches),
           );
-          return Stream.concat(replay(highWater), live);
+          return highWater <= afterSequence ? live : Stream.concat(replay(highWater), live);
         }),
       );
     };

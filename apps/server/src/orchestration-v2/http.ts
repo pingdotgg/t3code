@@ -4,6 +4,7 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -217,6 +218,7 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
+            NodeSqliteClient.withInteractiveReadPriority,
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),
@@ -233,6 +235,7 @@ export const layer = HttpApiBuilder.group(
             args.params.threadId,
             "orchestration_thread_snapshot_failed",
           ).pipe(
+            NodeSqliteClient.withInteractiveReadPriority,
             Effect.flatMap((snapshot) =>
               encodeThreadSnapshotBody({
                 snapshotSequence: snapshot.snapshotSequence,
@@ -292,7 +295,7 @@ export const layer = HttpApiBuilder.group(
             deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
             pruneOffWindowMessages,
             args.query.historyGap === "1",
-          ).pipe(traceLocalHandlerWork);
+          ).pipe(NodeSqliteClient.withInteractiveReadPriority, traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
@@ -377,6 +380,7 @@ export const layer = HttpApiBuilder.group(
                   ? { ...deduped, idTable: true as const }
                   : deduped;
               }),
+              NodeSqliteClient.withInteractiveReadPriority,
               traceLocalHandlerWork,
               Effect.catch(
                 Effect.fnUntraced(function* (cause) {

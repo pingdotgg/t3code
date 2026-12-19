@@ -956,3 +956,46 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("serves interactive reads while background reads hold every default reader", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const allHeld = yield* Deferred.make<void>();
+      let held = 0;
+      const holders = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+        sql
+          .withTransaction(
+            countEntries(sql).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  ++held === 4 ? Deferred.succeed(allHeld, undefined) : Effect.void,
+                ),
+              ),
+              Effect.andThen(Deferred.await(release)),
+            ),
+          )
+          .pipe(SqliteClient.readOnly, Effect.forkChild),
+      );
+      yield* Deferred.await(allHeld);
+      const backgroundEntered = yield* Deferred.make<void>();
+      const background = yield* sql
+        .withTransaction(
+          Deferred.succeed(backgroundEntered, undefined).pipe(Effect.andThen(countEntries(sql))),
+        )
+        .pipe(SqliteClient.readOnly, Effect.forkChild);
+
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnlyInteractive), 1);
+      assert.isFalse(yield* Deferred.isDone(backgroundEntered));
+      // Writes under interactive priority still go to the writer, so later readers see them.
+      yield* Effect.gen(function* () {
+        yield* sql`INSERT INTO entries VALUES ('interactive-write')`;
+        assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 2);
+      }).pipe(SqliteClient.withInteractiveReadPriority);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.joinAll([...holders, background]);
+      assert.isTrue(yield* Deferred.isDone(backgroundEntered));
+    }),
+  ),
+);
