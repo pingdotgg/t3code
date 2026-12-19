@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { makeIdleCache } from "../../usage/idleCache.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -33,6 +34,7 @@ import {
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
+const IDLE_CACHE_EVICTION_MS = 5 * 60 * 1000;
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
@@ -62,17 +64,32 @@ const make = Effect.gen(function* () {
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
+  let cacheLoaded = false;
+  let activeScans = 0;
+  const idleCache = yield* makeIdleCache({
+    idleMs: IDLE_CACHE_EVICTION_MS,
+    isLoaded: () => cacheLoaded,
+    isBusy: () => activeScans > 0 || cache.dirty,
+    // A corrupt file is rebuilt by the next scan; an unreadable one is kept for a later retry.
+    load: Effect.suspend(() => fileSystem.readFileString(cachePath)).pipe(
+      Effect.flatMap((raw) => decodeCacheFile(raw).pipe(Effect.orElseSucceed(() => null))),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
       Effect.map((document) => {
         for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
           cache.databases.set(canonical, entry);
         }
+        cacheLoaded = true;
       }),
     ),
-  );
+    evict: () => {
+      cache.databases.clear();
+      cache.resolved = undefined;
+      cache.provisional = undefined;
+      cache.lastScannedAtMs = 0;
+      cacheLoaded = false;
+    },
+    persistLock,
+  });
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
@@ -87,7 +104,11 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  }).pipe(persistLock.withPermit, Effect.withSpan("AntigravityUsage.persist"));
+  }).pipe(
+    persistLock.withPermit,
+    Effect.andThen(idleCache.schedule),
+    Effect.withSpan("AntigravityUsage.persist"),
+  );
 
   let debounceFiber: Fiber.Fiber<void> | undefined;
   const pendingPersists = new Set<Fiber.Fiber<void>>();
@@ -133,7 +154,7 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-  yield* Effect.addFinalizer(() => awaitPersisted);
+  yield* Effect.addFinalizer(() => idleCache.dispose.pipe(Effect.andThen(awaitPersisted)));
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
@@ -186,6 +207,7 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    reusedScannedAtMs?: number,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -203,12 +225,13 @@ const make = Effect.gen(function* () {
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
         ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+        ...(reusedScannedAtMs === undefined ? {} : { reusedScannedAtMs }),
       });
     }
     return scanned;
   };
 
-  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
+  const read: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
     unreadInstanceIds,
     windowStartMs,
@@ -217,7 +240,6 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
-    yield* ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -250,6 +272,22 @@ const make = Effect.gen(function* () {
     const dirs = [...conversationDirs];
     const rootsKey = dirs.join("\0");
 
+    const loadFailed = yield* idleCache.ensureLoaded.pipe(
+      Effect.as(false),
+      Effect.tapCause((cause) =>
+        Effect.logWarning("Antigravity usage cache could not be read", cause),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+    // Scan without the cache so the unreadable file is neither saved over nor kept from a retry.
+    if (loadFailed) {
+      const result = yield* readAntigravityUsage(dirs, windowStartMs).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      return buildScanned(dirs, result, false);
+    }
+
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
@@ -267,10 +305,11 @@ const make = Effect.gen(function* () {
       cache.lastScannedAtMs > 0 &&
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
+      const reusedAtMs = cache.lastScannedAtMs;
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, reusedAtMs);
     }
 
     return yield* scanLock.withPermit(
@@ -283,12 +322,13 @@ const make = Effect.gen(function* () {
           cache.lastScannedAtMs > 0 &&
           insideNowMs - cache.lastScannedAtMs <= maxStaleMs
         ) {
+          const reusedAtMs = cache.lastScannedAtMs;
           const cachedResult = yield* readAntigravityUsageFromCache(
             dirs,
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, reusedAtMs);
         }
         const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -301,6 +341,19 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+
+  // Count the scan from before it loads, so the cache cannot be evicted under it.
+  const scan: AntigravityUsage["Service"]["scan"] = (input) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        activeScans += 1;
+      }).pipe(Effect.andThen(idleCache.cancel)),
+      () => read(input),
+      () =>
+        Effect.sync(() => {
+          activeScans -= 1;
+        }).pipe(Effect.andThen(idleCache.schedule)),
+    );
 
   return AntigravityUsage.of({ scan, awaitPersisted });
 });
