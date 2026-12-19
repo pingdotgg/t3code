@@ -15,6 +15,28 @@ describe("remote", () => {
     });
   });
 
+  it("drops url credentials from backend urls but keeps the pairing token", () => {
+    expect(
+      resolveRemotePairingTarget({
+        pairingUrl: "https://user:secret@remote.example.com/pair#token=pairing-token",
+      }),
+    ).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://remote.example.com/",
+      wsBaseUrl: "wss://remote.example.com/",
+    });
+    expect(
+      resolveRemotePairingTarget({
+        host: "user:secret@myserver.com:3000",
+        pairingCode: "pairing-token",
+      }),
+    ).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://myserver.com:3000/",
+      wsBaseUrl: "wss://myserver.com:3000/",
+    });
+  });
+
   it("accepts pairing urls that still use a query token", () => {
     expect(
       resolveRemotePairingTarget({

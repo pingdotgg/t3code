@@ -114,6 +114,8 @@ const toHttpBaseUrl = (url: URL): string => {
   } else if (next.protocol === "wss:") {
     next.protocol = "https:";
   }
+  next.username = "";
+  next.password = "";
   next.pathname = "/";
   next.search = "";
   next.hash = "";
@@ -127,6 +129,8 @@ const toWsBaseUrl = (url: URL): string => {
   } else if (next.protocol === "https:") {
     next.protocol = "wss:";
   }
+  next.username = "";
+  next.password = "";
   next.pathname = "/";
   next.search = "";
   next.hash = "";
