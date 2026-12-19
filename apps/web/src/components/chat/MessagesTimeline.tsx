@@ -813,6 +813,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
+  // An animated end follow skips Legend's visible-content anchoring on data changes, so
+  // earlier history would scroll in from above; the end follows instantly until it lays out.
+  const [observedRows, setObservedRows] = useState({
+    identity: listIdentityKey,
+    rows,
+    prepended: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  if (observedRows.rows !== rows || observedRows.identity !== listIdentityKey) {
+    const prepended =
+      observedRows.identity === listIdentityKey &&
+      observedRows.rows.length > 0 &&
+      observedRows.rows[0]?.id !== rows[0]?.id;
+    setObservedRows({ identity: listIdentityKey, rows, prepended: prepended ? rows : null });
+  }
+  const historyPrepended = observedRows.prepended === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -1382,6 +1397,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // frame the previous thread scheduled laid out the previous thread's rows.
     if (laidOutData === rows) {
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      setObservedRows((current) =>
+        current.prepended === null ? current : { ...current, prepended: null },
+      );
       if (historyAutoLoadRef.current.phase === "settling") {
         cancelAutoLoadSettleFrame();
         dispatchHistoryAutoLoad("layout-settled");
@@ -1400,7 +1418,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
-          !insetSettling
+          !insetSettling &&
+          !historyPrepended
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
   // Legend animates every end pin of an animated list and queues resize pins behind a running
@@ -1444,6 +1463,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       flushSync(() => void list.scrollToEnd({ animated: false }));
     });
   });
+  // A smooth follow already in flight still makes Legend skip anchoring the prepend and leave
+  // the end behind; supersede it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Legend's in-flight end scroll is external state that must be replaced before paint.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const state = historyPrepended ? list?.getState() : undefined;
+    if (!list || !state?.isFollowingEnd || state.distanceFromEnd <= 1) return;
+    queueMicrotask(() => {
+      if (listRef.current !== list) return;
+      flushSync(() => void list.scrollToEnd({ animated: false }));
+    });
+  }, [historyPrepended, listRef]);
   const pinEndOnViewportResize = useStableCallback(
     (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
       const { width, height } = event.nativeEvent.layout;
