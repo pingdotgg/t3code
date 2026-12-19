@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { ensurePrivateDatabaseFiles } from "./databaseFilePermissions.ts";
 import {
   BUILD_MIGRATION_HEAD,
   checkMigrations,
@@ -143,6 +144,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         Effect.mapError(openError),
       );
     }
+    yield* ensurePrivateDatabaseFiles(fs, dbPath);
     return Layer.provideMerge(
       makeSetup(dbPath),
       sqliteClientLayer({

@@ -79,6 +79,58 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and reopen", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-perms-" });
+    const dbPath = path.join(tempDir, "fresh", "statev2.sqlite");
+    const openAndAssertPrivate = (value: number) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE IF NOT EXISTS perms_check (id INTEGER PRIMARY KEY)`;
+        yield* sql`INSERT INTO perms_check VALUES (${value})`;
+        for (const suffix of ["", "-wal", "-shm"]) {
+          const file = yield* fs.stat(`${dbPath}${suffix}`);
+          assert.equal(file.mode & 0o777, 0o600);
+        }
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+
+    yield* openAndAssertPrivate(1);
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const filePath = `${dbPath}${suffix}`;
+      if (!(yield* fs.exists(filePath))) yield* fs.writeFileString(filePath, "");
+      yield* fs.chmod(filePath, 0o644);
+    }
+    yield* openAndAssertPrivate(2);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("preserves an orphaned WAL instead of pre-creating its missing database", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped();
+    const dbPath = path.join(tempDir, "statev2.sqlite");
+    const walPath = `${dbPath}-wal`;
+    yield* fs.writeFileString(walPath, "unrecovered WAL");
+
+    const error = yield* Effect.void.pipe(
+      Effect.provide(SqlitePersistence.layerFromPath(dbPath)),
+      Effect.flip,
+    );
+    assert.include(error.message, "Its write-ahead log may contain committed changes");
+    assert.isFalse(yield* fs.exists(dbPath));
+    assert.equal(yield* fs.readFileString(walPath), "unrecovered WAL");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.

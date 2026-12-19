@@ -7,6 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -136,8 +137,12 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
         "PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('committed'); CREATE TABLE dropped(blob BLOB); INSERT INTO dropped VALUES (randomblob(65536)); DROP TABLE dropped; BEGIN; INSERT INTO messages VALUES ('uncommitted');",
       );
       yield* initializeV2Database(destinationPath);
+      const platform = yield* HostProcess.Platform;
       const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
       try {
+        if (platform !== "win32") {
+          assert.equal(NodeFS.statSync(destinationPath).mode & 0o777, 0o600);
+        }
         assert.deepEqual(
           copy
             .prepare("SELECT text FROM messages")
