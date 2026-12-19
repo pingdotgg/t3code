@@ -1237,9 +1237,12 @@ describe("AcpRuntimeModel", () => {
       ({ sessionUpdate: "terminal_update", terminalId, exitStatus: { exitCode: 0 } }) as const;
     const full = "x".repeat(4 * 320 * 1024);
 
-    it("drops the output of the least recently updated exited terminals past the budget", () => {
+    it("cuts the least recently updated exited terminals to a tail past the budget", () => {
       const terminals = makeAcpAgentTerminals(() => false);
+      terminals.apply("s", { sessionUpdate: "terminal_update", terminalId: "running" });
       terminals.apply("s", chunk("running", full));
+      terminals.apply("s", chunk("small", "done"));
+      terminals.apply("s", exit("small"));
       for (let index = 0; index < 12; index += 1) {
         terminals.apply("s", chunk(`t${index}`, full));
         terminals.apply("s", exit(`t${index}`));
@@ -1250,33 +1253,42 @@ describe("AcpRuntimeModel", () => {
       terminals.apply("s", exit("t12"));
 
       const retained = Array.from({ length: 13 }, (_, index) => terminals.get("s", `t${index}`)!);
-      expect(retained.flatMap((state, index) => (state.outputEvicted ? [] : [index]))).toEqual([
-        4, 6, 7, 8, 9, 10, 11, 12,
-      ]);
+      expect(
+        retained.flatMap((state, index) => (state.output.length > 16 * 1024 ? [index] : [])),
+      ).toEqual([4, 6, 7, 8, 9, 10, 11, 12]);
       expect(retained.every((state) => state.exitStatus?.exitCode === 0)).toBe(true);
+      expect(retained.every((state) => state.outputBytes === state.output.length)).toBe(true);
       expect(terminals.get("s", "running")!.output).toBe(full);
-      expect(terminals.get("s", "t4")!.output.endsWith("x!")).toBe(true);
 
-      // A chunk has nothing to append to; a snapshot replaces the output and is kept.
-      expect(terminals.apply("s", chunk("t0", "late")).output).toBe("");
-      const replaced = terminals.apply("s", {
-        sessionUpdate: "terminal_update",
-        terminalId: "t0",
-        output: { data: Buffer.from("fresh").toString("base64") },
-      });
-      expect([replaced.output, replaced.outputEvicted]).toEqual(["fresh", undefined]);
+      // Late output still appends, to a cut terminal and to one small enough to be left whole.
+      const late = terminals.apply("s", chunk("t0", "late"));
+      expect(late.output).toBe(`${"x".repeat(16 * 1024)}late`);
+      expect(late.exitStatus).toEqual({ exitCode: 0 });
+      expect(terminals.apply("s", chunk("small", "!")).output).toBe("done!");
     });
 
-    it("forgets exited terminals past the count, except pinned ones", () => {
-      const terminals = makeAcpAgentTerminals((terminalId) => terminalId === "t0");
+    it("forgets exited terminals past the count, except ones pinned in their session", () => {
+      const terminals = makeAcpAgentTerminals(
+        (sessionId, terminalId) => sessionId === "root" && terminalId === "1",
+      );
+      const run = (sessionId: string, terminalId: string) => {
+        terminals.apply(sessionId, chunk(terminalId, "ok"));
+        terminals.apply(sessionId, exit(terminalId));
+      };
+      run("root", "1");
+      for (let index = 0; index < 300; index += 1) run(`child-${index}`, "1");
+      expect(terminals.get("root", "1")?.exitStatus).toEqual({ exitCode: 0 });
+      expect(terminals.get("child-44", "1")).toBeUndefined();
+      expect(terminals.get("child-45", "1")?.output).toBe("ok");
+
+      // Late chunks for forgotten terminals are bounded like exits: they never count as running.
       for (let index = 0; index < 300; index += 1) {
-        terminals.apply("s", chunk(`t${index}`, "ok"));
-        terminals.apply("s", exit(`t${index}`));
+        terminals.apply(`child-${index}`, chunk("1", "!"));
+        terminals.apply(`child-${index}`, chunk("1", "!"));
       }
-      expect(terminals.get("s", "t0")?.exitStatus).toEqual({ exitCode: 0 });
-      expect(terminals.get("s", "t1")).toBeUndefined();
-      expect(terminals.get("s", "t44")).toBeUndefined();
-      expect(terminals.get("s", "t45")?.output).toBe("ok");
+      expect(terminals.get("child-44", "1")).toBeUndefined();
+      expect(terminals.get("child-45", "1")?.output).toBe("!!");
+      expect(terminals.apply("child-0", chunk("1", "!"), () => "done").output).toBe("done!");
     });
   });
 

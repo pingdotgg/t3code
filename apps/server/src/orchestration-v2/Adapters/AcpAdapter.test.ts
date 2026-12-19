@@ -3016,35 +3016,47 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "keeps a tool's output when a chunk arrives after its terminal output was dropped",
-    () =>
-      Effect.gen(function* () {
-        const noisy = (fill: string) => fill.repeat(4 * 320 * 1024);
-        const acp = yield* openAcpHarness({
-          runtime: {
-            onPrompt: Effect.fn("evicted.onPrompt")(function* (_p, _o, ctrl) {
-              for (let index = 0; index < 10; index += 1) {
-                const terminalId = `noisy-${index}`;
-                yield* ctrl.emitSessionUpdate(u.term(terminalId, { command: `build ${index}` }));
-                yield* ctrl.emitSessionUpdate(u.termChunk(terminalId, noisy(`${index}`)));
-                yield* ctrl.emitSessionUpdate(u.term(terminalId, { exitStatus: { exitCode: 0 } }));
-              }
-              yield* ctrl.emitSessionUpdate(u.termChunk("noisy-0", "late"));
-              yield* ctrl.emitSessionUpdate(u.termChunk("noisy-9", "late"));
-              return END_TURN;
-            }),
-          },
-        });
-        yield* acp.thread.turn("run");
-        const lastOutput = (title: string) =>
-          acp
-            .items()
-            .flatMap((i) => (i.type === "command_execution" && i.title === title ? [i.output] : []))
-            .at(-1);
-        assert.equal(lastOutput("build 0"), noisy("0").slice(-320 * 1024));
-        assert.equal(lastOutput("build 9"), `${noisy("9")}late`.slice(-320 * 1024));
-      }).pipe(Effect.provide(layerTest)),
+  it.effect("appends late output to exited terminals past the retention bounds", () =>
+    Effect.gen(function* () {
+      const noisy = (fill: string) => fill.repeat(4 * 320 * 1024);
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("lateBounds.onPrompt")(function* (_p, _o, ctrl) {
+            const run = (terminalId: string, command: string, text: string) =>
+              Effect.forEach(
+                [
+                  u.term(terminalId, { command }),
+                  u.termChunk(terminalId, text),
+                  u.term(terminalId, { exitStatus: { exitCode: 0 } }),
+                ],
+                (update) => ctrl.emitSessionUpdate(update),
+                { discard: true },
+              );
+            yield* run("first", "first", "done");
+            yield* run("noisy-first", "noisy first", noisy("a"));
+            for (let index = 0; index < 9; index += 1) {
+              yield* run(`noisy-${index}`, `noisy ${index}`, noisy("b"));
+            }
+            yield* ctrl.emitSessionUpdate(u.termChunk("first", "!"));
+            yield* ctrl.emitSessionUpdate(u.termChunk("noisy-first", "late"));
+            for (let index = 0; index < 256; index += 1) {
+              yield* run(`small-${index}`, `small ${index}`, "ok");
+            }
+            yield* ctrl.emitSessionUpdate(u.termChunk("first", "?"));
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const last = (title: string) =>
+        acp
+          .items()
+          .flatMap((i) => (i.type === "command_execution" && i.title === title ? [i] : []))
+          .at(-1);
+      assert.equal(last("first")?.output, "done!?");
+      assert.equal(last("first")?.status, "completed");
+      assert.equal(last("noisy first")?.output, `${"a".repeat(16 * 1024)}late`);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>

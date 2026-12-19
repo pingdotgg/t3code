@@ -3000,10 +3000,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
         // A roster terminal reads as running again once its exit status is forgotten.
-        const agentTerminals = makeAcpAgentTerminals((terminalId) =>
-          (agentBackgroundWork ?? []).some(
-            (work) => work.type === "terminal" && work.terminalId === terminalId,
-          ),
+        const agentTerminals = makeAcpAgentTerminals(
+          (sessionId, terminalId) =>
+            sessionId === agentBackgroundWorkSessionId &&
+            (agentBackgroundWork ?? []).some(
+              (work) => work.type === "terminal" && work.terminalId === terminalId,
+            ),
         );
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
@@ -3086,6 +3088,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         > | null = null;
         // The root's last `state_update` background snapshot; null while the agent reports none.
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
+        // The session that sent `agentBackgroundWork`; its terminal ids mean nothing in another one.
+        let agentBackgroundWorkSessionId: string | undefined;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -8152,21 +8156,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = agentTerminals.apply(notification.sessionId, update);
+          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
+          const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
+          const synthetic =
+            linked || context === null || notification.sessionId !== context.nativeThreadId
+              ? undefined
+              : context.tools.get(`acp-agent-terminal:${update.terminalId}`);
+          // The synthetic tool shows this terminal only, so its text is the terminal's own.
+          const next = agentTerminals.apply(
+            notification.sessionId,
+            update,
+            synthetic === undefined ? undefined : () => toolOutputText(synthetic),
+          );
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
-          // Its tools keep the output they already show; projecting would blank it.
-          if (next.outputEvicted) return true;
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
               : next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
-          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
-          const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
           const projectedToolCallIds = linked
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
@@ -8189,7 +8200,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 {
                   ...seeded,
                   // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                  status: (linked ? existing?.status : undefined) ?? status,
+                  // A chunk says nothing about exit, and a forgotten terminal's would read as running.
+                  status:
+                    (linked || update.sessionUpdate === "terminal_output_chunk"
+                      ? existing?.status
+                      : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
                 output,
@@ -8504,6 +8519,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
               agentBackgroundWork = update.background ?? null;
+              agentBackgroundWorkSessionId = notification.sessionId;
               // An open turn publishes the roster when it completes.
               yield* refreshSettledBackgroundRoster(notification.sessionId);
             }
