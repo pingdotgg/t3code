@@ -87,3 +87,40 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(router.history.location.pathname).toBe(path(second.id));
 });
+
+it("keeps thread shortcuts working on a narrow viewport without mounting hidden sidebar rows", async () => {
+  const first = threadWithHistory("thread-a", 1);
+  const second = threadWithHistory("thread-b", 1);
+  const third = threadWithHistory("thread-c", 1);
+  using _environment = installFakeEnvironment([first, second, third]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(412, 915);
+  const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+
+  await vi.waitFor(() => expect(document.querySelector('[data-sidebar="trigger"]')).not.toBeNull());
+  expect(document.querySelectorAll("[data-thread-item]")).toHaveLength(0);
+
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  expect(document.querySelectorAll("[data-thread-item]")).toHaveLength(0);
+
+  await userEvent.keyboard("{Control>}q{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(first.id)));
+  expect(document.querySelectorAll("[data-thread-item]")).toHaveLength(0);
+
+  const trigger = document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]');
+  expect(trigger).not.toBeNull();
+  trigger!.click();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("[data-thread-item]").length).toBeGreaterThan(0),
+  );
+});

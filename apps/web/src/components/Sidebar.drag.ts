@@ -187,6 +187,8 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
+  /** Height of unmounted windowed rows, matching their spacer contribution. */
+  itemHeight?: (id: string) => number | undefined;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -311,7 +313,8 @@ export function createSidebarSortingStrategy(input: {
     marker("settled-header");
     section("settled");
     const heights = projected.map((item) => {
-      const index = indices.get(sidebarListItemId(item));
+      const id = sidebarListItemId(item);
+      const index = indices.get(id);
       const rect = index === undefined ? undefined : rects[index];
       const fallback =
         item.kind === "thread" &&
@@ -335,7 +338,7 @@ export function createSidebarSortingStrategy(input: {
           : slimHeight
         : moved
           ? fallback
-          : (rect?.height ?? fallback);
+          : (rect?.height ?? input.itemHeight?.(id) ?? fallback);
     });
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];

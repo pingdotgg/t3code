@@ -1,20 +1,30 @@
 const ROW = "[data-sidebar-row]";
 
+export interface SidebarTreeVirtualizer {
+  readonly revealRow: (rowId: string) => boolean;
+  readonly revealEdge: (edge: "start" | "end") => string | null;
+  readonly revealAdjacent: (rowId: string, direction: 1 | -1) => string | null;
+}
+
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
-export function attachSidebarTree(element: HTMLElement | null) {
-  return element ? installSidebarTree(element) : undefined;
+export function attachSidebarTree(
+  element: HTMLElement | null,
+  virtualizer?: SidebarTreeVirtualizer,
+) {
+  return element ? installSidebarTree(element, virtualizer) : undefined;
 }
 
 /**
  * Arrow keys move focus between rows without opening them, as in VS Code's list commands.
  * Rows stay ordinary buttons in the Tab order so screen readers can browse the list.
  */
-export function installSidebarTree(root: HTMLElement) {
+export function installSidebarTree(root: HTMLElement, virtualizer?: SidebarTreeVirtualizer) {
   let focusedId: string | undefined;
   let focusedParent: string | undefined;
   let focusedIndex = -1;
   let ownsFocus = false;
   let contextMenuRow: HTMLElement | undefined;
+  let pendingFocusId: string | undefined;
 
   const isVisibleRow = (row: HTMLElement) => {
     const hidden = row.closest('[hidden], [inert], [aria-hidden="true"]');
@@ -40,8 +50,32 @@ export function installSidebarTree(root: HTMLElement) {
     row.focus({ preventScroll: true });
   };
 
+  const findRowById = (rowId: string) => {
+    const candidate = root.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(rowId)}"]`);
+    return candidate !== null && isVisibleRow(candidate) ? candidate : null;
+  };
+
+  const focusOrPend = (rowId: string | null) => {
+    if (rowId === null) return;
+    const existing = findRowById(rowId);
+    if (existing) {
+      pendingFocusId = undefined;
+      focusRow(existing);
+      return;
+    }
+    pendingFocusId = rowId;
+  };
+
   // A row that moves shelves remounts and drops focus to the body; follow it.
   const restoreFocus = () => {
+    if (pendingFocusId !== undefined) {
+      const target = findRowById(pendingFocusId);
+      if (target) {
+        pendingFocusId = undefined;
+        focusRow(target);
+        return;
+      }
+    }
     if (!ownsFocus || focusedId === undefined) return;
     const active = document.activeElement;
     const lost =
@@ -63,6 +97,7 @@ export function installSidebarTree(root: HTMLElement) {
   // Clicking non-focusable content, including empty list space, drops focus to the body
   // without a focusin event. A click on the focused row fires no focusin either.
   const onPointerDown = (event: PointerEvent) => {
+    pendingFocusId = undefined;
     const focusable =
       event.target instanceof Element
         ? event.target.closest(`${ROW}, button, a[href], input, [tabindex]`)
@@ -109,19 +144,39 @@ export function installSidebarTree(root: HTMLElement) {
     const index = rows.indexOf(row);
     if (index < 0) return;
     let target: HTMLElement | undefined;
+    let pendingTargetId: string | null = null;
+    const currentRowId = row.dataset.sidebarRow;
     switch (event.key) {
-      case "ArrowDown":
-        target = rows[Math.min(index + 1, rows.length - 1)];
+      case "ArrowDown": {
+        const revealed =
+          currentRowId === undefined
+            ? null
+            : (virtualizer?.revealAdjacent(currentRowId, 1) ?? null);
+        if (revealed !== null) pendingTargetId = revealed;
+        else target = rows[Math.min(index + 1, rows.length - 1)];
         break;
-      case "ArrowUp":
-        target = rows[Math.max(index - 1, 0)];
+      }
+      case "ArrowUp": {
+        const revealed =
+          currentRowId === undefined
+            ? null
+            : (virtualizer?.revealAdjacent(currentRowId, -1) ?? null);
+        if (revealed !== null) pendingTargetId = revealed;
+        else target = rows[Math.max(index - 1, 0)];
         break;
-      case "Home":
-        target = rows[0];
+      }
+      case "Home": {
+        const revealed = virtualizer?.revealEdge("start") ?? null;
+        if (revealed !== null) pendingTargetId = revealed;
+        else target = rows[0];
         break;
-      case "End":
-        target = rows.at(-1);
+      }
+      case "End": {
+        const revealed = virtualizer?.revealEdge("end") ?? null;
+        if (revealed !== null) pendingTargetId = revealed;
+        else target = rows.at(-1);
         break;
+      }
       case "ArrowRight":
         if (row.getAttribute("aria-expanded") === "false") row.click();
         else
@@ -131,10 +186,13 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowLeft":
         if (row.getAttribute("aria-expanded") === "true") row.click();
-        else
-          target = rows.find(
-            (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,
-          );
+        else {
+          const parentId = row.dataset.sidebarParent;
+          target = rows.find((candidate) => candidate.dataset.sidebarRow === parentId);
+          if (!target && parentId && virtualizer?.revealRow(parentId)) {
+            pendingTargetId = parentId;
+          }
+        }
         break;
       // Row handlers own Enter, Space, F2 rename, and the context menu.
       default:
@@ -142,7 +200,11 @@ export function installSidebarTree(root: HTMLElement) {
     }
     event.preventDefault();
     event.stopPropagation();
-    if (target) focusRow(target);
+    if (pendingTargetId !== null) focusOrPend(pendingTargetId);
+    else if (target) {
+      pendingFocusId = undefined;
+      focusRow(target);
+    }
   };
   const onKeyUp = (event: KeyboardEvent) => {
     if (!contextMenuRow || (event.key !== "ContextMenu" && event.key !== "F10")) return;
