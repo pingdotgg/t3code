@@ -227,6 +227,105 @@ describe("toolCallDiff", () => {
     expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
+  it("uses top-level operation for a lone OpenCode Index: create or delete patch", () => {
+    const file = (path: string, hunk = "", extra = "", before = path, after = path) =>
+      `Index: ${path}\n${"=".repeat(67)}\n${extra}--- ${before}\n+++ ${after}\n${hunk}`;
+    const statuses = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map((f) => [resolveFileDiffPath(f), f.type]);
+    };
+    const created = file("/w/new file.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const deleted = file("/w/old.txt", "@@ -1,1 +0,0 @@\n-old\n");
+    const added = { operation: "added", path: "/w/new file.txt" } as const;
+    const removed = { operation: "deleted", path: "/w/old.txt" } as const;
+    const old = "/w/old.txt";
+    const expectUnchanged = (
+      fileName: string,
+      diffStr: string,
+      operation: "create" | "delete",
+      changes?: readonly { operation: string; path: string; oldPath?: string }[],
+    ) => expect(toolCallDiff({ fileName, diffStr, operation, changes }).patch).toBe(diffStr);
+
+    // OpenCode 2 keeps one `added`/`deleted` entry alongside the top-level operation.
+    for (const [fileName, diffStr, operation, changes, cwd, expected] of [
+      ["/w/new file.txt", created, "create", undefined, "/w", [["new file.txt", "new"]]],
+      [old, deleted, "delete", undefined, "/w", [["old.txt", "deleted"]]],
+      ["/w/new file.txt", created, "create", [added], "/w", [["new file.txt", "new"]]],
+      [old, deleted, "delete", [removed], "/w", [["old.txt", "deleted"]]],
+      [
+        "/w/empty.txt",
+        file("/w/empty.txt"),
+        "create",
+        undefined,
+        undefined,
+        [["/w/empty.txt", "new"]],
+      ],
+    ] as const) {
+      expect(statuses(toolCallDiff({ fileName, diffStr, operation, changes }, cwd).patch)).toEqual(
+        expected,
+      );
+    }
+
+    // Multi-file patches, renames, text with binary lines, and mixed hunks keep their parsed types.
+    const multi = `${created}\n${file("/w/other.txt", "@@ -1,1 +1,1 @@\n-a\n+b\n")}`;
+    const renamed = file("/w/b.txt", "@@ -1,1 +1,1 @@\n-a\n+b\n", "", "/w/a.txt", "/w/b.txt");
+    const textBin = file("/w/notes.txt", "@@ -0,0 +1,1 @@\n+Binary files a and b differ\n");
+    const modified = file("/w/a.txt", "@@ -1,1 +1,1 @@\n-old\n+new\n");
+    for (const [fileName, diffStr, expected] of [
+      [
+        "/w/new file.txt",
+        multi,
+        [
+          ["/w/new file.txt", "change"],
+          ["/w/other.txt", "change"],
+        ],
+      ],
+      ["/w/b.txt", renamed, [["/w/b.txt", "rename-changed"]]],
+      ["/w/notes.txt", textBin, [["/w/notes.txt", "new"]]],
+      ["/w/a.txt", modified, [["/w/a.txt", "change"]]],
+    ] as const) {
+      expect(statuses(toolCallDiff({ fileName, diffStr, operation: "create" }).patch)).toEqual(
+        expected,
+      );
+    }
+
+    // Explicit headers, `/dev/null` conflicts, binary patches, and conflicting `changes` pass through.
+    expectUnchanged("/w/new file.txt", created, "create", [
+      added,
+      { operation: "added", path: "/w/other.txt" },
+    ]);
+    for (const [operation, before, after, hunk] of [
+      ["create", old, "/dev/null", "@@ -1,1 +0,0 @@\n-old\n"],
+      ["create", old, "/dev/null\t2026-01-01", ""],
+      ["create", old, '"/dev/null"', ""],
+      ["create", old, '  "/dev/null" \t2026-01-01', "@@ -0,0 +1,1 @@\n+new\n"],
+      ["delete", "/dev/null\t2026-01-01", old, ""],
+      ["delete", '"/dev/null"', old, "@@ -1,1 +0,0 @@\n-old\n"],
+    ] as const) {
+      expectUnchanged(old, file(old, hunk, "", before, after), operation);
+    }
+    for (const body of [
+      "Binary files /w/img.png and /w/img.png differ\n",
+      "GIT binary patch\nliteral 0\nHcmV?d00001\n",
+    ]) {
+      expectUnchanged("/w/img.png", file("/w/img.png", body), "create");
+    }
+    expectUnchanged(
+      old,
+      file(old, "@@ -1,1 +0,0 @@\n-old\n", "deleted file mode 100644\n"),
+      "create",
+    );
+    for (const [operation, change] of [
+      ["create", { operation: "modified", path: "/w/a.txt" }],
+      ["create", { operation: "modify", path: "/w/a.txt" }],
+      ["create", { operation: "rename", path: "/w/a.txt", oldPath: old }],
+      ["delete", { operation: "added", path: "/w/a.txt" }],
+    ] as const) {
+      expectUnchanged("/w/a.txt", operation === "create" ? created : deleted, operation, [change]);
+    }
+  });
+
   it("preserves complete patches and unsupported provider output", () => {
     for (const operation of ["add", "delete"]) {
       const diffStr = [
