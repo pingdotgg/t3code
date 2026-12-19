@@ -2,7 +2,9 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { ThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
 
 // The bot folder's hooks own both files. T3 only reads them, so a format it does not know
 // shows as unreadable (to-dos) or as no link (runs) instead of failing.
@@ -126,6 +128,32 @@ export function botAgentGroup(input: {
     case "ready":
       return input.openPullRequest ? "mergeWaiting" : "finished";
   }
+}
+
+export interface BotThreadAgent {
+  readonly status: ThreadListStatus;
+  readonly group: BotAgentGroup;
+  /** Why the latest run failed, while the thread shows that failure. */
+  readonly failure: string | null;
+}
+
+/**
+ * A launched thread as the work panel lists it: always its latest run's state. Thread lists show a
+ * failure the user has seen as ready, and any client showing the thread counts as seeing it, such
+ * as the main pane behind the bot pane, so a resumed run's failure there looked finished at once.
+ */
+export function botThreadAgent(shell: EnvironmentThreadShell): BotThreadAgent {
+  const status = resolveThreadListStatus(shell);
+  return {
+    status,
+    group: botAgentGroup({
+      status,
+      openPullRequest:
+        resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
+    }),
+    failure:
+      status === "failed" || status === "limited" ? (shell.runtime?.lastError ?? null) : null,
+  };
 }
 
 /**
