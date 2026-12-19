@@ -4,6 +4,9 @@ import {
   type GitManagerServiceError,
   ProjectId,
   type ProjectScript,
+  SCRATCH_BLOCKED_HELP_URL,
+  type ScratchBlockedByRepository,
+  scratchBlockedMessage,
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
@@ -40,7 +43,9 @@ export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailab
     if (this.repositoryRoot === undefined) {
       return "Threads without a project are not available on this environment.";
     }
-    return `Threads without a project are off because the T3 home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point T3CODE_HOME (or --base-dir) at a folder outside it. Then restart T3 Code.`;
+    const blocked = { baseDir: this.baseDir, repositoryRoot: this.repositoryRoot };
+    // Logs and agents cannot follow the client's "How to fix" action, so the remedy stays inline.
+    return `${scratchBlockedMessage(blocked)} To turn them on, set T3CODE_HOME (or pass --base-dir to t3) to a folder outside that repository, or move ${this.repositoryRoot}/.git out of the way if it was created by mistake, then restart T3 Code. Details: ${SCRATCH_BLOCKED_HELP_URL}`;
   }
 }
 
@@ -110,12 +115,18 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
 
 export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
 
+export interface SettledScratch {
+  readonly root: Option.Option<string>;
+  readonly blockedByRepository: Option.Option<ScratchBlockedByRepository>;
+}
+
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
-    /** Like scratchRoot, but waits out failed Git checks until Git answers. */
-    readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
+    readonly scratchBlockedByRepository: Effect.Effect<Option.Option<ScratchBlockedByRepository>>;
+    /** Like scratchRoot and scratchBlockedByRepository, but waits out failed Git checks until Git answers. */
+    readonly settledScratch: Effect.Effect<SettledScratch>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -309,15 +320,32 @@ const make = Effect.gen(function* () {
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
       : Effect.succeedNone;
+  const blockedFromProbe = (
+    probed: Result.Result<string, ScratchUnavailableError>,
+  ): Option.Option<ScratchBlockedByRepository> =>
+    Result.isFailure(probed) && probed.failure.repositoryRoot !== undefined
+      ? Option.some({
+          baseDir: probed.failure.baseDir,
+          repositoryRoot: probed.failure.repositoryRoot,
+        })
+      : Option.none();
   const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
-  const settledScratchRoot = probe.pipe(
+  const scratchBlockedByRepository = scratchProbe.pipe(Effect.map(blockedFromProbe));
+  const settledScratch = probe.pipe(
     // oxlint-disable-next-line t3code/no-unbounded-retry -- the scratch folder can appear at any time; backs off to a minute until the scope closes
     Effect.retry({ schedule: settledProbeRetry }),
     Effect.orElseSucceed(() =>
       Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir })),
     ),
     Effect.onInterrupt(() => invalidate),
-    Effect.flatMap(rootFromProbe),
+    Effect.flatMap((probed) =>
+      rootFromProbe(probed).pipe(
+        Effect.map((root): SettledScratch => ({
+          root,
+          blockedByRepository: blockedFromProbe(probed),
+        })),
+      ),
+    ),
   );
 
   const makeScratchFolder = (folder: string) =>
@@ -537,7 +565,8 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
-    settledScratchRoot,
+    scratchBlockedByRepository,
+    settledScratch,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

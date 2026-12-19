@@ -134,7 +134,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         ManagedProjectFolders.ManagedProjectFolders.of({
           ...service,
           scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
+          settledScratch: Effect.succeed({
+            root: Option.none(),
+            blockedByRepository: Option.none(),
+          }),
           isScratchProject: () => Effect.succeed(false),
           folderForThread: () => Effect.succeedNone,
           namedProjectsRoot: "/projects",
