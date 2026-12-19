@@ -60,6 +60,31 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
+export function isLaunchCompletion(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+) {
+  return (
+    message.creationSource === "server" &&
+    message.notification?.source.kind === "system" &&
+    message.notification.source.launchedThreadId !== undefined
+  );
+}
+
+export function isUnreadSteer(item: OrchestrationV2TurnItem) {
+  if (item.type === "notification") {
+    return (
+      item.source.kind === "system" &&
+      item.source.launchedThreadId !== undefined &&
+      (item.status === "waiting" || item.status === "pending")
+    );
+  }
+  return (
+    item.type === "user_message" &&
+    item.status === "pending" &&
+    (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+  );
+}
+
 export function isBufferedProviderNotification(
   message: Pick<
     OrchestrationV2ConversationMessage,

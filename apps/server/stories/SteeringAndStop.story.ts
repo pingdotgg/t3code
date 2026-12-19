@@ -13,6 +13,141 @@ import * as DateTime from "effect/DateTime";
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
 
+  const caller = Thread.ref("launcher");
+  const launchNotice = (outcome: "completed" | "failed" | "cancelled") =>
+    Thread.queue(caller, `launch ${outcome}`, {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "system", launchedThreadId: Thread.ref("launched") },
+        outcome,
+        summary: `Launched thread ${outcome}`,
+      },
+    });
+
+  it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(
+        Thread.queue(caller, "other notice", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "system" }, outcome: "completed", summary: "Done" },
+        }),
+        launchNotice("completed"),
+      ),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.turnStarts(caller, "other notice"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+    ),
+  );
+
+  it.effect("queues a launch notice exactly once when live delivery fails", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("failed")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch failed" }),
+      Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
+      Story.runs(caller, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.turnStarts(caller, "launch failed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+      Story.projection(caller, (p) => {
+        assert.lengthOf(
+          p.messages.filter((message) => message.notification !== undefined),
+          1,
+        );
+        assert.equal(p.turnItems.find((item) => item.type === "notification")?.outcome, "failed");
+      }),
+    ),
+  );
+
+  it.effect("delivers an unread launch notice after its host turn ends", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.call(Provider.steerTurn, { threadId: caller }),
+      Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.turnStarts(caller, "launch completed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+    ),
+  );
+
+  it.effect("queues a launch notice behind a pending approval", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.emit(Provider.approvalRequest(caller, { id: "approval" })),
+      Story.when(launchNotice("cancelled")),
+      Story.runs(caller, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("holds only the unclaimed launch notice across Stop and server restart", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
+      Story.succeed(Provider.steerTurn),
+      // An in-flight launch steer occupies the worker lane until the process dies.
+      Story.when(launchNotice("cancelled")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch cancelled" }),
+      Story.when(launchNotice("failed"), Thread.stop(caller)),
+      Story.call(Provider.interruptTurn, { threadId: caller }),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
+      Story.reconcile("startup"),
+      Story.runs(caller, ["cancelled", "queued:held"]),
+      Story.projection(caller, (p) => {
+        const queuedRun = p.runs.find((run) => run.status === "queued");
+        assert.isDefined(queuedRun);
+        assert.deepEqual(
+          p.turnItems
+            .filter((item) => item.type === "notification")
+            .map((item) => [item.outcome, item.status]),
+          [
+            ["completed", "completed"],
+            ["cancelled", "cancelled"],
+          ],
+        );
+        const heldItem = p.turnItems.find((item) => item.runId === queuedRun!.id);
+        assert.equal(heldItem?.type, "user_message");
+        assert.equal(
+          heldItem?.type === "user_message" ? heldItem.inputIntent : undefined,
+          "queued_turn",
+        );
+        assert.equal(heldItem?.status, "pending");
+      }),
+      Story.when(Thread.resumeQueue(caller)),
+      Story.turnStarts(caller, "launch failed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["cancelled", "completed"]),
+      Story.projection(caller, (p) => {
+        const failedNotice = p.turnItems.find(
+          (item) => item.type === "notification" && item.outcome === "failed",
+        );
+        assert.equal(failedNotice?.status, "completed");
+      }),
+    ),
+  );
+
+  it.effect("never interrupts tools to report a launch completion", () => {
+    const interrupting = Story.make({
+      name: "interrupting-steer",
+      providers: { codex: { capabilities: { turns: { activeSteeringInterruptsTools: true } } } },
+    });
+    return interrupting(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.runs(caller, ["running", "queued"]),
+    );
+  });
+
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
     () => {
