@@ -235,7 +235,16 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
         status: "ready",
         auth,
         checkedAt,
-        models: [],
+        // A delegate can ask for "gpt-a" while the provider reports the slug it ran.
+        models: [
+          {
+            slug: "gpt-a-full",
+            name: "A",
+            aliases: ["gpt-a"],
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
         slashCommands: [],
         skills: [],
         ...(usage && { usageLimits: usage }),
@@ -437,19 +446,25 @@ it.effect("a hub refill on the failed model's route releases a failed turn's quo
       type: "customEndpoint",
       endpoint: "http://hub.test",
     });
-    yield* codex.limitHit("gpt-a", DateTime.add(yield* DateTime.now, { hours: 1 }));
+    yield* codex.limitHit("gpt-a", DateTime.add(yield* DateTime.now, { hours: 2 }));
+    yield* codex.limitHit("gpt-b", DateTime.add(yield* DateTime.now, { hours: 1 }));
     const refilled = yield* codex.delegate("gpt-a");
-    yield* codex.hub(["gpt-a", 100], ["gpt-b", 0]);
+    const spent = yield* codex.delegate("gpt-b");
+    yield* codex.hub(["gpt-a", 100], ["gpt-b", 100], ["gpt-c", 0]);
     assert.isUndefined(refilled.pollUnsafe());
-    yield* codex.hub(["gpt-a", 0], ["gpt-b", 0]);
+    // Each failed model keeps its own deadline when another one's route refills.
+    yield* codex.hub(["gpt-a", 0], ["gpt-b", 100]);
     assert.isTrue(yield* Fiber.join(refilled));
+    assert.isUndefined(spent.pollUnsafe());
+    yield* codex.hub(["gpt-a", 0], ["gpt-b", 0]);
+    assert.isTrue(yield* Fiber.join(spent));
 
     // The provider named no reset, so the hub estimated the model's from its spent accounts.
     yield* codex.limitHit("gpt-a", null, DateTime.add(yield* DateTime.now, { days: 1 }));
     const served = yield* codex.delegate("gpt-a");
     yield* codex.foreground("gpt-b", yield* DateTime.now);
     assert.isUndefined(served.pollUnsafe());
-    yield* codex.foreground("gpt-a", yield* DateTime.now);
+    yield* codex.foreground("gpt-a", yield* DateTime.now, modelUsage, "gpt-a-full");
     assert.isTrue(yield* Fiber.join(served));
   }),
 );

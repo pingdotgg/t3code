@@ -166,10 +166,12 @@ interface QuotaHold {
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   /**
-   * Only a failed turn on this model has shown the limit, as seen at `at`: its own reset or
-   * the one a hub estimated. A usage report replaces the hold.
+   * When the scheduler saw the failed turn that is this hold's only evidence: the turn's own
+   * reset or the one a hub estimated. A usage report replaces the hold.
    */
-  readonly failed?: { readonly model: string | undefined; readonly at: number };
+  readonly failedAt?: number;
+  /** An account hold's failed models, each with the reset its own failure named. */
+  readonly failedModels?: ReadonlyMap<string | undefined, number>;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -271,7 +273,8 @@ function reconcileQuota(
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
       // A streamed update can extend the wait without showing the limit itself.
-      ...(!confirmed && next?.failed && { failed: next.failed }),
+      ...(!confirmed && next?.failedAt !== undefined && { failedAt: next.failedAt }),
+      ...(!confirmed && next?.failedModels && { failedModels: next.failedModels }),
     };
   }
   return next;
@@ -344,6 +347,35 @@ function usageUnreadable({ auth, usageLimits }: ServerProvider) {
     !usageLimits?.windows.length ||
     usageLimits.unavailable?.reason === "unsupported"
   );
+}
+
+// Leaves an account hold only the failed models nothing has cleared. On a pooled
+// endpoint (`narrow`) those keep their own deadlines and the other models go on.
+function settleFailed(
+  account: Account,
+  hold: QuotaHold,
+  left: ReadonlyArray<readonly [string | undefined, number]>,
+  narrow: boolean,
+  now: number,
+) {
+  if (left.length && !(narrow && left.every(([model]) => model !== undefined))) {
+    if (left.length !== hold.failedModels?.size)
+      account.quota = { ...hold, failedModels: new Map(left) };
+    return false;
+  }
+  for (const [model, reset] of left) {
+    if (model && reset > Math.max(now, account.modelResets.get(model)?.reset ?? 0))
+      account.modelResets.set(model, {
+        model,
+        reset,
+        at: hold.at,
+        auth: hold.auth,
+        ...(hold.failedAt !== undefined && { failedAt: hold.failedAt }),
+      });
+  }
+  delete account.quota;
+  account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+  return true;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -692,31 +724,27 @@ const make = Effect.gen(function* () {
     const { key, provider } = yield* accountKey(instanceId);
     const account = accounts.get(launchKey(key, served.model));
     if (!account) return false;
-    const narrowed = account.modelResets.get(model);
-    const reopened = narrowed?.failed !== undefined && startedAt > narrowed.at;
-    if (reopened) {
-      account.modelResets.delete(model);
+    const current =
+      (providers && (yield* providers.getProviders).find((p) => p.instanceId === instanceId)) ??
+      provider;
+    // A delegate keeps the alias its parent typed, and the provider reports the slug.
+    const names = current?.models
+      .map(({ slug, aliases = [] }) => [slug, ...aliases])
+      .find((ids) => ids.includes(model)) ?? [model];
+    let changed = false;
+    for (const [id, hold] of account.modelResets) {
+      if (hold.failedAt === undefined || startedAt <= hold.at || !names.includes(id)) continue;
+      account.modelResets.delete(id);
       if (account.pending.size) limit(account, now);
+      changed = true;
     }
     const hold = account.quota;
-    if (!hold?.failed || startedAt <= hold.at) return reopened;
-    const failedModel = hold.failed.model;
-    if (failedModel !== model) {
-      const current =
-        (providers && (yield* providers.getProviders).find((p) => p.instanceId === instanceId)) ??
-        provider;
-      // Codex Spark has its own allowance: where usage is readable, another
-      // model's success says nothing about the one that ran out.
-      if (!current || !usageUnreadable(current)) return reopened;
-      if (
-        failedModel &&
-        hold.reset > Math.max(now, account.modelResets.get(failedModel)?.reset ?? 0)
-      )
-        account.modelResets.set(failedModel, { ...hold, model: failedModel });
-    }
-    delete account.quota;
-    account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-    return true;
+    if (!hold?.failedModels || startedAt <= hold.at) return changed;
+    // Codex Spark has its own allowance: where usage is readable, another
+    // model's success says nothing about the one that ran out.
+    const pooled = current !== undefined && usageUnreadable(current);
+    const left = [...hold.failedModels].filter(([name]) => !name || !names.includes(name));
+    return settleFailed(account, hold, left, pooled, now) || changed;
   });
 
   // A hub's accounts refresh apart from the provider snapshots. A later read that
@@ -732,24 +760,23 @@ const make = Effect.gen(function* () {
             const routed = instanceHubs(provider, sources);
             if (!routed.length) continue;
             const { key } = yield* accountKey(provider.instanceId, provider);
-            const refilled = ({ failed }: QuotaHold) =>
-              failed !== undefined &&
-              UsageLimitSources.hubPoolHasRoom(
-                routed,
-                provider.driver,
-                failed.model ?? null,
-                failed.at,
-                now,
-              );
+            const refilled = (model: string | undefined, since: number) =>
+              UsageLimitSources.hubPoolHasRoom(routed, provider.driver, model ?? null, since, now);
             for (const [pool, account] of accounts) {
               if (pool !== key && !pool.startsWith(`${key}\0`)) continue;
-              if (account.quota && refilled(account.quota)) {
-                delete account.quota;
-                account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-                changed = true;
+              const { quota } = account;
+              if (quota?.failedModels && quota.failedAt !== undefined) {
+                const since = quota.failedAt;
+                const left = [...quota.failedModels].filter(([model]) => !refilled(model, since));
+                if (
+                  left.length !== quota.failedModels.size &&
+                  settleFailed(account, quota, left, true, now)
+                )
+                  changed = true;
               }
               for (const [id, hold] of account.modelResets) {
-                if (!refilled(hold)) continue;
+                if (hold.failedAt === undefined || typeof hold.model !== "string") continue;
+                if (!refilled(hold.model, hold.failedAt)) continue;
                 account.modelResets.delete(id);
                 if (account.pending.size) limit(account, now);
                 changed = true;
@@ -1041,11 +1068,13 @@ const make = Effect.gen(function* () {
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       // A later failure cannot make a limit that a usage report showed releasable.
-      const reported = account.quota && !account.quota.failed && account.quota.reset > now;
+      const reported =
+        account.quota && account.quota.failedAt === undefined && account.quota.reset > now;
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
-        ...(!restoring && !reported && { failed: { model: context?.model, at: now } }),
+        ...(!restoring &&
+          !reported && { failedAt: now, failedModels: new Map([[context?.model, reset]]) }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -1055,28 +1084,39 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         const existing = account.modelResets.get(id);
-        const failed = fromHub ? { model, at: now } : undefined;
+        const failed = fromHub ? { failedAt: now } : undefined;
         if (end > Math.max(now, existing?.reset ?? 0))
           account.modelResets.set(id, {
             model: windowId ? { id } : model,
             reset: end,
             at,
             auth,
-            ...(failed && { failed }),
+            ...failed,
           });
         // Turns and hub reads from before the latest failure cannot disprove it.
-        else if (existing?.failed && failed && at > existing.at)
-          account.modelResets.set(id, { ...existing, at, failed });
+        else if (existing?.failedAt !== undefined && failed && at > existing.at)
+          account.modelResets.set(id, { ...existing, at, ...failed });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (!previous || quota.reset > previous.reset) account.quota = quota;
-        // Turns that started before the latest failure cannot disprove it.
-        else if (previous.failed && previous.reset && quota.at > previous.at)
-          account.quota = { ...previous, at: quota.at, failed: { ...previous.failed, at: now } };
+        // Each failed model keeps its own deadline, so a refill of one cannot release another.
+        const failedModels =
+          previous?.failedModels && quota.failedModels
+            ? new Map([...previous.failedModels, ...quota.failedModels])
+            : undefined;
+        if (!previous || quota.reset > previous.reset)
+          account.quota = failedModels ? { ...quota, failedModels } : quota;
+        // Turns and hub reads from before the latest failure cannot disprove it.
+        else if (failedModels && previous.reset)
+          account.quota = {
+            ...previous,
+            at: Math.max(previous.at, quota.at),
+            failedAt: now,
+            failedModels,
+          };
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
