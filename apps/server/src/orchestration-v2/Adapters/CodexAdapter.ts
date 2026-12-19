@@ -1507,8 +1507,6 @@ function failureResetAt(
 ) {
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
-  // A blocked account has no reset, whatever time the message names.
-  if (isCodexUsageBlocked(snapshot)) return null;
   return (
     activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
     (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
@@ -7794,7 +7792,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...event,
               failure: {
                 ...event.failure,
-                // The account read can find a block that outlasts the time the message named.
+                // The message's time is kept until here, since the account read can lift a
+                // cached block; a block that remains has no reset, whatever the message named.
                 resetAt: isCodexUsageBlocked(snapshot)
                   ? null
                   : (event.failure.resetAt ?? failureResetAt(event.failure, snapshot)),
