@@ -6999,6 +6999,7 @@
   "d0c561575b60fb4c": ["Jämn takt: ", { "i": 1, "v": "v" }, " % kvar vid det här laget"],
   "f0dc6d49a7bbbd01": ["Återställer ", { "i": 1, "v": "v" }, " % av poolen"],
   "427c46cf712e8cb6": "Återställningskrediter",
+  "0eed4c3ab456dc9b": ["Använda en återställningskredit för ", ["provider"], "?"],
   "79846f578813afa9": "Dölj kontoetikett",
   "405bf172f0f71621": "Visa kontoetikett",
   "fd121a8a212b5242": "Den här anslutningen kan inte hantera leverantörskonton.",
