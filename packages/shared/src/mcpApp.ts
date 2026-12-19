@@ -145,6 +145,19 @@ export function mcpAppToolResourceUri(meta: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The OpenAI Apps SDK `openai/closeWidget` result flag says the app has nothing to show.
+ * Apps that honor it, such as Datadog's, request teardown as soon as they get the result,
+ * so mounting one only leaves a closed card behind.
+ */
+export function mcpToolResultClosesApp(result: unknown): boolean {
+  return (
+    Predicate.isObject(result) &&
+    Predicate.isObject(result._meta) &&
+    result._meta["openai/closeWidget"] === true
+  );
+}
+
 export const claudeMcpToolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /** Claude Code's `mcp__<server>__` prefix; it also collapses and trims `_` in `claude.ai ` connector names. */

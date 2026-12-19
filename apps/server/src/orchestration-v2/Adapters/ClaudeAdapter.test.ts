@@ -4572,6 +4572,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     overrides?: FakeClaudeQueryOptions["mcp"],
     toolName = "mcp__probe_server__show_weather",
     toolUseResult: unknown = { content: '{"tempC":21}', structuredContent: { tempC: 21 } },
+    toolResultContent: Exclude<
+      Parameters<typeof F.toolResult>[0],
+      ReadonlyArray<unknown>
+    >["content"] = '{"tempC":21}',
   ) {
     const mcpRequests: Array<unknown> = [];
     const h = yield* makeClaudeHarness({
@@ -4609,7 +4613,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       F.assistantToolUse({ id: "weather-app-call", name: toolName, input: { city: "Oslo" } }),
     );
     yield* h.claude.emitAndWait(
-      F.toolResult({ toolUseId: "weather-app-call", content: '{"tempC":21}' }, { toolUseResult }),
+      F.toolResult(
+        { toolUseId: "weather-app-call", content: toolResultContent },
+        { toolUseResult },
+      ),
     );
     yield* h.finishTurn("Shown");
     const item = h.harness
@@ -4791,6 +4798,34 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
 
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
     Effect.gen(function* () {
+      // A closeWidget result has nothing to draw, so its app is never read or mounted.
+      const closing = yield* Effect.scoped(
+        runMcpAppTurn(undefined, undefined, {
+          content: '{"rows":[]}',
+          _meta: { "openai/closeWidget": true },
+        }),
+      );
+      assert.isUndefined(mcpAppFromToolItem(closing.item));
+      assert.isFalse(
+        closing.mcpRequests.some((r) => typeof r === "object" && r !== null && "uri" in r),
+      );
+      // An image in the tool_result moves the tool_use_result, flag and all, under structuredContent.
+      const closingWithImage = yield* Effect.scoped(
+        runMcpAppTurn(
+          undefined,
+          undefined,
+          { content: '{"rows":[]}', _meta: { "openai/closeWidget": true } },
+          [
+            { type: "text", text: '{"rows":[]}' },
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+            },
+          ],
+        ),
+      );
+      assert.isUndefined(mcpAppFromToolItem(closingWithImage.item));
+
       const failed = yield* Effect.scoped(
         runMcpAppTurn({
           readMcpResource: () => Effect.fail(claudeRunnerError("readMcpResource", "unavailable")),
