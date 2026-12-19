@@ -106,6 +106,7 @@ On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash t
 
 - Holds up to 100 prompts in browser storage; stashes are never auto-deleted.
 - Stashes with uploaded files must be restored in their original environment. Uploads expire after 24 hours; use **Attach again** or remove expired files before sending.
+- While the agent is asking a question, the shortcut stashes what you've typed so you can answer first. Your earlier draft stays hidden and comes back after you answer; restore stashed prompts then too.
 
 ## Read replies aloud
 
