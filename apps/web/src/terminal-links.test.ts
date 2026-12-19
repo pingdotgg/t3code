@@ -450,6 +450,13 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
+    ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
+  ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
+    expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start, end }]);
+  });
+
   it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
     expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
   });
