@@ -19,10 +19,7 @@ import {
   councilStatusDotClass,
 } from "./councilPanel.logic";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-} from "./threadDetailsPanelStyles";
+import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
 export function ThreadCouncilPanel(props: {
@@ -137,7 +134,7 @@ export function ThreadCouncilPanel(props: {
                 )}
                 aria-hidden
               />
-              <span className={THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS}>
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
                 <span className="min-w-0 truncate">{session.title}</span>
                 <span className="shrink-0 text-2xs text-muted-foreground">
                   {m(COUNCIL_MODE_LABELS[session.mode])}
@@ -161,6 +158,7 @@ export function ThreadCouncilPanel(props: {
           sessionsQuery.refresh();
           setSelectedSessionId(sessionId);
         }}
+        onFailed={sessionsQuery.refresh}
       />
 
       <CouncilSessionDialog

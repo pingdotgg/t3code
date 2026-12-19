@@ -264,79 +264,105 @@ export function CouncilLivePage() {
     ...COUNCIL_MODE_OPTIONS.map((mode) => ({ value: mode, label: m(COUNCIL_MODE_LABELS[mode]) })),
   ];
 
+  const showEnvironmentSelect =
+    (connected.length > 1 && environmentId !== null) ||
+    (awayLabel !== null && connected.length > 0);
+  const environmentSelect = showEnvironmentSelect ? (
+    <div className="max-w-52 shrink-0">
+      <Select
+        value={environmentId ?? asked}
+        onValueChange={(next) => {
+          if (next !== null) {
+            void navigate({
+              to: "/council",
+              search: { env: next, view: view === "all" ? undefined : view },
+              replace: true,
+            });
+          }
+        }}
+        items={environmentItems}
+      >
+        <SelectTrigger size="sm" aria-label={gt`Environment`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup>
+          {environmentItems.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </div>
+  ) : null;
+
   return (
     <SidebarInset
       {...workspaceAreaProps("council", 1)}
       className="flex h-dvh min-h-0 flex-col overflow-hidden overscroll-y-none"
     >
       <WorkspacePageHeader electron={isElectron}>
-        <WorkspaceBreadcrumb ariaLabel={gt`Council navigation`} className="flex-1">
+        <WorkspaceBreadcrumb ariaLabel={gt`Council navigation`} className="min-w-0">
           <WorkspaceBreadcrumbItem current>
-            <h1 className="min-w-0">
+            <h1 className="truncate">
               <WorkspaceBreadcrumbText>
                 <T>Council</T>
               </WorkspaceBreadcrumbText>
             </h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-
-        {(connected.length > 1 && environmentId !== null) ||
-        (awayLabel !== null && connected.length > 0) ? (
-          <div className="max-w-52 shrink-0">
-            <Select
-              value={environmentId ?? asked}
-              onValueChange={(next) => {
-                if (next !== null) {
-                  void navigate({
-                    to: "/council",
-                    search: { env: next, view: view === "all" ? undefined : view },
-                    replace: true,
-                  });
-                }
-              }}
-              items={environmentItems}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Environment`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {environmentItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-        ) : null}
-
-        {environmentId !== null && envProjects.length > 1 ? (
-          <div className="max-w-52 shrink-0">
-            <Select
-              value={activeProjectId ?? ""}
-              onValueChange={(next) => {
-                if (next !== null) {
-                  updateSearch({ project: next || undefined, session: undefined });
-                }
-              }}
-              items={projectItems}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Project filter`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {projectItems.map((item) => (
-                  <SelectItem key={item.value || "all"} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-        ) : null}
-
+        <div className="min-w-0 flex-1" />
         {environmentId !== null ? (
-          <>
+          <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+            <Button size="sm" variant="outline" onClick={refreshAll}>
+              <RefreshCwIcon aria-hidden />
+              <T>Refresh</T>
+            </Button>
+          </div>
+        ) : null}
+      </WorkspacePageHeader>
+
+      {environmentId === null ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 border-t border-border/65 p-6 text-sm text-muted-foreground">
+          {awayLabel ? (
+            <T>
+              Environment <Var>{awayLabel}</Var> is offline.
+            </T>
+          ) : (
+            <T>Connect to an environment to inspect Council sessions.</T>
+          )}
+          {environmentSelect}
+        </div>
+      ) : (
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/65 px-3 py-2">
+            {environmentSelect}
+
+            {envProjects.length > 1 ? (
+              <div className="max-w-52 shrink-0">
+                <Select
+                  value={activeProjectId ?? ""}
+                  onValueChange={(next) => {
+                    if (next !== null) {
+                      updateSearch({ project: next || undefined, session: undefined });
+                    }
+                  }}
+                  items={projectItems}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Project filter`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {projectItems.map((item) => (
+                      <SelectItem key={item.value || "all"} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
+
             <div className="shrink-0">
               <Select
                 value={search.mode ?? ""}
@@ -386,132 +412,118 @@ export function CouncilLivePage() {
                 <T>All</T>
               </Toggle>
             </ToggleGroup>
-            <Button size="sm" variant="outline" onClick={refreshAll}>
-              <RefreshCwIcon aria-hidden />
-              <T>Refresh</T>
-            </Button>
-          </>
-        ) : null}
-      </WorkspacePageHeader>
+          </div>
 
-      {environmentId === null ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-          {awayLabel ? (
-            <T>
-              Environment <Var>{awayLabel}</Var> is offline.
-            </T>
-          ) : (
-            <T>Connect to an environment to inspect Council sessions.</T>
-          )}
-        </div>
-      ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 border-t border-border/65 md:grid-cols-[20rem_minmax(0,1fr)]">
-          <aside className="min-h-0 border-b border-border/65 md:border-r md:border-b-0">
-            <ScrollArea>
-              <div className="group/council-list space-y-2 p-2">
-                {visibleProjects.map((project) => (
-                  <ProjectCouncilSection
-                    key={project.id}
-                    environmentId={environmentId}
-                    projectId={project.id}
-                    projectTitle={project.title}
-                    showProjectHeading={activeProjectId === undefined && visibleProjects.length > 1}
-                    view={view}
-                    mode={search.mode}
-                    selectedSessionId={selectedSessionId}
-                    onSelectSession={(sessionId) => updateSearch({ session: sessionId }, false)}
-                  />
-                ))}
-                <div className="px-3 py-8 text-center text-xs text-muted-foreground group-has-[[data-council-session-row]]/council-list:hidden">
-                  {visibleProjects.length === 0 ? (
-                    <T>No projects in this environment yet.</T>
-                  ) : (
-                    <T>No council sessions match the current filters.</T>
-                  )}
+          <div className="grid min-h-0 flex-1 grid-cols-1 border-t border-border/65 md:grid-cols-[20rem_minmax(0,1fr)]">
+            <aside className="min-h-0 border-b border-border/65 md:border-r md:border-b-0">
+              <ScrollArea>
+                <div className="group/council-list space-y-2 p-2">
+                  {visibleProjects.map((project) => (
+                    <ProjectCouncilSection
+                      key={project.id}
+                      environmentId={environmentId}
+                      projectId={project.id}
+                      projectTitle={project.title}
+                      showProjectHeading={
+                        activeProjectId === undefined && visibleProjects.length > 1
+                      }
+                      view={view}
+                      mode={search.mode}
+                      selectedSessionId={selectedSessionId}
+                      onSelectSession={(sessionId) => updateSearch({ session: sessionId }, false)}
+                    />
+                  ))}
+                  <div className="px-3 py-8 text-center text-xs text-muted-foreground group-has-[[data-council-session-row]]/council-list:hidden">
+                    {visibleProjects.length === 0 ? (
+                      <T>No projects in this environment yet.</T>
+                    ) : (
+                      <T>No council sessions match the current filters.</T>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </ScrollArea>
-          </aside>
+              </ScrollArea>
+            </aside>
 
-          <main className="min-h-0 flex-1">
-            {selectedSessionId === null ? (
-              <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-                <T>Select a council session to inspect its transcript and approvals.</T>
-              </div>
-            ) : (
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 px-4 py-3">
-                  <div className="min-w-0 space-y-1">
-                    <h2 className="truncate text-sm font-medium text-foreground">
-                      {snapshot?.session.title ?? gt`Council session`}
-                    </h2>
-                    {snapshot ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge size="sm" variant="outline">
-                          {m(COUNCIL_MODE_LABELS[snapshot.session.mode])}
-                        </Badge>
-                        <Badge
-                          size="sm"
-                          variant={councilStatusBadgeVariant(snapshot.session.status)}
+            <main className="min-h-0 flex-1">
+              {selectedSessionId === null ? (
+                <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+                  <T>Select a council session to inspect its transcript and approvals.</T>
+                </div>
+              ) : (
+                <div className="flex h-full min-h-0 flex-col">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 px-4 py-3">
+                    <div className="min-w-0 space-y-1">
+                      <h2 className="truncate text-sm font-medium text-foreground">
+                        {snapshot?.session.title ?? gt`Council session`}
+                      </h2>
+                      {snapshot ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge size="sm" variant="outline">
+                            {m(COUNCIL_MODE_LABELS[snapshot.session.mode])}
+                          </Badge>
+                          <Badge
+                            size="sm"
+                            variant={councilStatusBadgeVariant(snapshot.session.status)}
+                          >
+                            {m(COUNCIL_SESSION_STATUS_LABELS[snapshot.session.status])}
+                          </Badge>
+                          <span className="text-2xs text-muted-foreground">
+                            <T>
+                              Revision <Var>{snapshot.session.revision}</Var> · Event{" "}
+                              <Var>{snapshot.latestEventSequence}</Var>
+                            </T>
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {snapshot ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          render={
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={{
+                                environmentId,
+                                threadId: snapshot.session.hostThreadId,
+                              }}
+                            />
+                          }
                         >
-                          {m(COUNCIL_SESSION_STATUS_LABELS[snapshot.session.status])}
-                        </Badge>
-                        <span className="text-2xs text-muted-foreground">
-                          <T>
-                            Revision <Var>{snapshot.session.revision}</Var> · Event{" "}
-                            <Var>{snapshot.latestEventSequence}</Var>
-                          </T>
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {snapshot ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        render={
-                          <Link
-                            to="/$environmentId/$threadId"
-                            params={{
-                              environmentId,
-                              threadId: snapshot.session.hostThreadId,
-                            }}
-                          />
-                        }
-                      >
-                        <ExternalLinkIcon aria-hidden />
-                        <T>Open thread</T>
+                          <ExternalLinkIcon aria-hidden />
+                          <T>Open thread</T>
+                        </Button>
+                      ) : null}
+                      <Button size="xs" variant="ghost" onClick={snapshotQuery.refresh}>
+                        <RefreshCwIcon aria-hidden />
+                        <T>Refresh</T>
                       </Button>
-                    ) : null}
-                    <Button size="xs" variant="ghost" onClick={snapshotQuery.refresh}>
-                      <RefreshCwIcon aria-hidden />
-                      <T>Refresh</T>
-                    </Button>
+                    </div>
                   </div>
-                </div>
 
-                <ScrollArea>
-                  <div className="p-4">
-                    {snapshotQuery.error ? (
-                      <p className="text-xs text-destructive-foreground">{snapshotQuery.error}</p>
-                    ) : snapshotQuery.isPending && snapshot === null ? (
-                      <p className="text-xs text-muted-foreground">
-                        <T>Loading session...</T>
-                      </p>
-                    ) : snapshot ? (
-                      <CouncilSessionBody
-                        environmentId={environmentId}
-                        snapshot={snapshot}
-                        onUpdated={refreshAll}
-                      />
-                    ) : null}
-                  </div>
-                </ScrollArea>
-              </div>
-            )}
-          </main>
-        </div>
+                  <ScrollArea>
+                    <div className="p-4">
+                      {snapshotQuery.error ? (
+                        <p className="text-xs text-destructive-foreground">{snapshotQuery.error}</p>
+                      ) : snapshotQuery.isPending && snapshot === null ? (
+                        <p className="text-xs text-muted-foreground">
+                          <T>Loading session...</T>
+                        </p>
+                      ) : snapshot ? (
+                        <CouncilSessionBody
+                          environmentId={environmentId}
+                          snapshot={snapshot}
+                          onUpdated={refreshAll}
+                        />
+                      ) : null}
+                    </div>
+                  </ScrollArea>
+                </div>
+              )}
+            </main>
+          </div>
+        </>
       )}
     </SidebarInset>
   );

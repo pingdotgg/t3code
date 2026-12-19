@@ -147,6 +147,7 @@ function SessionApprovalControls(props: {
   const [builderModelKey, setBuilderModelKey] = useState("");
   const [inspectorModelKey, setInspectorModelKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
 
   const { session } = props.snapshot;
   if (session.status !== "waiting_approval") return null;
@@ -166,11 +167,13 @@ function SessionApprovalControls(props: {
   const modelItems = modelOptions.map((o) => ({ value: o.key, label: o.label }));
 
   const reportFailure = (error: unknown) => {
+    const description = thrownErrorMessage(error, m) ?? String(error);
+    setDecisionError(description);
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: gt`Could not record decision`,
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description,
       }),
     );
   };
@@ -183,6 +186,7 @@ function SessionApprovalControls(props: {
     ) {
       return;
     }
+    setDecisionError(null);
     setBusy(true);
     const result = await resolveHandoff({
       environmentId: props.environmentId,
@@ -214,6 +218,7 @@ function SessionApprovalControls(props: {
     if (decision === "approve" && (!builderSelection || !inspectorSelection || !baseRef.trim())) {
       return;
     }
+    setDecisionError(null);
     setBusy(true);
     const trimmedNote = note.trim();
     const result = await approveLoopPlan({
@@ -257,6 +262,7 @@ function SessionApprovalControls(props: {
     ) {
       return;
     }
+    setDecisionError(null);
     setBusy(true);
     const trimmedNote = note.trim();
     const result = await resolveLoop({
@@ -414,6 +420,12 @@ function SessionApprovalControls(props: {
           placeholder={gt`Optional rationale for the audit trail`}
         />
       </div>
+
+      {decisionError ? (
+        <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-2 text-xs text-destructive-foreground">
+          {decisionError}
+        </div>
+      ) : null}
 
       <div className="flex items-center justify-end gap-2">
         {isHandoffGate ? (

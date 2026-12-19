@@ -398,7 +398,6 @@ const make = Effect.gen(function* () {
       .launch({
         commandId,
         threadId: activeBuilderThreadId,
-        reuseExistingThread: true,
         projectId: input.projectId,
         title: input.title,
         titleRenamed: true,
@@ -526,7 +525,6 @@ const make = Effect.gen(function* () {
         .launch({
           commandId: CommandId.make(`council-ho:${activeSessionId}:review`),
           threadId: reviewThreadId,
-          reuseExistingThread: true,
           projectId: input.projectId,
           title: `${input.title} (review)`,
           titleRenamed: true,

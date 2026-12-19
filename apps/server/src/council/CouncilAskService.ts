@@ -219,7 +219,6 @@ const make = Effect.gen(function* () {
       .launch({
         commandId,
         threadId: activeReviewerThreadId,
-        reuseExistingThread: true,
         projectId: input.projectId,
         title: input.title,
         titleRenamed: true,

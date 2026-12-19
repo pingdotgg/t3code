@@ -326,7 +326,6 @@ const make = Effect.gen(function* () {
             .launch({
               commandId,
               threadId: participant.threadId,
-              reuseExistingThread: true,
               projectId: input.projectId,
               title: `${input.title} (${participant.record.role} ${participant.index + 1})`,
               titleRenamed: true,

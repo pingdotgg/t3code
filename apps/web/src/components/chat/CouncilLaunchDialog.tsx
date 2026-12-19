@@ -94,6 +94,7 @@ export function CouncilLaunchDialog(props: {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly onCreated: (sessionId: CouncilSessionId) => void;
+  readonly onFailed?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -123,6 +124,7 @@ export function CouncilLaunchDialog(props: {
   const [secondaryModelKey, setSecondaryModelKey] = useState("");
   const [tertiaryModelKey, setTertiaryModelKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const resolvedPrimaryKey = modelOptions.some((o) => o.key === primaryModelKey)
     ? primaryModelKey
@@ -161,11 +163,13 @@ export function CouncilLaunchDialog(props: {
     (mode !== "backforth" || roundsValid);
 
   const reportFailure = (error: unknown) => {
+    const description = thrownErrorMessage(error, m) ?? String(error);
+    setSubmitError(description);
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: gt`Could not start council session`,
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description,
       }),
     );
   };
@@ -179,6 +183,7 @@ export function CouncilLaunchDialog(props: {
     const tertiarySelection = findSelection(resolvedTertiaryKey);
     if (!primarySelection) return;
 
+    setSubmitError(null);
     setSubmitting(true);
     let createdSessionId: CouncilSessionId | null = null;
     let failure: unknown = null;
@@ -270,6 +275,7 @@ export function CouncilLaunchDialog(props: {
 
     setSubmitting(false);
     if (failure !== null) {
+      props.onFailed?.();
       reportFailure(failure);
       return;
     }
@@ -288,8 +294,15 @@ export function CouncilLaunchDialog(props: {
     label: m(COUNCIL_MODE_LABELS[option]),
   }));
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setSubmitError(null);
+    }
+    props.onOpenChange(nextOpen);
+  };
+
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog open={props.open} onOpenChange={handleOpenChange}>
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
@@ -310,7 +323,10 @@ export function CouncilLaunchDialog(props: {
               <Select
                 value={mode}
                 onValueChange={(next) => {
-                  if (next !== null) setMode(next);
+                  if (next !== null) {
+                    setMode(next);
+                    setSubmitError(null);
+                  }
                 }}
                 items={modeItems}
               >
@@ -495,6 +511,12 @@ export function CouncilLaunchDialog(props: {
                 />
               </>
             ) : null}
+
+            {submitError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-2 text-xs break-words text-destructive-foreground">
+                {submitError}
+              </div>
+            ) : null}
           </div>
         </DialogPanel>
         <DialogFooter>
@@ -502,7 +524,7 @@ export function CouncilLaunchDialog(props: {
             variant="outline"
             size="sm"
             disabled={submitting}
-            onClick={() => props.onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
           >
             <T context="dialog action">Cancel</T>
           </Button>
