@@ -432,6 +432,7 @@ interface WorkspaceProjects {
 const sharedProjectReads = Context.Reference<{
   open: boolean;
   readonly reads: Map<string, Effect.Effect<WorkspaceProjects, PullRequestError>>;
+  readonly resolvedProjects: Map<string, SupportedProject>;
 } | null>("t3/PullRequestService/sharedProjectReads", { defaultValue: () => null });
 
 interface RepositoryBatch {
@@ -1097,17 +1098,23 @@ const make = Effect.gen(function* () {
 
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.suspend(() => {
-      const shared = { open: true, reads: new Map() };
+      const shared = { open: true, reads: new Map(), resolvedProjects: new Map() };
       return effect.pipe(
         Effect.provideService(sharedProjectReads, shared),
         Effect.ensuring(
           Effect.sync(() => {
             shared.open = false;
             shared.reads.clear();
+            shared.resolvedProjects.clear();
           }),
         ),
       );
     });
+
+  const ensureSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(sharedProjectReads, (shared) =>
+      shared !== null && shared.open ? effect : withSharedProjectReads(effect),
+    );
 
   const WORKSPACE_REPO_INDEX_TTL_MS = 60_000;
   let fullWorkspaceRepoIndexObservedAt: number | null = null;
@@ -1382,8 +1389,15 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const projectRefKey = (ref: Pick<PullRequestRef, "projectId" | "host" | "repository">) =>
+    JSON.stringify([
+      ref.projectId,
+      ref.host?.trim().toLowerCase() ?? null,
+      ref.repository.trim().toLowerCase(),
+    ]);
+
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const resolveProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -1489,6 +1503,31 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+    Effect.flatMap(sharedProjectReads, (shared) => {
+      if (shared === null || !shared.open) return resolveProject(ref);
+      const key = projectRefKey(ref);
+      const cached = shared.resolvedProjects.get(key);
+      if (cached !== undefined) return Effect.succeed(cached);
+      return resolveProject(ref).pipe(
+        Effect.tap((project) =>
+          shared.open
+            ? Effect.sync(() => {
+                shared.resolvedProjects.set(key, project);
+                shared.resolvedProjects.set(
+                  projectRefKey({
+                    projectId: project.project.id,
+                    host: project.host,
+                    repository: project.repository,
+                  }),
+                  project,
+                );
+              })
+            : Effect.void,
+        ),
+      );
+    });
 
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
     I extends PullRequestRef,
@@ -2212,7 +2251,11 @@ const make = Effect.gen(function* () {
     }
     const result = yield* api
       .withVerifiedCredential(
-        { cwd: project.project.workspaceRoot, host: project.host, repository: project.repository },
+        {
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          repository: project.repository,
+        },
         (identity) =>
           identity.accountId === input.expectedAccountId
             ? operation.pipe(Effect.provideService(routingCredential, identity), Effect.result)
@@ -2220,7 +2263,7 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.catchTags({ PullRequestProviderError: () => Effect.fail(rejected()) }));
     return yield* Effect.fromResult(result);
-  });
+  }, ensureSharedProjectReads);
 
   const routing = Effect.fn("PullRequestService.routing")(function* (input: PullRequestRef) {
     const project = yield* requireProject(input);
@@ -5028,16 +5071,17 @@ const make = Effect.gen(function* () {
       read: (input: I, ...args: Args) => Effect.Effect<A, E>,
     ) =>
     (input: I, ...args: Args) =>
-      Effect.gen(function* () {
-        const ref = yield* canonicalRef(input);
-        const credential = yield* routingCredential;
-        const fingerprint =
-          credential?.credentialFingerprint ?? (yield* requireProject(ref)).credentialScope;
-        return yield* read(
-          fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
-          ...args,
-        );
-      });
+      ensureSharedProjectReads(
+        Effect.gen(function* () {
+          const { project, ref } = yield* resolveCanonicalRef(input);
+          const credential = yield* routingCredential;
+          const fingerprint = credential?.credentialFingerprint ?? project.credentialScope;
+          return yield* read(
+            fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
+            ...args,
+          );
+        }),
+      );
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
   const diffFiles = (() => {

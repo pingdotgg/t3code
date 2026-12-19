@@ -1456,6 +1456,17 @@ it.effect("routes a hosted reference to another repository through a project on 
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          withVerifiedCredential: (_, use) =>
+            use({
+              accountId: "101",
+              viewer: "octocat",
+              credentialFingerprint: "credential-a",
+            }),
+          getChangeRequest: (input) =>
+            Effect.sync(() => ({
+              ...hostedChangeRequest(""),
+              number: input.number,
+            })),
           getChangeRequestSummary: (input) =>
             Effect.sync(() => {
               seen.push({ cwd: input.cwd, repository: input.repository, host: input.host });
@@ -1473,19 +1484,38 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(summary.number, 7);
     assert.deepStrictEqual(seen, [{ cwd: "/web", repository: "acme/api", host: "github.com" }]);
 
-    // A sync sweep resolves the project once for all of its references, then reads fresh again.
+    // One standalone cross-repo read resolves the selected project and host projects once each
+    // (no redundant reads inside canonicalRef / credentialCached / persistedRead / summaryUncached).
     const readsPerReference = projectReads;
     const read = (number: number) =>
       service.summary(
         { projectId: "frontend" as ProjectId, host: "github.com", repository: "acme/api", number },
         { recoverTransientFailure: false },
       );
-    assert.isAbove(readsPerReference, 2);
+    assert.strictEqual(readsPerReference, 2);
     yield* service.withSharedProjectReads(Effect.all([read(8), read(9), read(10)]));
     // One read of the project and one of the host's projects, for all three references.
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+
+    // A same-project read with verified routing credential performs a single project read across
+    // withRoutingCredential, resolveCanonicalRef, and the underlying cache lookup.
+    const readsBeforeOwnDetail = projectReads;
+    const ownRef = {
+      projectId: "frontend" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 14,
+      expectedAccountId: "101",
+    };
+    yield* service.withRoutingCredential(ownRef, service.detail(ownRef));
+    assert.strictEqual(projectReads, readsBeforeOwnDetail + 1);
+    yield* service.withRoutingCredential(
+      ownRef,
+      service.summary(ownRef, { recoverTransientFailure: false }),
+    );
+    assert.strictEqual(projectReads, readsBeforeOwnDetail + 2);
 
     // A failed read is not replayed to later lookups in the same sweep.
     const recovered = yield* service.withSharedProjectReads(
@@ -1500,7 +1530,11 @@ it.effect("routes a hosted reference to another repository through a project on 
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];
+    let projectReads = 0;
     const service = yield* makeService({
+      onProjectRead: () => {
+        projectReads += 1;
+      },
       projects: ["org-a", "org-b"].map((organization) =>
         project({
           id: organization,
@@ -1533,6 +1567,8 @@ it.effect("routes Azure reads and writes through the requested organization's ch
       number: 7,
     };
     yield* service.summary(reference, { recoverTransientFailure: false });
+    // One read of org-a and one workspace scan to resolve org-b; no extra read after canonicalRef.
+    assert.strictEqual(projectReads, 2);
     yield* service.runAction({ ...reference, action: "merge" });
     assert.deepStrictEqual(seen, ["read /org-b web", "write /org-b web", "read /org-b web"]);
   }),
