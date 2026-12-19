@@ -50,7 +50,7 @@ const withFakeSystemd = <A, E>(
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "busctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
@@ -107,7 +107,12 @@ const withFakeSystemd = <A, E>(
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
-            : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+            : fileSystem.readFileString(
+                path
+                  .replace("/sys/fs/cgroup", cgroupRoot)
+                  .replace(/^\/proc\//, `${cgroupRoot}/proc/`),
+                encoding,
+              ),
         readDirectory: (path, options) =>
           fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
         writeFileString: (path, data, options) =>
@@ -354,6 +359,31 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("moves GnuPG daemons out of a scope before stopping it", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        const unit = unitOf(agent);
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+        const processes = { 10: "gpg-agent", 11: "node", 12: "scdaemon" };
+        for (const [pid, comm] of Object.entries(processes)) {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, "proc", pid), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(cgroupRoot, "proc", pid, "comm"), `${comm}\n`);
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(cgroupRoot, unit, "cgroup.procs"),
+          `${Object.keys(processes).join("\n")}\n`,
+        );
+
+        yield* scope.stop(unit);
+        const moveAt = calls.findIndex((args) => args.includes("StartTransientUnit"));
+        const pidsAt = calls[moveAt]!.indexOf("PIDs");
+        expect(calls[moveAt]!.slice(pidsAt, pidsAt + 5)).toEqual(["PIDs", "au", "2", "10", "12"]);
+        expect(calls.indexOf(stopsOf(calls)[0]!)).toBeGreaterThan(moveAt);
       }),
     ),
   );
