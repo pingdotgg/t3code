@@ -608,6 +608,28 @@ it.effect.each([
     text: "Hm, Dr. " + "Böhm".normalize("NFD"),
     expected: "Dr. " + "Böhm".normalize("NFD"),
   },
+  {
+    cue: undefined,
+    remove: true,
+    style: "casual" as const,
+    text: "Uh, Can we check the API.",
+    expected: "can we check the API",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    style: "off" as const,
+    text: "Uh, Can we check the API.",
+    expected: "Uh, Can we check the API.",
+  },
+  { cue: undefined, remove: false, text: "Ask Robert.", expected: "Ask Robert." },
+  {
+    cue: undefined,
+    remove: false,
+    style: "clean" as const,
+    text: "Ask Robert.",
+    expected: "Ask Bob.",
+  },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
   {
     cue: undefined,
@@ -623,7 +645,7 @@ it.effect.each([
   },
 ])(
   "batch and stream filler removal: $text (cue: $cue, remove: $remove)",
-  ({ cue, remove, language = "en", text, expected }) => {
+  ({ cue, remove, style, language = "en", text, expected }) => {
     const { native, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
     return Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
@@ -631,7 +653,11 @@ it.effect.each([
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         speechLanguage: language,
         speechRemoveFillerWords: remove,
-        speechCustomWords: [{ term: "um", aliases: [] }],
+        ...(style ? { speechCleanupStyle: style } : {}),
+        speechCustomWords: [
+          { term: "um", aliases: [] },
+          { term: "Bob", aliases: ["Robert"] },
+        ],
         ...(cue === undefined ? {} : { speechCorrectionWord: cue }),
       };
       native.transcribe.mockResolvedValueOnce({ text });

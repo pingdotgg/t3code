@@ -746,6 +746,16 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      if (transcription.finalize) {
+        try {
+          transcript = (await transcription.finalize(transcript, signal)) ?? transcript;
+        } catch (error) {
+          if (this.isCurrent(operationToken)) this.setFailure(transcriptionFailure(error), "retry");
+          return;
+        }
+        if (!this.isCurrent(operationToken)) return;
+      }
+
       const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
       if (pendingInput) {
         await pendingInput;
@@ -778,7 +788,7 @@ export class VoiceInputController {
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
-        if (this.recordingHandler && isVoiceTranscriptionError(error)) {
+        if (isVoiceTranscriptionError(error)) {
           this.setFailure(transcriptionFailure(error), "retry");
           return;
         }

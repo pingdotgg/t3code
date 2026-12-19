@@ -355,6 +355,10 @@ function settingsSections(input: {
           title: m(msg("Voice")),
           terms: [
             msg("Raw audio"),
+            msg("Cleanup style"),
+            msg("Casual"),
+            msg("Clean"),
+            msg("Clean up transcripts"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,

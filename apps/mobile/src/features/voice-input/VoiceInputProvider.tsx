@@ -3,12 +3,12 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
+import * as Haptics from "expo-haptics";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import { Effect } from "effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { makeMutable } from "react-native-reanimated";
 
 import {
   type MicrophoneEntry,
@@ -21,16 +21,18 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
+  prepareMobileSpeechCleanup,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
-import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   cloudVoiceKeysAtom,
+  cleanupConnectionAtom,
+  runSpeech,
   voiceGrantAtom,
   voiceRouteAtom,
   voiceSpeechStatusAtom,
@@ -126,9 +128,6 @@ export const voiceInputAtom = Atom.make((get) => {
   const registry = get.registry;
   // Mounted so the recorder can read known microphones synchronously.
   get.mount(mobilePreferencesAtom);
-  const audioLevels = makeMutable<ReadonlyArray<number>>(
-    Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
-  );
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
@@ -170,6 +169,12 @@ export const voiceInputAtom = Atom.make((get) => {
     recorder,
     canStart: (rawAudio) =>
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
+    prepareCleanup: (id) =>
+      prepareMobileSpeechCleanup(
+        () => AsyncResult.getOrElse(registry.get(mobilePreferencesAtom), () => ({})),
+        () => (id ? registry.get(cleanupConnectionAtom(id)) : null),
+        runSpeech,
+      ),
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
@@ -215,7 +220,20 @@ export const voiceInputAtom = Atom.make((get) => {
         ? { durationMillis: status.durationMillis, metering: status.metering }
         : null;
     },
-    publishAudioLevels: (levels) => audioLevels.set(levels),
+    onCaptureConfirmed: () => {
+      const recording = session.controller.currentState;
+      void AccessibilityInfo.isReduceMotionEnabled()
+        .then((reduced) => {
+          if (
+            !reduced &&
+            recording.phase === "recording" &&
+            session.controller.currentState === recording
+          ) {
+            return Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }
+        })
+        .catch(() => {});
+    },
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
   get.subscribe(voiceRouteAtom, () => {
@@ -241,7 +259,7 @@ export const voiceInputAtom = Atom.make((get) => {
     session.dispose();
     recorder.release();
   });
-  return { session, audioLevels };
+  return { session, audioLevels: session.audioLevels };
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input"));
 
 export function useGlobalVoiceInput() {

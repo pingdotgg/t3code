@@ -27,7 +27,7 @@ export function ScheduledTaskPromptField(props: {
   const voice = props.voiceInput;
   const presentation = resolveVoiceComposerPresentation(voice.state, m);
   const phase = voice.state.phase;
-  // The bars cover an empty prompt from the start of recording until the transcript lands. A
+  // The scope covers an empty prompt from the start of recording until the transcript lands. A
   // prompt that already had text stays readable, and its level floats above it instead.
   const dictationCoversDraft =
     !voice.draftHadText &&
@@ -43,7 +43,12 @@ export function ScheduledTaskPromptField(props: {
       <View className="flex-row items-end">
         {dictationLevelFloats ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-1">
-            <ComposerDictationLevelPill audioLevels={voice.audioLevels} />
+            <ComposerDictationLevelPill
+              audioLevels={voice.audioLevels}
+              phase={voice.state.phase}
+              captureConfirmed={voice.captureConfirmed}
+              statusLabel={presentation.statusLabel}
+            />
           </View>
         ) : null}
         <View className="min-w-0 flex-1">
@@ -73,7 +78,7 @@ export function ScheduledTaskPromptField(props: {
               className="absolute inset-x-0 top-0 flex-row items-center"
               style={{ height: FIRST_LINE_HEIGHT }}
             >
-              <VoiceWaveform audioLevels={voice.audioLevels} height={FIRST_LINE_HEIGHT} />
+              <VoiceWaveform audioLevels={voice.audioLevels} phase={voice.state.phase} />
             </View>
           ) : null}
         </View>

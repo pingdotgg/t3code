@@ -103,14 +103,20 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+const voiceConnections = (
+  capability: "voiceTranscription" | "cloudVoiceTranscription" | "cleanup",
+) =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
+      const capabilities = environment?.serverConfig?.environment.capabilities;
+      const supported =
+        capability === "cleanup"
+          ? capabilities?.voiceTranscription || capabilities?.cloudVoiceTranscription
+          : hasEnvironmentVoiceCapture && capabilities?.[capability];
       if (
-        !hasEnvironmentVoiceCapture ||
+        !supported ||
         environment?.connection.phase !== "connected" ||
-        !environment.serverConfig?.environment.capabilities[capability] ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(id)),
           AuthOrchestrationOperateScope,
@@ -120,6 +126,7 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
     }),
   );
+export const cleanupConnectionAtom = voiceConnections("cleanup");
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
 
@@ -203,28 +210,22 @@ function environmentTranscriber(
         : "auto";
     },
     decode: decodeRecording,
-    upload: async (pcm, signal) =>
-      (
+    upload: async (pcm, signal, speechCleanupStyle) => {
+      const options = {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCleanupStyle,
+        speechRemoveFillerWords: speechCleanupStyle !== "off",
+      };
+      return (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(
-                prepared,
-                provider,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-                model,
-              )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            ? transcribeCloudPcm(prepared, provider, pcm, options, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, options, canSend),
           signal,
           canSend,
         )
-      ).text,
+      ).text;
+    },
   });
 }
 

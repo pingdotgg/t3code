@@ -109,9 +109,12 @@ import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/co
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
-  resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  draftHasMarkupAttachment,
+  resolveThreadComposerDispatch,
+} from "../features/files/scrawl/dictationMarkup";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -898,20 +901,30 @@ export function useThreadComposerState(input: {
 
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
-    const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
-    const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
-      activeTurnDefault,
-    });
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
+    const dispatchDecision = resolveThreadComposerDispatch({
+      activeThreadBusy,
+      canSteerActiveTurn,
+      setupRunning,
+      followUpBehavior,
+      followUpOverride,
+      redirectsApproval: beforeDispatch !== undefined,
+      isMarkupDraft: draftHasMarkupAttachment(attachments),
+    });
+    if (dispatchDecision.kind === "block-steer-unavailable") {
+      setThreadComposerError(
+        threadKey,
+        resolve(
+          msg(
+            "Steering isn't available while this turn is running. Your markup is still in the composer. Wait for the turn to finish, stop it, or long-press Send to queue.",
+          ),
+        ),
+      );
+      return null;
+    }
+    const followUpDispatchMode = dispatchDecision.dispatchMode;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);

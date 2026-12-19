@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
+import {
+  VoiceInputController,
+  type VoiceTranscriptSegment,
+} from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
 const mocks = vi.hoisted(() => ({
   isAvailable: vi.fn<() => boolean>(),
   prepare: vi.fn<(locale: string) => Promise<string | null>>(),
   transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
+  transcribeSegments: vi.fn<() => Promise<ReadonlyArray<VoiceTranscriptSegment>>>(),
   preferredLanguages: [] as ReadonlyArray<string>,
 }));
 
@@ -20,6 +24,7 @@ vi.mock("expo", () => ({
     isAppleSpeechAvailable: mocks.isAvailable,
     prepareAppleSpeech: mocks.prepare,
     transcribeWithAppleSpeech: mocks.transcribe,
+    transcribeAppleSpeechSegments: mocks.transcribeSegments,
   }),
 }));
 
@@ -94,6 +99,75 @@ afterEach(() => {
 });
 
 describe("getLocalVoiceTranscriber", () => {
+  it.each(["off", "casual", "clean"] as const)(
+    "applies %s on the device to plain speech and timed markup",
+    async (cleanupStyle) => {
+      mocks.prepare.mockResolvedValue("en-US");
+      const raw = [
+        { startMs: 10, endMs: 150, text: "Hmm," },
+        { startMs: 300, endMs: 950, text: "Uh, Check the the iOS API." },
+      ];
+      mocks.transcribeSegments.mockResolvedValue(raw);
+      mocks.transcribe.mockResolvedValue(raw.map((s) => s.text).join(" "));
+      const expected =
+        cleanupStyle === "off"
+          ? "Hmm, Uh, Check the the iOS API."
+          : cleanupStyle === "clean"
+            ? "Check the iOS API."
+            : "check the iOS API";
+      const transcriber = (await getLocalVoiceTranscriber())!;
+      const options = { cleanupStyle, signal: new AbortController().signal };
+      const plain = await transcriber.prepare(options);
+      expect(await plain.transcribe("file:///voice.m4a", options)).toBe(expected);
+      const onSegments = vi.fn();
+      const timed = await transcriber.prepare({ ...options, onSegments });
+      expect(await timed.transcribe("file:///walk.m4a", options)).toBe(expected);
+      expect(onSegments).toHaveBeenCalledWith(
+        cleanupStyle === "off" ? raw : [{ startMs: 300, endMs: 950, text: expected }],
+      );
+    },
+  );
+  it("keeps the timing of a question split across Apple Speech phrases", async () => {
+    const segments = [
+      { startMs: 0, endMs: 4000, text: "can you move this button to" },
+      { startMs: 4000, endMs: 6000, text: "the right of the image?" },
+    ];
+    mocks.prepare.mockResolvedValue("en-US");
+    mocks.transcribeSegments.mockResolvedValue(segments);
+    const signal = new AbortController().signal;
+    const onSegments = vi.fn();
+    const transcriber = (await getLocalVoiceTranscriber())!;
+    const prepared = await transcriber.prepare({ signal, onSegments });
+    await expect(prepared.transcribe("file:///walk.m4a", { signal })).resolves.toBe(
+      "Can you move this button to the right of the image?",
+    );
+    expect(onSegments).toHaveBeenCalledWith([
+      { ...segments[0], text: "Can you move this button to" },
+      segments[1],
+    ]);
+  });
+
+  it.each([true, false])(
+    "preserves the full Apple transcript with usable timing %s",
+    async (timed) => {
+      const segments = [
+        { startMs: 200, endMs: 850, text: "First." },
+        { startMs: 5_200, endMs: timed ? 6_100 : NaN, text: "Next." },
+      ];
+      mocks.transcribeSegments.mockResolvedValue(segments);
+      const signal = new AbortController().signal;
+      const onSegments = vi.fn();
+      const transcriber = (await getLocalVoiceTranscriber())!;
+      const prepared = await transcriber.prepare({ signal, onSegments });
+      await expect(prepared.transcribe("file:///walk.m4a", { signal })).resolves.toBe(
+        "First. Next.",
+      );
+      if (timed) expect(onSegments).toHaveBeenCalledWith(segments);
+      else expect(onSegments).not.toHaveBeenCalled();
+      expect(mocks.transcribe).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     {
       case: "the app locale when the device list is unavailable",

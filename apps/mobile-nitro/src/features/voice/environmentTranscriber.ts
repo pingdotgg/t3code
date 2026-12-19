@@ -1,3 +1,4 @@
+import type { SpeechCleanupStyle } from "@t3tools/contracts";
 import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -12,7 +13,11 @@ export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly decode: (path: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
+  readonly upload: (
+    pcm: SpeechPcm,
+    signal: AbortSignal,
+    style: SpeechCleanupStyle,
+  ) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -24,7 +29,7 @@ export function createEnvironmentTranscriber(input: {
     }
   }
   return {
-    async prepare({ signal }) {
+    async prepare({ cleanupStyle = "clean", signal }) {
       check(signal);
       let locale = "auto";
       const ready = input.prepare(signal).then((resolved) => {
@@ -52,7 +57,7 @@ export function createEnvironmentTranscriber(input: {
               ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
-          const text = await input.upload({ s16le: decoded }, transcribeSignal);
+          const text = await input.upload({ s16le: decoded }, transcribeSignal, cleanupStyle);
           check(transcribeSignal);
           return text;
         },

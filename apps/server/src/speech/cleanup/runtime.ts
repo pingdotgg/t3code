@@ -83,6 +83,7 @@ export type CleanupTagger = {
     text: string,
     options: {
       readonly asr: Asr;
+      readonly style: "casual" | "prose";
       readonly terms: ReadonlyArray<string>;
       readonly deadline?: number;
     },
@@ -231,8 +232,8 @@ export async function loadCleanupTagger(
     return logits;
   };
 
-  const prefixFor = (asr: Asr) =>
-    config.prefixTokens ? [prefixIds.get(`<asr:${asr}>`)!, prefixIds.get("<style:prose>")!] : [];
+  const prefixFor = (asr: Asr, style: "prose" | "casual" = "prose") =>
+    config.prefixTokens ? [prefixIds.get(`<asr:${asr}>`)!, prefixIds.get(`<style:${style}>`)!] : [];
 
   const startupDeadline = Date.now() + 30_000;
   const startupTimer = setTimeout(
@@ -255,12 +256,12 @@ export async function loadCleanupTagger(
   }
 
   return {
-    clean: async (text, { asr, terms, deadline }) => {
+    clean: async (text, { asr, style, terms, deadline }) => {
       const started = Date.now();
       if (deadline !== undefined && started >= deadline) return undefined;
       const lines = text.split("\n");
       if (lines.every((line) => splitWhitespace(line).length === 0)) return text;
-      const prefix = prefixFor(asr);
+      const prefix = prefixFor(asr, style);
       const atomsByLine = lines.map(atomize);
       try {
         const windows = atomsByLine.map((atoms) => encodeLine(modelWords(atoms), prefix));

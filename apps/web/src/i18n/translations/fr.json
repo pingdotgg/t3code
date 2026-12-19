@@ -21118,8 +21118,6 @@
   "faa84e2e7a110a61": "OpenAI gère lui-même le silence.",
   "3483526c02430954": "Ignore le silence et le bruit de fond avant la transcription.",
   "668fb6a958fc31ba": "Supprimer les mots de remplissage",
-  "0d6a19b554e8592c": "Indisponible avec Apple Speech.",
-  "a72926e04273ad08": "Retire les « euh » et « hum » des transcriptions.",
   "d1ea42d0cb13accf": "Dictionnaire",
   "855880dd1df18bb9": "Votre dictionnaire",
   "4aff6a945816a99f": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
@@ -23831,6 +23829,12 @@
   "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
+  "0cfec447d8938ab1": "Style de correction",
+  "08ff848523f99a52": "Conserver la transcription originale sans la faire corriger par le modèle.",
+  "c393263537af974d": "Supprimer les hésitations et garder un ton naturel dans les demandes courtes.",
+  "bfe85ac704cf98f8": "Supprimer les hésitations et appliquer les règles de ponctuation et de majuscules.",
+  "acf099363253a6a5": "Décontracté",
+  "d86d6a01b44b3584": "Standard",
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }

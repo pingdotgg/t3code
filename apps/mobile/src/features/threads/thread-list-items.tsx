@@ -92,6 +92,7 @@ import type {
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import {
   ProviderIcon,
   ProviderInstanceIcon,
@@ -1285,6 +1286,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                   ) : null}
                 </View>
               )}
+              <ScrawlMask />
             </RowPressable>
           </Menu>
         )}
@@ -1475,6 +1477,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (threads) => threads.has(thread.id),
   );
   const pendingSync = !props.preview && livePendingSync;
+  // A launch can already be in the main list under a title derived from the unsent prompt.
+  const pendingMask =
+    pendingSync || (thread.latestRun === null && thread.runtime?.status === "preparing") ? (
+      <ScrawlMask />
+    ) : null;
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
   const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
@@ -2479,6 +2486,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             ) : null}
           </View>
         )}
+        {pendingMask}
       </RowPressable>
     ) : (
       <RowPressable
@@ -2642,6 +2650,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             </Text>
           )}
         </View>
+        {pendingMask}
       </RowPressable>
     );
 

@@ -1,3 +1,4 @@
+import { cleanSpeechTranscript, speechCleanupStyle } from "@t3tools/shared/speechCleanup";
 import {
   cloudSpeechLanguages,
   effectiveSpeechLanguage,
@@ -186,7 +187,8 @@ export function createAppleSpeechVoiceInputPlatform(input: {
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
     const appleSpeech = window.desktopBridge?.appleSpeech;
-    const { speechLanguage } = input.getTranscriptionOptions();
+    const options = input.getTranscriptionOptions();
+    const { speechLanguage } = options;
     // The packaged app pins `navigator.language` to en-US, so "auto" asks the OS.
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     if (!appleSpeech) throw new Error("Apple Speech is not available.");
@@ -228,7 +230,12 @@ export function createAppleSpeechVoiceInputPlatform(input: {
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
         if (!result.ok) throw new Error("Apple Speech could not transcribe.");
-        return result.value;
+        return cleanSpeechTranscript(
+          result.value,
+          speechCleanupStyle(options),
+          locale,
+          options.speechCorrectionWord,
+        );
       },
     };
   });

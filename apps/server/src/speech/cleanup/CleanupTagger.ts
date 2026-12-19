@@ -63,6 +63,7 @@ export class SpeechCleanupTagger extends Context.Service<
     readonly clean: (input: {
       readonly text: string;
       readonly asr: Asr;
+      readonly style: "casual" | "prose";
       readonly terms: ReadonlyArray<string>;
     }) => Effect.Effect<string | undefined>;
     /** Frees the loaded model; the next clean loads it again. */
@@ -260,7 +261,7 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => release);
 
   const clean: SpeechCleanupTagger["Service"]["clean"] = Effect.fn("SpeechCleanupTagger.clean")(
-    function* ({ text, asr, terms }) {
+    function* ({ text, asr, style, terms }) {
       if (!(yield* isInstalled)) {
         yield* startInstall;
         return undefined;
@@ -273,6 +274,7 @@ const make = Effect.gen(function* () {
           .then((tagger) =>
             tagger.clean(text, {
               asr,
+              style,
               terms,
               ...(warm ? {} : { deadline: started + LOADING_BUDGET_MS }),
             }),

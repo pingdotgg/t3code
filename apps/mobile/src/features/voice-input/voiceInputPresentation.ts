@@ -23,19 +23,18 @@ export function resolveVoiceComposerPresentation(
       };
     case "preparing":
       return {
-        statusLabel: resolve(msg({ context: "voice input status" })`Preparing`),
+        statusLabel: resolve(msg("Starting…")),
       };
     case "recording":
       return {
         statusLabel: resolve(msg({ context: "voice input status" })`Recording`),
       };
     case "transcribing":
-    case "post-processing":
       return {
-        statusLabel: rawAudio
-          ? resolve(msg("Saving…"))
-          : resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: rawAudio ? resolve(msg("Saving…")) : resolve(msg("Transcribing…")),
       };
+    case "post-processing":
+      return { statusLabel: resolve(msg("Cleaning up…")) };
   }
 }
 

@@ -25,6 +25,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+import { ScrawlDocument } from "./scrawl/ScrawlDocument";
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -229,6 +230,17 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
+  const htmlKey =
+    activeMode === "html" && !draftKey && environmentId && params.threadId
+      ? JSON.stringify([environmentId, params.threadId, params.attachmentId, document.revision])
+      : null;
+  // A reconnect can clear the signed URL while the loaded WebView still owns a recording.
+  const [loadedHtml, setLoadedHtml] = useState<{ key: string; uri: string } | null>(null);
+  if (htmlKey && uri && !document.error && loadedHtml?.key !== htmlKey) {
+    setLoadedHtml({ key: htmlKey, uri });
+  } else if (loadedHtml && loadedHtml.key !== htmlKey) {
+    setLoadedHtml(null);
+  }
 
   if (document.kind === "archive" && isZipFile(params) && !document.error) {
     const threadDraftKey =
@@ -257,26 +269,45 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     );
   }
 
+  const header = (
+    <AppBar
+      title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+      subtitle={subtitle}
+      onBack={handleBack}
+      guardBack={false}
+      menus={[fileMenu]}
+    />
+  );
   return (
     <View className="flex-1 bg-sheet">
-      <AppBar
-        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
-        subtitle={subtitle}
-        onBack={handleBack}
-        menus={[fileMenu]}
-      />
-      <AttachmentDocumentBody
-        document={document}
-        name={params.name}
-        environmentId={environmentId}
-        htmlRender={params.htmlRender === "1"}
-        nativeViewer={nativeViewer}
-        nativeError={nativeError}
-        onOpenNative={() => {
-          setNativeViewer((current) => (current === null ? null : "open"));
-          setNativeOpen(true);
-        }}
-      />
+      {loadedHtml && loadedHtml.key === htmlKey && environmentId && params.threadId ? (
+        <ScrawlDocument
+          key={loadedHtml.key}
+          thread={{ environmentId, threadId: ThreadId.make(params.threadId) }}
+          name={params.name}
+          uri={loadedHtml.uri}
+          htmlRender={params.htmlRender === "1"}
+          header={header}
+          onBack={handleBack}
+          onRetry={document.retry}
+        />
+      ) : (
+        <>
+          {header}
+          <AttachmentDocumentBody
+            document={document}
+            name={params.name}
+            environmentId={environmentId}
+            htmlRender={params.htmlRender === "1"}
+            nativeViewer={nativeViewer}
+            nativeError={nativeError}
+            onOpenNative={() => {
+              setNativeViewer((current) => (current === null ? null : "open"));
+              setNativeOpen(true);
+            }}
+          />
+        </>
+      )}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

@@ -93,6 +93,10 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsVoice: [
     msg("Raw audio"),
+    msg("Cleanup style"),
+    msg("Casual"),
+    msg("Clean"),
+    msg("Clean up transcripts"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,
     msg({ context: "settings search keyword" })`transcription`,
@@ -108,6 +112,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`read aloud`,
     msg({ context: "settings search keyword" })`text to speech`,
     msg({ context: "settings search keyword" })`speech provider`,
+  ],
+  SettingsMarkup: [
+    msg({ context: "settings search keyword" })`ink color`,
+    msg({ context: "settings search keyword" })`stroke weight`,
+    msg({ context: "settings search keyword" })`thickness`,
+    msg({ context: "settings search keyword" })`pen`,
+    msg({ context: "settings search keyword" })`drawing haptics`,
+    msg({ context: "settings search keyword" })`paper feel`,
+    msg({ context: "settings search keyword" })`fade hold`,
+    msg({ context: "settings search keyword" })`scrawl`,
+    msg({ context: "settings search keyword" })`markup`,
   ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,

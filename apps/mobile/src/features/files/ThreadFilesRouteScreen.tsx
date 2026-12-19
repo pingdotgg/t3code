@@ -81,6 +81,7 @@ import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
 import { WorkspaceFileVideoPreview } from "./WorkspaceFileVideoPreview";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
+import { ScrawlDocument } from "./scrawl/ScrawlDocument";
 import {
   basename,
   fileHeaderSubtitle,
@@ -147,6 +148,7 @@ function FileHeader(props: {
       title={props.title}
       subtitle={props.subtitle}
       onBack={props.onBack}
+      guardBack={false}
       hideBottomBorder
       backInSplitView={
         props.fileInspectorSupported
@@ -1191,17 +1193,39 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const headerSubtitle = fileHeaderSubtitle(projectName, relativePath);
 
+  const header = (
+    <FileHeader
+      title={basename(relativePath)}
+      subtitle={headerSubtitle}
+      activeMode={resolvedActiveMode}
+      fileInspectorSupported={fileInspector.supported}
+      onBack={handleBack}
+      onReturnToThread={handleReturnToThread}
+      actions={fileMenuActions}
+    />
+  );
+  if (
+    threadId &&
+    resolvedActiveMode === "preview" &&
+    previewUri &&
+    filePreviewKind({ name: relativePath }) === "html"
+  ) {
+    return (
+      <ScrawlDocument
+        key={JSON.stringify([threadId, previewKey])}
+        thread={{ environmentId, threadId }}
+        name={basename(relativePath)}
+        uri={previewUri}
+        htmlRender={false}
+        header={withInspector(header)}
+        onBack={handleBack}
+        onRetry={handleRetryPreview}
+      />
+    );
+  }
   return withInspector(
     <View className="flex-1 bg-sheet">
-      <FileHeader
-        title={basename(relativePath)}
-        subtitle={headerSubtitle}
-        activeMode={resolvedActiveMode}
-        fileInspectorSupported={fileInspector.supported}
-        onBack={handleBack}
-        onReturnToThread={handleReturnToThread}
-        actions={fileMenuActions}
-      />
+      {header}
       <ScreenContent>
         <FileContent
           key={previewKey}

@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -41,7 +42,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Dimensions, Keyboard, Platform, Pressable, View, type ViewInstance } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -104,6 +105,15 @@ import {
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
+import { draftHasMarkupAttachment, isMarkupAttachment } from "../files/scrawl/dictationMarkup";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
+import { MarkupPenIcon } from "../files/scrawl/DictationMarkupOverlay";
+import type { MarkupInkTool } from "../files/scrawl/dictationMarkup";
+import {
+  dictationMarkupStore,
+  useDictationMarkupState,
+} from "../files/scrawl/dictationMarkupStore";
+import { finalizeDictationMarkup } from "../files/scrawl/finalizeDictationMarkup";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
@@ -427,6 +437,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const dictationMarkup = useDictationMarkupState();
+  const supportsDictationMarkup = !props.isDraft && queuedEdit === null;
+  const hasActiveDictationMarkup =
+    supportsDictationMarkup &&
+    dictationMarkup.ownerKey === composerDraftKey &&
+    dictationMarkup.strokes.length > 0;
+  const isMarkupDraft = hasActiveDictationMarkup || draftHasMarkupAttachment(draftAttachments);
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
@@ -436,6 +453,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       deliveryDeferred:
         !draftRunsLocally &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
+      preferSteer: isMarkupDraft,
     },
     messages,
   );
@@ -508,6 +526,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
+    environmentId: props.environmentId,
     disabled: composerLocked,
     ownerKey: composerDraftKey,
     recordingHandler:
@@ -530,21 +549,47 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             })
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
+    ...(supportsDictationMarkup && !(acceptsAudio && rawAudioEnabled)
+      ? {
+          beginMarkup: () =>
+            dictationMarkupStore.beginSession(composerDraftKey, {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+            }),
+          hasMarkup: () => dictationMarkupStore.hasMarksForOwner(composerDraftKey),
+          finalizeTranscript: (result) =>
+            finalizeDictationMarkup({ draftKey: composerDraftKey, ...result }).catch(
+              (cause: unknown) => {
+                throw new VoiceTranscriptionError({
+                  code: "transcription-failed",
+                  message: gt`Could not send your markup. Try again.`,
+                  cause,
+                });
+              },
+            ),
+        }
+      : {}),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
     readResetGeneration,
     selection: composerMenu.selection,
     readSelection: () => captureComposerDraftInsertion(composerDraftKey),
     hidden: props.hidden,
-    onChangeDraftMessage: (text, selection) => {
-      setComposerDraftText(composerDraftKey, text);
+    onChangeDraftMessage: (text, selection, attachment) => {
+      if (!setComposerDraftText(composerDraftKey, text, attachment)) {
+        throw new VoiceTranscriptionError({
+          code: "transcription-failed",
+          message: gt`Could not send your markup. Try again.`,
+        });
+      }
       rememberComposerDraftSelection(composerDraftKey, text, selection);
     },
     onChangeSelection: composerMenu.onSelectionChange,
   });
+  const beginDictation = voiceInput.start;
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    if (!acceptsAudio || rawAudioEnabled !== undefined) return beginDictation();
     showingAudioHint.current = true;
     const dismiss = () => {
       showingAudioHint.current = false;
@@ -568,7 +613,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           text: gt`Start dictation`,
           onPress: () => {
             dismiss();
-            voiceInput.start();
+            beginDictation();
           },
         },
       ],
@@ -583,7 +628,38 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.rawAudio,
   );
   const isRecordingDictation = voiceInput.state.phase === "recording";
+  const isStartingOrRecordingDictation =
+    voiceInput.state.phase === "preparing" || isRecordingDictation;
+  const showDictationMarkupControls =
+    supportsDictationMarkup &&
+    isStartingOrRecordingDictation &&
+    !voiceInput.rawAudio &&
+    dictationMarkup.canCapture;
+  const activeMarkupTool =
+    showDictationMarkupControls && dictationMarkup.ownerKey === composerDraftKey
+      ? dictationMarkup.activeTool
+      : null;
+  const dictationPillRef = useRef<ViewInstance>(null);
+  const toggleDictationMarkupTool = (tool: MarkupInkTool) => {
+    const apply = (canvasBottom: number) => {
+      dictationMarkupStore.toggleTool(composerDraftKey, tool, canvasBottom);
+    };
+    const node = dictationPillRef.current;
+    if (!node) {
+      apply(0);
+      return;
+    }
+    node.measureInWindow((_x, y, _width, height) => {
+      if (height <= 0) {
+        apply(0);
+        return;
+      }
+      const win = Dimensions.get("window");
+      apply(Math.max(0, win.height - y + 6));
+    });
+  };
   const showDictationLevel =
+    voiceInput.state.phase === "preparing" ||
     isRecordingDictation ||
     voiceInput.state.phase === "transcribing" ||
     voiceInput.state.phase === "post-processing";
@@ -592,7 +668,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const showAttachmentStrip =
     isExpanded ||
-    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
+    stripAttachments.some(
+      (attachment) => voiceMessageDuration(attachment) !== null || isMarkupAttachment(attachment),
+    ) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
@@ -600,6 +678,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
+    dictationMarkup.activeTool === null &&
     !isEditorLocked &&
     composerMenu.trigger !== null &&
     composerMenu.trigger !== undefined &&
@@ -803,9 +882,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    const resolvedFollowUp =
+      followUp ?? (hasActiveDictationMarkup && props.activeThreadBusy ? "steer" : undefined);
+    voiceInput.queueSend(nativePasteSubmit.afterDictation(resolvedFollowUp));
   };
-  const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const submitDraft = (followUp?: ActiveTurnComposerAction) => {
+    const send = isRecordingDictation ? handleDictationSend : handleSend;
+    const { action, alternate, label } = sendPresentation;
+    if (!followUp && action === null && alternate !== null) {
+      if (!canTapSend) return;
+      void Dialog.choose(label, [
+        { text: messages(FOLLOW_UP_ACTION_LABEL[alternate]), onPress: () => void send(alternate) },
+      ]);
+      return;
+    }
+    return send(followUp);
+  };
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -861,6 +953,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             disabled={isEditorLocked}
             onRemove={queuedEdit.onRemoveExistingAttachment}
           />
+          <ScrawlMask />
         </Animated.View>
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
@@ -888,6 +981,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     })
             }
           />
+          <ScrawlMask />
         </Animated.View>
       ) : null}
     </>
@@ -962,8 +1056,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       >
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
-          <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
+          <ComposerPopoverAnchor>
             <Animated.View
+              pointerEvents="box-none"
               className="gap-2"
               style={showsCommandMenu ? props.commandMenuStyle : undefined}
             >
@@ -999,7 +1094,46 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
               ) : null}
               {showDictationLevel ? (
-                <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
+                <View
+                  ref={dictationPillRef}
+                  collapsable={false}
+                  pointerEvents="box-none"
+                  style={{ marginBottom: 3 }}
+                >
+                  <ComposerDictationLevelPill
+                    audioLevels={voiceInput.audioLevels}
+                    phase={voiceInput.state.phase}
+                    captureConfirmed={voiceInput.captureConfirmed}
+                    statusLabel={voicePresentation.statusLabel}
+                    onCancel={voiceInput.cancel}
+                    accessory={
+                      showDictationMarkupControls ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Draw freehand`}
+                          accessibilityState={{ selected: activeMarkupTool === "pen" }}
+                          hitSlop={8}
+                          className={
+                            activeMarkupTool === "pen"
+                              ? "items-center justify-center rounded-full bg-primary active:opacity-70"
+                              : "items-center justify-center rounded-full active:opacity-70"
+                          }
+                          style={{ width: 30, height: 30 }}
+                          onPress={() => toggleDictationMarkupTool("pen")}
+                        >
+                          <MarkupPenIcon
+                            size={14}
+                            colorClassName={
+                              activeMarkupTool === "pen"
+                                ? "accent-primary-foreground"
+                                : "accent-icon"
+                            }
+                          />
+                        </Pressable>
+                      ) : undefined
+                    }
+                  />
+                </View>
               ) : null}
             </Animated.View>
           </ComposerPopoverAnchor>
@@ -1247,6 +1381,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     color: foregroundColor,
                   }}
                 />
+                <ScrawlMask />
               </Animated.View>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
@@ -1269,6 +1404,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       </Text>
                     </View>
                   ) : null}
+                  <ScrawlMask />
                 </View>
               ) : null}
               <View

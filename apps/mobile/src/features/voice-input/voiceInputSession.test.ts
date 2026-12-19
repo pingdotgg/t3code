@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
+import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
 import {
   acquireAudioSession,
@@ -30,20 +30,20 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "releaseRecording" | "sampleRecording"
+      "prepareCleanup" | "canStart" | "configureRecording" | "releaseRecording" | "sampleRecording"
     >
   >,
 ) {
   const releaseKeepAwake = vi.fn();
   const keepAwake = vi.fn(() => releaseKeepAwake);
-  const publishAudioLevels = vi.fn();
+  const onCaptureConfirmed = vi.fn();
   const recorder = {
     uri: "file:///voice.m4a",
     prepareToRecordAsync: vi.fn(async () => {}),
     record: vi.fn(),
     stop: vi.fn(async () => {}),
   };
-  const prepare = vi.fn(async (): Promise<PreparedVoiceTranscription> => ({
+  const prepare = vi.fn<VoiceTranscriber["prepare"]>(async () => ({
     locale: "en-US",
     transcribe: async () => "spoken text",
   }));
@@ -56,11 +56,11 @@ function createSession(
     releaseRecording: vi.fn(async () => {}),
     deleteRecording: vi.fn(),
     sampleRecording: () => null,
-    publishAudioLevels,
+    onCaptureConfirmed,
     keepAwake,
     ...overrides,
   });
-  return { session, recorder, prepare, keepAwake, releaseKeepAwake, publishAudioLevels };
+  return { session, recorder, prepare, keepAwake, releaseKeepAwake, onCaptureConfirmed };
 }
 
 describe("global voice input", () => {
@@ -351,6 +351,101 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
+  it("finishes a timed walkthrough at its cap and never stops a later composer recording", async () => {
+    vi.useFakeTimers();
+    try {
+      let paused = false;
+      const { session, recorder, prepare } = createSession({
+        sampleRecording: () => (paused ? null : { durationMillis: 12_540, metering: undefined }),
+      });
+      const commit = vi.fn();
+      const onSegments = vi.fn();
+      const target = {
+        ...createVoiceInputTarget("scrawl", () => "", commit, { start: 0, end: 0 }),
+        timeline: { maxDurationMs: 300_000, onSegments },
+      };
+      const segments = [{ startMs: 400, endMs: 12_540, text: "Here." }];
+      prepare.mockImplementationOnce(async (options) => ({
+        locale: "en",
+        transcribe: async () => {
+          options.onSegments?.(segments);
+          return "Here.";
+        },
+      }));
+      await session.start(target);
+      expect(session.elapsedMs).toBe(12_540);
+      expect(session.queueSend("scrawl", vi.fn())).toBe(false);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(onSegments).toHaveBeenCalledWith(segments);
+      expect(commit).toHaveBeenCalledOnce();
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(session.ownerKey).toBeNull();
+      await session.start(target);
+      paused = true;
+      await vi.advanceTimersByTimeAsync(80);
+      expect(session.controller.currentState.errorCode).toBe("interrupted");
+      await session.retry();
+      expect(session.controller.currentState.errorCode).toBe("interrupted");
+      session.cancel("scrawl");
+      paused = false;
+      await session.start(
+        createVoiceInputTarget("composer", () => "", vi.fn(), { start: 0, end: 0 }),
+      );
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(session.controller.currentState.phase).toBe("recording");
+      expect(commit).toHaveBeenCalledOnce();
+      await session.controller.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["pause", "background"])(
+    "releases the microphone if a walkthrough is interrupted before its first sample (%s)",
+    async (reason) => {
+      vi.useFakeTimers();
+      try {
+        const { session, recorder, releaseKeepAwake } = createSession();
+        const commit = vi.fn();
+        await session.start({
+          ...createVoiceInputTarget("scrawl", () => "", commit, { start: 0, end: 0 }),
+          timeline: { maxDurationMs: 300_000, onSegments: vi.fn() },
+        });
+        if (reason === "background") await session.controller.appMovedToBackground();
+        else await vi.advanceTimersByTimeAsync(1_000);
+        expect(session.controller.currentState.errorCode).toBe("interrupted");
+        expect(commit).not.toHaveBeenCalled();
+        expect(recorder.stop).toHaveBeenCalledOnce();
+        expect(releaseKeepAwake).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not start a walkthrough timer after its owner leaves during recorder startup", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, keepAwake, releaseKeepAwake } = createSession();
+      const unsubscribe = session.subscribe(() => {
+        if (session.controller.currentState.phase === "recording") session.cancel("scrawl");
+      });
+      await session.start({
+        ...createVoiceInputTarget("scrawl", () => "", vi.fn(), { start: 0, end: 0 }),
+        timeline: { maxDurationMs: 300_000, onSegments: vi.fn() },
+      });
+      unsubscribe();
+      await session.start(
+        createVoiceInputTarget("composer", () => "", vi.fn(), { start: 0, end: 0 }),
+      );
+      await session.controller.stop();
+      expect(releaseKeepAwake.mock.calls.length).toBe(keepAwake.mock.calls.length);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["spoken", "silent", "cancelled", "left"] as const)(
     "sends a dictated draft only once the transcript lands (%s)",
     async (outcome) => {
@@ -441,11 +536,14 @@ describe("global voice input", () => {
     vi.useFakeTimers();
     try {
       let sample: VoiceRecordingSample = { durationMillis: 0, metering: -100 };
-      const { session, keepAwake, releaseKeepAwake, publishAudioLevels } = createSession({
+      const { session, keepAwake, releaseKeepAwake, onCaptureConfirmed } = createSession({
         sampleRecording: () => sample,
       });
-      const snapshots: number[] = [];
-      session.subscribe(() => snapshots.push(session.getSnapshot().elapsedSeconds));
+      const { audioLevels } = session;
+      const levelChanged = vi.fn();
+      const sessionChanged = vi.fn();
+      audioLevels.subscribe(levelChanged);
+      session.subscribe(sessionChanged);
 
       await session.start(
         createVoiceInputTarget("first", () => "first", vi.fn(), { start: 5, end: 5 }),
@@ -453,34 +551,219 @@ describe("global voice input", () => {
       expect(session.getSnapshot().state.phase).toBe("recording");
       expect(keepAwake).toHaveBeenCalledTimes(1);
       // Silence on a silent history publishes nothing.
-      expect(publishAudioLevels).not.toHaveBeenCalled();
+      expect(levelChanged).not.toHaveBeenCalled();
+      expect(onCaptureConfirmed).not.toHaveBeenCalled();
+      sample = { durationMillis: 80, metering: undefined };
+      vi.advanceTimersByTime(80);
+      expect(onCaptureConfirmed).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().captureConfirmed).toBe(true);
+      sessionChanged.mockClear();
 
       sample = { durationMillis: 2_400, metering: 0 };
       vi.advanceTimersByTime(80);
-      expect(session.getSnapshot().elapsedSeconds).toBe(2);
-      expect(publishAudioLevels).toHaveBeenLastCalledWith(expect.arrayContaining([1]));
+      expect(audioLevels.getSeconds()).toBe(2);
+      expect(audioLevels.getSnapshot().at(-1)).toBe(1);
+      expect(sessionChanged).not.toHaveBeenCalled();
+      expect(onCaptureConfirmed).toHaveBeenCalledOnce();
 
       await session.controller.stop();
       expect(releaseKeepAwake).toHaveBeenCalledTimes(1);
-      const publishedLevels = publishAudioLevels.mock.calls.length;
-      const publishedSnapshots = snapshots.length;
+      levelChanged.mockClear();
+      sessionChanged.mockClear();
       vi.advanceTimersByTime(800);
-      expect(publishAudioLevels).toHaveBeenCalledTimes(publishedLevels);
-      expect(snapshots).toHaveLength(publishedSnapshots);
+      expect(levelChanged).not.toHaveBeenCalled();
+      expect(sessionChanged).not.toHaveBeenCalled();
       // The finished recording's time stays readable until the next one starts.
-      expect(session.getSnapshot().elapsedSeconds).toBe(2);
+      expect(audioLevels.getSeconds()).toBe(2);
 
       sample = { durationMillis: 0, metering: -100 };
       await session.start(
         createVoiceInputTarget("first", () => "first", vi.fn(), { start: 5, end: 5 }),
       );
-      expect(session.getSnapshot().elapsedSeconds).toBe(0);
-      expect(publishAudioLevels).toHaveBeenLastCalledWith(expect.not.arrayContaining([1]));
+      expect(audioLevels.getSeconds()).toBe(0);
+      expect(audioLevels.getSnapshot().every((level) => level === 0)).toBe(true);
+      expect(session.getSnapshot().captureConfirmed).toBe(false);
       expect(keepAwake).toHaveBeenCalledTimes(2);
+      session.cancel("first");
+      sample = { durationMillis: 160, metering: 0 };
+      levelChanged.mockClear();
+      vi.advanceTimersByTime(160);
+      expect(levelChanged).not.toHaveBeenCalled();
+      expect(onCaptureConfirmed).toHaveBeenCalledOnce();
       session.dispose();
       expect(releaseKeepAwake).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("forwards target onSegments and finalizeTranscript without altering stock dictation when null", async () => {
+    const { session, prepare } = createSession();
+    const segments = [{ startMs: 200, endMs: 1_400, text: "spoken text" }];
+    prepare.mockImplementationOnce(async (options) => ({
+      locale: "en-US",
+      transcribe: async () => {
+        options.onSegments?.(segments);
+        return "spoken text";
+      },
+    }));
+    let draft = "";
+    const onSegments = vi.fn();
+    const finalizeTranscript = vi.fn(async () => null);
+    const sent = vi.fn();
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+      onSegments,
+      finalizeTranscript,
+    });
+    expect(session.queueSend("thread-1", sent)).toBe(true);
+    await new Promise<void>((resolve) =>
+      session.subscribe(() => {
+        if (session.getSnapshot().state.phase === "idle") resolve();
+      }),
+    );
+    expect(onSegments).toHaveBeenCalledWith(segments);
+    expect(finalizeTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ transcript: "spoken text", segments }),
+    );
+    expect(draft).toBe("spoken text");
+    expect(sent).toHaveBeenCalledOnce();
+  });
+
+  it("runs optional cleanup before formatting markup and keeps local narration on failure", async () => {
+    const local = [{ startMs: 120, endMs: 520, text: "check this" }];
+    const postProcess = vi.fn(async (text: string) => ({
+      text: text + "!",
+      segments: [{ ...local[0]!, text: text + "!" }],
+    }));
+    const { session, prepare } = createSession({
+      prepareCleanup: () => ({ style: "casual", postProcess }),
+    });
+    prepare.mockImplementation(async (options) => ({
+      locale: "en-US",
+      transcribe: async () => {
+        options.onSegments?.(local);
+        return "check this";
+      },
+    }));
+    for (const failed of [false, true]) {
+      if (failed) postProcess.mockRejectedValueOnce(new Error("unavailable"));
+      const commit = vi.fn();
+      await session.start({
+        ...createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }),
+        finalizeTranscript: async ({ segments }) => "Markup: " + segments[0]?.text,
+      });
+      await session.controller.stop();
+      expect(prepare.mock.lastCall?.[0].cleanupStyle).toBe("casual");
+      expect(postProcess.mock.lastCall?.[0]).toBe("check this");
+      expect(commit.mock.lastCall?.[0]).toBe(failed ? "Markup: check this" : "Markup: check this!");
+    }
+  });
+
+  it.each(["success", "reset", "cancel", "capture failed", "attachment rejected"])(
+    "commits the mosaic with its transcript only after the last draft check (%s)",
+    async (outcome) => {
+      const { session } = createSession();
+      const discard = vi.fn();
+      const sent = vi.fn();
+      const commit = vi.fn(() => {
+        if (outcome === "attachment rejected") throw new Error("Draft full");
+      });
+      const attachment = {
+        type: "image",
+        id: "mosaic",
+        name: "markup-mosaic.jpg",
+        mimeType: "image/jpeg",
+        sizeBytes: 123,
+        previewUri: "file:///mosaic.jpg",
+      } as const;
+      let generation = 0;
+      await session.start({
+        ...createVoiceInputTarget("thread", () => "", commit, { start: 0, end: 0 }),
+        readResetGeneration: () => generation,
+        finalizeTranscript: async () => {
+          if (outcome === "capture failed") throw new Error("Missing capture");
+          return { text: "Screen Markup", attachment, discard };
+        },
+        waitForDraft: async () => {
+          expect(commit).not.toHaveBeenCalled();
+          if (outcome === "reset") generation++;
+          if (outcome === "cancel") session.cancel("thread");
+        },
+      });
+      const stopped = session.controller.stop();
+      expect(session.queueSend("thread", sent)).toBe(true);
+      await stopped;
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      if (outcome === "success") {
+        expect(commit).toHaveBeenCalledWith(
+          "Screen Markup",
+          expect.anything(),
+          expect.any(Function),
+          attachment,
+        );
+        expect(sent).toHaveBeenCalledOnce();
+        expect(discard).not.toHaveBeenCalled();
+      } else {
+        expect(sent).not.toHaveBeenCalled();
+        if (outcome !== "attachment rejected") expect(commit).not.toHaveBeenCalled();
+        if (outcome !== "capture failed") expect(discard).toHaveBeenCalledOnce();
+        if (outcome !== "cancel") expect(session.getSnapshot().state.phase).toBe("error");
+      }
+    },
+  );
+
+  it("commits markup text via finalizeTranscript even when 0 words were spoken or native reports no-speech", async () => {
+    const { session, prepare } = createSession();
+    prepare.mockImplementationOnce(async () => ({
+      locale: "en-US",
+      transcribe: async () => "",
+    }));
+    let draft = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+      finalizeTranscript: async () => "Screen Markup (markup-mosaic.jpg · 1 tile · 00:01.0)",
+    });
+    await session.controller.stop();
+    expect(session.controller.currentState.phase).toBe("idle");
+    expect(draft).toBe("Screen Markup (markup-mosaic.jpg · 1 tile · 00:01.0)");
+
+    prepare.mockImplementationOnce(async () => ({
+      locale: "en-US",
+      transcribe: async () => {
+        const error = new Error("No speech");
+        (error as { cause?: unknown }).cause = { code: "no-speech" };
+        throw error;
+      },
+    }));
+    draft = "";
+    await session.start({
+      ...createVoiceInputTarget(
+        "thread-1",
+        () => draft,
+        (text) => {
+          draft = text;
+        },
+        { start: 0, end: 0 },
+      ),
+      finalizeTranscript: async () => "Screen Markup (markup-mosaic.jpg · 1 tile · 00:02.0)",
+    });
+    await session.controller.stop();
+    expect(session.controller.currentState.phase).toBe("idle");
+    expect(draft).toBe("Screen Markup (markup-mosaic.jpg · 1 tile · 00:02.0)");
   });
 });

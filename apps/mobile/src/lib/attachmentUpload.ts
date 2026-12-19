@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { NetworkTaskSessionType } from "expo-file-system";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -217,6 +218,7 @@ async function uploadFileBytes(
   signal: AbortSignal,
   onProgress?: (progress: number) => void,
   onTransportFailure?: () => void,
+  sessionType?: NetworkTaskSessionType,
 ): Promise<void> {
   const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
@@ -252,6 +254,7 @@ async function uploadFileBytes(
     let result: Awaited<ReturnType<typeof file.upload>>;
     try {
       result = await file.upload(url, {
+        ...(sessionType ? { sessionType } : {}),
         httpMethod: "POST",
         uploadType: UploadType.BINARY_CONTENT,
         headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
@@ -311,6 +314,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
   onProgress?: (progress: number) => void,
+  sessionType?: NetworkTaskSessionType,
 ) {
   yield* Effect.try({
     try: () => requireUploadAccess(environmentId),
@@ -369,7 +373,15 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadFileBytes(environmentId, attachment, url, signal, onProgress, checkHttpOrigin),
+          uploadFileBytes(
+            environmentId,
+            attachment,
+            url,
+            signal,
+            onProgress,
+            checkHttpOrigin,
+            sessionType,
+          ),
         catch: attachmentUploadError,
       }),
   });

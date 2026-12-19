@@ -41,6 +41,7 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadDraftForThread } from "../../state/use-thread-composer-state";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   Inspector,
@@ -910,6 +911,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     onToggleFile={handleNativeToggleFile}
                     onToggleViewedFile={handleNativeToggleViewedFile}
                   />
+                  {pendingReviewCommentCount > 0 ? <ScrawlMask /> : null}
                 </View>
               </View>
             </View>

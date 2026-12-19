@@ -1,8 +1,15 @@
+import { prepareMobileSpeechCleanup } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  runSpeech,
+  cleanupConnectionAtom,
+  chooseVoiceDestination,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -229,4 +236,47 @@ it("keeps local as the default and never reuses consent for an offline or resele
     unmount();
     appAtomRegistry.reset();
   }
+});
+
+it("sends only narration to the draft environment with separate, revocable cleanup consent", async () => {
+  const id = EnvironmentId.make("draft");
+  const connection = () => appAtomRegistry.get(cleanupConnectionAtom(id));
+  const signal = new AbortController().signal;
+  let speechCleanupGrant: string | null = null;
+  const prepare = () =>
+    prepareMobileSpeechCleanup(
+      () => ({ speechCleanupStyle: "casual", speechCleanupGrant }),
+      connection,
+      runSpeech,
+    );
+  const segments = [
+    { startMs: 0, endMs: 500, text: "move this" },
+    { startMs: 700, endMs: 910, text: "over there" },
+  ];
+  const before = prepare();
+  speechCleanupGrant = "enabled";
+  expect(before.postProcess("move this", signal)).toBeNull();
+  const consented = prepare();
+  mocks.fetch.mockResolvedValueOnce(Response.json({ text: "move this\nover there!" }));
+  const result = await consented.postProcess("move this over there", signal, segments);
+  expect(result?.segments).toEqual([segments[0], { ...segments[1], text: "over there!" }]);
+  const [url, init] = mocks.fetch.mock.lastCall!;
+  expect(new URL(String(url)).host).toBe("draft.test");
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    draft: { text: "" },
+    transcript: "move this\nover there",
+    options: {
+      speechPostProcessingPrompt: {
+        mode: "custom",
+        customInstructions: expect.stringContaining("lowercase"),
+      },
+    },
+  });
+  mocks.fetch.mockResolvedValueOnce(Response.json({ text: "merged lines" }));
+  expect((await consented.postProcess("move this over there", signal, segments))?.segments).toEqual(
+    segments,
+  );
+  speechCleanupGrant = "re-enabled";
+  expect(consented.postProcess("private", signal)).toBeNull();
+  appAtomRegistry.reset();
 });

@@ -340,6 +340,7 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
+import { ScrawlMask, ScrawlMaskContext } from "../files/scrawl/ScrawlPrivacy";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
@@ -3522,9 +3523,12 @@ function DisclosureRow(props: {
   };
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
   const entering = !!layout && previous === undefined;
+  // Android must apply the row's fade to the masked group, or text can bleed through.
+  const masking = useContext(ScrawlMaskContext);
   return (
     <Animated.View
       collapsable={false}
+      needsOffscreenAlphaCompositing={masking}
       style={
         layout
           ? {
@@ -5311,6 +5315,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
         </ThreadMediaVisibility>
       </MessageImageGalleryScope>
+      <ScrawlMask row={info.item} />
     </DisclosureRow>
   );
 

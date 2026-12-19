@@ -2,160 +2,111 @@ import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runti
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  Linking,
-  Platform,
-  Pressable,
-  View,
-  type LayoutChangeEvent,
-} from "react-native";
-import Animated, {
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
+import { use, useEffect, useRef, type ReactNode } from "react";
+import { AccessibilityInfo, Linking, Platform, Pressable, View } from "react-native";
+import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 
 import { ComposerSurface } from "../../components/ComposerSurface";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { VoiceClock, VoiceScope, type VoiceWaveformProps } from "./VoiceScope";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
-const WAVEFORM_BAR_HEIGHT = 32;
-const WAVEFORM_MIN_BAR_HEIGHT = 2;
-const WAVEFORM_BAR_SPACING = 5;
-const WAVEFORM_TIMING = {
-  duration: 100,
-  easing: Easing.out(Easing.quad),
-  reduceMotion: ReduceMotion.System,
-} as const;
+const ENTERING = FadeIn.duration(200).reduceMotion(ReduceMotion.System);
+const EXITING = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
 
-const WaveformBar = memo(function WaveformBar(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly sampleIndex: number;
-  readonly height?: number;
-}) {
-  const { audioLevels, sampleIndex } = props;
-  const height = props.height ?? WAVEFORM_BAR_HEIGHT;
-  const animatedStyle = useAnimatedStyle(() => {
-    const level = audioLevels.value[sampleIndex] ?? 0;
-    return {
-      opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
-      transform: [
-        {
-          scaleY: withTiming(
-            (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-            WAVEFORM_TIMING,
-          ),
-        },
-      ],
-    };
-  });
+export function CompactVoiceWaveform(props: VoiceWaveformProps) {
+  return <VoiceScope {...props} compact />;
+}
 
+export function VoiceWaveform(props: VoiceWaveformProps) {
+  return <VoiceScope {...props} />;
+}
+
+export function ComposerDictationLevelPill(
+  props: VoiceWaveformProps & {
+    readonly captureConfirmed: boolean;
+    readonly statusLabel: string | null;
+    readonly onCancel?: () => void;
+    readonly accessory?: ReactNode;
+  },
+) {
+  const gt = useGT();
+  const hasAccessory = props.accessory !== undefined && props.accessory !== null;
+  const interactive = hasAccessory || !!props.onCancel;
+  const preparing = props.phase === "preparing";
+  const processing = props.phase === "transcribing" || props.phase === "post-processing";
+  const showStatusLabel = processing && !!props.statusLabel;
   return (
     <Animated.View
-      className="w-0.5 rounded-full bg-foreground"
-      style={[{ height }, animatedStyle]}
-    />
-  );
-});
-
-const COMPACT_WAVEFORM_BAR_COUNT = 8;
-const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
-
-export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-}) {
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="flex-row items-center gap-0.5"
-      style={{ height: COMPACT_WAVEFORM_BAR_HEIGHT }}
-    >
-      {Array.from({ length: COMPACT_WAVEFORM_BAR_COUNT }, (_, index) => (
-        <WaveformBar
-          key={index}
-          audioLevels={props.audioLevels}
-          height={COMPACT_WAVEFORM_BAR_HEIGHT}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - COMPACT_WAVEFORM_BAR_COUNT + index}
-        />
-      ))}
-    </View>
-  );
-});
-
-export const VoiceWaveform = memo(function VoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly height?: number;
-}) {
-  const height = Math.max(
-    WAVEFORM_MIN_BAR_HEIGHT,
-    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
-  );
-  const [barCount, setBarCount] = useState(0);
-  const handleLayout = (event: LayoutChangeEvent) => {
-    setBarCount(
-      Math.max(
-        1,
-        Math.min(
-          VOICE_WAVEFORM_SAMPLE_COUNT,
-          Math.floor(event.nativeEvent.layout.width / WAVEFORM_BAR_SPACING),
-        ),
-      ),
-    );
-  };
-
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height }}
-      onLayout={handleLayout}
-    >
-      {Array.from({ length: barCount }, (_, index) => (
-        <WaveformBar
-          key={index}
-          audioLevels={props.audioLevels}
-          height={height}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
-        />
-      ))}
-    </View>
-  );
-});
-
-const LEVEL_PILL_WIDTH = 160;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-
-export function ComposerDictationLevelPill(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-}) {
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      pointerEvents="none"
+      entering={ENTERING}
+      exiting={EXITING}
+      pointerEvents={interactive ? "box-none" : "none"}
       className="items-center"
     >
       <ComposerSurface
         animateLayout={false}
-        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
+        style={{
+          borderRadius: 22,
+          borderCurve: "circular",
+          paddingLeft: props.onCancel ? 7 : 16,
+          paddingRight: hasAccessory ? 7 : 16,
+        }}
       >
-        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
-          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
+        <View className="flex-row items-center" style={{ height: 44 }}>
+          {props.onCancel ? (
+            <Pressable
+              accessibilityLabel={gt`Cancel dictation`}
+              accessibilityRole="button"
+              className="items-center justify-center rounded-full active:opacity-70"
+              hitSlop={7}
+              style={{ width: 30, height: 30, marginRight: 4 }}
+              onPress={props.onCancel}
+            >
+              <SymbolView
+                name="xmark"
+                size={13}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+          ) : null}
+          <View
+            pointerEvents="none"
+            className="flex-row items-center gap-1.5"
+            style={{ height: 44, width: hasAccessory ? 148 : showStatusLabel ? 210 : 184 }}
+          >
+            <VoiceClock
+              audioLevels={props.audioLevels}
+              phase={props.phase}
+              captureConfirmed={props.captureConfirmed}
+            />
+            <VoiceWaveform audioLevels={props.audioLevels} phase={props.phase} />
+            {showStatusLabel ? (
+              <Text numberOfLines={1} className="max-w-[118px] text-xs">
+                {props.statusLabel}
+              </Text>
+            ) : null}
+          </View>
+          {hasAccessory ? (
+            <View
+              pointerEvents={preparing ? "none" : "auto"}
+              className="flex-row items-center"
+              style={preparing ? { opacity: 0.42 } : undefined}
+            >
+              <View
+                className="w-px bg-border"
+                style={{ height: 16, marginLeft: 12, marginRight: 8 }}
+              />
+              {props.accessory}
+            </View>
+          ) : null}
         </View>
       </ComposerSurface>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -203,7 +154,7 @@ function VoiceActionButton(props: {
       style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
       {props.loading ? (
-        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        <SymbolView name="ellipsis" size={iconSize} tintColorClassName="accent-icon-muted" />
       ) : (
         <SymbolView
           name={props.icon}
@@ -276,7 +227,7 @@ export function ComposerDictationError(props: {
 
 /**
  * Single-slot dictation button: mic when idle or errored, stop while recording,
- * and a non-tappable spinner while preparing or finishing.
+ * and a static busy glyph while preparing or finishing.
  */
 export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";

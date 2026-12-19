@@ -1,4 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
+  type prepareMobileSpeechCleanup,
   VoiceInputController,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -6,17 +8,32 @@ import {
   type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
+  type VoiceTranscriptSegment,
 } from "@t3tools/client-runtime/voice-input";
 
-import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import { VoiceInputMeter } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
 const VOICE_METERING_INTERVAL_MS = 80;
 const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
-const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
+
+type StagedMarkup = {
+  readonly text: string;
+  readonly attachment: DraftComposerImageAttachment;
+  readonly discard: () => void;
+};
+
+export type VoiceTranscriptFinalizer = (input: {
+  readonly transcript: string;
+  readonly segments: ReadonlyArray<VoiceTranscriptSegment>;
+  readonly durationMs: number;
+  readonly signal: AbortSignal;
+}) => Promise<string | StagedMarkup | null>;
 
 export type VoiceInputTarget = {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
@@ -25,15 +42,28 @@ export type VoiceInputTarget = {
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
-  readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
+  readonly commitDraft: (
+    ...args: [
+      ...Parameters<VoiceInputControllerDependencies["commitDraft"]>,
+      attachment?: DraftComposerImageAttachment,
+    ]
+  ) => void;
+  readonly beginMarkup?: () => void;
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  readonly onSegments?: (segments: ReadonlyArray<VoiceTranscriptSegment>) => void;
+  readonly finalizeTranscript?: VoiceTranscriptFinalizer;
+  readonly hasMarkup?: () => boolean;
+  readonly timeline?: {
+    readonly maxDurationMs: number;
+    readonly onSegments?: (segments: ReadonlyArray<VoiceTranscriptSegment>) => void;
+  };
 };
 
 export type VoiceInputSnapshot = {
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
   readonly label: string | null;
-  readonly elapsedSeconds: number;
+  readonly captureConfirmed: boolean;
   readonly focusedOwners: ReadonlySet<string>;
   /** The owner waiting for a transcript or recording before sending. */
   readonly pendingSendOwnerKey: string | null;
@@ -54,14 +84,17 @@ export type VoiceInputSessionDependencies = Omit<
   | "commitDraft"
   | "onDraftCommitted"
   | "onStateChange"
+  | "postProcess"
   | "getRecordingHandler"
   | "canStart"
 > & {
+  readonly prepareCleanup?: (
+    environmentId?: EnvironmentId,
+  ) => ReturnType<typeof prepareMobileSpeechCleanup>;
   readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
-  /** Levels change every metering tick, so they bypass React state. */
-  readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
+  readonly onCaptureConfirmed: () => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
 };
@@ -111,25 +144,118 @@ export class VoiceInputSession {
     state: IDLE_STATE,
     ownerKey: null,
     label: null,
-    elapsedSeconds: 0,
+    captureConfirmed: false,
     focusedOwners: new Set(),
     pendingSendOwnerKey: null,
     draftHadText: false,
     rawAudio: false,
   };
   private readonly listeners = new Set<() => void>();
-  private audioLevels = SILENT_LEVELS;
+  readonly audioLevels = new VoiceInputMeter();
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  private recordingLimit: ReturnType<typeof setTimeout> | undefined;
+  private recordedMs = 0;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
+    let cleanup: ReturnType<typeof prepareMobileSpeechCleanup> | undefined;
+    let segments: readonly VoiceTranscriptSegment[] = [];
+    let staged: StagedMarkup | undefined;
     this.controller = new VoiceInputController({
       ...dependencies,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
+      getTranscriber: () => {
+        const transcriber = dependencies.getTranscriber();
+        const target = this.target;
+        const onSegments = target?.timeline?.onSegments ?? target?.onSegments;
+        const finalize = target?.finalizeTranscript;
+        if (!transcriber) return null;
+        cleanup = dependencies.prepareCleanup?.(target?.environmentId);
+        segments = [];
+        const style = cleanup?.style ?? "clean";
+        return {
+          prepare: async (options) => {
+            const prepared = await transcriber.prepare({
+              ...options,
+              cleanupStyle: style,
+              ...(onSegments || finalize
+                ? {
+                    onSegments: (captured) => {
+                      if (options.signal.aborted) return;
+                      segments = captured;
+                      onSegments?.(captured);
+                    },
+                  }
+                : {}),
+            });
+            if (!finalize) return prepared;
+            // Silent recordings can still contain ink. All other errors remain transcription failures.
+            const recoverSilence = (error: unknown) => {
+              if (isNoSpeechTranscriptionError(error)) return "";
+              throw error;
+            };
+            const { start, streaming } = prepared;
+            return {
+              get locale() {
+                return prepared.locale;
+              },
+              ...(start ? { start: (uri, input) => start(uri, input).catch(recoverSilence) } : {}),
+              ...(streaming
+                ? {
+                    streaming: { finish: (input) => streaming.finish(input).catch(recoverSilence) },
+                  }
+                : {}),
+              transcribe: (uri, input) => prepared.transcribe(uri, input).catch(recoverSilence),
+              finalize: async (transcript, signal) => {
+                const result = await finalize({
+                  transcript,
+                  segments,
+                  durationMs: Math.max(this.recordedMs, segments.at(-1)?.endMs ?? 0),
+                  signal,
+                });
+                if (result === null || typeof result === "string") return result;
+                if (signal.aborted) {
+                  result.discard();
+                  return null;
+                }
+                // The controller releases its signal after every exit, including stale drafts.
+                staged = result;
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    if (staged === result) {
+                      staged = undefined;
+                      result.discard();
+                    }
+                  },
+                  { once: true },
+                );
+                return result.text;
+              },
+            };
+          },
+        };
+      },
+      postProcess: (text, options) => {
+        // The composer always collects timings, even when the speaker never drew a mark.
+        const narration = this.target?.hasMarkup?.() === false ? [] : segments;
+        const request = cleanup?.postProcess(text, options.signal, narration);
+        if (!request) return null;
+        return request.then((result) => {
+          if (!options.signal.aborted && narration.length > 0) segments = result.segments;
+          return result.text;
+        });
+      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
-      onStateChange: (state) => this.handleStateChange(state),
+      onStateChange: (state) => {
+        if (state.phase === "idle" || state.phase === "error") {
+          segments = [];
+          cleanup = undefined;
+        }
+        this.handleStateChange(state);
+      },
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;
@@ -137,11 +263,16 @@ export class VoiceInputSession {
         return revision === this.startRevision ? draft : null;
       },
       commitDraft: (text, selection, rebase) => {
+        if (staged) {
+          this.target?.commitDraft(text, selection, rebase, staged.attachment);
+          staged = undefined;
+        } else {
+          this.target?.commitDraft(text, selection, rebase);
+        }
         // Native events can outlive the hook that started the recording, including after navigation.
         if (rebase && this.target?.readResetGeneration) {
           this.transcript = { id: ++this.nextTranscriptId, text, rebase };
         }
-        this.target?.commitDraft(text, selection, rebase);
       },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
@@ -195,6 +326,10 @@ export class VoiceInputSession {
     return this.target?.label ?? null;
   }
 
+  get elapsedMs(): number {
+    return this.recordedMs;
+  }
+
   openDraft(): void {
     this.target?.open?.();
   }
@@ -237,8 +372,13 @@ export class VoiceInputSession {
   }
 
   retry(): Promise<void> {
-    // A fresh recording needs the composer's current model and attachment limits.
-    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+    // Raw audio needs the composer's current attachment limits. A walkthrough needs a fresh canvas.
+    if (
+      !this.target ||
+      this.target.recordingHandler ||
+      this.target.timeline ||
+      this.snapshot.state.phase !== "error"
+    )
       return Promise.resolve();
     return this.start(this.target);
   }
@@ -248,6 +388,7 @@ export class VoiceInputSession {
     const phase = this.controller.currentState.phase;
     if (
       this.ownerKey !== ownerKey ||
+      this.target?.timeline ||
       this.pendingSend !== null ||
       (phase !== "recording" && phase !== "transcribing" && phase !== "post-processing")
     ) {
@@ -266,6 +407,7 @@ export class VoiceInputSession {
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
+    target.beginMarkup?.();
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({
@@ -290,12 +432,13 @@ export class VoiceInputSession {
       this.silenceTimer = undefined;
     }
     const previousPhase = this.snapshot.state.phase;
-    let elapsedSeconds = this.snapshot.elapsedSeconds;
+    let captureConfirmed = this.snapshot.captureConfirmed;
     if (state.phase !== previousPhase) {
       if (previousPhase === "recording") this.stopRecordingActivity();
       if (capturesAudio(state.phase)) {
-        if (this.audioLevels.some((level) => level !== 0)) this.setAudioLevels(SILENT_LEVELS);
-        elapsedSeconds = 0;
+        this.audioLevels.reset();
+        this.recordedMs = 0;
+        captureConfirmed = false;
       }
     }
     const pendingSend = this.pendingSend;
@@ -307,54 +450,64 @@ export class VoiceInputSession {
         })
       : null;
     if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
-    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
+    if (state.phase === "idle" && (this.target?.recordingHandler || this.target?.timeline))
+      this.target = null;
     this.publish({
       ...this.snapshot,
       state,
       rawAudio: Boolean(this.target?.recordingHandler),
       ownerKey: this.ownerKey,
       label: this.label,
-      elapsedSeconds,
+      captureConfirmed,
       pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
     });
     if (sendStep === "send") pendingSend?.send();
-    if (state.phase === "recording" && previousPhase !== "recording") {
+    if (
+      state.phase === "recording" &&
+      previousPhase !== "recording" &&
+      this.controller.currentState === state
+    ) {
       this.startRecordingActivity();
     }
   }
 
   private startRecordingActivity(): void {
     this.releaseKeepAwake = this.dependencies.keepAwake();
-    this.sampleRecording();
+    if (this.target?.timeline) {
+      this.recordingLimit = setTimeout(
+        () => void this.controller.stop(),
+        this.target.timeline.maxDurationMs,
+      );
+    }
     this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
+    this.sampleRecording(true);
   }
 
   private stopRecordingActivity(): void {
+    clearTimeout(this.recordingLimit);
+    this.recordingLimit = undefined;
     if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
     this.meteringInterval = null;
     this.releaseKeepAwake?.();
     this.releaseKeepAwake = null;
   }
 
-  private sampleRecording(): void {
+  private sampleRecording(starting = false): void {
     if (this.controller.currentState.phase !== "recording") return;
     const sample = this.dependencies.sampleRecording();
-    if (!sample) return;
-
-    const level = normalizeVoiceInputDecibels(sample.metering);
-    if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
-      this.setAudioLevels([...this.audioLevels.slice(1), level]);
+    if (!sample || !Number.isFinite(sample.durationMillis)) {
+      // Expo pauses on incoming calls without a finish event. Only the synchronous
+      // first read can race the recorder starting.
+      if (this.target?.timeline && !starting) void this.controller.interruptRecording();
+      return;
     }
 
-    const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
-    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, elapsedSeconds });
+    this.recordedMs = Math.max(0, Math.floor(sample.durationMillis));
+    this.audioLevels.sample(sample.metering, VOICE_METERING_INTERVAL_MS, this.recordedMs);
+    if (!this.snapshot.captureConfirmed && sample.durationMillis > 0) {
+      this.publish({ ...this.snapshot, captureConfirmed: true });
+      this.dependencies.onCaptureConfirmed();
     }
-  }
-
-  private setAudioLevels(levels: ReadonlyArray<number>): void {
-    this.audioLevels = levels;
-    this.dependencies.publishAudioLevels(levels);
   }
 
   private publish(snapshot: VoiceInputSnapshot): void {
@@ -365,4 +518,13 @@ export class VoiceInputSession {
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
   return phase === "preparing" || phase === "recording";
+}
+
+function isNoSpeechTranscriptionError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && error.code === "no-speech") return true;
+  if ("cause" in error && typeof error.cause === "object" && error.cause !== null) {
+    return "code" in error.cause && error.cause.code === "no-speech";
+  }
+  return false;
 }

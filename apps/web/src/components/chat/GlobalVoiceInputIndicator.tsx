@@ -11,11 +11,10 @@ import {
 } from "../../speech/voiceInputSession";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Spinner } from "../ui/spinner";
+import { DiscardRecording, VoiceScopeStatus } from "./VoiceScopeStatus";
 import { resolveSpeechPresentation, StopGlyph, useQuietNoSpeech } from "./ComposerSpeechButton";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
-import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE } from "./VoiceInputPill";
-import { VoiceLevelLine } from "./VoiceLevelLine";
+import { VOICE_LEVEL_PILL_SURFACE } from "./VoiceInputPill";
 
 /**
  * Keeps the chosen destination's dictation alive across navigation and, while the draft it
@@ -45,11 +44,16 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
       <div
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,
-          "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
-          // Drops into place from the top of the window, as the composer's capsule rises.
-          "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+          "flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag] [&_button:enabled]:pointer-events-auto [&_[tabindex='0']]:pointer-events-auto",
         )}
       >
+        {state.phase !== "error" ? (
+          <DiscardRecording
+            onCancel={() => {
+              if (session.ownerKey === target.ownerKey) session.cancel();
+            }}
+          />
+        ) : null}
         {state.phase === "error" ? (
           <Button
             type="button"
@@ -64,8 +68,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             </span>
           </Button>
         ) : (
-          // The level is the whole face of the pill, drawn as the composer's but shorter, so it
-          // clears the header; the thread it records into is its tooltip.
           <SharedTooltipTrigger
             render={
               <Button
@@ -74,20 +76,27 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
                 variant="ghost"
                 disabled={!target.open}
                 onClick={() => target.open?.()}
-                className="shrink-0"
+                aria-label={threadLabel}
+                onPointerDown={(event) => event.preventDefault()}
+                className="min-w-0 shrink"
               />
             }
             label={threadLabel}
           >
-            <span className="sr-only">{threadLabel}</span>
-            <VoiceLevelLine
-              subscribe={session.subscribeLevel}
-              history={session.getLevelHistory()}
-              fadeEdges="symmetric"
-              className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
+            <VoiceScopeStatus
+              session={session}
+              phase={state.phase}
+              status={status}
+              compact
+              announceStatus={false}
             />
           </SharedTooltipTrigger>
         )}
+        {state.phase !== "error" ? (
+          <span role="status" className="sr-only">
+            {status}
+          </span>
+        ) : null}
         {heardNothing ? (
           <span role="status" className="px-3 text-sm text-muted-foreground">
             {gt`No speech heard`}
@@ -110,6 +119,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
                 size="icon-sm-pill"
                 variant="ghost"
                 aria-label={gt`Stop voice input`}
+                onPointerDown={(event) => event.preventDefault()}
                 onClick={() => void session.stop()}
                 className="shrink-0"
               />
@@ -118,20 +128,13 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           >
             <StopGlyph />
           </SharedTooltipTrigger>
-        ) : (
-          <span
-            role="status"
-            aria-label={status}
-            className="flex size-8 shrink-0 items-center justify-center sm:size-7"
-          >
-            <Spinner aria-hidden size="sm" tone="muted" />
-          </span>
-        )}
+        ) : null}
         {state.phase === "post-processing" ? (
           <Button
             type="button"
             size="sm-pill"
             variant="ghost"
+            onPointerDown={(event) => event.preventDefault()}
             onClick={() => session.skipPostProcessing()}
             className="shrink-0"
           >

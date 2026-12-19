@@ -20991,8 +20991,6 @@
   "faa84e2e7a110a61": "OpenAI gestiona los silencios por sí mismo.",
   "3483526c02430954": "Omite los silencios y el ruido de fondo antes de transcribir.",
   "668fb6a958fc31ba": "Quitar muletillas",
-  "0d6a19b554e8592c": "No disponible con Apple Speech.",
-  "a72926e04273ad08": "Elimina «eh» y «em» de las transcripciones.",
   "d1ea42d0cb13accf": "Diccionario",
   "855880dd1df18bb9": "Tu diccionario",
   "4aff6a945816a99f": "Nombres y términos que se escriben a tu manera, guardados en este dispositivo.",
@@ -23723,6 +23721,12 @@
   "f50e3d0a2b067ba7": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de T3 Code para teléfonos podrá añadir este widget.",
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
+  "0cfec447d8938ab1": "Estilo de corrección",
+  "08ff848523f99a52": "Conservar la transcripción original y omitir la corrección con el modelo.",
+  "c393263537af974d": "Eliminar muletillas y mantener un tono informal en las peticiones breves.",
+  "bfe85ac704cf98f8": "Eliminar muletillas y aplicar las normas de puntuación y uso de mayúsculas.",
+  "acf099363253a6a5": "Informal",
+  "d86d6a01b44b3584": "Estándar",
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }

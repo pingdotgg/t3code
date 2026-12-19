@@ -14,7 +14,8 @@ import { SymbolView } from "./AppSymbol";
 
 export function IconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
-  const { iconSize, buttonSize } = useAndroidControlSizing();
+  const { iconSize, buttonSize: baseSize } = useAndroidControlSizing();
+  const buttonSize = Math.max(props.minimumSize ?? 0, baseSize);
   const variant = props.variant ?? "standard";
   const Component =
     variant === "standard"

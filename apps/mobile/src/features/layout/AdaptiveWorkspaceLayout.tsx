@@ -140,6 +140,8 @@ import {
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+import { ScrawlBlockedContext, ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
+import { scrawlPageInspector } from "../files/scrawl/scrawlWorkspaceRoute";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 
@@ -165,6 +167,7 @@ export function Inspector(props: {
         <NavigationContext.Provider value={navigation}>
           <NavigationRouteContext.Provider value={route}>
             {pane.render()}
+            {scrawlPageInspector(route?.name, pane.key) ? null : <ScrawlMask />}
           </NavigationRouteContext.Provider>
         </NavigationContext.Provider>
       ),
@@ -1001,6 +1004,22 @@ function AdaptiveWorkspaceLayoutContent(
       content={workspaceInspector?.content}
     />
   );
+  const inspectorBelongsToPage =
+    workspaceInspector?.routeKey === props.workspaceRouteKey &&
+    scrawlPageInspector(props.workspaceRouteName, workspaceInspector?.content.active);
+  const workspaceContent = (
+    <ScrawlBlockedContext
+      value={
+        inspectorSheetOpen ||
+        railOverlay ||
+        (!!primarySidebarSearchQuery &&
+          (panes.primarySidebarVisible || props.workspaceRouteName === "Home")) ||
+        (panes.auxiliaryPaneVisible && !inspectorBelongsToPage)
+      }
+    >
+      {props.children}
+    </ScrawlBlockedContext>
+  );
   if (nativeWorkspace) {
     return (
       <HomeListOptionsProvider
@@ -1016,7 +1035,7 @@ function AdaptiveWorkspaceLayoutContent(
                 visible: inspectorColumnTargetWidth > 0,
               }}
             >
-              {props.children}
+              {workspaceContent}
               {inspectorSheet}
             </NativeWorkspaceInspectorContext>
           </WorkspacePaneStateContext>
@@ -1068,6 +1087,7 @@ function AdaptiveWorkspaceLayoutContent(
                 {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
                 {sidebar ?? <WorkspaceThreadSidebar />}
               </RenderErrorBoundary>
+              {props.workspaceRouteName === "Home" ? null : <ScrawlMask />}
             </PaneContext>
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
             {floatingTabsEnabled && !workspacePage ? (
@@ -1208,10 +1228,10 @@ function AdaptiveWorkspaceLayoutContent(
           <WindowHingeContext value={windowHinge}>
             {usesPresentationHost ? (
               <WorkspaceColumnsRendererContext value={renderColumns}>
-                {props.children}
+                {workspaceContent}
               </WorkspaceColumnsRendererContext>
             ) : (
-              renderColumns(props.children)
+              renderColumns(workspaceContent)
             )}
           </WindowHingeContext>
         </WorkspacePaneStateContext>

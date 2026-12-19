@@ -43,7 +43,7 @@ export function ComposerPopoverAnchor(props: {
           style={{ left: frame.x, width: frame.width, height: frame.y - COMPOSER_GAP }}
         >
           <View
-            pointerEvents={props.passthrough ? "none" : undefined}
+            pointerEvents={props.passthrough ? "none" : "box-none"}
             onLayout={(event) => {
               popoverHeight?.set(event.nativeEvent.layout.height);
             }}
@@ -68,7 +68,7 @@ export function ComposerPopoverAnchor(props: {
   if (host === null) {
     return (
       <View
-        pointerEvents={props.passthrough ? "none" : undefined}
+        pointerEvents={props.passthrough ? "none" : "box-none"}
         className="absolute inset-x-0 bottom-full z-10 mb-2"
       >
         {props.children}

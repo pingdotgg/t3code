@@ -6,6 +6,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
+import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
@@ -19,6 +20,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  readonly environmentId: VoiceInputTarget["environmentId"];
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
@@ -28,7 +30,15 @@ export function useVoiceInputController(input: {
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
-  readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
+  readonly onSegments?: VoiceInputTarget["onSegments"];
+  readonly beginMarkup?: () => void;
+  readonly hasMarkup?: VoiceInputTarget["hasMarkup"];
+  readonly finalizeTranscript?: VoiceInputTarget["finalizeTranscript"];
+  readonly onChangeDraftMessage: (
+    value: string,
+    selection: ComposerEditorSelection,
+    attachment?: DraftComposerImageAttachment,
+  ) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
   const global = useGlobalVoiceInput();
@@ -72,8 +82,8 @@ export function useVoiceInputController(input: {
       ...createVoiceInputTarget(
         ownerKey,
         captured.readDraftMessage,
-        (text, selection) => {
-          captured.onChangeDraftMessage(text, selection);
+        (text, selection, _rebase, attachment) => {
+          captured.onChangeDraftMessage(text, selection, attachment);
           if (ownsDraft()) {
             latestInput.current.onChangeSelection(selection);
           }
@@ -83,8 +93,13 @@ export function useVoiceInputController(input: {
       ),
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
+      environmentId: captured.environmentId,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
+      ...(captured.onSegments ? { onSegments: captured.onSegments } : {}),
+      ...(captured.beginMarkup ? { beginMarkup: captured.beginMarkup } : {}),
+      ...(captured.hasMarkup ? { hasMarkup: captured.hasMarkup } : {}),
+      ...(captured.finalizeTranscript ? { finalizeTranscript: captured.finalizeTranscript } : {}),
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();
@@ -147,7 +162,7 @@ export function useVoiceInputController(input: {
     isAvailable,
     state,
     audioLevels: global.audioLevels,
-    elapsedSeconds: global.elapsedSeconds,
+    captureConfirmed: owns && global.captureConfirmed,
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
     isBusy,

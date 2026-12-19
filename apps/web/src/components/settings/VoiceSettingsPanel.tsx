@@ -1,3 +1,5 @@
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { speechCleanupStyle, speechCleanupPrompt } from "@t3tools/shared/speechCleanup";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -1426,8 +1428,9 @@ export function VoiceSettingsPanel() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
-  const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
+  const style = speechCleanupStyle(settings);
+  const cleanupEnabled = useCleanupGrant() !== null && style !== "off";
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
   const appleSpeechLocales = useAppleSpeechLocales();
@@ -1535,7 +1538,6 @@ export function VoiceSettingsPanel() {
     "microphone-test",
     "dictation-shortcut-mode",
     "speech-silence-filtering",
-    "remove-filler-words",
     "speech-streaming",
     "speech-hardware",
     "speech-models",
@@ -1828,6 +1830,36 @@ export function VoiceSettingsPanel() {
           </div>
         </SettingsRow>
         <SettingsRow
+          {...setting("speech-cleanup-style")}
+          title={gt`Cleanup style`}
+          devicePreference
+          description={
+            style === "off"
+              ? gt`Keep the original transcript and skip model cleanup.`
+              : style === "casual"
+                ? gt`Remove fillers and keep short prompts conversational.`
+                : gt`Remove fillers and use standard punctuation and capitalization.`
+          }
+          control={
+            <ToggleGroup
+              aria-label={gt`Cleanup style`}
+              value={[style]}
+              onValueChange={([value]) => {
+                if (value === "off" || value === "casual" || value === "clean") {
+                  void updateClientSettings({
+                    speechCleanupStyle: value,
+                    speechRemoveFillerWords: value !== "off",
+                  });
+                }
+              }}
+            >
+              <ToggleGroupItem value="off">{gt`Off`}</ToggleGroupItem>
+              <ToggleGroupItem value="casual">{gt`Casual`}</ToggleGroupItem>
+              <ToggleGroupItem value="clean">{gt`Clean`}</ToggleGroupItem>
+            </ToggleGroup>
+          }
+        />
+        <SettingsRow
           {...setting("speech-post-processing")}
           title={gt`Clean up transcripts`}
           devicePreference
@@ -1835,6 +1867,7 @@ export function VoiceSettingsPanel() {
           control={
             <Switch
               aria-label={gt`Clean up transcripts`}
+              disabled={style === "off"}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
             />
@@ -1964,26 +1997,6 @@ export function VoiceSettingsPanel() {
                 />
               }
             />
-            <SettingsRow
-              {...setting("remove-filler-words")}
-              title={gt`Remove filler words`}
-              devicePreference
-              description={
-                destination.device
-                  ? gt`Not available with Apple Speech.`
-                  : gt`Drop “um” and “uh” from transcripts.`
-              }
-              control={
-                <Switch
-                  aria-label={gt`Remove filler words`}
-                  disabled={destination.device}
-                  checked={settings.speechRemoveFillerWords}
-                  onCheckedChange={(checked) =>
-                    void updateClientSettings({ speechRemoveFillerWords: checked })
-                  }
-                />
-              }
-            />
             {prepared ? <SpeechEngineRows prepared={prepared} catalog={catalog} /> : null}
           </AdvancedGroup>
           {prepared && modelStatus ? (
@@ -2026,7 +2039,8 @@ export function VoiceSettingsPanel() {
                             customInstructions:
                               value === "custom" &&
                               !settings.speechPostProcessingPrompt.customInstructions.trim()
-                                ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
+                                ? speechCleanupPrompt(style).customInstructions ||
+                                  DEFAULT_SPEECH_POST_PROCESSING_PROMPT
                                 : settings.speechPostProcessingPrompt.customInstructions,
                           },
                         });

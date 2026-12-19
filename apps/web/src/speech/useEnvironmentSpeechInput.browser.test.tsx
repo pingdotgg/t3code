@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 
 import { act, render, stubGlobal } from "../../test/render";
+import { ComposerDictationLevelPill } from "../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
@@ -55,7 +56,7 @@ const mocks = vi.hoisted(() => ({
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
   projectWords: {} as Record<string, SpeechCustomWords>,
-  transcripts: [] as Array<string | Error>,
+  transcripts: [] as Array<string | Error | Promise<string>>,
   committed: vi.fn(),
   draft: "",
   appleSpeech: false,
@@ -293,6 +294,7 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly showMeter?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
@@ -324,6 +326,15 @@ function Probe(props: {
     mocks.voice = value;
     mocks.renders++;
   });
+  if (props.showMeter && value.blocksSubmission) {
+    return (
+      <ComposerDictationLevelPill
+        ownerKey={props.ownerKey ?? "draft"}
+        state={value.state}
+        onCancel={value.cancel}
+      />
+    );
+  }
   return props.showWizard ? (
     <VoiceInputSetup
       {...value.setup}
@@ -674,11 +685,31 @@ it("sends audio to OpenRouter only under a device grant naming the exact model",
   expect(mocks.statusRequests).toEqual([]);
 });
 
+it("keeps model cleanup off for verbatim dictation even with a saved cleanup grant", async () => {
+  setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
+  mocks.settings = { speechCleanupStyle: "off" };
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  expect(mocks.recordingOptions[0]).toMatchObject({
+    speechCleanupStyle: "off",
+    speechRemoveFillerWords: false,
+  });
+  expect(mocks.cleanupCalls).toEqual([]);
+  mocks.settings = { speechCleanupStyle: "casual" };
+  await act(() => mocks.voice.start());
+  mocks.settings = { speechCleanupStyle: "off" };
+  await act(() => mocks.voice.stop());
+  expect(mocks.cleanupCalls).toEqual([]);
+});
+
 it("cleans text on a cloud-only draft environment only while cleanup is separately enabled", async () => {
   setup({ destination: "env-a" });
   mocks.voiceCapable.delete(THREAD_ENV);
   mocks.cloudVoiceCapable.add(THREAD_ENV);
   chooseTranscriptCleanup(true);
+  mocks.settings = { speechCleanupStyle: "casual" };
   const nearby = "x".repeat(1_024);
   mocks.draft = "unrelated private paragraph " + nearby;
   await using screen = await render(<Probe />);
@@ -686,6 +717,10 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await act(() => mocks.voice.stop());
   expect(mocks.transcribeCalls).toEqual(["env-a"]);
   expect(mocks.cleanupCalls).toEqual([THREAD_ENV]);
+  expect(mocks.cleanupOptions[0]?.speechPostProcessingPrompt).toMatchObject({
+    mode: "custom",
+    customInstructions: expect.stringContaining("lowercase"),
+  });
   expect(mocks.cleanupDraft).toHaveBeenCalledExactlyOnceWith({
     text: nearby,
     selection: { start: nearby.length, end: nearby.length },
@@ -736,7 +771,7 @@ it("keeps a raw recording when the transcription connection changes", async () =
 
 it("does not re-render the recording editor for microphone levels", async () => {
   setup({ destination: THREAD_ENV });
-  await using _screen = await render(<Probe />);
+  await using _screen = await render(<Probe showMeter />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
   const renders = mocks.renders;
@@ -765,6 +800,25 @@ it("retries the saved dictation after switching to an audio model", async () => 
   } finally {
     localStorage.removeItem(key);
   }
+});
+
+it("discarding a queued dictation preserves the draft even if transcription finishes later", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.draft = "Keep this";
+  const transcript = Promise.withResolvers<string>();
+  mocks.transcripts = [transcript.promise];
+  const submit = vi.fn();
+  await using screen = await render(<Probe showMeter />);
+  await act(() => mocks.voice.start());
+  await act(() => {
+    mocks.voice.submitAfterDictation(submit);
+  });
+  expect(mocks.voice.state.phase).toBe("transcribing");
+  await screen.getByRole("button", { name: "Discard recording" }).click();
+  await act(() => transcript.resolve("discarded"));
+  expect(mocks.voice.state.phase).toBe("idle");
+  expect(mocks.committed).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {

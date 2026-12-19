@@ -17,6 +17,11 @@ export function IconButton(props: IconButtonProps) {
   return (
     <Pressable
       onPress={props.onPress}
+      style={
+        props.minimumSize
+          ? { minWidth: props.minimumSize, minHeight: props.minimumSize }
+          : undefined
+      }
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"

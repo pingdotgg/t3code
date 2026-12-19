@@ -116,8 +116,8 @@ export function TextFieldSpeechControls({
 }
 
 /**
- * Wraps a dictated textarea. From the start of a recording until its transcript lands, a row of
- * level bars stands in for an empty field, which keeps its place and height underneath. A field
+ * Wraps a dictated textarea. From the start of a recording until its transcript lands, the
+ * scope stands in for an empty field, which keeps its place and height underneath. A field
  * that already had text stays readable. The compact citation popup puts its level next to Stop.
  */
 export function TextFieldDictationCover({
@@ -126,7 +126,7 @@ export function TextFieldDictationCover({
   children,
 }: {
   speech: TextFieldSpeech | undefined;
-  /** `field` lines the bars up with a Textarea's text; `flush` with a bare, unpadded textarea. */
+  /** `field` lines the scope up with a Textarea's text; `flush` with a bare, unpadded textarea. */
   inset?: "field" | "flush";
   children: ReactNode;
 }) {
@@ -152,12 +152,16 @@ export function TextFieldDictationCover({
             inset === "field" ? "px-3" : "px-1",
           )}
         >
-          <ComposerDictationLevel ownerKey={speech.ownerKey} live={phase === "recording"} />
+          <ComposerDictationLevel ownerKey={speech.ownerKey} phase={speech.state.phase} />
         </div>
       ) : null}
       {speech && levelFloats ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">
-          <ComposerDictationLevelPill ownerKey={speech.ownerKey} live={phase === "recording"} />
+          <ComposerDictationLevelPill
+            ownerKey={speech.ownerKey}
+            state={speech.state}
+            onCancel={speech.cancel}
+          />
         </div>
       ) : null}
     </div>

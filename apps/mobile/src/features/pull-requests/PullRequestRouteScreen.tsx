@@ -15,6 +15,7 @@ import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact
 import { WebView } from "react-native-webview";
 import { T, useGT, useMessages, useLocale, Var, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
@@ -481,6 +482,7 @@ function HtmlArtifact({
             url === "about:blank" || url === "about:srcdoc"
           }
         />
+        <ScrawlMask />
       </View>
     </>
   );

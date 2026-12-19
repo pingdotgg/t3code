@@ -1,7 +1,6 @@
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
-import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -15,13 +14,18 @@ import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import type { ScrawlCanvasProps } from "./scrawl/ScrawlCanvas";
+import { ScrawlWebView } from "./scrawl/ScrawlWebView";
 
-export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
+export function WorkspaceFileWebPreview(props: {
+  readonly uri: string | null;
+  readonly scrawl?: ScrawlCanvasProps;
+}) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
-  return <DocumentWebPreview key={props.uri} uri={props.uri} />;
+  return <DocumentWebPreview key={props.uri} uri={props.uri} scrawl={props.scrawl} />;
 }
 
 function isOtherSiteWebLink(url: string, documentUri: string): boolean {
@@ -33,7 +37,7 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
   }
 }
 
-function DocumentWebPreview(props: { readonly uri: string }) {
+function DocumentWebPreview(props: { readonly uri: string; readonly scrawl?: ScrawlCanvasProps }) {
   const headerInset = useContentTopInset();
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
@@ -68,7 +72,9 @@ function DocumentWebPreview(props: { readonly uri: string }) {
         </View>
       ) : null}
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
-        <WebView
+        <ScrawlWebView
+          scrawl={props.scrawl}
+          suspended={linkedPdf !== null}
           source={{ uri: props.uri }}
           // react-native-webview defaults to "never", which starts the page under the header.
           contentInsetAdjustmentBehavior="automatic"

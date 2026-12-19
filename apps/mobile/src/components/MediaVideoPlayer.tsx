@@ -2,7 +2,7 @@ import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -16,6 +16,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
+import { ScrawlMaskContext } from "../features/files/scrawl/ScrawlPrivacy";
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
@@ -98,6 +99,10 @@ function LoadedMediaVideo(props: {
     return () => controller.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
+
+  // Android view-shot composites TextureViews above every mask. Detach the surface
+  // for the snapshot while keeping the player and its fixed black frame mounted.
+  if (Platform.OS === "android" && use(ScrawlMaskContext)) return null;
 
   return (
     <View collapsable={false} style={{ flex: 1 }}>
