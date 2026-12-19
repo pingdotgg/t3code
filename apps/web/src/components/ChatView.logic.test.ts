@@ -23,6 +23,7 @@ import {
 import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
+  subagentListPage,
 } from "./chat/threadSubagentsPanel.logic";
 import { NodeId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -1043,6 +1044,34 @@ describe("resolveProactiveSubagentsOfferRevision", () => {
         activeSubagentsKey: "a1,a2",
       }),
     ).toBe(2);
+  });
+});
+
+describe("subagentListPage", () => {
+  it("keeps a family together and follows active work until a row is selected", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      key: String(i),
+      depth: i === 50 ? 1 : 0,
+      subtreeActive: i === 50,
+    }));
+    expect(subagentListPage(rows, null)).toMatchObject({ start: 49, end: 60 });
+    expect(subagentListPage(rows, "48")).toMatchObject({ start: 0, end: 49 });
+    const moved = [rows[59]!, ...rows.slice(0, 59)];
+    expect(subagentListPage(moved, "49")).toMatchObject({ start: 50, end: 60 });
+    expect(subagentListPage(moved.slice(0, 50), "49")).toMatchObject({ start: 0, end: 50 });
+  });
+
+  it("splits even a single oversized family into reachable pages", () => {
+    const rows = Array.from({ length: 101 }, (_, i) => ({
+      key: String(i),
+      depth: i === 0 ? 0 : 1,
+      subtreeActive: false,
+    }));
+    expect(subagentListPage(rows, "100")).toMatchObject({
+      starts: [0, 50, 100],
+      start: 100,
+      end: 101,
+    });
   });
 });
 

@@ -1,11 +1,15 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  isActiveSubagentStatus,
+  type RuntimeSubagent,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   isSubagentShellActive,
   resolveOverviewSubagentStopTarget,
   resolveShellReconciledSubagentTiming,
   type OverviewSubagentStopTarget,
   type SubagentShellTimingSource,
+  type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -20,6 +24,54 @@ import {
 import * as DateTime from "effect/DateTime";
 
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;
+
+// A Windows UI Automation client may walk all siblings repeatedly when the list unmounts.
+const SUBAGENT_LIST_PAGE_SIZE = 50;
+
+type ListRow = Pick<ThreadSubagentOverviewRow, "key" | "depth" | "subtreeActive">;
+
+export function subagentListPage(rows: ReadonlyArray<ListRow>, anchor: string | null) {
+  const starts = [0];
+  let start = 0;
+  while (start + SUBAGENT_LIST_PAGE_SIZE < rows.length) {
+    // Keep a family together unless it is larger than a page on its own.
+    let next = start + SUBAGENT_LIST_PAGE_SIZE;
+    while (next > start && rows[next]!.depth > 0) next--;
+    start = next === start ? start + SUBAGENT_LIST_PAGE_SIZE : next;
+    starts.push(start);
+  }
+  const selected = anchor === null ? -1 : rows.findIndex((row) => row.key === anchor);
+  const target = selected >= 0 ? selected : rows.findIndex((row) => row.subtreeActive);
+  const page = Math.max(
+    0,
+    starts.findLastIndex((index) => index <= target),
+  );
+  return { starts, page, start: starts[page]!, end: starts[page + 1] ?? rows.length };
+}
+
+export function workflowMemberEntries(
+  members: ReadonlyArray<RuntimeSubagent>,
+  descendants: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>,
+) {
+  return members.flatMap((member) => [
+    {
+      kind: "member" as const,
+      member,
+      key: member.id,
+      depth: 0,
+      subtreeActive: isActiveSubagentStatus(member.status),
+    },
+    ...(member.childThreadId === null
+      ? []
+      : (descendants.get(member.childThreadId as ThreadId) ?? []).map((row) => ({
+          kind: "descendant" as const,
+          row,
+          key: row.key,
+          depth: row.depth + 1,
+          subtreeActive: row.subtreeActive,
+        }))),
+  ]);
+}
 
 export function toSubagentElapsedInput(input: {
   readonly status: OrchestrationV2TurnItemStatus;
