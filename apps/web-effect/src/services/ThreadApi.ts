@@ -470,6 +470,8 @@ export class ThreadApi extends Context.Service<
     /** A folder's git status, local first and then with its remote and pull request, live. */
     /** Asks the server to read the folder's git status again; `vcsStatus` streams the result. */
     readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void>;
+    /** Re-reads the folder's local status: the branch checked out now, or null if unknown. */
+    readonly checkedOutBranch: (cwd: string) => Effect.Effect<string | null>;
     /** `withFiles` asks for the working tree's file list, which statuses leave out otherwise. */
     readonly vcsStatus: (
       cwd: string,
@@ -1636,6 +1638,12 @@ const make = Effect.gen(function* () {
       rpc.client.pipe(
         Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd, omitResult: true })),
         Effect.ignore,
+      ),
+    checkedOutBranch: (cwd) =>
+      rpc.client.pipe(
+        Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd, localOnly: true })),
+        Effect.map((status) => ("omitted" in status ? null : status.refName)),
+        Effect.orElseSucceed(() => null),
       ),
     runGitAction: Effect.fn("ThreadApi.runGitAction")(function* ({ cwd, threadId, action }) {
       const client = yield* rpc.client;

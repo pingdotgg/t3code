@@ -14,7 +14,9 @@ import * as ThreadApiMemory from "../../services/ThreadApi.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
+  FollowBranch,
   LoadBranchChanges,
+  ReadCheckoutAfterCancel,
   RefreshVcsStatus,
   SwitchThreadRef,
   ThreadDetailsCard,
@@ -102,6 +104,43 @@ describe("ThreadDetailsCard", () => {
       });
       s.end(RunGitAction);
     }),
+  );
+
+  it.effect(
+    "a stopped push follows its new branch only while it is still checked out, as apps/web (#57973)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(status(0, { aheadCount: 1 }));
+        const cancelWith = (refName: string | null) => {
+          s.send(ThreadDetailsCardMessage.PressedQuickAction({ action: "push" })).expectExact(
+            RunGitAction,
+          );
+          s.send(
+            ThreadDetailsCardMessage.ProgressedGitAction({
+              progress: { ...s.model.gitProgress!, createdBranch: "t3/new-branch" },
+            }),
+          );
+          s.send(ThreadDetailsCardMessage.PressedCancelGitAction());
+          s.resolve(RefreshVcsStatus, Component.noop).resolve(
+            ReadCheckoutAfterCancel,
+            ThreadDetailsCardMessage.ReadCheckoutAfterCancel({ branch: "t3/new-branch", refName }),
+          );
+        };
+        // The checkout moved on before the re-read: the thread stays where it was.
+        cancelWith("t3/feature");
+        assert.lengthOf(s.pending, 0);
+        cancelWith("t3/new-branch");
+        assert.deepStrictEqual(
+          s.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+          [
+            {
+              name: "t3/thread/FollowBranch",
+              args: { threadId: props.threadId, branch: "t3/new-branch" },
+            },
+          ],
+        );
+        s.resolve(FollowBranch, Component.noop);
+      }),
   );
 
   it.effect("stops a running push on Cancel, but not a commit, as apps/web (#57973)", () =>

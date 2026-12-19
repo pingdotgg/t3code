@@ -301,6 +301,8 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
     title: Schema.String,
   },
   PressedSideChatRow: { threadId: ThreadId },
+  /** The checkout as re-read after a stopped push, and the branch that push made. */
+  ReadCheckoutAfterCancel: { branch: Schema.String, refName: Schema.NullOr(Schema.String) },
   PressedOpenSubagentsPanel: {},
   CompletedAction: {},
   FailedAction: { message: Schema.String },
@@ -414,7 +416,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
 }
 
 // apps/web writes the branch without waiting on or surfacing the result; a failure is logged.
-class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBranch", {
+export class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBranch", {
   args: { threadId: ThreadId, branch: Schema.String },
   success: Component.Noop,
 }) {
@@ -426,6 +428,36 @@ class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBran
           Effect.catch((error) => Effect.logWarning("Following the new branch failed", error)),
           Effect.as(Component.noop),
         );
+    }),
+  );
+}
+
+/** apps/web's branchFollower.canFollow: a thread the user may change, not already on `branch`. */
+const canFollowBranch = (
+  props: { readonly threadId: ThreadId | null; readonly branch: string | null },
+  operate: boolean,
+  branch: string,
+) => props.threadId !== null && props.branch !== branch && operate;
+
+// apps/web: a stopped push re-reads the checkout before the thread follows the branch it made.
+export class ReadCheckoutAfterCancel extends Command.Service<ReadCheckoutAfterCancel>()(
+  "t3/thread/ReadCheckoutAfterCancel",
+  {
+    args: { cwd: Schema.String, branch: Schema.String },
+    success: ThreadDetailsCardMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd, branch }) =>
+        api
+          .checkedOutBranch(cwd)
+          .pipe(
+            Effect.map((refName) =>
+              ThreadDetailsCardMessage.ReadCheckoutAfterCancel({ branch, refName }),
+            ),
+          );
     }),
   );
 }
@@ -1183,21 +1215,23 @@ export const ThreadDetailsCard = Html.component({
       PressedCancelGitAction: ($) => {
         const progress = $.model.gitProgress;
         if (progress === null || !progress.cancellable) return $;
-        const threadId = $.props.threadId;
         const branch = progress.createdBranch;
-        const follow =
-          branch !== null &&
-          threadId !== null &&
-          branch !== $.props.branch &&
-          accessOf($.queries.access).orchestrationOperate
-            ? [FollowBranch.make({ threadId, branch })]
-            : [];
         return $.evolve({ gitProgress: null, commitInFlight: null }).run(
           Command.interrupt(RunGitAction),
           RefreshVcsStatus.make({ cwd: $.props.cwd }),
-          ...follow,
+          ...(branch !== null &&
+          canFollowBranch($.props, accessOf($.queries.access).orchestrationOperate, branch)
+            ? [ReadCheckoutAfterCancel.make({ cwd: $.props.cwd, branch })]
+            : []),
         );
       },
+      // Only while that branch is still checked out and the thread could still follow it.
+      ReadCheckoutAfterCancel: ($, { branch, refName }) =>
+        refName === branch &&
+        canFollowBranch($.props, accessOf($.queries.access).orchestrationOperate, branch) &&
+        $.props.threadId !== null
+          ? $.run(FollowBranch.make({ threadId: $.props.threadId, branch }))
+          : $,
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
       ToggledPullRequests: ($) =>
         $.run(
@@ -1749,6 +1783,7 @@ export const ThreadDetailsCard = Html.component({
       SwitchThreadRef.layer,
       RefreshVcsStatus.layer,
       FollowBranch.layer,
+      ReadCheckoutAfterCancel.layer,
       UpdateItemSettings.layer,
       RunLineageAction.layer,
       LiveVcsStatus.layer,
