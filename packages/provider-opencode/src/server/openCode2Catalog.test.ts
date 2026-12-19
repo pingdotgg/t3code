@@ -7,7 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe } from "vite-plus/test";
 
-import { loadOpenCode2Catalog } from "./openCode2Catalog.ts";
+import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import { makeOpenCode2ModelLoader } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
@@ -51,6 +51,7 @@ const layerServerReplying = (
 const readCatalog = (
   bodies: Readonly<Record<string, Reply | Effect.Effect<Reply>>>,
   hanging: ReadonlyArray<string> = [],
+  load: typeof loadOpenCode2Catalog = loadOpenCode2Catalog,
 ) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
@@ -58,7 +59,7 @@ const readCatalog = (
       baseUrl: "http://127.0.0.1:4096",
       password: "secret",
     });
-    return yield* loadOpenCode2Catalog(client, "/project");
+    return yield* load(client, "/project");
   }).pipe(
     Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerServerReplying(bodies, hanging)))),
   );
@@ -100,6 +101,31 @@ describe("loadOpenCode2Catalog", () => {
       yield* TestClock.adjust("2 minutes");
 
       assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
+    }),
+  );
+});
+
+describe("loadOpenCode2DirectoryCatalog", () => {
+  // regression: #60119 a cold Windows location boots in about 3.5 seconds before naming providers
+  it.effect("names providers once a cold OpenCode 2 location finishes booting", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        readCatalog(
+          {
+            "/api/model": MODELS_BODY,
+            "/api/provider": Effect.as(Effect.sleep("3500 millis"), PROVIDERS_BODY),
+          },
+          [],
+          loadOpenCode2DirectoryCatalog,
+        ),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      const models = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(
+        models.map((model) => model.providerName),
+        ["OpenCode Go", "OpenCode Zen"],
+      );
     }),
   );
 });
