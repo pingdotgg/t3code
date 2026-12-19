@@ -68,6 +68,7 @@ export function boundedSnapshotResponseFields(input: {
   readonly compactTurnItems: boolean;
   readonly dedupeBodies: boolean;
   readonly compactIds: boolean;
+  readonly columns?: boolean;
   readonly compactItemBodies?: boolean;
 }) {
   const { bounded } = input;
@@ -87,6 +88,7 @@ export function boundedSnapshotResponseFields(input: {
       : { historyGapCursor: bounded.historyGapCursor }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
+    ...(input.columns === true ? { columns: true as const } : {}),
   };
 }
 
@@ -96,6 +98,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactTurnItems?: boolean;
   readonly dedupeBodies?: boolean;
   readonly compactIds?: boolean;
+  readonly columns?: boolean;
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly detachedPrompt?: DetachedPrompt | undefined;
@@ -114,6 +117,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       compactTurnItems: input.compactTurnItems === true,
       dedupeBodies: input.dedupeBodies === true,
       compactIds: input.compactIds === true,
+      columns: input.columns === true,
       compactItemBodies: input.compactItemBodies === true,
     }),
   };

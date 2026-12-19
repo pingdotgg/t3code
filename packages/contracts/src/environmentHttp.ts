@@ -782,6 +782,8 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
   resumeFrom: Schema.optionalKey(Schema.String),
   compactShell: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  /** "1" sends record arrays as columns; see `orchestrationV2Columns.ts`. */
+  columns: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
@@ -792,6 +794,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   compactTurnItems: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  /** "1" sends record arrays as columns; see `orchestrationV2Columns.ts`. */
+  columns: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
   /** Omit off-window completed assistant messages from running turns. */
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
@@ -816,6 +820,8 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   detach: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  /** "1" sends record arrays as columns; see `orchestrationV2Columns.ts`. */
+  columns: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
 });
 

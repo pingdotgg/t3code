@@ -28,6 +28,7 @@ import {
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
+import { packColumns } from "./orchestrationV2Columns.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
@@ -203,6 +204,29 @@ describe("orchestration V2 contracts", () => {
       },
     ]);
     expect(tabledSnapshot).toEqual(snapshot);
+    // As columns, with enough rows to reshape: rows are restored before unknown items are skipped.
+    const repeated = <T>(rows: ReadonlyArray<T>) => [...rows, ...rows, ...rows];
+    const wideSnapshot = {
+      kind: "snapshot",
+      snapshotSequence: 1,
+      projection: {
+        ...projection,
+        turnItems: repeated([future, known]),
+        visibleTurnItems: repeated([projected(0, future), projected(1, known)]),
+      },
+    };
+    const widePage = {
+      snapshotSequence: 1,
+      items: repeated([projected(0, future), projected(1, known)]),
+      nextCursor: null,
+      hasMoreHistory: false,
+    };
+    const asColumns = (payload: Record<string, unknown>) =>
+      JSON.parse(JSON.stringify(packColumns(payload)));
+    expect(asColumns(wideSnapshot).projection.turnItems[0]).toBe("~s");
+    expect(decodeWireItems([asColumns(wideSnapshot)])).toEqual(decodeWireItems([wideSnapshot]));
+    expect(asColumns(widePage).items[0]).toBe("~c");
+    expect(decodeHistoryPage(asColumns(widePage))).toEqual(decodeHistoryPage(widePage));
     expect(futureEvent).toEqual({
       kind: "unknown-event",
       sequence: 2,

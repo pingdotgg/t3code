@@ -940,11 +940,12 @@ function rememberSentThread(
 interface ShellStreamWireOptions {
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
+  readonly columns?: boolean;
   readonly acceptShellDeltas?: boolean;
 }
 
 /**
- * Applies opt-in wire compaction (`compactShell`, `compactIds`) and sparse delta delivery
+ * Applies opt-in wire compaction (`compactShell`, `compactIds`, `columns`) and sparse delta delivery
  * (`cursor` heartbeats and `thread.patched` diffs) after slow-client coalescing so buffered
  * full rows never drop earlier patch fields.
  */
@@ -954,8 +955,9 @@ export function applyShellStreamWireOptions<E, R>(
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   const compactShell = options.compactShell === true;
   const compactIds = options.compactIds === true;
+  const columns = options.columns === true;
   const acceptShellDeltas = options.acceptShellDeltas === true;
-  if (!compactShell && !compactIds && !acceptShellDeltas) return stream;
+  if (!compactShell && !compactIds && !columns && !acceptShellDeltas) return stream;
   // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
   return stream.pipe(
     Stream.mapAccumArrayEffect(
@@ -976,6 +978,7 @@ export function applyShellStreamWireOptions<E, R>(
                   ...item,
                   ...(compactShell ? { compactShell: true as const } : {}),
                   ...(compactIds ? { idTable: true as const } : {}),
+                  ...(columns ? { columns: true as const } : {}),
                 });
                 break;
               }

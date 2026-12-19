@@ -1514,6 +1514,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactTurnItems?: boolean;
       readonly acceptDedupedBodies?: boolean;
       readonly acceptCompactIds?: boolean;
+      readonly acceptColumns?: boolean;
       readonly acceptTextDeltas?: boolean;
       readonly acceptCompactItemBodies?: boolean;
       readonly acceptPrunedOffWindowMessages?: boolean;
@@ -1648,6 +1649,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
+            columns: input.acceptColumns === true,
             compactItemBodies,
             pruneOffWindowMessages,
           })
@@ -1659,6 +1661,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               kind: "snapshot" as const,
               snapshotSequence,
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
+              ...(input.acceptColumns === true ? { columns: true as const } : {}),
             };
           })();
       return initialThenLive([snapshotItem], snapshotSequence);
@@ -1798,6 +1801,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly omitOlderSettled?: boolean;
     readonly compactShell?: boolean;
     readonly compactIds?: boolean;
+    readonly acceptColumns?: boolean;
     readonly acceptShellDeltas?: boolean;
   }) {
     const sql = yield* SqlClient.SqlClient;
@@ -2140,6 +2144,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     return applyShellStreamWireOptions(deduped, {
       compactShell: input.compactShell === true,
       compactIds: input.compactIds === true,
+      columns: input.acceptColumns === true,
       acceptShellDeltas: input.acceptShellDeltas === true,
     }).pipe(
       Stream.mapError(
@@ -3018,6 +3023,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             ...family,
             ...(input.compactShell === true ? { compactShell: true as const } : {}),
             ...(input.compactIds === true ? { idTable: true as const } : {}),
+            ...(input.acceptColumns === true ? { columns: true as const } : {}),
           })),
         ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
@@ -3606,6 +3612,7 @@ const layerWsRpc = (
               threads: threads.archivedThreads,
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
+              ...(input.acceptColumns === true ? { columns: true as const } : {}),
             } as const;
           },
           Effect.mapError(
@@ -3741,6 +3748,7 @@ const layerWsRpc = (
                 ...page,
                 ...(input.compactShell === true ? { compactShell: true as const } : {}),
                 ...(input.compactIds === true ? { idTable: true as const } : {}),
+                ...(input.acceptColumns === true ? { columns: true as const } : {}),
               })),
               Effect.mapError(
                 (cause) =>

@@ -524,7 +524,7 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
       ),
     );
 
-    it.effect("HTTP: the ID table is opt-in and decodes to the same snapshot", () =>
+    it.effect("HTTP: the ID table and columns are opt-in and decode to the same snapshot", () =>
       withHttp(async (get) => {
         const base = `/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded?compactTurnItems=1`;
         const plainBody = await (await get(base)).text();
@@ -538,6 +538,11 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
         assert.isBelow(tableBody.length, plainBody.length);
         const decoded = decodeBounded(tableBody);
         assert.deepStrictEqual(decoded, decodeBounded(plainBody));
+        const columnBody = await (await get(`${base}&compactIds=1&columns=1`)).text();
+        assert.notProperty(wire, "columns");
+        assert.isTrue(JSON.parse(columnBody).columns);
+        assert.isBelow(columnBody.length, tableBody.length);
+        assert.deepStrictEqual(decodeBounded(columnBody), decoded);
 
         // Only the long thread has older history to page.
         if (threadId !== LONG) return;
@@ -549,10 +554,13 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
         const page = decodeHistoryPage(tablePage);
         assert.isAbove(page.items.length, 0);
         assert.deepStrictEqual(page, decodeHistoryPage(plainPage));
+        const columnPage = await (await get(`${history}&compactIds=1&columns=1`)).text();
+        assert.isTrue(JSON.parse(columnPage).columns);
+        assert.deepStrictEqual(decodeHistoryPage(columnPage), page);
       }),
     );
 
-    it.effect("WS: the ID table is opt-in and decodes to the same snapshot", () =>
+    it.effect("WS: the ID table and columns are opt-in and decode to the same snapshot", () =>
       Effect.gen(function* () {
         const input = { threadId, acceptBoundedSnapshot: true, acceptCompactTurnItems: true };
         const plain = yield* firstSnapshot(input);
@@ -561,6 +569,18 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
         assert.notProperty(encodeStreamItem(plain.raw), "ids");
         assert.property(encodeStreamItem(table.raw), "ids");
         assert.deepStrictEqual(table.decoded, plain.decoded);
+
+        const columns = yield* firstSnapshot({
+          ...input,
+          acceptCompactIds: true,
+          acceptColumns: true,
+        });
+        const full = yield* firstSnapshot({ threadId, acceptColumns: true });
+        assert.notProperty(encodeStreamItem(table.raw), "columns");
+        assert.propertyVal(encodeStreamItem(columns.raw), "columns", true);
+        assert.propertyVal(encodeStreamItem(full.raw), "columns", true);
+        assert.deepStrictEqual(columns.decoded, plain.decoded);
+        assert.deepStrictEqual(full.decoded, (yield* firstSnapshot({ threadId })).decoded);
       }),
     );
 

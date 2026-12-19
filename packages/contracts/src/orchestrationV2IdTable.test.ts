@@ -15,6 +15,7 @@ const Page = withRecordIdTable(
       }),
     ),
     idTable: Schema.optionalKey(Schema.Literal(true)),
+    columns: Schema.optionalKey(Schema.Literal(true)),
   }),
   () => null,
 );
@@ -41,6 +42,26 @@ describe("record ID table", () => {
     expect(decode(wire)).toEqual(value);
     // The table is consumed, so a second decode of the same object cannot remap numbers.
     expect(decode(wire)).toEqual(value);
+  });
+
+  it("sends rows and their ID table as columns and restores both", () => {
+    const value = {
+      rows: ["a", "b", "c", "d", "e"].map((name, index) => ({
+        id: `row:${name}`,
+        count: index * 3,
+        parentIds: index === 0 ? [] : ["row:a"],
+        ...(index === 2 ? { mergedId: "row:b" } : {}),
+        item: { ownerId: index === 4 ? null : "row:a", legacyId: index },
+      })),
+    };
+    const wire = JSON.parse(JSON.stringify(encode({ ...value, idTable: true, columns: true })));
+
+    expect(wire.columns).toBe(true);
+    expect(wire.rows.slice(0, 2)).toEqual(["~s", ["id", "count", "parentIds", "item", "mergedId"]]);
+    expect(wire.ids.slice(0, 5)).toEqual(["row:a", 0, "row:b", 1, "row:c"]);
+    expect(decode(wire)).toEqual(value);
+    expect(decode(wire)).toEqual(value);
+    expect(decode(JSON.parse(JSON.stringify(encode({ ...value, columns: true }))))).toEqual(value);
   });
 
   it("sends and reads the plain form without the marker", () => {

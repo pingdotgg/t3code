@@ -553,6 +553,12 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     expect(Array.isArray(compactJson.ids)).toBe(true);
     expect(compactText.length).toBeLessThanOrEqual(plainText.length * 0.4);
     expect(yield* decodeShellHttp(compactJson)).toEqual(yield* decodeShellHttp(plainJson));
+    const columnJson = JSON.parse(
+      yield* readText("?omitOlderSettled=1&compactShell=1&compactIds=1&columns=1"),
+    ) as Record<string, unknown>;
+    expect(compactJson.columns).toBeUndefined();
+    expect(columnJson.columns).toBe(true);
+    expect(yield* decodeShellHttp(columnJson)).toEqual(yield* decodeShellHttp(plainJson));
   }),
 );
 
