@@ -2422,6 +2422,7 @@ function renderFeedEntry(
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
+        waitingOnSubagents={entry.waitingOnSubagents}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
         streamingSource={entry.streamingSource}

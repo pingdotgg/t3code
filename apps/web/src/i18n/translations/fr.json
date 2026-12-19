@@ -10210,28 +10210,9 @@
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "015a485547489ae6": "Pas encore de messages",
   "70267e0b78c1df51": "Envoyez un message pour démarrer la conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexte compacté de ",
+  "34cd7ecdba15034c": "Contexte compacté",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10244,7 +10225,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
   "a060187e70ab99ff": "Nouveau modèle",
@@ -11231,6 +11212,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "En attente d’une nouvelle tentative",
   "46119b67f9a0235a": ["Reprise ", ["time"]],
   "d476966d0432c477": ["Réinitialisé ", ["time"]],
   "48ccf4190b671dc7": ["Réinitialisation ", ["time"]],
@@ -12815,6 +12797,7 @@
   "6040bfe66c32b5d2": "Échec de la requête sur l’espace de travail.",
   "ba30c99f384b47e2": ["'", ["path"], "' n’existe pas."],
   "889dc706634b035f": "Impossible de charger le dossier.",
+  "fd0322cdd77dacec": "Préparation du téléchargement du fichier…",
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
   "0f6d03b1323bca27": "Une erreur s’est produite. Réessayez.",
@@ -23881,5 +23864,6 @@
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
-  "8077d6efcae6cf94": "Chargement des tickets"
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "cd87cdd348f8dc82": "Impossible de charger les tickets"
 }

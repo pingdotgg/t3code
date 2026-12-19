@@ -97,6 +97,8 @@ export function filePreviewKind(
   if (mime.startsWith("video/") && !generic) return "video";
   // Linux also labels go.mod as a tracker-module song.
   if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
+  // PLS playlists are INI text that no browser plays; Chromium still labels them audio/x-scpls.
+  if (mime === "audio/x-scpls") return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";

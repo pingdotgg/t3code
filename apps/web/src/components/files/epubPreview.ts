@@ -73,6 +73,7 @@ const commonAttrs = [
   "epub:type",
   "hidden",
 ];
+const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
   "align",
   "alt",
@@ -969,7 +970,7 @@ export async function openEpub(archive: JSZip) {
       let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
-        if (commonAttrs.includes(key)) continue;
+        if (node.attrs[key] === undefined || commonAttrSet.has(key)) continue;
         const value =
           key === "type" && tagName(node) === "source"
             ? node.attrs.type?.replace(/^[^;]+/, (mime) => {
