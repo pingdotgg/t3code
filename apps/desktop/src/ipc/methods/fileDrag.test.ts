@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import type { DesktopFileDownload } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,7 +55,7 @@ it.effect("only drags existing absolute paths from the host environment and app 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reports a window's downloads by their first address and resumes them by it", () =>
+it.effect("reports a window's downloads by their first address and resumes them by id", () =>
   Effect.gen(function* () {
     const sessionListeners = new Map<string, (...args: ReadonlyArray<unknown>) => void>();
     const itemListeners = new Map<string, (...args: ReadonlyArray<unknown>) => void>();
@@ -84,17 +85,19 @@ it.effect("reports a window's downloads by their first address and resumes them 
       },
     );
     itemListeners.get("updated")?.({}, "interrupted");
-    assert.deepEqual(send.mock.calls.at(-1)?.[1], {
+    const reported = send.mock.calls.at(-1)?.[1] as DesktopFileDownload;
+    assert.deepEqual(reported, {
+      id: reported.id,
       url: "https://remote.test/file",
       state: "interrupted",
       canResume: true,
       receivedBytes: 5,
       totalBytes: 9,
     });
-    yield* resumeFileDownload.handler("https://remote.test/file");
+    yield* resumeFileDownload.handler(reported.id);
     assert.strictEqual(resume.mock.calls.length, 1);
     itemListeners.get("done")?.({}, "completed");
-    yield* resumeFileDownload.handler("https://remote.test/file");
+    yield* resumeFileDownload.handler(reported.id);
     assert.strictEqual(resume.mock.calls.length, 1);
   }),
 );

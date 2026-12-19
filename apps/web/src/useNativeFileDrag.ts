@@ -20,19 +20,26 @@ import { toastManager } from "./components/ui/toast";
 type Messages = ReturnType<typeof useMessages>;
 type DraggedLink = { url: string; name: string; m: Messages };
 
-/** The drag in flight. Its download starts at the drop, so only the main process sees it begin. */
-let dragged: DraggedLink | null = null;
+// The server signs a link for an hour; one this old is minted again before it is dragged.
+const LINK_FRESH_MS = 30 * 60_000;
+
+/**
+ * The links dragged lately. A download starts at the drop, so only the main process sees it begin,
+ * and a second drag can start before the first one's download has.
+ */
+const dragged = new Map<string, DraggedLink>();
 let listening = false;
 const dropped = new Map<
-  string,
-  DraggedLink & { startedAt: number; toastId: string | null; closed: boolean }
+  number,
+  DraggedLink & { startedAt: number; toastId: string | null; closed: boolean; stopped: boolean }
 >();
 
 function showDroppedDownload(bridge: DesktopBridge, event: DesktopFileDownload) {
+  const link = dragged.get(event.url);
   const download =
-    dropped.get(event.url) ??
-    (dragged?.url === event.url
-      ? { ...dragged, startedAt: Date.now(), toastId: null, closed: false }
+    dropped.get(event.id) ??
+    (link
+      ? { ...link, startedAt: Date.now(), toastId: null, closed: false, stopped: false }
       : null);
   if (!download) return;
   const { name, m } = download;
@@ -50,8 +57,8 @@ function showDroppedDownload(bridge: DesktopBridge, event: DesktopFileDownload) 
       timeout: type === "success" ? 4_000 : 0,
       actionProps: resume
         ? {
-            children: m(msg("Resume")),
-            onClick: () => void bridge.resumeFileDownload(event.url),
+            children: m(msg({ context: "verb, resumes a stopped download" })`Resume`),
+            onClick: () => void bridge.resumeFileDownload(event.id),
           }
         : undefined,
       data: { hideCopyButton: true },
@@ -64,15 +71,19 @@ function showDroppedDownload(bridge: DesktopBridge, event: DesktopFileDownload) 
       ...options,
       // Updates to a closing toast are ignored, so the next state needs a new one.
       onClose: () => {
-        if (download.toastId === toastId) download.closed = true;
+        if (download.toastId !== toastId) return;
+        download.closed = true;
+        // Nothing can resume a stopped download once its toast is gone.
+        if (download.stopped) dropped.delete(event.id);
       },
     });
     download.toastId = toastId;
     download.closed = false;
   };
   const stopped = event.state === "interrupted" || event.state === "cancelled";
-  if (event.state === "completed" || (stopped && !event.canResume)) dropped.delete(event.url);
-  else dropped.set(event.url, download);
+  download.stopped = stopped;
+  if (event.state === "completed" || (stopped && !event.canResume)) dropped.delete(event.id);
+  else dropped.set(event.id, download);
   if (stopped) {
     show(
       "error",
@@ -125,7 +136,24 @@ export function useNativeFileDrag(
   const downloadUrl = useFileDownloadUrl(onHost || !mac ? null : draggableEnvironmentId);
   const remote = downloadUrl !== null && cwd != null && cwd !== "" ? { downloadUrl, cwd } : null;
   const enabled = draggableEnvironmentId !== null && (onHost ? canOperate : remote !== null);
-  const download = useRef<{ name: string; url: string } | { error: unknown } | null>(null);
+  const download = useRef<{ name: string; url: string; at: number } | { error: unknown } | null>(
+    null,
+  );
+  const mint = () => {
+    const link = download.current;
+    if (!remote || (link !== null && "url" in link && Date.now() - link.at < LINK_FRESH_MS)) return;
+    // An old link or an old failure must not answer for the link being minted.
+    download.current = null;
+    void (async () => {
+      const { path } = splitFilePathPosition(await resolvePath());
+      // The format is `type:name:url`, so a colon would end the name early.
+      const name = (path.split(/[\\/]/).at(-1) || path).replaceAll(":", "_");
+      return { name, url: await remote.downloadUrl(remote.cwd, path), at: Date.now() };
+    })().then(
+      (minted) => (download.current = minted),
+      (error: unknown) => (download.current = { error }),
+    );
+  };
   const fail = (error: unknown) =>
     toastManager.add({
       type: "error",
@@ -135,30 +163,24 @@ export function useNativeFileDrag(
   return {
     draggable: enabled || undefined,
     // A drag has to name its download the moment it starts, so the link is minted on hover.
-    onPointerEnter:
-      enabled && remote
-        ? () =>
-            void (async () => {
-              const { path } = splitFilePathPosition(await resolvePath());
-              // The format is `type:name:url`, so a colon would end the name early.
-              const name = (path.split(/[\\/]/).at(-1) || path).replaceAll(":", "_");
-              return { name, url: await remote.downloadUrl(remote.cwd, path) };
-            })().then(
-              (link) => (download.current = link),
-              (error: unknown) => (download.current = { error }),
-            )
-        : undefined,
+    onPointerEnter: enabled && remote ? mint : undefined,
     onDragStart: (event: DragEvent<HTMLElement>) => {
       if (!enabled || !bridge) return;
       event.stopPropagation();
       if (remote) {
         const link = download.current;
-        if (link === null || "error" in link) {
+        if (link === null || "error" in link || Date.now() - link.at >= LINK_FRESH_MS) {
           event.preventDefault();
           // The press left a caret that the rest of this gesture would stretch into a selection,
           // and the next drag would then carry that text instead of the file.
           event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
-          fail(link?.error ?? new Error(m(msg("The file is not ready to drag yet. Try again."))));
+          fail(
+            link !== null && "error" in link
+              ? link.error
+              : new Error(m(msg("The file is not ready to drag yet. Try again."))),
+          );
+          // The pointer is already on the link, so nothing else would mint what a second try needs.
+          if (link !== null) mint();
           return;
         }
         // Chromium gives the drop target a promised file and downloads into it after the drop,
@@ -167,7 +189,11 @@ export function useNativeFileDrag(
           "DownloadURL",
           `application/octet-stream:${link.name}:${link.url}`,
         );
-        dragged = { ...link, m };
+        dragged.set(link.url, { url: link.url, name: link.name, m });
+        for (const url of dragged.keys()) {
+          if (dragged.size <= 8) break;
+          dragged.delete(url);
+        }
         if (!listening && typeof bridge.onFileDownload === "function") {
           listening = true;
           bridge.onFileDownload((download) => showDroppedDownload(bridge, download));

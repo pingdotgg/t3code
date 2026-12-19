@@ -6288,7 +6288,7 @@
   "ff80ffcb321003db": "Le fichier n’est pas encore prêt à être glissé. Réessayez.",
   "3794299e779dcb1a": ["Téléchargement de ", ["fileName"], " interrompu"],
   "0f7d3bb4593bc83e": "Le fichier à l’endroit où vous l’avez déposé est incomplet.",
-  "201d23b39a70d0df": "Reprendre",
+  "74e97962f6d805eb": "Reprendre",
   "42bc0b0aa64cb09c": ["Téléchargement de ", ["fileName"]],
   "e053282fe38fdc95": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de T3 Code.",
   "5a9071da109c45cb": "Ce fichier de thème n’est pas un JSON valide.",

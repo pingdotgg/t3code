@@ -6206,7 +6206,7 @@
   "ff80ffcb321003db": "Filen är inte redo att dras än. Försök igen.",
   "3794299e779dcb1a": ["Nedladdningen av ", ["fileName"], " stoppades"],
   "0f7d3bb4593bc83e": "Filen där du släppte den är ofullständig.",
-  "201d23b39a70d0df": "Återuppta",
+  "74e97962f6d805eb": "Återuppta",
   "42bc0b0aa64cb09c": ["Laddar ned ", ["fileName"]],
   "e053282fe38fdc95": "Versionerna matchar inte. Försök synka klienten och servern till samma T3 Code-version.",
   "5a9071da109c45cb": "Temafilen är inte giltig JSON.",

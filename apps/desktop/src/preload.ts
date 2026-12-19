@@ -295,7 +295,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.FILE_DOWNLOAD_CHANNEL, wrappedListener);
     };
   },
-  resumeFileDownload: (url) => ipcRenderer.invoke(IpcChannels.RESUME_FILE_DOWNLOAD_CHANNEL, url),
+  resumeFileDownload: (id) => ipcRenderer.invoke(IpcChannels.RESUME_FILE_DOWNLOAD_CHANNEL, id),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   writeClipboardPng: (png: Uint8Array) =>

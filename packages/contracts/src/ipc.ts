@@ -1129,9 +1129,10 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopFileDownload {
-  /** The address the download was started with; it names the download. */
+  id: number;
+  /** The address the download was started with; the same link can be downloading twice. */
   url: string;
-  /** `interrupted` with `canResume` false, like `cancelled`, is final. */
+  /** `cancelled`, like `interrupted` without `canResume`, is final. */
   state: "progressing" | "interrupted" | "completed" | "cancelled";
   canResume: boolean;
   receivedBytes: number;
@@ -1255,7 +1256,7 @@ export interface DesktopBridge {
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   /** Hears every download the window starts, including a file dragged out of it. */
   onFileDownload: (listener: (download: DesktopFileDownload) => void) => () => void;
-  resumeFileDownload: (url: string) => Promise<void>;
+  resumeFileDownload: (id: number) => Promise<void>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
