@@ -102,6 +102,30 @@ describe("normalizeReviewGuide", () => {
     expect(result.stops).toHaveLength(1);
   });
 
+  it("keeps one row per file, taking the first note a repeat offers", () => {
+    const result = normalizeReviewGuide(
+      guide({
+        stops: [
+          stop({
+            files: [
+              { path: "docs/readme.md", note: " " },
+              { path: "src/gone.ts" },
+              { path: "docs/readme.md", note: "Explains the flag" },
+              { path: "docs/readme.md", note: "Later note" },
+            ],
+          }),
+          stop({ title: "Again", files: [{ path: "docs/readme.md" }] }),
+        ],
+      }),
+      change,
+    );
+    expect(result.stops.map((s) => s.files)).toEqual([
+      [{ path: "docs/readme.md", note: "Explains the flag" }, { path: "src/gone.ts" }],
+      [],
+      [{ path: "src/a.ts" }],
+    ]);
+  });
+
   it("puts changed files the tour left out into a closing stop", () => {
     const result = normalizeReviewGuide(
       guide({ stops: [stop({ excerpts: [excerpt("src/a.ts", 10, 12)] })] }),

@@ -187,6 +187,18 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows characters LibreOffice saved in the Symbol font as the symbols, not private-use boxes", () => {
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fprq2\fcharset0 Times New Roman;}{\f1\froman\fprq2\fcharset2{\*\panose 05050102010706020507}Symbol;}{\f6\fnil\fprq2\fcharset2 Wingdings;}}Angle {\rtlch\af7\ltrch\hich\af1\dbch\af7\loch\f1 \u-3999\'3f} = 5{\loch\f1 \u-3919\'b1}2 {\f1 \u-3968\'3f} {\f6 \u-3999\'3f}}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Angle \u03b1 = 5\u00b12 \uf080 \uf061</p>",
+    );
+  });
+
   it("shows WordPad's Symbol list bullets, written in its older pntext markers", () => {
     const result = openRtf(
       bytes(
@@ -228,6 +240,21 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg20866 K;}}\f0 \'f0\'d2\'c9}`, "При"],
       [String.raw`{\rtf1\ansi\ansicpg21866 \'a6\'a7}`, "ії"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 K;}}\f0 \'a6\'a7}`, "ії"],
+    ] as const) {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
+    }
+  });
+
+  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+    const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
+    for (const [source, text] of [
+      [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
+      [String.raw`{\rtf1\ansi\ansicpg437 ${dos}}`, "Résumé: Price 10¢"],
+      [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");

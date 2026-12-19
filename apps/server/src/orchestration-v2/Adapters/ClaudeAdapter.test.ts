@@ -366,6 +366,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly requeuedIfUnread?: boolean;
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -376,9 +378,10 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         driver: ClaudeAdapter.CLAUDE_PROVIDER,
         nativeTurnId: `turn:${turn.attemptId}`,
       }),
+      ...(opts.requeuedIfUnread === undefined ? {} : { requeuedIfUnread: opts.requeuedIfUnread }),
       message: {
         createdBy: "user",
-        creationSource: "web",
+        creationSource: opts.creationSource ?? "web",
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -3937,6 +3940,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       title: "warns that a steer Claude never read before Stop was not delivered",
     },
     {
+      // A person's answer to a retained question is sent by the server on their behalf.
+      readBy: "none",
+      creationSource: "server",
+      title: "warns about an unread answer the server sent for a person",
+    },
+    {
+      readBy: "none",
+      requeuedIfUnread: true,
+      title: "asks nobody to resend an unread steer the orchestrator requeues",
+    },
+    {
       readBy: "started",
       title: "leaves a command alone once Claude has read the steer",
     },
@@ -3944,8 +3958,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       readBy: "assistant",
       title: "lets Claude read a steer after moving its foreground command to the background",
     },
-  ] as const)("$title", ({ readBy }) =>
+  ] as const)("$title", ({ readBy, ...row }) =>
     Effect.gen(function* () {
+      const requeued = "requeuedIfUnread" in row;
       const toolUseId = "toolu-unread-steer-bash";
       const moves: Array<string> = [];
       const h = yield* makeClaudeHarness({
@@ -3969,7 +3984,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
       yield* TestClock.adjust("2 seconds");
-      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.");
+      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
+        ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
+        ...(requeued ? { requeuedIfUnread: true } : {}),
+      });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
       yield* TestClock.adjust(999);
@@ -4019,13 +4037,42 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undelivered = notices.find((m) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
       );
-      if (readBy !== "none") {
+      if (readBy !== "none" || requeued) {
         assert.isUndefined(undelivered);
+        // The orchestrator requeues the unread notice from this receipt.
+        if (requeued) assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
         return;
       }
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
+  it.effect("keeps a foreground command in place while later calls in its batch wait on it", () =>
+    Effect.gen(function* () {
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+      });
+      const turn = yield* h.startTurn("Write result.txt, then read it.");
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          [
+            {
+              id: "toolu-batch-write",
+              name: "Bash",
+              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+            },
+            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+          ],
+          { userMessageUuids: [h.claude.promptUuid(0)] },
+        ),
+      );
+      yield* h.steerTurn(turn, "hi");
+      yield* TestClock.adjust("10 seconds");
+      assert.deepEqual(moves, []);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -7882,9 +7929,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
-    () =>
+  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
+    ({ exitsDuringTurn }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Run this at 00:13.");
@@ -7915,6 +7962,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.lengthOf(h.publishedRoster(), 1);
+        assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
+
+        if (exitsDuringTurn) {
+          yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
+          yield* h.claude.endStream;
+          yield* h.awaitTerminal(2);
+        } else {
+          yield* h.runtime.interruptTurn({
+            providerThread: h.lastProviderThread(),
+            providerTurnId: h.harness.terminals()[0]!.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+        }
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.status === "idle" &&
+            (e.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepEqual(h.publishedRoster(), []);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
