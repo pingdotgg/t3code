@@ -278,6 +278,8 @@ describe("usage pricing", () => {
       "example-model-5-2": rate(1),
       "example-model-6.3": rate(2),
       "reseller/example-model-5-2": rate(3),
+      "voice-reseller/speech-model": { mode: "audio_speech" },
+      "hosted-model": { ...rate(4), litellm_provider: "host" },
     });
 
     expect(gatewayRateModel(table, "team/Example-Model-5-2[1m]")).toBe("example-model-5-2");
@@ -287,6 +289,8 @@ describe("usage pricing", () => {
       "reseller/example-model-5-2",
     );
     expect(gatewayRateModel(table, "reseller/example-model-6.3")).toBeUndefined();
+    expect(gatewayRateModel(table, "voice-reseller/example-model-5-2")).toBeUndefined();
+    expect(gatewayRateModel(table, "host/example-model-5-2")).toBeUndefined();
     expect(gatewayRateModel(table, "team/house-alias-5.2")).toBeUndefined();
   });
 
