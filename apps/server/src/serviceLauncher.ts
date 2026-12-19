@@ -33,6 +33,7 @@ import {
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
   SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_CONSOLE_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
   SERVICE_SERVING_LOCK_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -1325,6 +1326,17 @@ const servingLockPath = (baseDir: string) =>
 export const serviceLauncherIsServing = (baseDir: string): Promise<boolean> =>
   serviceLauncherIsRunning(servingLockPath(baseDir)).catch(() => false);
 
+const launcherConsolePath = (lockPath: string) =>
+  NodePath.join(NodePath.dirname(lockPath), SERVICE_LAUNCHER_CONSOLE_FILE);
+
+/** The console host of the launcher holding the lock, when a task started it. */
+export async function serviceLauncherConsoleHost(lockPath: string): Promise<number | undefined> {
+  const pid = Number(await NodeFSP.readFile(launcherConsolePath(lockPath), "utf8").catch(() => ""));
+  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  // A launcher that died holding the lock leaves the file, and its PID may be reused since.
+  return (await serviceLauncherIsRunning(lockPath)) ? pid : undefined;
+}
+
 /** Resolves once no launcher holds the lock; the caller bounds the wait through `signal`. */
 export async function waitForServiceLauncherExit(
   lockPath: string,
@@ -1408,6 +1420,7 @@ export class Launcher {
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
   readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
+  readonly #consoleHost: number | undefined;
   #servingLock: { readonly close: () => void } | undefined;
   readonly #stopChildOverIpc: boolean;
 
@@ -1427,6 +1440,8 @@ export class Launcher {
       readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
+      /** Recorded beside the lock, so an install can stop this launcher after its task is gone. */
+      readonly consoleHost?: number;
       /** Windows `kill()` is TerminateProcess, which skips the server's shutdown finalizers. */
       readonly stopChildOverIpc?: boolean;
     } = {},
@@ -1442,6 +1457,7 @@ export class Launcher {
     this.#onChildSpawn = options.onChildSpawn;
     this.#removeBackupStaging = options.removeBackupStaging;
     this.#lockPath = options.lockPath;
+    this.#consoleHost = options.consoleHost;
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
     this.#stopChildOverIpc = options.stopChildOverIpc ?? process.platform === "win32";
     this.#statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
@@ -1456,7 +1472,16 @@ export class Launcher {
     try {
       const lock =
         this.#lockPath === undefined ? undefined : await this.#acquireLock(this.#lockPath);
+      const consolePath =
+        lock !== undefined && this.#lockPath !== undefined && this.#consoleHost !== undefined
+          ? launcherConsolePath(this.#lockPath)
+          : undefined;
       try {
+        if (consolePath !== undefined) {
+          await NodeFSP.writeFile(consolePath, String(this.#consoleHost), { mode: 0o600 }).catch(
+            () => undefined,
+          );
+        }
         // The launcher that held the lock may have moved the state since main read it.
         if (lock !== undefined) this.#state = await readServiceState(this.#statePath);
         // A stop that arrived before this point leaves nothing to start or recover.
@@ -1466,6 +1491,8 @@ export class Launcher {
         if (lock !== undefined) {
           // Releasing the lock says this launcher is done with the home.
           await this.#transitions.catch(() => undefined);
+          if (consolePath !== undefined)
+            await NodeFSP.rm(consolePath, { force: true }).catch(() => undefined);
           lock.close();
         }
       }
@@ -2212,6 +2239,8 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       ...(serviceUnit === undefined ? {} : { serviceUnit }),
       ...(output === undefined ? {} : { output }),
       ...(windows ? { lockPath: serviceLauncherLockPath(baseDir) } : {}),
+      // The task runs the launcher under a headless conhost.
+      ...(windows && options.serviceUnit !== undefined ? { consoleHost: process.ppid } : {}),
     });
     // Ending a scheduled task kills its console host without a signal; the console read fails instead.
     const watchConsole = windows && process.stdin.isTTY === true;

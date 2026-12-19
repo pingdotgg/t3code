@@ -28,12 +28,14 @@ import {
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_CONSOLE_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
   serviceStateHasPendingUpdate,
 } from "./serviceProtocol.ts";
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
 
 const windowsTaskOptions = {
   userId: "PC\\theo",
@@ -171,6 +173,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
+      if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
       if (
         !failed &&
         (command.startsWith("systemctl --user restart ") ||
@@ -1171,11 +1174,17 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
   it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const { service, control } = yield* makeHarness("win32");
       const plan = yield* service.install();
       const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
       launcher.exec("BEGIN EXCLUSIVE");
       control.launcher = launcher;
+      yield* fs.writeFileString(
+        path.join(plan.baseDir, "runtime", SERVICE_LAUNCHER_CONSOLE_FILE),
+        "4242",
+      );
       delete control.task;
       const ended = Promise.withResolvers<void>();
       control.onCommand = (command) => {
@@ -1186,7 +1195,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* Effect.promise(() => ended.promise);
       yield* TestClock.adjust(Duration.seconds(121));
       const exit = yield* Fiber.join(install);
-      launcher.close();
+      if (launcher.isOpen) launcher.close();
 
       expect(exit).toMatchObject({ _tag: "Success" });
     }),

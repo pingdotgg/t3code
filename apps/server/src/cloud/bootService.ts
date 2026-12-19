@@ -27,6 +27,7 @@ import {
   restoreMarkerPath,
   serviceLauncherDir,
   serviceLauncherIsRunning,
+  serviceLauncherConsoleHost,
   serviceLauncherLockPath,
   serviceTaskName,
   waitForServiceLauncherExit,
@@ -964,6 +965,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     );
   const windowsTask = ["/TN", windowsSession.taskName];
   const schtasks = schtasksPath(windowsSession.systemRoot);
+  const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   /** Runs a command that changes the task; a task that is not registered has nothing to change. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -1042,9 +1044,23 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // Task Scheduler then reports the task stopped at once, so the lock says when it really is.
   const stopWindowsLauncher = Effect.gen(function* () {
     const unit = yield* readUnit().pipe(Effect.option);
-    yield* runner.run({ command: schtasks, args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
+    const lockPath = launcherLockPath(unit);
+    // Read while the launcher still holds its lock, so the PID is still its console host's.
+    const consoleHost = yield* Effect.promise(() =>
+      serviceLauncherConsoleHost(lockPath).catch(() => undefined),
+    );
+    const ended = yield* runner
+      .run({ command: schtasks, args: ["/End", ...windowsTask] })
+      .pipe(Effect.option);
+    // A launcher whose task was deleted while it ran is out of /End's reach; closing its console
+    // host stops it the same way.
+    if (consoleHost !== undefined && (Option.isNone(ended) || ended.value.code !== 0)) {
+      yield* runner
+        .run({ command: taskkill, args: ["/PID", String(consoleHost), "/F"] })
+        .pipe(Effect.ignore);
+    }
     yield* Effect.tryPromise({
-      try: (signal) => waitForServiceLauncherExit(launcherLockPath(unit), signal),
+      try: (signal) => waitForServiceLauncherExit(lockPath, signal),
       catch: (cause) =>
         new BootServiceCommandError({ step: "stopping the installed service", cause }),
     });
