@@ -1,11 +1,20 @@
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
-import { Children, memo, useState, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  memo,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { cn } from "../../lib/utils";
 import { sourceControlIcon } from "../../sourceControlPresentation";
+import { type BreakableLinkLayout, computeBreakableLinkLayout } from "./MarkdownExternalLink.logic";
 
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
@@ -47,23 +56,128 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
 });
 
 function leadingExternalLinkTextLength(text: string): number {
-  const protocol = /^(?:https?:\/\/)/i.exec(text)?.[0];
+  const protocol = /^(?:https?:\/\/|\/\/)/i.exec(text)?.[0];
   if (protocol) return protocol.length;
   // A whole code point, so a surrogate pair is not split across elements.
   return Array.from(text.slice(0, 2))[0]?.length ?? 0;
 }
 
-// Keep short labels such as PR numbers intact in narrow table columns.
-function breakableExternalLinkText(text: string): ReactNode[] {
-  return Array.from(text.matchAll(/\s+|\S+/g), ({ 0: word, index: start }) =>
-    word.length <= 16 ? (
-      word
-    ) : (
-      <span key={start} className="[overflow-wrap:anywhere]">
-        {word}
+interface BreakableLinkCursor {
+  offset: number;
+  longWordIndex: number;
+  slashBreakIndex: number;
+}
+
+function renderBreakableTextSlice(
+  text: string,
+  sliceStart: number,
+  layout: BreakableLinkLayout,
+  cursor: BreakableLinkCursor,
+): ReactNode {
+  if (layout.longWords.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let changed = false;
+  for (const { 0: token, index: tokenOffset } of text.matchAll(/\s+|\S+/g)) {
+    const tokenStart = sliceStart + tokenOffset;
+    const tokenEnd = tokenStart + token.length;
+    while (
+      cursor.longWordIndex < layout.longWords.length &&
+      layout.longWords[cursor.longWordIndex]!.end <= tokenStart
+    ) {
+      cursor.longWordIndex += 1;
+    }
+    const currentLongWord = layout.longWords[cursor.longWordIndex];
+    const isLongWord =
+      currentLongWord !== undefined &&
+      tokenStart >= currentLongWord.start &&
+      tokenEnd <= currentLongWord.end;
+    if (!isLongWord) {
+      parts.push(token);
+      continue;
+    }
+    changed = true;
+    const segments: ReactNode[] = [];
+    let segmentStart = tokenStart;
+    while (
+      cursor.slashBreakIndex < layout.slashBreaks.length &&
+      layout.slashBreaks[cursor.slashBreakIndex]! <= tokenStart
+    ) {
+      cursor.slashBreakIndex += 1;
+    }
+    while (
+      cursor.slashBreakIndex < layout.slashBreaks.length &&
+      layout.slashBreaks[cursor.slashBreakIndex]! <= tokenEnd
+    ) {
+      const breakAt = layout.slashBreaks[cursor.slashBreakIndex]!;
+      segments.push(
+        token.slice(segmentStart - tokenStart, breakAt - tokenStart),
+        <wbr key={breakAt} />,
+      );
+      segmentStart = breakAt;
+      cursor.slashBreakIndex += 1;
+    }
+    if (segmentStart < tokenEnd) {
+      segments.push(token.slice(segmentStart - tokenStart));
+    }
+    parts.push(
+      <span key={tokenStart} className="[overflow-wrap:anywhere]">
+        {segments}
+      </span>,
+    );
+  }
+  return changed ? parts : text;
+}
+
+function collectExternalLinkText(nodes: ReadonlyArray<ReactNode>): string {
+  let text = "";
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      text += node;
+    } else if (
+      isValidElement<{ children?: ReactNode }>(node) &&
+      typeof node.type === "string" &&
+      node.props.children !== undefined
+    ) {
+      text += collectExternalLinkText(Children.toArray(node.props.children));
+    } else {
+      // Atomic elements (such as custom inline code or images) break word continuity.
+      text += " ";
+    }
+  }
+  return text;
+}
+
+function renderBreakableExternalLinkChild(
+  node: ReactNode,
+  cursor: BreakableLinkCursor,
+  layout: BreakableLinkLayout,
+): ReactNode {
+  if (typeof node === "string") {
+    const start = cursor.offset;
+    cursor.offset += node.length;
+    const rendered = renderBreakableTextSlice(node, start, layout, cursor);
+    return Array.isArray(rendered) ? <Fragment key={start}>{rendered}</Fragment> : rendered;
+  }
+  if (
+    isValidElement<{ children?: ReactNode }>(node) &&
+    typeof node.type === "string" &&
+    node.props.children !== undefined
+  ) {
+    const transformed = Children.toArray(node.props.children).map((child) =>
+      renderBreakableExternalLinkChild(child, cursor, layout),
+    );
+    return cloneElement(node, undefined, transformed);
+  }
+  const start = cursor.offset;
+  cursor.offset += 1;
+  if (isValidElement(node) && typeof node.type !== "string") {
+    return (
+      <span key={node.key ?? start} className="[overflow-wrap:anywhere]">
+        {node}
       </span>
-    ),
-  );
+    );
+  }
+  return node;
 }
 
 export function MarkdownExternalLinkContent({
@@ -77,41 +191,58 @@ export function MarkdownExternalLinkContent({
 }) {
   if (plainText) {
     const leadingLength = leadingExternalLinkTextLength(plainText);
+    const layout = computeBreakableLinkLayout(plainText);
+    const cursor: BreakableLinkCursor = {
+      offset: leadingLength,
+      longWordIndex: 0,
+      slashBreakIndex: 0,
+    };
     return (
       <>
         <span className="whitespace-nowrap">
           <MarkdownLinkFavicon host={host} />
           {plainText.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(plainText.slice(leadingLength))}
+        {renderBreakableTextSlice(plainText.slice(leadingLength), leadingLength, layout, cursor)}
       </>
     );
   }
 
   const childNodes = Children.toArray(children);
   const firstChild = childNodes[0];
+  const layout = computeBreakableLinkLayout(collectExternalLinkText(childNodes));
 
   if (typeof firstChild === "string" && firstChild.length > 0) {
     const leadingLength = leadingExternalLinkTextLength(firstChild);
+    const cursor: BreakableLinkCursor = {
+      offset: firstChild.length,
+      longWordIndex: 0,
+      slashBreakIndex: 0,
+    };
     return (
       <>
         <span className="whitespace-nowrap">
           <MarkdownLinkFavicon host={host} />
           {firstChild.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(firstChild.slice(leadingLength))}
-        {childNodes.slice(1)}
+        {renderBreakableTextSlice(firstChild.slice(leadingLength), leadingLength, layout, cursor)}
+        {childNodes
+          .slice(1)
+          .map((child) => renderBreakableExternalLinkChild(child, cursor, layout))}
       </>
     );
   }
 
+  const cursor: BreakableLinkCursor = { offset: 0, longWordIndex: 0, slashBreakIndex: 0 };
   return (
     <>
       <span className="[overflow-wrap:anywhere]">
         <MarkdownLinkFavicon host={host} />
-        {firstChild}
+        {firstChild !== undefined
+          ? renderBreakableExternalLinkChild(firstChild, cursor, layout)
+          : null}
       </span>
-      {childNodes.slice(1)}
+      {childNodes.slice(1).map((child) => renderBreakableExternalLinkChild(child, cursor, layout))}
     </>
   );
 }
