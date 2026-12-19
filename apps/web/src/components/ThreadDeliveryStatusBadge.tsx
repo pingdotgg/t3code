@@ -20,7 +20,7 @@ import {
   TagIcon,
   WrenchIcon,
 } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "./pullRequest/pullRequestIcons";
@@ -223,6 +223,8 @@ export function ThreadDeliveryStatusIcons(props: {
 
 export function ThreadDeliveryStatusLabels(props: {
   readonly status: EnvironmentThreadShell["deliveryStatus"] | null | undefined;
+  /** Shown after the labels, such as the mark of a refresh in progress. */
+  readonly trailing?: ReactNode;
 }) {
   const gt = useGT();
   const status = props.status;
@@ -247,6 +249,7 @@ export function ThreadDeliveryStatusLabels(props: {
           </SharedTooltipTrigger>
         );
       })}
+      {props.trailing}
     </div>
   );
 }

@@ -4553,6 +4553,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   archiveOlderThreads: "orchestration.archiveOlderThreads",
+  refreshThreadDeliveryStatus: "orchestration.refreshThreadDeliveryStatus",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
@@ -5200,6 +5201,24 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
   }
 }
 
+export const OrchestrationV2RefreshThreadDeliveryStatusInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2RefreshThreadDeliveryStatusInput =
+  typeof OrchestrationV2RefreshThreadDeliveryStatusInput.Type;
+
+export class OrchestrationV2RefreshThreadDeliveryStatusError extends Schema.TaggedError<OrchestrationV2RefreshThreadDeliveryStatusError>()(
+  "OrchestrationV2RefreshThreadDeliveryStatusError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to refresh the thread's status labels.";
+  }
+}
+
 export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
@@ -5488,6 +5507,10 @@ export const OrchestrationV2RpcSchemas = {
   archiveOlderThreads: {
     input: OrchestrationV2ArchiveOlderThreadsInput,
     output: OrchestrationV2ArchiveOlderThreadsResult,
+  },
+  refreshThreadDeliveryStatus: {
+    input: OrchestrationV2RefreshThreadDeliveryStatusInput,
+    output: Schema.Void,
   },
   getThreadProjection: {
     input: OrchestrationV2GetThreadProjectionInput,
