@@ -366,6 +366,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly automatic?: boolean;
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -377,8 +378,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         nativeTurnId: `turn:${turn.attemptId}`,
       }),
       message: {
-        createdBy: "user",
-        creationSource: "web",
+        createdBy: opts.automatic === true ? "agent" : "user",
+        creationSource: opts.automatic === true ? "server" : "web",
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -3937,6 +3938,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       title: "warns that a steer Claude never read before Stop was not delivered",
     },
     {
+      readBy: "none",
+      automatic: true,
+      title: "asks nobody to resend an automatic notice Claude never read before Stop",
+    },
+    {
       readBy: "started",
       title: "leaves a command alone once Claude has read the steer",
     },
@@ -3944,8 +3950,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       readBy: "assistant",
       title: "lets Claude read a steer after moving its foreground command to the background",
     },
-  ] as const)("$title", ({ readBy }) =>
+  ] as const)("$title", ({ readBy, ...row }) =>
     Effect.gen(function* () {
+      const automatic = "automatic" in row;
       const toolUseId = "toolu-unread-steer-bash";
       const moves: Array<string> = [];
       const h = yield* makeClaudeHarness({
@@ -3969,7 +3976,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
       yield* TestClock.adjust("2 seconds");
-      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.");
+      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
+        automatic,
+      });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
       yield* TestClock.adjust(999);
@@ -4019,8 +4028,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undelivered = notices.find((m) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
       );
-      if (readBy !== "none") {
+      if (readBy !== "none" || automatic) {
         assert.isUndefined(undelivered);
+        // The orchestrator requeues the unread notice from this receipt.
+        if (automatic)
+          assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
         return;
       }
       assert.isDefined(undelivered);
