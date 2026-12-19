@@ -831,19 +831,13 @@ export function IssueDetailPanel({
             <PullRequestActorLabel actor={detail.author} />
             <span>
               <T>
-                opened{" "}
-                <Var>
-                  <RelativeTime timestamp={detail.createdAt} />
-                </Var>
+                opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>
               </T>
             </span>
             {detail.closedAt ? (
               <span>
                 <T>
-                  closed{" "}
-                  <Var>
-                    <RelativeTime timestamp={detail.closedAt} />
-                  </Var>
+                  closed <Var>{<RelativeTime timestamp={detail.closedAt} />}</Var>
                 </T>
               </span>
             ) : null}
