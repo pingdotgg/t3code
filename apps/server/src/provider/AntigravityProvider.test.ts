@@ -428,6 +428,45 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("a failed launch cannot discard a sibling session during sign-in (#55911)", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let pause = false;
+      const h = yield* makeHarness({
+        readAccountEmail: Effect.gen(function* () {
+          if (pause) {
+            yield* Deferred.succeed(reading, undefined);
+            yield* Deferred.await(release);
+          }
+          return undefined;
+        }),
+      });
+      yield* h.initialize;
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("unknown");
+      pause = true;
+      const sibling = yield* h.provider.onSessionStarted(started).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* h.provider.confirmSessionSignOut(Effect.succeed(true));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sibling);
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
+
+      const checking = yield* Deferred.make<void>();
+      const result = yield* Deferred.make<boolean>();
+      const late = yield* h.provider
+        .confirmSessionSignOut(
+          Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(result))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* h.provider.onSessionStarted(started);
+      yield* Deferred.succeed(result, true);
+      yield* Fiber.join(late);
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
+    }),
+  );
+
   it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };

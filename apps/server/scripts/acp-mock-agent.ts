@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
@@ -484,6 +485,10 @@ function modelState(): AcpCompat.SessionModelState {
 
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
+  const antigravityNoBrowser = yield* Config.String("T3_ACP_ANTIGRAVITY_NO_BROWSER").pipe(
+    Config.withDefault(""),
+    Config.map((value) => value === "1"),
+  );
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
@@ -568,6 +573,9 @@ const program = Effect.gen(function* () {
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
       if (antigravityProfile) {
+        if (antigravityNoBrowser) {
+          return yield* AcpError.AcpRequestError.internalError("No browser is available here");
+        }
         if (
           request.methodId !== "oauth-personal" &&
           !(request.methodId === "gemini-api-key" && geminiApiKey)

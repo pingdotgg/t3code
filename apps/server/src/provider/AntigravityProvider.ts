@@ -605,12 +605,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
 
+  // A successful launch is already proof while its account lookup is pending.
+  let publishingSessions = 0;
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => void (publishingSessions += 1)),
+      () => Effect.sync(() => void (publishingSessions -= 1)),
+    );
     const authoritative = session?.resumed !== true;
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
@@ -713,7 +719,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
-  });
+  }, Effect.scoped);
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
@@ -771,34 +777,45 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    expectedRevision?: number,
+  ) {
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        supportsAudioInput: false,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    const clear = (state: AntigravityProviderState) =>
+      [
+        state.draft.supportedRuntimeModes,
+        Option.some({
+          authRevision: state.authRevision + 1,
+          supportsAudioInput: false,
+          draft: {
+            ...state.draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
+            usageLimits: undefined,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-          usageLimits: undefined,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
+        } satisfies AntigravityProviderState),
+      ] as const;
+    // Resetting usage can suspend. A session that started meanwhile wins at the commit.
+    const previousModes = yield* SubscriptionRef.modifySome(metadata, (state) =>
+      expectedRevision !== undefined &&
+      (publishingSessions > 0 || state.authRevision !== expectedRevision)
+        ? [null, Option.none()]
+        : clear(state),
+    );
+    if (previousModes === null) return;
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
@@ -811,6 +828,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
+  });
+
+  const confirmSessionSignOut = Effect.fn("AntigravityProvider.confirmSessionSignOut")(function* (
+    requiresSignIn: Effect.Effect<boolean>,
+  ) {
+    if (publishingSessions > 0) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    if (before.draft.auth.status === "unauthenticated" || !(yield* requiresSignIn)) return;
+    const current = yield* SubscriptionRef.get(metadata);
+    if (publishingSessions > 0 || current.authRevision !== before.authRevision) return;
+    yield* clearAccountMetadata(before.authRevision);
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
@@ -886,6 +914,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
+    confirmSessionSignOut,
     snapshotForCwd,
   };
 });
