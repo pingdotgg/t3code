@@ -1,8 +1,12 @@
 import { FileIcon, FolderIcon } from "lucide-react";
-import { memo, useLayoutEffect } from "react";
+import { memo } from "react";
 
 import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";
 import { cn } from "~/lib/utils";
+
+function attachPierreIconSprite(node: SVGSVGElement | null) {
+  if (node) ensurePierreIconSprite();
+}
 
 const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   astro: ["#a631be", "#d568ea"],
@@ -68,12 +72,6 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
 }) {
   const icon = resolvePierreIconForEntry(props.pathValue, props.kind, props.mimeType);
 
-  // Inject the shared SVG sprite sheet lazily on the first rendered icon rather than at module import time.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Injects the shared SVG sprite into document.body before paint when a file icon first mounts.
-  useLayoutEffect(() => {
-    if (icon) ensurePierreIconSprite();
-  }, [icon]);
-
   if (!icon) {
     return props.kind === "directory" ? (
       <FolderIcon className={cn("size-4 text-icon-muted", props.className)} />
@@ -85,6 +83,7 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;
   return (
     <svg
+      ref={attachPierreIconSprite}
       aria-hidden="true"
       data-pierre-icon={icon.name}
       data-icon-token={icon.token}

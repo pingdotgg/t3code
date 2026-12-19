@@ -7,9 +7,10 @@ import {
   subscribeRelayClientInstallDialog,
 } from "../cloud/relayClientInstallDialog";
 import { threadHandoffDialog } from "../state/threadHandoff";
-import { threadWorkspaceDialogAtom } from "../state/threadWorkspace";
+import { closeThreadWorkspaceDialog, threadWorkspaceDialogAtom } from "../state/threadWorkspace";
 import {
   readWorktreeLayoutApprovalState,
+  respondToWorktreeLayoutApproval,
   subscribeWorktreeLayoutApprovalHost,
 } from "../worktreeLayoutApproval";
 import { guestShareDialog } from "./chat/guestShareDialogState";
@@ -35,24 +36,24 @@ const LazyRelayClientInstallDialog = lazy(() =>
     default: module.RelayClientInstallDialog,
   })),
 );
-const LazyGuestShareDialogHost = lazy(() =>
+const LazyGuestShareDialog = lazy(() =>
   import("./chat/GuestShareControls").then((module) => ({
-    default: module.GuestShareDialogHost,
+    default: module.GuestShareDialog,
   })),
 );
-const LazyThreadHandoffDialogHost = lazy(() =>
+const LazyThreadHandoffDialog = lazy(() =>
   import("./chat/ThreadHandoffDialog").then((module) => ({
-    default: module.ThreadHandoffDialogHost,
+    default: module.ThreadHandoffDialog,
   })),
 );
-const LazyThreadWorkspaceDialogHost = lazy(() =>
+const LazyThreadWorkspaceDialog = lazy(() =>
   import("./chat/ThreadWorkspaceDialog").then((module) => ({
-    default: module.ThreadWorkspaceDialogHost,
+    default: module.ThreadWorkspaceDialog,
   })),
 );
-const LazyWorktreeLayoutApprovalDialogHost = lazy(() =>
+const LazyWorktreeLayoutApprovalDialogContent = lazy(() =>
   import("./WorktreeLayoutApprovalDialogHost").then((module) => ({
-    default: module.WorktreeLayoutApprovalDialogHost,
+    default: module.WorktreeLayoutApprovalDialogContent,
   })),
 );
 const LazyDevReplayHost = lazy(() =>
@@ -112,20 +113,26 @@ export function RelayClientInstallDialogHost() {
 export function GuestShareDialogHost() {
   const request = useAtomValue(guestShareDialog.atom);
   if (request === null) return null;
+  const close = () => guestShareDialog.close(request);
   return (
-    <Suspense fallback={null}>
-      <LazyGuestShareDialogHost />
-    </Suspense>
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <Suspense fallback={null}>
+        <LazyGuestShareDialog threadRef={request.threadRef} onClose={close} />
+      </Suspense>
+    </DialogWindow>
   );
 }
 
 export function ThreadHandoffDialogHost() {
   const request = useAtomValue(threadHandoffDialog.atom);
   if (request === null) return null;
+  const close = () => threadHandoffDialog.close(request);
   return (
-    <Suspense fallback={null}>
-      <LazyThreadHandoffDialogHost />
-    </Suspense>
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <Suspense fallback={null}>
+        <LazyThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+      </Suspense>
+    </DialogWindow>
   );
 }
 
@@ -133,9 +140,12 @@ export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   if (request === null) return null;
   return (
-    <Suspense fallback={null}>
-      <LazyThreadWorkspaceDialogHost />
-    </Suspense>
+    // The key is on the window wrapper: a request that replaces another opens in its own window.
+    <DialogWindow key={request.id} onWindowClosed={() => closeThreadWorkspaceDialog(request)}>
+      <Suspense fallback={null}>
+        <LazyThreadWorkspaceDialog request={request} />
+      </Suspense>
+    </DialogWindow>
   );
 }
 
@@ -148,10 +158,15 @@ export function WorktreeLayoutApprovalDialogHost() {
   const [hasOpened, setHasOpened] = useState(open || request !== null);
   if ((open || request !== null) && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
+  const decline = () => {
+    if (request !== null) respondToWorktreeLayoutApproval(request.id, false);
+  };
   return (
-    <Suspense fallback={null}>
-      <LazyWorktreeLayoutApprovalDialogHost />
-    </Suspense>
+    <DialogWindow open={open} onWindowClosed={decline}>
+      <Suspense fallback={null}>
+        <LazyWorktreeLayoutApprovalDialogContent />
+      </Suspense>
+    </DialogWindow>
   );
 }
 

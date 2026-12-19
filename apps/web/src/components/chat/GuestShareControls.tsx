@@ -24,7 +24,6 @@ import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -41,7 +40,6 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
-import { guestShareDialog } from "./guestShareDialogState";
 
 const NO_THREAD = Atom.make(null);
 const selectGuestShare = (thread: EnvironmentThreadStructure | null) =>
@@ -54,24 +52,13 @@ function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShar
   );
 }
 
-export function GuestShareDialogHost() {
-  const request = useAtomValue(guestShareDialog.atom);
-  if (request === null) return null;
-  const close = () => guestShareDialog.close(request);
-  return (
-    <DialogWindow key={request.id} onWindowClosed={close}>
-      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
-    </DialogWindow>
-  );
-}
-
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
   | { readonly status: "created"; readonly url: string }
   | { readonly status: "failed"; readonly message: string };
 
-function GuestShareDialog({
+export function GuestShareDialog({
   threadRef,
   onClose,
 }: {
