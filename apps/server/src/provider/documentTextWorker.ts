@@ -280,6 +280,7 @@ interface XmlNode {
   mathmlFirstChildSeen?: boolean;
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
   quotedMathmlCell?: boolean;
+  mathmlFenced?: boolean;
   epubBlock?: boolean;
   epubSvg?: boolean;
   epubSvgText?: boolean;
@@ -977,7 +978,7 @@ function formatMathmlExpression(
       let token: XmlNode | undefined = operand;
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
-      if (!fraction && token?.name === "mo") return [operand];
+      if ((!fraction && token?.name === "mo") || token?.mathmlFenced) return [operand];
       // Pandoc follows a function name with an invisible U+2061, as in \sin^2 x.
       const [name, apply, other] = children(operand);
       if (operand.name === "mrow" && name?.name === "mi" && apply?.name === "mo" && !other)
@@ -1028,6 +1029,25 @@ function formatMathmlMultiscripts(node: XmlNode) {
     ...(token?.name === "mo" ? [base] : groupMathOperand(base, token)),
     ...after,
   ];
+}
+
+// MathML 3 fences default to parentheses and commas. The last separator repeats for later arguments.
+function formatMathmlFence(node: XmlNode) {
+  if (node.children.some((child) => typeof child === "string" && child.trim())) return;
+  const fence = (value: string) => value.replace(/[\t\n\r ]+/g, " ").trim();
+  const open = fence(node.attrs.open ?? "(");
+  const close = fence(node.attrs.close ?? ")");
+  const separators = [...(node.attrs.separators ?? ",").replace(/[\t\n\r ]/g, "")];
+  const args = children(node);
+  node.children = open ? [open] : [];
+  for (const [index, argument] of args.entries()) {
+    const separator = index ? separators[Math.min(index - 1, separators.length - 1)] : undefined;
+    if (separator) node.children.push(separator);
+    node.children.push(argument);
+  }
+  if (close) node.children.push(close);
+  if (open || close) node.hasText = true;
+  node.mathmlFenced = Boolean(open && close);
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1822,6 +1842,12 @@ function xml(
     )
       formatMathmlMultiscripts(node);
     if (node.mathmlTablePart === "mtable") formatMathmlTable(node, stack);
+    if (
+      extension === ".epub" &&
+      node.name === "mfenced" &&
+      namespaceOf(tag.name, [...stack, node]) === MATHML_NS
+    )
+      formatMathmlFence(node);
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
