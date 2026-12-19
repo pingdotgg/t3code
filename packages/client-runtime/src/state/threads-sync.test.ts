@@ -57,7 +57,7 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
-import { makeEnvironmentThreadState } from "./environmentThreads.ts";
+import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -317,6 +317,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         range,
       ),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
+    saveLatestPage: (isRead: () => boolean) =>
+      saveLatestThreadPage(THREAD_ID, isRead, { cache, snapshotLoader, historyGap: false }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      ),
     inputs,
     observed,
     latest,
@@ -2185,6 +2189,45 @@ describe("EnvironmentThreads", () => {
       );
       expect(advanced.history.latestLocalTurnOrdinal).toBe(22);
       expect(advanced.history.historyCursor).toBe("wm-cursor");
+    }),
+  );
+
+  it.effect("saves a closed thread's latest page over HTTP without subscribing to it", () =>
+    Effect.gen(function* () {
+      const latestPage: ThreadSnapshotLoadResult = {
+        _tag: "present",
+        snapshot: {
+          snapshotSequence: 11,
+          projection: {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Latest page" },
+          },
+        },
+        history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
+      };
+      const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
+      yield* awaitSubscriptionCount(harness, 1);
+
+      yield* harness.saveLatestPage(() => false);
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      const saved = yield* Ref.get(harness.savedThreads);
+      expect(saved.at(-1)).toMatchObject({
+        snapshotSequence: 11,
+        historyCursor: "opaque-cursor",
+        hasMoreHistory: true,
+        projection: { thread: { title: "Latest page" } },
+      });
+
+      // A reader that opened during the fetch owns the saved copy.
+      yield* harness.saveLatestPage(() => true);
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(saved.length);
+
+      // A server that does not page snapshots would answer with the whole thread.
+      const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
+      yield* awaitSubscriptionCount(unpaged, 1);
+      const loads = yield* Ref.get(unpaged.loaderCalls);
+      yield* unpaged.saveLatestPage(() => false);
+      expect(yield* Ref.get(unpaged.loaderCalls)).toBe(loads);
     }),
   );
 
