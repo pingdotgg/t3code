@@ -1,9 +1,41 @@
 import type { DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { deviceEnvironment } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
+
+type HostStatus = DeviceServiceState["hostStatuses"][string];
+type DismissedFailures = Readonly<Record<string, string>>;
+
+const hostFailureKey = (status: HostStatus | undefined) =>
+  status?.status === "failed" ? (status.detail ?? "") : null;
+
+const dismissalKey = (environmentId: EnvironmentId, hostId: string) =>
+  `${environmentId}\u0000${hostId}`;
+
+export const dismissHostFailure = (
+  dismissed: DismissedFailures,
+  environmentId: EnvironmentId,
+  hostId: string,
+  failure: string,
+): DismissedFailures => ({ ...dismissed, [dismissalKey(environmentId, hostId)]: failure });
+
+// A dismissal hides one failure in one environment; leaving the failed state, a new detail or
+// switching environments shows the card again.
+export function keepDismissedHostFailures(
+  dismissed: DismissedFailures,
+  environmentId: EnvironmentId,
+  statuses: DeviceServiceState["hostStatuses"],
+): DismissedFailures {
+  const kept = Object.entries(statuses).flatMap(([hostId, status]) => {
+    const key = dismissalKey(environmentId, hostId);
+    const failure = hostFailureKey(status);
+    return failure !== null && dismissed[key] === failure ? [[key, failure] as const] : [];
+  });
+  return kept.length === Object.keys(dismissed).length ? dismissed : Object.fromEntries(kept);
+}
 
 export function DeviceHostUpdates({
   state,
@@ -15,6 +47,9 @@ export function DeviceHostUpdates({
   const gt = useGT();
   const retry = useAtomCommand(deviceEnvironment.list);
   const [pending, setPending] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<DismissedFailures>({});
+  const keptDismissed = keepDismissedHostFailures(dismissed, environmentId, state.hostStatuses);
+  if (keptDismissed !== dismissed) setDismissed(keptDismissed);
   if (state.hostStatus === "disabled") return null;
   return (
     <div className="space-y-2">
@@ -22,6 +57,12 @@ export function DeviceHostUpdates({
         const status = state.hostStatuses[host.id];
         if (!status || !["installing", "starting", "failed"].includes(status.status)) return null;
         const failed = status.status === "failed";
+        const failureKey = hostFailureKey(status);
+        if (
+          failureKey !== null &&
+          keptDismissed[dismissalKey(environmentId, host.id)] === failureKey
+        )
+          return null;
         return (
           <div
             key={host.id}
@@ -60,6 +101,20 @@ export function DeviceHostUpdates({
                 }}
               >
                 {pending === host.id ? gt`Retrying…` : gt`Retry`}
+              </Button>
+            ) : null}
+            {failureKey !== null ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Dismiss device error`}
+                onClick={() =>
+                  setDismissed(
+                    dismissHostFailure(keptDismissed, environmentId, host.id, failureKey),
+                  )
+                }
+              >
+                <X />
               </Button>
             ) : null}
           </div>
