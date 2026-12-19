@@ -90,10 +90,18 @@ export const renderCliShim = (input: {
     ...header,
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
+    // A killed launcher can leave an extraction behind, so use the install's own scratch
+    // directory even when the caller's temporary directory is on a RAM-backed filesystem.
+    'scratch="$home/scratch/tmp"',
+    // A caller such as sudo must not leave scratch directories owned by a different user.
+    'owner=$(stat -Lc %u -- "$0" 2>/dev/null || stat -Lf %u "$0" 2>/dev/null)',
+    'if [ "$(id -u)" != "$owner" ]; then scratch=/var/tmp; fi',
+    '(umask 077; mkdir -p -- "$scratch") || exit 1',
+    'scratch=$(CDPATH= cd -- "$scratch" && pwd -P) || exit 1',
+    'work=$(mktemp -d "$scratch/t3-cli-appimage.XXXXXXXXXX") || exit 1',
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
     // running server, and ignoring TERM survives a stop sent to every process (systemd's default).
     // Without setsid the extract fallback runs.
-    "work=$(mktemp -d) || exit 1",
     "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
@@ -126,11 +134,21 @@ export const renderCliShim = (input: {
     "  mount=",
     "  sleep 0.05",
     "done",
+    // Hold the directory lock without replacing a descriptor inherited by the CLI.
+    "lockWork=",
+    "runFromWork() {",
+    '  if [ -n "$lockWork" ]; then',
+    '    exec flock -n -F "$work" "$@"',
+    "  fi",
+    '  exec "$@"',
+    "}",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
     '  wait "$mounter" 2>/dev/null',
     "  mounter=",
-    '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
+    // Probe the optional lock before launching anything that could have side effects.
+    '  if flock -n -F "$work" true 2>/dev/null; then lockWork=1; fi',
+    '  (cd "$work" && runFromWork "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
@@ -144,7 +162,7 @@ export const renderCliShim = (input: {
     `trap 'if [ -n "$cli" ]; then kill -TERM "$cli" 2>/dev/null; else pending=TERM; fi' TERM`,
     `trap 'if [ -n "$cli" ]; then kill -HUP "$cli" 2>/dev/null; else pending=HUP; fi' HUP`,
     "trap '' INT",
-    `${run("$mount")} <&9 9<&- &`,
+    `runFromWork ${run("$mount")} <&9 9<&- &`,
     "cli=$!",
     '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
     "exec 9<&-",
@@ -161,7 +179,7 @@ export const renderCliShim = (input: {
 };
 
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
-  environment.path.join(
+  environment.path.resolve(
     environment.baseDir,
     "bin",
     environment.platform === "win32" ? "t3.cmd" : "t3",
@@ -185,7 +203,7 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
-  const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
+  const content = renderCliShim({ target, shimPath, t3Home: path.resolve(environment.baseDir) });
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
