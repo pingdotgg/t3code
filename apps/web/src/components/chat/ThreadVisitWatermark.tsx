@@ -62,9 +62,13 @@ function threadVisitTrackerFor(view: Window): WindowVisitTracker {
     Atom.make(false).pipe(Atom.withLabel(`thread-visit-mounted:${key}`)),
   );
   const viewingByThread = Atom.family((key: string) =>
-    Atom.make((get) => get(documentViewedAtom) && get(mountedAtom(key))).pipe(
-      Atom.withLabel(`thread-visit-viewing:${key}`),
-    ),
+    Atom.make((get) => {
+      // Read both parents unconditionally so blur does not short-circuit and drop
+      // the mountedAtom dependency (which would reset it to false on GC).
+      const mounted = get(mountedAtom(key));
+      const viewed = get(documentViewedAtom);
+      return mounted && viewed;
+    }).pipe(Atom.withLabel(`thread-visit-viewing:${key}`)),
   );
   const tracker = createThreadVisitTracker({
     threadOpens,

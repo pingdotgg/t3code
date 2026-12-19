@@ -152,8 +152,10 @@ describe("sidebar coordinators", () => {
     expect(result.byProject.get("demo")).toEqual({
       latest,
       threads: [old, latest],
-      statusDot: "attention",
     });
+    expect(resolveCoordinatorThreadsStatusDot(result.byProject.get("demo")?.threads ?? [])).toBe(
+      "attention",
+    );
   });
   it("only enables an empty project with a binding or an enabled coordinator provider", () => {
     const entry = {
@@ -179,15 +181,19 @@ describe("sidebar coordinators", () => {
       },
     });
     expect(
-      sidebarCoordinators([group], [lead], {}, providers).byProject.get("demo")?.statusDot,
+      resolveCoordinatorThreadsStatusDot(
+        sidebarCoordinators([group], [lead], {}, providers).byProject.get("demo")?.threads ?? [],
+      ),
     ).toBe("failed");
     expect(
-      sidebarCoordinators(
-        [group],
-        [{ ...lead, hasPendingUserInput: true }],
-        {},
-        providers,
-      ).byProject.get("demo")?.statusDot,
+      resolveCoordinatorThreadsStatusDot(
+        sidebarCoordinators(
+          [group],
+          [{ ...lead, hasPendingUserInput: true }],
+          {},
+          providers,
+        ).byProject.get("demo")?.threads ?? [],
+      ),
     ).toBe("attention");
   });
 
@@ -358,17 +364,16 @@ describe("sidebar coordinators", () => {
         planReadyCoordinator,
       ]),
     ).toBe("attention");
-    expect(
-      sidebarCoordinators(
-        [multiEnvGroup],
-        [unreadCoordinator, remoteWorking],
-        {},
-        new Map(),
-      ).byProject.get("demo"),
-    ).toMatchObject({
+    const multiEnvCoordinator = sidebarCoordinators(
+      [multiEnvGroup],
+      [unreadCoordinator, remoteWorking],
+      {},
+      new Map(),
+    ).byProject.get("demo");
+    expect(multiEnvCoordinator).toMatchObject({
       threads: [unreadCoordinator, remoteWorking],
-      statusDot: "working",
     });
+    expect(resolveCoordinatorThreadsStatusDot(multiEnvCoordinator?.threads ?? [])).toBe("working");
   });
 });
 

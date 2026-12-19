@@ -495,7 +495,6 @@ export function resolveCoordinatorBindingForEntry(input: {
 export interface SidebarCoordinator {
   latest: EnvironmentThreadShell | null;
   threads: EnvironmentThreadShell[];
-  statusDot: SidebarSectionStatusDot;
 }
 
 export function resolveCoordinatorThreadStatusDot(
@@ -503,7 +502,6 @@ export function resolveCoordinatorThreadStatusDot(
   options?: {
     readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
     readonly activeCoordinatorThreadKey?: string | null | undefined;
-    readonly provider?: Pick<ProviderInstanceEntry, "instanceId" | "displayName"> | undefined;
   },
 ): SidebarSectionStatusDot {
   const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -511,7 +509,7 @@ export function resolveCoordinatorThreadStatusDot(
     thread.lastVisitedAt,
     options?.localLastVisitedAtById?.[threadKey],
   );
-  const effectiveRuntime = coordinatorRowRuntime(thread, true, options?.provider);
+  const effectiveRuntime = coordinatorRowRuntime(thread, true, undefined);
   const effectiveThread = {
     ...thread,
     runtime: effectiveRuntime,
@@ -554,20 +552,15 @@ export function resolveCoordinatorThreadsStatusDot(
   options?: {
     readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
     readonly activeCoordinatorThreadKey?: string | null | undefined;
-    readonly providerEntriesByEnvironment?: CoordinatorProviderLookup | undefined;
   },
 ): SidebarSectionStatusDot {
   let dot: SidebarSectionStatusDot = null;
   for (const thread of threads) {
-    const provider = options?.providerEntriesByEnvironment
-      ?.get(thread.environmentId)
-      ?.get(thread.modelSelection.instanceId);
     dot = mergeSidebarSectionStatusDot(
       dot,
       resolveCoordinatorThreadStatusDot(thread, {
         localLastVisitedAtById: options?.localLastVisitedAtById,
         activeCoordinatorThreadKey: options?.activeCoordinatorThreadKey,
-        provider,
       }),
     );
     if (dot === "attention") return "attention";
@@ -583,10 +576,6 @@ export function sidebarCoordinators(
   threads: readonly EnvironmentThreadShell[],
   bindings: Readonly<Record<string, StoredCoordinatorBinding>>,
   providers: CoordinatorProviders,
-  options?: {
-    readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
-    readonly activeCoordinatorThreadKey?: string | null | undefined;
-  },
 ) {
   const enabledEnvironments = new Set<string>();
   for (const [id, entries] of providers) {
@@ -603,7 +592,7 @@ export function sidebarCoordinators(
     }
     const primary = group.memberProjectRefs[0];
     if (bindings[group.projectKey] || (primary && enabledEnvironments.has(primary.environmentId))) {
-      byProject.set(group.projectKey, { latest: null, threads: [], statusDot: null });
+      byProject.set(group.projectKey, { latest: null, threads: [] });
     }
   }
   const hidden: EnvironmentThreadShell[] = [];
@@ -611,18 +600,9 @@ export function sidebarCoordinators(
     const key = keys.get(`${thread.environmentId}:${thread.projectId}`);
     if (!key || !isCoordinatorRoot(thread, bindings[key], providers)) return true;
     hidden.push(thread);
-    const project = byProject.get(key) ?? { latest: null, threads: [], statusDot: null };
+    const project = byProject.get(key) ?? { latest: null, threads: [] };
     if (!project.latest || thread.updatedAt > project.latest.updatedAt) project.latest = thread;
     project.threads.push(thread);
-    const provider = providers.get(thread.environmentId)?.get(thread.modelSelection.instanceId);
-    project.statusDot = mergeSidebarSectionStatusDot(
-      project.statusDot,
-      resolveCoordinatorThreadStatusDot(thread, {
-        localLastVisitedAtById: options?.localLastVisitedAtById,
-        activeCoordinatorThreadKey: options?.activeCoordinatorThreadKey,
-        provider,
-      }),
-    );
     byProject.set(key, project);
     return false;
   });

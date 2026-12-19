@@ -298,7 +298,9 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { getDocumentActivity, subscribeDocumentActivity } from "../lib/documentActivity";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -565,6 +567,18 @@ function routeThreadOnly(
   if (routeThreadKey === null) return EMPTY_THREADS;
   const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+}
+
+function useDocumentViewed(): boolean {
+  const view = useOwnerWindow();
+  return useSyncExternalStore(
+    (onStoreChange) => subscribeDocumentActivity(onStoreChange, view),
+    () => {
+      const activity = getDocumentActivity(view);
+      return activity.visible && activity.focused;
+    },
+    () => true,
+  );
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
@@ -1168,7 +1182,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
+  const documentViewed = useDocumentViewed();
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -1437,11 +1452,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           providerEntriesByEnvironment,
         })
       : null;
-  const activeCoordinatorThreadKey = activeCoordinatorThread
+  const hubCoordinatorThreadKey = activeCoordinatorThread
     ? scopedThreadKey(
         scopeThreadRef(activeCoordinatorThread.environmentId, activeCoordinatorThread.id),
       )
     : null;
+  const routeCoordinatorThreadKey =
+    routeThreadKey !== null &&
+    coordinators.hidden.some(
+      (thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
+    )
+      ? routeThreadKey
+      : null;
+  // Only suppress unread dots while this window is visible, focused, and not covered by a modal.
+  const activeCoordinatorThreadKey =
+    documentViewed && !modalOpen ? (hubCoordinatorThreadKey ?? routeCoordinatorThreadKey) : null;
   const openProjectCoordinatorHub = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
     if (isMobile) {
       setOpenMobile(false);
@@ -4801,11 +4827,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 coordinators.byProject.get(folder.group.projectKey)?.threads ??
                                 EMPTY_THREADS
                               }
-                              activeCoordinatorThreadKey={
-                                activeCoordinatorProjectKey === folder.group.projectKey
-                                  ? activeCoordinatorThreadKey
-                                  : null
-                              }
+                              activeCoordinatorThreadKey={activeCoordinatorThreadKey}
                               {...(hasCoordinator
                                 ? { onOpenCoordinatorHub: enterCoordinator }
                                 : {})}
