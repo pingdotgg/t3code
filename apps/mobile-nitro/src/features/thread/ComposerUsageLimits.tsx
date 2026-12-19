@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type {
@@ -11,6 +12,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -20,6 +22,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -158,7 +161,13 @@ function AccountLimits(props: {
         </Text>
         {instanceLabel !== driverLabel ? <InstanceLabel value={instanceLabel} /> : null}
         {account.plan ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={14}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {`· ${account.plan}`}
           </Text>
         ) : null}
@@ -194,7 +203,7 @@ function InstanceLabel(props: { readonly value: string }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
   const label = (
-    <Text fontSize={12} color={theme.tertiary} numberOfLines={1}>
+    <Text fontSize={12} color={theme.tertiary} numberOfLines={1} iosRenderer="label">
       {`· ${!props.value.includes("@") || revealed ? props.value : "••••••@••••••"}`}
     </Text>
   );
@@ -212,13 +221,19 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
   const remaining = remainingPercent(window);
-  const tick = paceTickFraction(paceRemainingPercent(window, now));
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const timeLeft = paceRemainingPercent(window, now);
+  const tick = paceTickFraction(
+    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+  );
   const pace = paceOf(window, now);
   const resetsIn = resetLabels(window, now, m)?.full;
-  const fill = remaining <= 10 ? theme.danger : remaining <= 30 ? theme.warning : props.color;
+  // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
+  const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
@@ -226,7 +241,7 @@ function WindowRow(props: {
           {window.label}
         </Text>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {m(msg`${{ remaining }}% left`)}
+          {showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ remaining }}% left`)}
         </Text>
       </View>
       <View layout={{ height: 12, justifyContent: "center" }}>
@@ -234,8 +249,8 @@ function WindowRow(props: {
           layout={{ height: 6, flexDirection: "row", overflow: "hidden" }}
           style={{ background: theme.subtle, cornerRadius: 3 }}
         >
-          <View layout={{ flex: remaining }} style={{ background: fill, cornerRadius: 3 }} />
-          <View layout={{ flex: 100 - remaining }} />
+          <View layout={{ flex: displayed }} style={{ background: fill, cornerRadius: 3 }} />
+          <View layout={{ flex: 100 - displayed }} />
         </View>
         {tick === null ? null : (
           <View

@@ -147,19 +147,15 @@ export function WorktreeBaseBranchPicker({
   const statusText = !cwd
     ? gt`Choose a project to list its branches.`
     : (branches.error ??
-      (branches.isLoadingFirstPage
-        ? gt`Loading refs...`
-        : branches.isFetchingNextPage
-          ? gt`Loading more refs...`
-          : hasNextPage
-            ? gt`${plural(
-                { total },
-                {
-                  one: part`Showing ${{ shown }} of ${{ total }} refs`,
-                  other: part`Showing ${{ shown }} of ${{ total }} refs`,
-                },
-              )}`
-            : null));
+      (hasNextPage
+        ? gt`${plural(
+            { total },
+            {
+              one: part`Showing ${{ shown }} of ${{ total }} refs`,
+              other: part`Showing ${{ shown }} of ${{ total }} refs`,
+            },
+          )}`
+        : null));
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");

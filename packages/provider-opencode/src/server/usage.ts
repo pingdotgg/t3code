@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses nanosecond stat timestamps (mtimeNs/ctimeNs) for reliable snapshot caching.
 import * as NodeFSP from "node:fs/promises";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -14,6 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
@@ -40,6 +41,21 @@ function text(value: unknown): string {
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+// Free gateway models whose IDs lack the usual `-free` suffix.
+const FREE_GATEWAY_MODELS = new Set(["opencode/big-pickle", "opencode-go/beam-contributor"]);
+// LiteLLM lists NVIDIA's vendor-namespaced IDs (z-ai/glm-5.3-flash) unpriced, so they take the
+// model maker's own rate; bare names are ambiguous across resellers.
+const NVIDIA_MAKER_PREFIXES = new Map([
+  ["minimaxai", "minimax"],
+  ["moonshotai", "moonshot"],
+  ["z-ai", "zai"],
+]);
+
+function nvidiaRateModel(model: string): string | undefined {
+  const slash = model.indexOf("/");
+  const maker = NVIDIA_MAKER_PREFIXES.get(model.slice(0, slash));
+  return slash === -1 || maker === undefined ? undefined : `${maker}${model.slice(slash)}`;
+}
 
 function parseOpenCodeMessage(
   source: string,
@@ -76,12 +92,20 @@ function parseOpenCodeMessage(
   const id = fallback.id || text(message.id);
   const cost = message.cost;
   const prefix = LITELLM_PREFIXES.get(providerId);
-  const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
+  const rateModel =
+    prefix !== undefined && !model.includes("/")
+      ? `${prefix}/${model}`
+      : providerId === "nvidia"
+        ? nvidiaRateModel(model)
+        : undefined;
+  const free =
+    OPENCODE_GATEWAYS.has(providerId) &&
+    (model.endsWith("-free") || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
   return {
     provider: "opencode",
     timestampMs,
     model,
-    ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
+    ...(rateModel ? { rateModel } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
     // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
@@ -102,6 +126,7 @@ export interface OpenCodeUsageReadResult {
 }
 
 interface CachedRow {
+  readonly id: unknown;
   readonly updated: unknown;
   readonly size: unknown;
   readonly created: unknown;
@@ -124,7 +149,7 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_CACHE_VERSION = 3 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
@@ -402,18 +427,6 @@ const preciseStat = (target: string) =>
 const isNotFound = (cause: PlatformError.PlatformError) => cause.reason._tag === "NotFound";
 const MESSAGE_PAGE_SIZE = 64;
 
-const isSymbolicLink = Effect.fnUntraced(function* (path: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* Effect.isSuccess(fileSystem.readLink(path));
-});
-
-const entryInfo = Effect.fn("entryInfo")(function* (path: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  if (yield* isSymbolicLink(path))
-    return { type: "SymbolicLink" as const, mtime: Option.none<Date>() };
-  return yield* fileSystem.stat(path);
-});
-
 const LEGACY_STAT_CONCURRENCY = 4;
 
 // Batch stats so huge directories do not stay in memory.
@@ -451,7 +464,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       Effect.filter(
         names.filter((name) => OPENCODE_DB_NAME_PATTERN.test(name)),
         (name) =>
-          entryInfo(path.join(root, name)).pipe(
+          fileSystem.lstat(path.join(root, name)).pipe(
             Effect.map((info) => info.type === "File"),
             Effect.catchTags({
               PlatformError: (cause) =>
@@ -483,13 +496,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         onNone: () => "none",
         onSome: (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
       });
-    // A replaced or restored database can repeat rowids and change markers, so every key includes
-    // the main file; WAL commits leave it alone until a checkpoint.
+    // Size and times of the main file change at every WAL checkpoint, so only the snapshot keys on
+    // them; rows key on the file's identity and match their message id, as VACUUM renumbers rowids.
     const identity = Option.match(main!, {
       onNone: () => "none",
-      onSome: (stat) => `${stat.dev}:${stat.ino}:${stat.birthtimeNs}/${stamp(main!)}`,
+      onSome: (stat) => `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
     });
-    const fullStamp = `${identity}/${stamp(wal!)}`;
+    const fullStamp = `${identity}/${stamp(main!)}/${stamp(wal!)}`;
     const cachedSnapshot = dbSnapshotCache.get(file.path);
     if (
       cachedSnapshot !== undefined &&
@@ -586,7 +599,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const lineage =
           table === "session_message" && forks.size > 0 && columns.has("seq") ? "seq" : "NULL";
         // Without time_updated an in-place edit can keep the length, so any database write counts.
-        const version = updated === "NULL" ? `${identity}/${stamp(wal!)}` : identity;
+        const version = updated === "NULL" ? fullStamp : identity;
         // OpenCode 2 records a compaction request's spend on its compaction message.
         const predicates =
           table === "session_message" ? ["type IN ('assistant', 'compaction')"] : [];
@@ -595,12 +608,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         // bodies; octet_length comes from the record header.
         const listed = (yield* sql.unsafe<{
           readonly row_id: number;
+          readonly id: unknown;
           readonly updated: unknown;
           readonly size: unknown;
           readonly created: unknown;
           readonly seq: unknown;
         }>(
-          `SELECT rowid AS row_id, ${updated} AS updated, octet_length(data) AS size,
+          `SELECT rowid AS row_id, id, ${updated} AS updated, octet_length(data) AS size,
              ${timestamp} AS created, ${lineage} AS seq
            FROM ${table}
            ${predicates.length ? `WHERE ${predicates.join(" AND ")}` : ""}`,
@@ -614,7 +628,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const misses: typeof listed = [];
         for (const row of listed) {
           const hit = reusable?.get(row.row_id);
-          if (hit && hit.updated === row.updated && hit.size === row.size)
+          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id)
             cached.set(row.row_id, hit);
           else misses.push(row);
         }
@@ -659,6 +673,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
           for (const row of page) {
             cached.set(row.row_id, {
+              id: row.id,
               updated: row.updated,
               size: row.size,
               created: row.created,
@@ -687,10 +702,12 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }
     }).pipe(
       (read) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(read)),
-      // Run the scan on a reader worker so large databases do not block the server's event loop.
       NodeSqliteClient.readOnly,
       Effect.provide(
-        NodeSqliteClient.layer({ filename: file.path, readonly: true, readerWorker: true }),
+        // This scan needs one connection. Open it and run its transaction on the same worker.
+        NodeSqliteClient.layer({ filename: file.path, readonly: true, writerWorker: true }).pipe(
+          Layer.catch(() => NodeSqliteClient.layer({ filename: file.path, readonly: true })),
+        ),
       ),
       Effect.catchTags({
         SqlError: () => {
@@ -715,34 +732,35 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   while (directories.length > 0) {
     const directory = directories.pop()!;
     yield* Effect.gen(function* () {
-      const names = yield* fileSystem.readDirectory(directory);
-      for (let start = 0; start < names.length; start += LEGACY_STAT_BATCH) {
-        const batch = names.slice(start, start + LEGACY_STAT_BATCH);
-        const entries = batch.map((name) => path.join(directory, name));
-        // stat follows symlinks; avoid expensive readLink failures unless link identity matters.
+      const entries = yield* fileSystem.readDirectoryEntries(directory);
+      for (let start = 0; start < entries.length; start += LEGACY_STAT_BATCH) {
+        const batch = entries.slice(start, start + LEGACY_STAT_BATCH).filter(({ name, type }) => {
+          if (type === "Directory") {
+            directories.push(path.join(directory, name));
+            return false;
+          }
+          if (type === "Unknown") return true;
+          if (type !== "File" || !name.endsWith(".json")) return false;
+          return !found || !seen.has(`opencode:${name.slice(0, -5)}`);
+        });
+        // Only message files need a modification time. Never follow links in the legacy tree.
         const infos = yield* Effect.forEach(
-          entries,
-          (entry) =>
-            fileSystem.stat(entry).pipe(
+          batch,
+          ({ name }) =>
+            fileSystem.lstat(path.join(directory, name)).pipe(
               Effect.catchTags({
                 PlatformError: (cause) =>
-                  isNotFound(cause)
-                    ? Effect.succeed(null)
-                    : isSymbolicLink(entry).pipe(
-                        Effect.flatMap((link) =>
-                          link ? Effect.succeed(null) : Effect.fail(cause),
-                        ),
-                      ),
+                  isNotFound(cause) ? Effect.succeed(null) : Effect.fail(cause),
               }),
               Effect.exit,
             ),
           { concurrency: LEGACY_STAT_CONCURRENCY },
         );
-        for (const [index, name] of batch.entries()) {
-          const entry = entries[index]!;
+        for (const [index, { name }] of batch.entries()) {
+          const entry = path.join(directory, name);
           const info = yield* infos[index]!;
           if (info?.type === "Directory") {
-            if (!(yield* isSymbolicLink(entry))) directories.push(entry);
+            directories.push(entry);
           } else if (info?.type === "File" && name.endsWith(".json")) {
             const id = name.slice(0, -5);
             // Messages cannot postdate file mtime; older files hold no in-window usage.
@@ -750,7 +768,6 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               seen.has(`opencode:${id}`) ||
               Option.exists(info.mtime, (mtime) => mtime.getTime() < sinceMs);
             if (found && skip) continue;
-            if (yield* isSymbolicLink(entry)) continue;
             found = true;
             if (skip) continue;
             const file = { path: entry, records: [] as UsageRecord[] };

@@ -73,7 +73,13 @@ export function toggleSettingsScopeEnvironment(
   availableTargets: ReadonlyArray<SettingsTarget>,
 ): void {
   const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
-  const next = toggleSettingsEnvironment(current, availableTargets, environmentId);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const next = toggleSettingsEnvironment(
+    current,
+    availableTargets,
+    environmentId,
+    Array.from(presentations.values(), (presentation) => presentation.entry.target),
+  );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
   appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }
@@ -158,6 +164,7 @@ export function useSettingsEnvironmentMenu(): {
     readonly onSelect: (id: string) => void;
   } | null;
   readonly noServerTargets: boolean;
+  readonly hasAgentFeedback: boolean;
 } {
   const m = useMessages();
   const {
@@ -175,7 +182,11 @@ export function useSettingsEnvironmentMenu(): {
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
 
-  if (availableTargets.length >= 2) {
+  // A selection whose environments are all gone keeps the menu so the user can pick a remaining one.
+  if (
+    availableTargets.length >= 2 ||
+    (availableTargets.length > 0 && selectedTargets.length === 0)
+  ) {
     items.push({
       id: "env:all",
       title: m(msg("All environments")),
@@ -211,6 +222,9 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
+    hasAgentFeedback:
+      selectedProjectKey === null &&
+      selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
     filters:
       items.length === 0
         ? null

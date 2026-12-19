@@ -1,3 +1,4 @@
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type {
   ChatAttachment,
   MessageId,
@@ -25,7 +26,6 @@ import {
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
-import { m } from "../i18n/messages";
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
@@ -144,8 +144,8 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   setThreadComposerError(
     threadKey,
     recovery === "kept"
-      ? m(msg("That message already started. Your edit is back in the composer."))
-      : m(msg("That message already started, so the edit was discarded.")),
+      ? msg("That message already started. Your edit is back in the composer.")
+      : msg("That message already started, so the edit was discarded."),
   );
 }
 
@@ -162,20 +162,22 @@ export function beginQueuedRunEdit(
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const originalText = restoreTrailingTokenSpace(
-    stripAttachmentOnlyBootstrapPrompt(edit.originalText),
-    (text) => [
-      ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-      ...collectComposerModelMentions(text).filter((mention) =>
-        /\s/u.test(text[mention.end] ?? ""),
-      ),
-    ],
-  );
+  const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
+  const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
+  const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
+    ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+    ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
+  ]);
   clearComposerDraft(draftKey);
   setComposerDraftText(draftKey, originalText);
   if (edit.modelSelection && !edit.followsThreadSelection)
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
-  setComposerDraftContext(draftKey, edit.context);
+  setComposerDraftContext(
+    draftKey,
+    withoutVoice === draftText
+      ? edit.context
+      : referencedComposerContext(originalText, edit.context),
+  );
   queuedRunEdits.begin(
     threadKey,
     { ...edit, originalText },
@@ -263,17 +265,18 @@ export function resolveQueuedEditPayload(input: {
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: undefined };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
-  const records = rebound.records.filter(
+  const records = (rebound?.records ?? []).filter(
     (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
   );
+  // An omitted context keeps the message's old records, so clearing the last one is sent explicitly.
+  const clearsRecords = records.length === 0 && (input.edit.context?.records.length ?? 0) > 0;
   return {
     attachments,
-    context: records.length > 0 ? { version: 1, records } : undefined,
+    context: records.length > 0 || clearsRecords ? { version: 1, records } : undefined,
   };
 }
