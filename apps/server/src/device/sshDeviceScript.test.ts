@@ -268,8 +268,12 @@ it.effect("agent tools start below T3 folders that group or others could write",
         const t3 = NodePath.join(home, ".t3");
         const device = NodePath.join(t3, "device");
         const state = NodePath.join(device, "hosts/owner");
-        // The hosts folder lives elsewhere, as when device data is moved to another disk.
-        const linkedHosts = NodePath.join(home, "elsewhere");
+        // The device folder lives elsewhere, as when device data is moved to shared storage.
+        const hosts = NodePath.join(device, "hosts");
+        await NodeFSP.mkdir(NodePath.join(home, "elsewhere"));
+        await NodeFSP.chmod(NodePath.join(home, "elsewhere"), 0o755);
+        await NodeFSP.mkdir(t3);
+        await NodeFSP.symlink(NodePath.join(home, "elsewhere"), device);
         const tool = async (name: string, version: string, entry: string, source: string) => {
           const install = NodePath.join(device, "tools", `${name}@${version}`);
           const file = NodePath.join(install, "node_modules", name, entry);
@@ -331,22 +335,20 @@ if (args[0] === "serve") {
   }
 }`,
         );
-        await NodeFSP.mkdir(NodePath.join(linkedHosts, "owner"), { recursive: true, mode: 0o700 });
-        await NodeFSP.symlink(linkedHosts, NodePath.join(device, "hosts"));
+        await NodeFSP.mkdir(state, { recursive: true, mode: 0o700 });
         await NodeFSP.chmod(t3, 0o775);
-        await NodeFSP.chmod(device, 0o777);
-        await NodeFSP.chmod(linkedHosts, 0o775);
+        await NodeFSP.chmod(hosts, 0o775);
 
-        // A link's target is not T3's to change, so the user is told what agent-device refused.
+        // Nothing reached through a link is T3's to change, so the user is told what agent-device refused.
         const refused = run("agent-start");
         expect(refused.status).toBe(1);
-        expect(await mode(linkedHosts)).toBe(0o775);
+        expect(await mode(hosts)).toBe(0o775);
         const failure = {
           reason: "state_directory_unsafe",
           stateDir: state,
           exitCode: 1,
           problem: "group-or-other-writable-ancestor",
-          component: NodePath.join(device, "hosts"),
+          component: hosts,
         };
         // Lines the bootstrap did not write, such as a login banner, are passed over.
         const banner = `t3-agent-start-failed ${JSON.stringify({ ...failure, component: "x".repeat(2000) })}`;
@@ -365,7 +367,7 @@ if (args[0] === "serve") {
         expect(agentStartFailure(`${banner}\nnpm error code E401\n`)).toBeUndefined();
 
         // A lock left by an older CLI is named, not reported as a bare exit.
-        await NodeFSP.chmod(linkedHosts, 0o755);
+        await NodeFSP.chmod(hosts, 0o755);
         await NodeFSP.writeFile(NodePath.join(state, "daemon.lock"), "");
         expect(shown(run("agent-start").stderr)).toBe(
           `Agent tools failed to start (exit code 1). Daemon registration ownership could not be verified: daemon.lock is not a directory. Inspect daemon.lock and daemon diagnostics in ${state}. Stop older clients and daemons with their original CLI before manually repairing retained state.`,
@@ -375,7 +377,7 @@ if (args[0] === "serve") {
         const started = run("agent-start");
         expect(started.stderr).toBe("");
         expect(JSON.parse(started.stdout).daemonPort).toBeGreaterThan(0);
-        expect([await mode(t3), await mode(device), await mode(linkedHosts)]).toEqual([
+        expect([await mode(t3), await mode(device), await mode(hosts)]).toEqual([
           0o755, 0o755, 0o755,
         ]);
 

@@ -86,11 +86,12 @@ const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
 // agent-device refuses a state directory below one that group or others can write, and mkdir
 // leaves existing directories as they are. Only real directories of this user inside ~/.t3 lose
-// those bits. Links, sticky directories and everything above stay for agent-device to judge.
+// those bits. A link, anything reached through one, sticky directories and everything above stay
+// for agent-device to judge.
 const closeStateAncestors = () => {
   for (const dir of [path.dirname(root), root, path.dirname(state)]) {
     let fd;
-    try { fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); } catch { continue; }
+    try { fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); } catch { return; }
     try {
       const info = fs.fstatSync(fd);
       if (info.uid === process.getuid() && (info.mode & 0o022) && !(info.mode & 0o1000)) fs.fchmodSync(fd, info.mode & 0o7755);
