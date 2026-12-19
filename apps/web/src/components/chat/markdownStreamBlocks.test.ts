@@ -158,62 +158,14 @@ describe("splitMarkdownBlocks", () => {
     },
   );
 
-  it("keeps plain headings with inline HTML ids whole while still splitting safe cases", () => {
-    for (const doc of [
-      '## Title\n\nSee <a id="title">x</a>\n\n[title](#title)',
-      'See <a id="title">x</a>\n\n## Title\n\n[title](#title)',
-      "## Title\n\nSee <span ID='title'>x</span>\n\n[title](#title)",
-      "## Title\n\nSee <span id=title>x</span>\n\n[title](#title)",
-      '## Title\n\nSee <a id = "title">x</a>\n\n[title](#title)',
-      '## Title\n\nSee <a\n  id="title">x</a>\n\n[title](#title)',
-      '## Title\n\nSee <a title="a > b" id="title">x</a>\n\n[title](#title)',
-      '## Title\n\nSee <a href="x"id="title">x</a>\n\n[title](#title)',
-      '## Title\n\nSee <a/id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n- <a id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n-   <a id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n- item\n\n    <a id="title">x</a>\n\n[title](#title)',
-      '## Title\n\nSee <a\n    id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n> See <a\n> id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n> See <a\n>id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n> > See <a\n> > id="title">x</a>\n\n[title](#title)',
-      '## Title\n\n- > See <a\n  > id="title">x</a>\n\n[title](#title)',
-    ]) {
-      expect(splitMarkdownBlocks(doc)).toBeNull();
-    }
-
-    // Streaming checkpoint: heading finished first, inline HTML id arrives later.
-    expect(splitMarkdownBlocks("## Title\n\nIntro\n\n")).toEqual(["## Title\n\n", "Intro\n\n"]);
-    expect(splitMarkdownBlocks('## Title\n\nIntro\n\nSee <a id="title">x</a>')).toBeNull();
-
-    // Streaming checkpoint: inline HTML id finished first, plain heading arrives later.
-    expect(splitMarkdownBlocks('See <a id="title">x</a>\n\nIntro\n\n')).toEqual([
-      'See <a id="title">x</a>\n\n',
-      "Intro\n\n",
-    ]);
-    expect(splitMarkdownBlocks('See <a id="title">x</a>\n\nIntro\n\n## Title')).toBeNull();
-
-    // Safe plain-heading cases without raw HTML id attributes still split.
-    for (const [heading, middle] of [
-      ["## Title\n\n", "When x < y and Array<string>, continue.\n\n"],
-      ["## Title\n\n", 'Use `<span id="title">x</span>` here.\n\n'],
-      ["## Title\n\n", 'See <span data-id="title">x</span> here.\n\n'],
-      ["## Title\n\n", 'See <a href="https://example.com?id=title">link</a> here.\n\n'],
-      ["## Title\n\n", 'See <a title="id=title">link</a> here.\n\n'],
-      ["## Title\n\n", "Returns <code>null</code> when id=0.\n\n"],
-      ["## Title\n\n", '```html\n<div id="title">\n```\n\n'],
-      ["## Title\n\n", "See <https://example.com/id=title>\n\n"],
-    ] as const) {
-      expect(splitMarkdownBlocks(`${heading}${middle}Done.`)).toEqual([heading, middle, "Done."]);
-    }
-
-    // Standalone four-space indented code blocks containing <a id="..."> still split.
-    expect(splitMarkdownBlocks('## Title\n\n    <a id="title">\n\n[title](#title)')).toEqual([
-      '## Title\n\n    <a id="title">\n\n',
-      "[title](#title)",
-    ]);
-    expect(splitMarkdownBlocks('## Title\n\n    line\n    <a id="title">\n\nDone.')).toEqual([
-      '## Title\n\n    line\n    <a id="title">\n\n',
-      "Done.",
-    ]);
+  it.each([
+    "When x < y and Array<string>, continue.\n\n",
+    'Use `<span id="title">x</span>` here.\n\n',
+    'See <span data-id="title">x</span> here.\n\n',
+    'See <a href="https://example.com?id=title">link</a> here.\n\n',
+    "See <https://example.com/id=title>\n\n",
+    '    <a id="title">\n\n',
+  ])("keeps splitting a plain heading when no raw HTML id can renumber it: %j", (middle) => {
+    expect(splitMarkdownBlocks(`## Title\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
   });
 });

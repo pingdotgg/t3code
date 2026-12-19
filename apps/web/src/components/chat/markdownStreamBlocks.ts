@@ -30,6 +30,7 @@ const SETEXT_UNDERLINE_PATTERN =
 const HTML_ID_PATTERN =
   /<[a-z][a-z0-9-]*[\t\n\f\r /](?:"[^"]*"|'[^']*'|[^<>"'])*(?<=[\t\n\f\r "'/])id[\t\n\f\r ]*=/i;
 const HTML_ID_ATTR = /(?:^|[\t\f\r "'/>])id[\t\n\f\r ]*=/i;
+const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
 
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
@@ -134,7 +135,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
 
   const getClonedHeadingKeys = (): Set<string> | null => headingKeys;
   const hasHtmlId = (value: string) =>
-    HTML_ID_PATTERN.test(stripCodeSpans(value).replace(/^(?:[ \t]*>)+/gm, ""));
+    HTML_ID_PATTERN.test(stripCodeSpans(value).replace(QUOTE_MARKERS_PATTERN, ""));
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
@@ -189,7 +190,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         const rest = source.slice(lineStart);
         if (HTML_BLOCK_PATTERN.test(rest) || UNCLOSED_HTML_PATTERN.test(rest)) return null;
         mayHaveHtml ||= rest.includes("<");
-        mayHaveHtmlId ||= HTML_ID_PATTERN.test(rest.replace(/^(?:[ \t]*>)+/gm, ""));
+        mayHaveHtmlId ||= HTML_ID_PATTERN.test(rest.replace(QUOTE_MARKERS_PATTERN, ""));
         for (const restLine of rest.split("\n")) {
           if (headingNeedsWholeDocument(restLine)) return null;
         }
