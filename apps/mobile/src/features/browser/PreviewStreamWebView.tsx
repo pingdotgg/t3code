@@ -63,6 +63,8 @@ type NativeStreamBridge = {
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
   readonly onScrollDirection?: (direction: "up" | "down") => void;
+  /** Whether a text input on the streamed page currently has keyboard focus. */
+  readonly onInputFocusChange?: (focused: boolean) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
@@ -247,6 +249,7 @@ function PreviewStreamDocumentView({
   onGone,
   onViewport,
   onScrollDirection,
+  onInputFocusChange,
   onControl,
   onPictureInPicture,
   onStreamingChange,
@@ -326,6 +329,7 @@ function PreviewStreamDocumentView({
     setFileChooser(null);
     setSelectMenu(null);
     onControl?.(null);
+    onInputFocusChange?.(false);
     setError(message);
     setStatus("error");
   };
@@ -335,6 +339,7 @@ function PreviewStreamDocumentView({
   const streamEnded = useEffectEvent(() => {
     onStreamingChange?.(false);
     onControl?.(null);
+    onInputFocusChange?.(false);
   });
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
@@ -454,6 +459,9 @@ function PreviewStreamDocumentView({
               case "scroll":
                 onScrollDirection?.(message.direction);
                 return;
+              case "inputFocus":
+                onInputFocusChange?.(message.focused);
+                return;
               case "clipboard":
                 void Clipboard.setStringAsync(message.text).catch(() => undefined);
                 return;
@@ -481,6 +489,7 @@ function PreviewStreamDocumentView({
                   dialogRef.current = null;
                   setControl(null);
                   onControl?.(null);
+                  onInputFocusChange?.(false);
                 }
                 onStreamingChange?.(message.status === "streaming");
                 if (message.status === "streaming") onStreaming();

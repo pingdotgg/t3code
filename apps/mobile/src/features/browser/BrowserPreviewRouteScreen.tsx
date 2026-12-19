@@ -93,6 +93,7 @@ function BrowserPreviewScreen({
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
@@ -134,6 +135,7 @@ function BrowserPreviewScreen({
       <BrowserChrome
         key={tab ? `address:${tab.tabId}` : "address"}
         scrollsUnderBar={false}
+        holdExpanded={inputFocused}
         bar={{
           url: tab ? browserTabUrl(tab) : "",
           editable: ready,
@@ -211,6 +213,7 @@ function BrowserPreviewScreen({
                 onPictureInPicture={onPictureInPicture}
                 onStreamingChange={setStreaming}
                 onScrollDirection={onScrollDirection}
+                onInputFocusChange={setInputFocused}
                 onControl={(control) => setCanControl(control?.controller === "you")}
               />
             ) : (
