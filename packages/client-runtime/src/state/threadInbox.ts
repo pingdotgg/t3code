@@ -138,24 +138,27 @@ export function sortInboxThreadsByReturn<T extends InboxThreadInput>(
   return sortActiveThreadsByOrderKey(threads, inboxActiveOrder(observedReturnAt), context);
 }
 
-type WorkingSortInput = Pick<
+type SendTimestampInput = Pick<
   EnvironmentThreadShell,
-  "id" | "environmentId" | "createdAt" | "latestRun" | "latestUserAuthoredMessageAt"
+  "createdAt" | "latestRun" | "latestUserAuthoredMessageAt"
 >;
+
+type WorkingSortInput = SendTimestampInput & Pick<EnvironmentThreadShell, "id" | "environmentId">;
+
+export function resolveThreadSendTimestampMs(thread: SendTimestampInput): number {
+  const sentAt =
+    thread.latestUserAuthoredMessageAt === undefined
+      ? thread.latestRun?.requestedAt
+      : thread.latestUserAuthoredMessageAt;
+  return Math.max(
+    toSortableTimestamp(thread.createdAt) ?? 0,
+    toSortableTimestamp(sentAt ?? undefined) ?? 0,
+  );
+}
 
 export function sortWorkingThreadsBySend<T extends WorkingSortInput>(threads: readonly T[]): T[] {
   const timestamps = new Map(
-    threads.map((thread) => [
-      thread,
-      Math.max(
-        toSortableTimestamp(thread.createdAt) ?? 0,
-        toSortableTimestamp(
-          (thread.latestUserAuthoredMessageAt === undefined
-            ? thread.latestRun?.requestedAt
-            : thread.latestUserAuthoredMessageAt) ?? undefined,
-        ) ?? 0,
-      ),
-    ]),
+    threads.map((thread) => [thread, resolveThreadSendTimestampMs(thread)]),
   );
   return sortNewestFirst(threads, timestamps);
 }
