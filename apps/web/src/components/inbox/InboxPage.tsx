@@ -319,9 +319,7 @@ export function InboxPage() {
   const groupTabs = [null, ...filled.map(({ group }) => group.id)];
   const tabsId = useId();
   const shownTab = groupTabs.indexOf(shownGroup?.group.id ?? null);
-  if (!loading && !error && !loadMore && !partial && groupId !== null && !shownGroup) {
-    setGroupId(null);
-  }
+  if (!loading && !error && groupId !== null && !shownGroup) setGroupId(null);
   const showGroup = (next: number) => {
     setGroupId(groupTabs[next] ?? null);
     setCursor(null);
