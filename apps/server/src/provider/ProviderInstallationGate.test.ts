@@ -39,6 +39,8 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     const inFlightStarted = yield* Deferred.make<void>();
     const releaseInFlight = yield* Deferred.make<void>();
+    const clearingWait = yield* Deferred.make<void>();
+    const finishClear = yield* Deferred.make<void>();
     const log: Array<string> = [];
 
     const inFlight = yield* gate
@@ -64,14 +66,30 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
         INSTANCE_ID,
         Effect.sync(() => log.push("later work ran")),
         undefined,
-        (waiting) => Effect.sync(() => log.push(waiting ? "waiting" : "released")),
+        (waiting) =>
+          waiting
+            ? Effect.sync(() => log.push("waiting"))
+            : Effect.gen(function* () {
+                log.push("released");
+                yield* Deferred.succeed(clearingWait, undefined);
+                yield* Deferred.await(finishClear);
+              }),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
     assert.deepStrictEqual(log, ["waiting"]);
     yield* Deferred.succeed(releaseInFlight, undefined);
     yield* Fiber.join(inFlight);
     yield* Fiber.join(update);
+    yield* Deferred.await(clearingWait);
+    const nextUpdate = yield* gate
+      .update(
+        [INSTANCE_ID],
+        Effect.sync(() => log.push("next update ran")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(finishClear, undefined);
     yield* Fiber.join(later);
+    yield* Fiber.join(nextUpdate);
 
     assert.deepStrictEqual(log, [
       "waiting",
@@ -79,6 +97,7 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
       "update ran",
       "released",
       "later work ran",
+      "next update ran",
     ]);
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );

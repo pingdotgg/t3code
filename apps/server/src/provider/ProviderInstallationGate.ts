@@ -138,7 +138,7 @@ export const make = (marker: InstallingMarker) => {
       installation === null ? Effect.succeed(false) : marker.isInstalling(installation);
     const marked = yield* isInstalling;
     const gate = yield* gateFor(instanceId);
-    const enter = gate.turnstile.withPermit(Effect.void);
+    const enter = gate.turnstile.withPermit(gate.room.takeScoped(1));
     const ready = marked
       ? isInstalling.pipe(
           Effect.delay("1 second"),
@@ -146,32 +146,34 @@ export const make = (marker: InstallingMarker) => {
           Effect.andThen(enter),
         )
       : enter;
-    if (onUpdateWait === undefined) {
-      yield* ready;
-    } else {
-      // Start the actual acquisition: probing free permits can overtake an update queued to wake.
-      const admission = yield* Effect.forkChild(ready, { startImmediately: true });
-      if (admission.pollUnsafe() === undefined) {
-        yield* Effect.acquireUseRelease(
-          onUpdateWait(true),
-          () => Fiber.join(admission),
-          () => onUpdateWait(false),
-        );
-      } else {
-        yield* Fiber.join(admission);
-      }
-    }
-    return yield* gate.room.withPermit(
-      session === undefined
-        ? effect
-        : Effect.gen(function* () {
-            gate.sessions.add(session);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(() => gate.sessions.delete(session)),
+    // Only the room permit belongs to this execution. The adapter keeps its own session scope.
+    return yield* Effect.scopedWith((scope) =>
+      Effect.gen(function* () {
+        const admit = ready.pipe(Scope.provide(scope));
+        if (onUpdateWait === undefined) {
+          yield* admit;
+        } else {
+          // Queue once and hold the permit while clearing the wait, so a later update cannot pass.
+          const admission = yield* Effect.forkIn(admit, scope, { startImmediately: true });
+          if (admission.pollUnsafe() === undefined) {
+            yield* Effect.acquireUseRelease(
+              onUpdateWait(true),
+              () => Fiber.join(admission),
+              () => onUpdateWait(false),
             );
-            return yield* effect;
-          }),
+          } else {
+            yield* Fiber.join(admission);
+          }
+        }
+        if (session !== undefined) {
+          gate.sessions.add(session);
+          yield* Scope.addFinalizer(
+            session.scope,
+            Effect.sync(() => gate.sessions.delete(session)),
+          );
+        }
+        return yield* effect;
+      }),
     );
   });
 
