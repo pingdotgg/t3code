@@ -151,6 +151,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.map((draft) =>
       stamp({
         ...draft,
+        auth: { ...draft.auth, subscriptionSharing: true },
         models: [],
         setup,
         runtimePaths,
