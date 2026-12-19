@@ -4,7 +4,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,6 +22,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  poolBrand,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
@@ -1316,5 +1319,367 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("provider-bound HTTP quota accounts", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const copilotIcon =
+    "https://cdn.agentclientprotocol.com/registry/v1/latest/github-copilot-cli.svg";
+
+  it("promotes bound HTTP quota accounts into native pools, preserves windowDurationMins and iconUrl, and keeps unbound accounts in fallback", () => {
+    const copilot = provider({
+      instanceId: ProviderInstanceId.make("acpRegistry_github_copilot"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "GitHub Copilot",
+      iconUrl: copilotIcon,
+      usageLimits: undefined,
+    });
+    const cursorTeam = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Grok Build",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [copilot, cursorTeam],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("corp-usage"),
+                kind: "http" as const,
+                label: "Corporate Usage",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "copilot-business",
+                    label: "Business",
+                    providerInstanceId: copilot.instanceId,
+                    windows: [
+                      {
+                        id: "monthly-credits",
+                        kind: "monthly" as const,
+                        label: "AI Credits",
+                        usedPercent: 80,
+                        resetsAt: "2026-10-01T00:00:00.000Z",
+                        windowDurationMins: 43_200,
+                      },
+                    ],
+                  },
+                  {
+                    id: "cursor-team",
+                    label: "Team",
+                    providerInstanceId: cursorTeam.instanceId,
+                    windows: [
+                      {
+                        id: "monthly-spend",
+                        kind: "monthly" as const,
+                        label: "Monthly Spend",
+                        usedPercent: 100,
+                        resetsAt: "2026-10-01T00:00:00.000Z",
+                        windowDurationMins: 43_200,
+                      },
+                    ],
+                  },
+                  {
+                    id: "unbound",
+                    label: "Other Service",
+                    windows: [
+                      {
+                        id: "monthly",
+                        kind: "monthly" as const,
+                        label: "Monthly",
+                        usedPercent: 10,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(2);
+    const copilotAccount = accounts.find((account) => account.driver === "acpRegistry");
+    expect(copilotAccount?.displayName).toBe("GitHub Copilot");
+    expect(copilotAccount?.plan).toBe("Business");
+    expect(copilotAccount?.iconUrl).toBe(copilotIcon);
+    expect(copilotAccount?.limits.windows[0]?.windowDurationMins).toBe(43_200);
+
+    const pools = collectLimitPools(accounts, now);
+    const copilotPool = pools.find((pool) => pool.driver === "acpRegistry");
+    expect(copilotPool?.windows[0]?.pace).toBe("ahead");
+    expect(copilotPool ? poolBrand(copilotPool) : null).toEqual({
+      displayName: "GitHub Copilot",
+      iconUrl: copilotIcon,
+    });
+    const cursorPool = pools.find((pool) => pool.driver === "cursor");
+    expect(cursorPool?.windows[0]?.usedPercent).toBe(100);
+    expect(cursorPool ? poolBrand(cursorPool) : null).toEqual({
+      displayName: undefined,
+      iconUrl: undefined,
+    });
+
+    const fallbackSources = collectHttpQuotaSources(presentations);
+    expect(fallbackSources).toHaveLength(1);
+    expect(fallbackSources[0]?.quotaAccounts?.map((account) => account.id)).toEqual(["unbound"]);
+  });
+
+  it("prefers readable native limits over bound HTTP quota and hides disabled providers", () => {
+    const nativeLimits = { checkedAt, windows: [window] };
+    const codexNative = provider({
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: nativeLimits,
+    });
+    const disabledCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-disabled"),
+      driver: ProviderDriverKind.make("cursor"),
+      enabled: false,
+      usageLimits: undefined,
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [codexNative, disabledCursor],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("corp-usage"),
+                kind: "http" as const,
+                label: "Corporate Usage",
+                checkedAt: "2026-09-03T12:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "codex-http",
+                    label: "Codex HTTP",
+                    providerInstanceId: codexNative.instanceId,
+                    windows: [
+                      { id: "http-5h", kind: "session" as const, label: "5h", usedPercent: 99 },
+                    ],
+                  },
+                  {
+                    id: "disabled-http",
+                    label: "Disabled",
+                    providerInstanceId: disabledCursor.instanceId,
+                    windows: [
+                      { id: "m", kind: "monthly" as const, label: "Monthly", usedPercent: 50 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.limits).toEqual(nativeLimits);
+    expect(collectHttpQuotaSources(presentations)).toEqual([]);
+  });
+
+  it("reconciles cross-environment shared HTTP snapshots, empty clears, and distinct logins", () => {
+    const copilot = provider({
+      instanceId: ProviderInstanceId.make("acpRegistry_github_copilot"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "GitHub Copilot",
+      iconUrl: copilotIcon,
+      usageLimits: undefined,
+    });
+    const sharedSource = (
+      at: string,
+      windows: ReadonlyArray<ServerProviderUsageWindow>,
+      providerInstanceId = copilot.instanceId,
+    ) => ({
+      id: UsageLimitSourceId.make("gateway"),
+      kind: "http" as const,
+      label: "Gateway",
+      endpoint: "http://100.64.0.1:8320/quota",
+      checkedAt: at,
+      accounts: [],
+      quotaAccounts: [{ id: "primary", label: "Team", providerInstanceId, windows }],
+    });
+    const env = (
+      id: string,
+      label: string,
+      providers: ReadonlyArray<ServerProvider>,
+      usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot>,
+    ) =>
+      [
+        EnvironmentId.make(id),
+        { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
+      ] as const;
+
+    // Fresher snapshot from an environment without the bound provider wins and drops removed unbound rows.
+    const olderWithUnbound = {
+      ...sharedSource(checkedAt, [{ ...window, usedPercent: 40 }]),
+      quotaAccounts: [
+        { id: "primary", label: "Team", windows: [window] },
+        { id: "old-unbound", label: "Legacy", windows: [window] },
+      ],
+    };
+    const fresherMap = new Map([
+      env("env-a", "Laptop", [copilot], [olderWithUnbound]),
+      env(
+        "env-b",
+        "Desktop",
+        [],
+        [sharedSource("2026-09-03T11:30:00.000Z", [{ ...window, usedPercent: 65 }])],
+      ),
+    ]);
+    const fresher = collectLimitAccounts(fresherMap);
+    expect(fresher).toHaveLength(1);
+    expect(fresher[0]?.limits.windows[0]?.usedPercent).toBe(65);
+    expect(collectHttpQuotaSources(fresherMap)).toEqual([]);
+
+    const unbound = new Map([
+      env("env-a", "Laptop", [copilot], [sharedSource(checkedAt, [window])]),
+      env("env-b", "Desktop", [], [{ ...olderWithUnbound, checkedAt: "2026-09-03T11:30:00.000Z" }]),
+    ]);
+    expect(collectLimitAccounts(unbound)).toEqual([]);
+    expect(collectHttpQuotaSources(unbound)[0]?.quotaAccounts).toEqual(
+      olderWithUnbound.quotaAccounts,
+    );
+
+    // Newer successful source with empty windows clears stale readings.
+    expect(
+      collectLimitAccounts(
+        new Map([
+          env(
+            "env-a",
+            "Laptop",
+            [copilot],
+            [sharedSource(checkedAt, [{ ...window, usedPercent: 40 }])],
+          ),
+          env("env-b", "Desktop", [], [sharedSource("2026-09-03T11:30:00.000Z", [])]),
+        ]),
+      ),
+    ).toEqual([]);
+
+    // Same login reconciles native + HTTP fallback; distinct logins keep distinct public keys.
+    const cursorA = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "a@example.com" },
+      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 30 }] },
+    });
+    const cursorAFallback = provider({
+      ...cursorA,
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const cursorBFallback = provider({
+      ...cursorAFallback,
+      auth: { status: "authenticated", email: "b@example.com" },
+    });
+    const merged = collectLimitAccounts(
+      new Map([
+        env("env-a", "Laptop", [cursorA], []),
+        env(
+          "env-b",
+          "Desktop",
+          [cursorAFallback],
+          [
+            sharedSource(
+              "2026-09-03T11:30:00.000Z",
+              [{ ...window, usedPercent: 55 }],
+              cursorA.instanceId,
+            ),
+          ],
+        ),
+      ]),
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.environments).toHaveLength(2);
+    expect(merged[0]?.limits.windows[0]?.usedPercent).toBe(55);
+
+    const distinct = collectLimitAccounts(
+      new Map([
+        env(
+          "env-a",
+          "Laptop",
+          [cursorAFallback],
+          [sharedSource(checkedAt, [{ ...window, usedPercent: 40 }], cursorA.instanceId)],
+        ),
+        env(
+          "env-b",
+          "Desktop",
+          [cursorBFallback],
+          [
+            sharedSource(
+              "2026-09-03T11:30:00.000Z",
+              [{ ...window, usedPercent: 60 }],
+              cursorA.instanceId,
+            ),
+          ],
+        ),
+      ]),
+    );
+    expect(distinct).toHaveLength(2);
+    expect(new Set(distinct.map((account) => account.key)).size).toBe(2);
+
+    // Distinct HTTP quota accounts bound to one authenticated provider keep separate rows.
+    const multiAccountSource = {
+      ...sharedSource(checkedAt, [], cursorA.instanceId),
+      quotaAccounts: [
+        {
+          id: "credits",
+          label: "Credits",
+          providerInstanceId: cursorA.instanceId,
+          windows: [{ ...window, id: "credits", usedPercent: 20 }],
+        },
+        {
+          id: "requests",
+          label: "Requests",
+          providerInstanceId: cursorA.instanceId,
+          windows: [{ ...window, id: "requests", usedPercent: 80 }],
+        },
+      ],
+    };
+    const separateSources = multiAccountSource.quotaAccounts.map(({ id, windows }) => ({
+      ...sharedSource(checkedAt, windows, cursorA.instanceId),
+      id: UsageLimitSourceId.make(id),
+      endpoint: `https://example.com/${id}`,
+    }));
+    const mixed = collectLimitAccounts(
+      new Map([
+        env("env-a", "Laptop", [cursorA], separateSources.slice(0, 1)),
+        env("env-b", "Desktop", [cursorAFallback], separateSources.slice(1)),
+      ]),
+    );
+    expect(mixed.map((account) => account.limits.windows[0]?.id)).toEqual([window.id, "requests"]);
+
+    const codexFallback = { ...cursorAFallback, driver: ProviderDriverKind.make("codex") };
+    for (const sources of [[multiAccountSource], separateSources]) {
+      const input = new Map([
+        env("env-a", "Laptop", [codexFallback], sources),
+        env("env-b", "Desktop", [codexFallback], sources),
+      ]);
+      const multi = collectLimitAccounts(input);
+      expect(multi.map((account) => account.limits.windows[0]?.id)).toEqual([
+        "credits",
+        "requests",
+      ]);
+      expect(new Set(multi.map((account) => account.key)).size).toBe(2);
+      expect(multi.every((account) => account.environments.length === 2)).toBe(true);
+      expect(collectHttpQuotaSources(input)).toEqual([]);
+      expect(collectLimitPools(multi, now)[0]?.windows).toHaveLength(2);
+    }
   });
 });
