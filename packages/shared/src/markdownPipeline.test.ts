@@ -726,6 +726,8 @@ it.each([
   ["/tmp/plan（附（中文））.md", "/tmp/plan（附（中文））.md", ""],
   ["/tmp/plan.md（已更新）", "/tmp/plan.md", "（已更新）"],
   ["/tmp/plan.md（未闭合.md:12", "/tmp/plan.md", "（未闭合.md:12"],
+  ["/tmp/plan（中文）.md—the latest", "/tmp/plan（中文）.md", "—the latest"],
+  ["/tmp/plan（中文）.v2（草稿）.md:3，说明", "/tmp/plan（中文）.v2（草稿）.md:3", "，说明"],
 ] as const)("links the file and leaves ordinary prose for %s", (source, url, suffix) => {
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
   const root = processor.runSync(processor.parse(source), source) as Root;
