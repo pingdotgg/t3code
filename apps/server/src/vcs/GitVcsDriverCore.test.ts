@@ -9441,13 +9441,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const driver = yield* GitVcsDriver.GitVcsDriver;
           yield* writeTextFile(cwd, "selected.txt", "selected\n");
 
+          yield* writeTextFile(cwd, "README.md", "staged\n");
+          yield* git(cwd, ["add", "README.md"]);
+          yield* writeTextFile(cwd, "README.md", "editing\n");
+
+          // A custom message from the Commit dialog checks the selection in a scratch index first.
           yield* driver.commit(cwd, "Add selected", "", {
-            stage: { filePaths: ["selected.txt"] },
+            stage: { filePaths: ["selected.txt"], unverified: true },
           });
           assert.equal(
             yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]),
             "selected.txt",
           );
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "staged");
+          yield* git(cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "README.md"]);
 
           // A real merge must still refuse a partial commit.
           yield* git(cwd, ["checkout", "-b", "other"]);
@@ -9457,7 +9464,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["checkout", initialBranch]);
           yield* git(cwd, ["merge", "--no-commit", "--no-ff", "other"]);
           const error = yield* driver
-            .commit(cwd, "Partial merge", "", { stage: { filePaths: ["other.txt"] } })
+            .commit(cwd, "Partial merge", "", {
+              stage: { filePaths: ["other.txt"], unverified: true },
+            })
             .pipe(Effect.flip);
           assert.include(error.detail, "Cannot commit selected files during a merge");
         }),
