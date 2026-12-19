@@ -23,6 +23,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { maskBroadcastText } from "~/hooks/useBroadcastMode";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -421,6 +422,37 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   });
   expect(editor.state.doc.textContent).toBe(value.replace("$babysit", ""));
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
+// regression: #60213 Broadcast mode froze the composer after pasting an IP address
+it("keeps a pasted IP address editable while Broadcast mode masks it", async () => {
+  await using screen = await mountEditor("");
+  const { editor } = screen;
+  const stopMasking = maskBroadcastText(document);
+  // The masker and ProseMirror can keep waking each other; stop the masker to end that loop.
+  let batches = 0;
+  const watcher = new MutationObserver(() => {
+    if (++batches === 200) stopMasking?.();
+  });
+  watcher.observe(editor.view.dom, { subtree: true, childList: true, attributes: true });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      watcher.disconnect();
+      stopMasking?.();
+    },
+  };
+  await act(async () => {
+    editor.commands.focus("end");
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "127.0.0.1/8");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(batches).toBeLessThan(200);
+  await act(async () => {
+    const { from, to } = editor.state.selection;
+    typeText(editor, from, to, "x");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("127.0.0.1/8x");
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time
