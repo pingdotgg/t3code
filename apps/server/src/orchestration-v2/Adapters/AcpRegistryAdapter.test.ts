@@ -1915,6 +1915,95 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  describe("Devin /compact", () => {
+    // Devin 3000.14 answers `/compact` at once, then reports the summary through its extension.
+    const openDevinCompaction = (onCancel?: FakeAcpRuntimeOptions["onCancel"]) =>
+      Effect.gen(function* () {
+        const promptStarted = yield* Deferred.make<void>();
+        const reg = yield* openRegistryHarness({
+          settings: "devin",
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: {},
+              authMethods: [],
+            }),
+            onPrompt: Effect.fn("devinCompaction.onPrompt")(function* (payload, _options, ctrl) {
+              assert.deepEqual(payload.prompt, [{ type: "text", text: "/compact" }]);
+              yield* ctrl.emitExtNotification("_cognition.ai/compaction", {
+                sessionId: ctrl.sessionId,
+                status: "started",
+              });
+              yield* emit(ctrl, u.info("compaction started"));
+              yield* Deferred.succeed(promptStarted, undefined);
+              return END_TURN;
+            }),
+            ...(onCancel === undefined ? {} : { onCancel }),
+          },
+        });
+        yield* reg
+          .controller()
+          .emitAvailableCommands([
+            { name: "compact", description: "Force conversation compaction" },
+          ]);
+        return { promptStarted, reg };
+      });
+
+    // Only Devin's notice can fail the turn, so the `failed` row cannot pass by settling early.
+    it.effect.each([
+      { status: "completed", terminal: "completed" },
+      { status: "failed", terminal: "failed" },
+    ])("keeps the turn running until Devin reports $status", ({ status, terminal }) =>
+      Effect.gen(function* () {
+        const compaction = yield* openDevinCompaction();
+        const turn = yield* compaction.reg.thread.compact();
+        yield* Deferred.await(compaction.promptStarted);
+        yield* compaction.reg.awaitMarker("compaction started");
+        assert.isFalse(
+          compaction.reg.harness
+            .eventsOf("turn.terminal")
+            .some((event) => event.runOrdinal === turn.runOrdinal),
+          "Devin has only started compacting",
+        );
+        assert.isFalse(
+          compaction.reg.harness.turnItems(turn).some((item) => item.type === "compaction"),
+        );
+
+        yield* compaction.reg.controller().emitExtNotification("_cognition.ai/compaction", {
+          sessionId: compaction.reg.controller().sessionId,
+          status,
+        });
+        const settled = yield* turn.awaitTerminal();
+        assert.equal(settled.status, terminal);
+        assert.equal(
+          compaction.reg.harness.turnItems(turn).some((item) => item.type === "compaction"),
+          status === "completed",
+        );
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    // Devin answers Stop's session/cancel by failing the compaction (verified live against
+    // Devin 3000.14), and that notice releases the waiter: Stop settles the turn instead of
+    // timing out on a wait that otherwise ends at the ceiling.
+    it.effect("settles Stop during compaction as interrupted", () =>
+      Effect.gen(function* () {
+        const compaction = yield* openDevinCompaction((ctrl) =>
+          ctrl.emitExtNotification("_cognition.ai/compaction", {
+            sessionId: ctrl.sessionId,
+            status: "failed",
+          }),
+        );
+        const turn = yield* compaction.reg.thread.compact();
+        yield* Deferred.await(compaction.promptStarted);
+        yield* compaction.reg.awaitMarker("compaction started");
+        const running = yield* turn.awaitStarted();
+        yield* turn.interrupt({ providerTurnId: running.id });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }).pipe(Effect.provide(layerTest)),
+    );
+  });
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
