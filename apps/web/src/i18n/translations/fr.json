@@ -9454,11 +9454,6 @@
   "984c25ffcae69300": "Ajouter le backend",
   "08570ee0982df89d": "Appairage...",
   "3bbae7c96b6cbfc3": "Ouvrir l’app",
-  "43e339ae2aca0323": "Utilisation des tokens sur les dernières 24 heures. Ouvrez l’onglet Tokens pour voir la répartition.",
-  "185d528ed0bc588c": "24 h",
-  "f40cc84709a16b01": ["Sur demande ", ["tokens"]],
-  "c2b6ea32c17cc5da": ["De lui-même ", ["tokens"]],
-  "b77fde4fe8577490": [["title"], ", contexte ", ["tokens"]],
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -10823,16 +10818,6 @@
   "1cbc8b5db51b4c77": "Fusionner",
   "9f6da3c4955bdd3a": "Non commencé",
   "8e87a705b94895b2": "En cours",
-  "311e5d0b7f459a5f": ["contexte ", ["tokens"]],
-  "a11fa822d8a1c7f4": "compté à la fin du tour",
-  "fc934bd22f76b206": [["tokens"], " jusqu’ici"],
-  "5e386a786e68737b": [
-    "Compactage et sous-agents intégrés : ",
-    ["input"],
-    " en entrée, ",
-    ["output"],
-    " en sortie. Non inclus dans les totaux."
-  ],
   "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -10890,9 +10875,6 @@
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "54aa046892677e0e": "Réessayer",
-  "bee99468b8256bd6": "Estimation aux prix catalogue de l’API. Un abonnement est facturé différemment.",
-  "0e01074cc43f8d7d": "Coût estimé",
-  "8a7787e36d302109": "Inconnu",
   "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
   "36b67972144524cb": "Associez-en une dans les Paramètres",
@@ -10997,6 +10979,31 @@
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "76f336fffe09d3f4": [["count"], " absent(s) de la liste"],
+  "80ef8d73a3ac3bea": "Impossible d'envoyer les réponses.",
+  "32a0adeb7a2e63cf": "Envoyer les réponses",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Envoyer ", ["count"], " réponse"],
+        "other": ["Envoyer ", ["count"], " réponses"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "En attente de votre réponse",
+  "c6fda216837ebf4e": "Envoyées au bot",
+  "639348f571c60d8b": "Questions closes",
+  "1cb79e944d17b42f": ["« ", ["answer"], " » envoyé, en attente d'enregistrement par le bot"],
+  "64464b63d87c3af8": "Répondre à nouveau",
+  "8ae9247689a73694": "Exclue du prochain envoi",
+  "72962eee84a18d12": "Réintégrer",
+  "e98f16604c716911": "Recommandée",
+  "321de757f3cb7b62": "Votre propre réponse",
+  "52bf388a5df5047a": "Répondre plus tard",
+  "79977d0c5da9592a": ["Annulée : ", ["reason"]],
+  "8add4081e25298b3": "Répondue",
+  "3c759bd460fcd593": ["Réponse : ", ["answer"]],
   "04abeda4a56d909d": "Autres dépôts...",
   "320889a026aa8c2a": ["Ajout d’un worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Retirer de ce fil",
@@ -21789,6 +21796,9 @@
   "00ee063e17a0585c": "Impossible de lire la liste de tâches.",
   "0255ba24b382fc3e": "Le dossier du bot ne contient pas de liste de tâches.",
   "25c8f71c429af344": "La liste de tâches est dans un format que cette version ne peut pas lire.",
+  "e8d85f193aeeb470": "Le bot n'a aucune question pour vous.",
+  "5ba76e9b0673d28f": "Impossible de lire les questions.",
+  "5239526f2074bd27": "La liste de questions est dans un format que cette version ne peut pas lire.",
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22409,17 +22419,6 @@
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
-  "eda926d112e4fc91": "Types de tokens",
-  "0f80253bfc75844a": "Répartition",
-  "473a3fb834df2705": "Regrouper l’utilisation des tokens",
-  "e5467fb4980cf026": "Par source",
-  "15294ac278cffd4c": "Par élément",
-  "341fb96f3b34be88": [["hour"], " aujourd’hui"],
-  "5f147898039c1cbb": [["hour"], " hier"],
-  "4a18e3d53d2836f1": "Par heure",
-  "9bad67e184936fd6": "Par jour",
-  "e90736fcd3436054": "Toute la période",
-  "0907deddd0c8ba6a": "En cours",
   "ccc3d1ee721610e0": "Pour 1 M de tokens",
   "d2ab31a194e6bdba": "Succès de cache",
   "b8edb943bfbbf168": [["share"], " du coût"],
@@ -22607,56 +22606,6 @@
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
   "0d0ebe731397aaf5": "Sortie",
-  "4a26d04eef35d67b": "Ce fournisseur ne signale pas les écritures du cache.",
-  "3e40132babfe79bd": "N/D",
-  "43152c9559d7130e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tour n’a signalé aucun nombre de tokens."],
-        "other": [["count"], " tours n’ont signalé aucun nombre de tokens."]
-      }
-    ]
-  ],
-  "fd77d497cc6746b0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " tour n’a pas de prix pour son modèle et n’est pas compté dans le coût."
-        ],
-        "other": [
-          ["count"],
-          " tours n’ont pas de prix pour leur modèle et ne sont pas comptés dans le coût."
-        ]
-      }
-    ]
-  ],
-  "58c42d18c2c73966": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " tâche déléguée s’est exécutée sur une autre machine. Son utilisation reste là-bas."
-        ],
-        "other": [
-          ["count"],
-          " tâches déléguées se sont exécutées sur d’autres machines. Leur utilisation reste là-bas."
-        ]
-      }
-    ]
-  ],
-  "0e03c68fcddc00fc": [
-    "Hors totaux : ",
-    ["tokens"],
-    " tokens pour le compactage et les sous-agents intégrés."
-  ],
-  "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
   "df402692553d8fd4": "Autre sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
@@ -22770,17 +22719,6 @@
       }
     ]
   ],
-  "dd47d3df97fd884f": "Impossible de lire l’utilisation des tokens.",
-  "fc54abde6d3c42ba": "Aucune utilisation de tokens sur cette période.",
-  "6382e57e6c65d60a": "Principale",
-  "58f90f8d734c4452": "Routines",
-  "59d87b787ed2f50c": "Délégations",
-  "7cf8eee0d8aa5446": "Dernières 24 heures",
-  "1de9032a5496f9c2": "7 derniers jours",
-  "41489e7d485c3042": "30 derniers jours",
-  "54720b2f4c11daea": "Conversation principale",
-  "971989dd105acb00": "Routine supprimée",
-  "a6e9aa910cd9c428": "Tâche déléguée",
   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
@@ -24321,12 +24259,13 @@
   "95255d850826cdb5": ["Bot · ", ["machine"]],
   "f04c4d1ccf64a7ea": "Impossible de démarrer le bot",
   "ac9a3a5bd81cec7d": "Cette machine n’a aucun modèle pour l’exécuter. Configurez un fournisseur dans les paramètres.",
-  "8bbc0210d9603d41": "Agents et tâches",
-  "8b6dfae345964cea": "Afficher ou masquer les agents et les tâches",
+  "94b0af4a55f04ff6": "Agents, questions et tâches",
   "35d7078e0edb4728": "Tâches",
-  "9a021cc460a0ed6e": "Tokens",
+  "914269cb343bd329": "Relire les questions",
   "7f7d1bafd540ad32": "Code",
+  "c1bac2dbf9680051": "Questions",
   "042d313b37e0381f": "Relire la liste de tâches",
+  "a81ffd9e7bfe2154": "Afficher ou masquer les agents, les questions et les tâches",
   "8d7f717587d4fea0": "Ouvrir le bot",
   "2597cecadb560d01": "Afficher/masquer le bot flottant",
   "d93605c42a9f9ebc": "Afficher toutes les étapes du bot",
@@ -24356,5 +24295,96 @@
   "ff51077f0799ab09": "Question de Bot",
   "c004c3f562f4b092": "Saisissez une réponse…",
   "3c1b66a2c683daa3": "Envoyer",
-  "8077d6efcae6cf94": "Chargement des tickets"
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "43e339ae2aca0323": "Utilisation des tokens sur les dernières 24 heures. Ouvrez l’onglet Tokens pour voir la répartition.",
+  "185d528ed0bc588c": "24 h",
+  "f40cc84709a16b01": ["Sur demande ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["De lui-même ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", contexte ", ["tokens"]],
+  "311e5d0b7f459a5f": ["contexte ", ["tokens"]],
+  "a11fa822d8a1c7f4": "compté à la fin du tour",
+  "fc934bd22f76b206": [["tokens"], " jusqu’ici"],
+  "5e386a786e68737b": [
+    "Compactage et sous-agents intégrés : ",
+    ["input"],
+    " en entrée, ",
+    ["output"],
+    " en sortie. Non inclus dans les totaux."
+  ],
+  "bee99468b8256bd6": "Estimation aux prix catalogue de l’API. Un abonnement est facturé différemment.",
+  "0e01074cc43f8d7d": "Coût estimé",
+  "8a7787e36d302109": "Inconnu",
+  "eda926d112e4fc91": "Types de tokens",
+  "0f80253bfc75844a": "Répartition",
+  "473a3fb834df2705": "Regrouper l’utilisation des tokens",
+  "e5467fb4980cf026": "Par source",
+  "15294ac278cffd4c": "Par élément",
+  "341fb96f3b34be88": [["hour"], " aujourd’hui"],
+  "5f147898039c1cbb": [["hour"], " hier"],
+  "4a18e3d53d2836f1": "Par heure",
+  "9bad67e184936fd6": "Par jour",
+  "e90736fcd3436054": "Toute la période",
+  "0907deddd0c8ba6a": "En cours",
+  "4a26d04eef35d67b": "Ce fournisseur ne signale pas les écritures du cache.",
+  "3e40132babfe79bd": "N/D",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour n’a signalé aucun nombre de tokens."],
+        "other": [["count"], " tours n’ont signalé aucun nombre de tokens."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tour n’a pas de prix pour son modèle et n’est pas compté dans le coût."
+        ],
+        "other": [
+          ["count"],
+          " tours n’ont pas de prix pour leur modèle et ne sont pas comptés dans le coût."
+        ]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tâche déléguée s’est exécutée sur une autre machine. Son utilisation reste là-bas."
+        ],
+        "other": [
+          ["count"],
+          " tâches déléguées se sont exécutées sur d’autres machines. Leur utilisation reste là-bas."
+        ]
+      }
+    ]
+  ],
+  "0e03c68fcddc00fc": [
+    "Hors totaux : ",
+    ["tokens"],
+    " tokens pour le compactage et les sous-agents intégrés."
+  ],
+  "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
+  "dd47d3df97fd884f": "Impossible de lire l’utilisation des tokens.",
+  "fc54abde6d3c42ba": "Aucune utilisation de tokens sur cette période.",
+  "6382e57e6c65d60a": "Principale",
+  "58f90f8d734c4452": "Routines",
+  "59d87b787ed2f50c": "Délégations",
+  "7cf8eee0d8aa5446": "Dernières 24 heures",
+  "1de9032a5496f9c2": "7 derniers jours",
+  "41489e7d485c3042": "30 derniers jours",
+  "54720b2f4c11daea": "Conversation principale",
+  "971989dd105acb00": "Routine supprimée",
+  "a6e9aa910cd9c428": "Tâche déléguée",
+  "9a021cc460a0ed6e": "Tokens"
 }

@@ -113,7 +113,9 @@ const BOX_OUTLINE_INSET_PX = 6;
 const BOX_OUTLINE_RADIUS_PX = 30;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 10px thick: 8px outside the islands' box, so it spans the outline 6px out, and
-// 2px over the box's edge.
+// 2px over the box's edge. On the east the feed's scrollbar lies between the box and the outline,
+// so that edge has a handle from the outline out and a 2px one inside the box, which stays on
+// screen when the box meets the screen's right edge.
 const RESIZE_HANDLES: ReadonlyArray<{
   readonly edge: FloatingBotResizeEdge;
   readonly className: string;
@@ -121,7 +123,8 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { edge: "n", className: "inset-x-2.5 -top-2 h-2.5 cursor-ns-resize" },
   { edge: "s", className: "inset-x-2.5 -bottom-2 h-2.5 cursor-ns-resize" },
   { edge: "w", className: "inset-y-2.5 -left-2 w-2.5 cursor-ew-resize" },
-  { edge: "e", className: "inset-y-2.5 -right-2 w-2.5 cursor-ew-resize" },
+  { edge: "e", className: "inset-y-2.5 -right-3.75 w-2.5 cursor-ew-resize" },
+  { edge: "e", className: "inset-y-2.5 right-0 w-0.5 cursor-ew-resize" },
   { edge: "nw", className: "-top-2 -left-2 size-4.5 cursor-nwse-resize" },
   { edge: "ne", className: "-top-2 -right-2 size-4.5 cursor-nesw-resize" },
   { edge: "sw", className: "-bottom-2 -left-2 size-4.5 cursor-nesw-resize" },
@@ -364,7 +367,7 @@ function FloatingBotAirFloatShell({
       stackRef.current?.contains(target) === true &&
       target.closest(NOT_AIR_SELECTOR) === null &&
       clientX >= box.left &&
-      clientX <= box.right &&
+      clientX < box.right &&
       clientY >= box.top &&
       clientY <= box.bottom
     );
@@ -1129,7 +1132,7 @@ function FloatingBotAirFloatShell({
             <div className="floating-bot-box-outline" />
             {RESIZE_HANDLES.map(({ edge, className }) => (
               <div
-                key={edge}
+                key={className}
                 data-floating-bot-resize={edge}
                 onPointerDown={handleResizePointerDown(edge)}
                 onPointerUp={finishResizePointer}
@@ -1157,59 +1160,60 @@ function FloatingBotAirFloatShell({
             {dockBar}
           </>
         ) : (
-          <>
-            <FloatingBotFeed
-              key={`feed:${threadKey}`}
-              threadRef={threadRef}
-              open={open}
-              desktopPanel={desktopPanel}
-              keepPlace
-              optimisticMessages={optimisticMessages}
-              working={status === "working" || status === "preparing"}
-              onPruneOptimisticMessages={pruneOptimisticMessages}
-              onExpandImage={setExpandedImage}
-              onOpenFile={setOpenedFile}
-              fadeRef={feedFadeRef}
-              onGeometryChange={scheduleGeometrySync}
-              onGeometryFrame={syncGeometryNow}
-            />
-            {hudError !== null ? (
-              <div
-                role="alert"
-                data-floating-glass-rect="pending"
-                data-floating-glass-radius="12"
-                className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
-              >
-                <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
-                <button
-                  type="button"
-                  aria-label={gt`Dismiss error`}
-                  onClick={clearHudError}
-                  className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </div>
-            ) : null}
-            <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
-            <FloatingBotComposer
-              key={`composer:${threadKey}`}
-              threadRef={threadRef}
-              status={status}
-              editorRef={editorRef}
-              draggable={desktopPanel}
-              dragHandlers={dockDragHandlers}
-              menu={menu}
-              closeButton={closeButton}
-              onOptimisticMessage={addOptimisticMessage}
-              onRemoveOptimisticMessage={removeOptimisticMessage}
-              onExpandImage={setExpandedImage}
-              onOpenFile={setOpenedFile}
-              onError={showHudError}
-              onGeometryChange={scheduleGeometrySync}
-            />
-          </>
+          <FloatingBotFeed
+            key={`feed:${threadKey}`}
+            threadRef={threadRef}
+            open={open}
+            desktopPanel={desktopPanel}
+            keepPlace
+            optimisticMessages={optimisticMessages}
+            working={status === "working" || status === "preparing"}
+            onPruneOptimisticMessages={pruneOptimisticMessages}
+            onExpandImage={setExpandedImage}
+            onOpenFile={setOpenedFile}
+            fadeRef={feedFadeRef}
+            onGeometryChange={scheduleGeometrySync}
+            onGeometryFrame={syncGeometryNow}
+            dock={
+              <>
+                {hudError !== null ? (
+                  <div
+                    role="alert"
+                    data-floating-glass-rect="pending"
+                    data-floating-glass-radius="12"
+                    className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+                  >
+                    <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                    <button
+                      type="button"
+                      aria-label={gt`Dismiss error`}
+                      onClick={clearHudError}
+                      className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  </div>
+                ) : null}
+                <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                <FloatingBotComposer
+                  threadRef={threadRef}
+                  status={status}
+                  editorRef={editorRef}
+                  draggable={desktopPanel}
+                  dragHandlers={dockDragHandlers}
+                  menu={menu}
+                  closeButton={closeButton}
+                  onOptimisticMessage={addOptimisticMessage}
+                  onRemoveOptimisticMessage={removeOptimisticMessage}
+                  onExpandImage={setExpandedImage}
+                  onOpenFile={setOpenedFile}
+                  onError={showHudError}
+                  onGeometryChange={scheduleGeometrySync}
+                />
+              </>
+            }
+          />
         )}
       </div>
       {expandedImage !== null ? (

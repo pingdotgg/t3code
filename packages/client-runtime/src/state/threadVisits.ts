@@ -63,7 +63,7 @@ export interface ThreadVisitTrackerOptions {
    * Whether the user can see the thread right now. While false, nothing is
    * recorded; the open and the watermark catch up when it turns true.
    */
-  readonly viewingAtom?: Atom.Atom<boolean>;
+  readonly viewingAtom?: (ref: ScopedThreadRef) => Atom.Atom<boolean>;
 }
 
 interface ThreadVisitTrackerHooks {
@@ -350,7 +350,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const registry = get.registry;
       const shellAtom = options.threadShellAtom(ref);
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
-      const { viewingAtom } = options;
+      const viewingAtom = options.viewingAtom?.(ref);
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,

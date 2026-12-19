@@ -9249,11 +9249,6 @@
   "984c25ffcae69300": "Add backend",
   "08570ee0982df89d": "Pairing...",
   "3bbae7c96b6cbfc3": "Open app",
-  "43e339ae2aca0323": "Token usage in the last 24 hours. Open the Tokens tab for the breakdown.",
-  "185d528ed0bc588c": "24h",
-  "f40cc84709a16b01": ["Asked ", ["tokens"]],
-  "c2b6ea32c17cc5da": ["On its own ", ["tokens"]],
-  "b77fde4fe8577490": [["title"], ", context ", ["tokens"]],
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -10589,16 +10584,6 @@
   "1cbc8b5db51b4c77": "Merge",
   "9f6da3c4955bdd3a": "Pending",
   "8e87a705b94895b2": "Running",
-  "311e5d0b7f459a5f": ["context ", ["tokens"]],
-  "a11fa822d8a1c7f4": "counted when the turn ends",
-  "fc934bd22f76b206": [["tokens"], " so far"],
-  "5e386a786e68737b": [
-    "Compaction and built-in subagents: ",
-    ["input"],
-    " input, ",
-    ["output"],
-    " output. Not in the totals."
-  ],
   "923f23c203c37117": "Tasks",
   "4cfac1a091aae90a": "All done",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
@@ -10656,9 +10641,6 @@
   "be370e07948a1bd6": ["Open on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "54aa046892677e0e": "Try again",
-  "bee99468b8256bd6": "An estimate at API list prices. A subscription plan bills differently.",
-  "0e01074cc43f8d7d": "Estimated cost",
-  "8a7787e36d302109": "Unknown",
   "ad21c43bec138cbf": ["Could not move the thread to ", ["machine"]],
   "eb1ec0903b8ed338": "This machine has no linked machines.",
   "36b67972144524cb": "Link one in Settings",
@@ -10759,6 +10741,31 @@
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "97979066245a093e": ["Show ", ["count"], " more"],
   "76f336fffe09d3f4": [["count"], " not in the list"],
+  "80ef8d73a3ac3bea": "Could not send the answers.",
+  "32a0adeb7a2e63cf": "Send answers",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Send ", ["count"], " answer"],
+        "other": ["Send ", ["count"], " answers"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Waiting for your answer",
+  "c6fda216837ebf4e": "Sent to the bot",
+  "639348f571c60d8b": "Closed questions",
+  "1cb79e944d17b42f": ["Sent “", ["answer"], "”, waiting for the bot to record it"],
+  "64464b63d87c3af8": "Answer again",
+  "8ae9247689a73694": "Left out of the next send",
+  "72962eee84a18d12": "Put back",
+  "e98f16604c716911": "Recommended",
+  "321de757f3cb7b62": "Your own answer",
+  "52bf388a5df5047a": "Answer later",
+  "79977d0c5da9592a": ["Cancelled: ", ["reason"]],
+  "8add4081e25298b3": "Answered",
+  "3c759bd460fcd593": ["Answer: ", ["answer"]],
   "04abeda4a56d909d": "Other repositories...",
   "320889a026aa8c2a": ["Adding a worktree of ", ["name"], "..."],
   "e89974d6fdbe5552": "Remove from this thread",
@@ -21404,6 +21411,9 @@
   "00ee063e17a0585c": "Could not read the to-do list.",
   "0255ba24b382fc3e": "The bot folder has no to-do list.",
   "25c8f71c429af344": "The to-do list has a format this version cannot read.",
+  "e8d85f193aeeb470": "The bot has no questions for you.",
+  "5ba76e9b0673d28f": "Could not read the questions.",
+  "5239526f2074bd27": "The question list has a format this version cannot read.",
   "915c92ecde05b381": "Pending",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22017,17 +22027,6 @@
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",
-  "eda926d112e4fc91": "Token types",
-  "0f80253bfc75844a": "Breakdown",
-  "473a3fb834df2705": "Group token usage",
-  "e5467fb4980cf026": "By source",
-  "15294ac278cffd4c": "By item",
-  "341fb96f3b34be88": [["hour"], " today"],
-  "5f147898039c1cbb": [["hour"], " yesterday"],
-  "4a18e3d53d2836f1": "By hour",
-  "9bad67e184936fd6": "By day",
-  "e90736fcd3436054": "Whole window",
-  "0907deddd0c8ba6a": "Running",
   "ccc3d1ee721610e0": "Per 1M tokens",
   "d2ab31a194e6bdba": "Cache hit",
   "b8edb943bfbbf168": [["share"], " of cost"],
@@ -22215,44 +22214,6 @@
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
-  "4a26d04eef35d67b": "This provider does not report cache writes.",
-  "3e40132babfe79bd": "n/a",
-  "43152c9559d7130e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " turn reported no token counts."],
-        "other": [["count"], " turns reported no token counts."]
-      }
-    ]
-  ],
-  "fd77d497cc6746b0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " turn has no price for its model and is left out of the cost."],
-        "other": [["count"], " turns have no price for their model and are left out of the cost."]
-      }
-    ]
-  ],
-  "58c42d18c2c73966": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " delegated task ran on another machine. Its usage stays there."],
-        "other": [["count"], " delegated tasks ran on other machines. Their usage stays there."]
-      }
-    ]
-  ],
-  "0e03c68fcddc00fc": [
-    "Not in the totals: ",
-    ["tokens"],
-    " tokens for compaction and built-in subagents."
-  ],
-  "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
   "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
@@ -22357,17 +22318,6 @@
       }
     ]
   ],
-  "dd47d3df97fd884f": "Could not read token usage.",
-  "fc54abde6d3c42ba": "No token usage in this window.",
-  "6382e57e6c65d60a": "Main",
-  "58f90f8d734c4452": "Routines",
-  "59d87b787ed2f50c": "Delegations",
-  "7cf8eee0d8aa5446": "Last 24 hours",
-  "1de9032a5496f9c2": "Last 7 days",
-  "41489e7d485c3042": "Last 30 days",
-  "54720b2f4c11daea": "Main conversation",
-  "971989dd105acb00": "Deleted routine",
-  "a6e9aa910cd9c428": "Delegated task",
   "6e273cbecdaed47a": [["count"], " waiting on you"],
   "eea200a1bede92b3": [["count"], " waiting"],
   "417e75621733422e": [["count"], " answered"],
@@ -23895,12 +23845,13 @@
   "95255d850826cdb5": ["Bot · ", ["machine"]],
   "f04c4d1ccf64a7ea": "Could not start the bot",
   "ac9a3a5bd81cec7d": "This machine has no model to run it. Set up a provider in Settings.",
-  "8bbc0210d9603d41": "Agents and to-dos",
-  "8b6dfae345964cea": "Toggle agents and to-dos",
+  "94b0af4a55f04ff6": "Agents, questions, and to-dos",
   "35d7078e0edb4728": "To-dos",
-  "9a021cc460a0ed6e": "Tokens",
+  "914269cb343bd329": "Read the questions again",
   "7f7d1bafd540ad32": "Coding",
+  "c1bac2dbf9680051": "Questions",
   "042d313b37e0381f": "Read the to-do list again",
+  "a81ffd9e7bfe2154": "Toggle agents, questions, and to-dos",
   "8d7f717587d4fea0": "Open bot",
   "2597cecadb560d01": "Toggle floating bot",
   "d93605c42a9f9ebc": "Show every step in the bot",
@@ -23930,5 +23881,84 @@
   "ff51077f0799ab09": "Bot question",
   "c004c3f562f4b092": "Type an answer…",
   "3c1b66a2c683daa3": "Send",
-  "8077d6efcae6cf94": "Loading issues"
+  "8077d6efcae6cf94": "Loading issues",
+  "43e339ae2aca0323": "Token usage in the last 24 hours. Open the Tokens tab for the breakdown.",
+  "185d528ed0bc588c": "24h",
+  "f40cc84709a16b01": ["Asked ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["On its own ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", context ", ["tokens"]],
+  "311e5d0b7f459a5f": ["context ", ["tokens"]],
+  "a11fa822d8a1c7f4": "counted when the turn ends",
+  "fc934bd22f76b206": [["tokens"], " so far"],
+  "5e386a786e68737b": [
+    "Compaction and built-in subagents: ",
+    ["input"],
+    " input, ",
+    ["output"],
+    " output. Not in the totals."
+  ],
+  "bee99468b8256bd6": "An estimate at API list prices. A subscription plan bills differently.",
+  "0e01074cc43f8d7d": "Estimated cost",
+  "8a7787e36d302109": "Unknown",
+  "eda926d112e4fc91": "Token types",
+  "0f80253bfc75844a": "Breakdown",
+  "473a3fb834df2705": "Group token usage",
+  "e5467fb4980cf026": "By source",
+  "15294ac278cffd4c": "By item",
+  "341fb96f3b34be88": [["hour"], " today"],
+  "5f147898039c1cbb": [["hour"], " yesterday"],
+  "4a18e3d53d2836f1": "By hour",
+  "9bad67e184936fd6": "By day",
+  "e90736fcd3436054": "Whole window",
+  "0907deddd0c8ba6a": "Running",
+  "4a26d04eef35d67b": "This provider does not report cache writes.",
+  "3e40132babfe79bd": "n/a",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn reported no token counts."],
+        "other": [["count"], " turns reported no token counts."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn has no price for its model and is left out of the cost."],
+        "other": [["count"], " turns have no price for their model and are left out of the cost."]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " delegated task ran on another machine. Its usage stays there."],
+        "other": [["count"], " delegated tasks ran on other machines. Their usage stays there."]
+      }
+    ]
+  ],
+  "0e03c68fcddc00fc": [
+    "Not in the totals: ",
+    ["tokens"],
+    " tokens for compaction and built-in subagents."
+  ],
+  "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
+  "dd47d3df97fd884f": "Could not read token usage.",
+  "fc54abde6d3c42ba": "No token usage in this window.",
+  "6382e57e6c65d60a": "Main",
+  "58f90f8d734c4452": "Routines",
+  "59d87b787ed2f50c": "Delegations",
+  "7cf8eee0d8aa5446": "Last 24 hours",
+  "1de9032a5496f9c2": "Last 7 days",
+  "41489e7d485c3042": "Last 30 days",
+  "54720b2f4c11daea": "Main conversation",
+  "971989dd105acb00": "Deleted routine",
+  "a6e9aa910cd9c428": "Delegated task",
+  "9a021cc460a0ed6e": "Tokens"
 }

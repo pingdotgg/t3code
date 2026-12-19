@@ -12870,6 +12870,34 @@
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "80ef8d73a3ac3bea": "Impossible d'envoyer les réponses.",
+  "ef5edd2b47698b04": "En attente de votre réponse",
+  "c6fda216837ebf4e": "Envoyées au bot",
+  "639348f571c60d8b": "Questions closes",
+  "b66b7f57300969f6": "Impossible de lire les questions.",
+  "3e56a26d0d9459e4": "La liste de questions est dans un format que cette version ne peut pas lire.",
+  "fe486a4dd9c80301": "Le bot n'a aucune question pour vous.",
+  "32a0adeb7a2e63cf": "Envoyer les réponses",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Envoyer ", ["count"], " réponse"],
+        "other": ["Envoyer ", ["count"], " réponses"]
+      }
+    ]
+  ],
+  "1cb79e944d17b42f": ["« ", ["answer"], " » envoyé, en attente d'enregistrement par le bot"],
+  "64464b63d87c3af8": "Répondre à nouveau",
+  "8ae9247689a73694": "Exclue du prochain envoi",
+  "72962eee84a18d12": "Réintégrer",
+  "e98f16604c716911": "Recommandée",
+  "321de757f3cb7b62": "Votre propre réponse",
+  "52bf388a5df5047a": "Répondre plus tard",
+  "79977d0c5da9592a": ["Annulée : ", ["reason"]],
+  "8add4081e25298b3": "Répondue",
+  "3c759bd460fcd593": ["Réponse : ", ["answer"]],
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",
@@ -14667,15 +14695,25 @@
   "e201f553d62bbf4f": ["Désépingler ", ["name"]],
   "6f912b1f808787d4": ["Épingler ", ["name"]],
   "e5e2176f7186dfa4": "Fermer le bot",
+  "94b0af4a55f04ff6": "Agents, questions et tâches",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agents, questions et tâches, ", ["count"], " question en attente"],
+        "other": ["Agents, questions et tâches, ", ["count"], " questions en attente"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Ouvrir le bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Choisir la machine du bot",
-  "8bbc0210d9603d41": "Agents et tâches",
   "5dbdbf91e2cddabd": "Impossible de démarrer le bot",
   "c179aea432feccf4": "Aucun modèle n’est disponible sur cette machine.",
   "3df86e261140a9e8": "Le fil du bot n’a pas pu être créé.",
   "deb0bc25c872b03a": "Démarrage du bot…",
-  "beee4dc6e979f540": "Fermer les agents et tâches",
+  "8edb8cf13dad54c5": "Fermer les agents, les questions et les tâches",
   "26ea1bc60a71e117": "En attente de votre réponse",
   "dedfe7bf8e5fe003": "En cours",
   "eda926d112e4fc91": "Types de tokens",
@@ -14756,6 +14794,8 @@
   "8989dd321826d18b": "Tokens",
   "1c921624673c6e99": ["Code · ", ["count"]],
   "7f7d1bafd540ad32": "Code",
+  "1834303e11bbbebd": ["Questions · ", ["count"]],
+  "c1bac2dbf9680051": "Questions",
   "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",
   "6cb81447c13cf3b0": "Le dossier du bot ne contient pas de liste de tâches.",
   "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",

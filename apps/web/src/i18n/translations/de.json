@@ -9478,11 +9478,6 @@
   "984c25ffcae69300": "Backend hinzufügen",
   "08570ee0982df89d": "Wird gekoppelt...",
   "3bbae7c96b6cbfc3": "App öffnen",
-  "43e339ae2aca0323": "Token-Nutzung der letzten 24 Stunden. Öffne den Tab „Tokens“ für die Aufschlüsselung.",
-  "185d528ed0bc588c": "24 Std.",
-  "f40cc84709a16b01": ["Beauftragt ", ["tokens"]],
-  "c2b6ea32c17cc5da": ["Eigenständig ", ["tokens"]],
-  "b77fde4fe8577490": [["title"], ", Kontext ", ["tokens"]],
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
@@ -10877,16 +10872,6 @@
   "1cbc8b5db51b4c77": "Mergen",
   "9f6da3c4955bdd3a": "Nicht begonnen",
   "8e87a705b94895b2": "Läuft",
-  "311e5d0b7f459a5f": ["Kontext ", ["tokens"]],
-  "a11fa822d8a1c7f4": "wird am Ende der Runde gezählt",
-  "fc934bd22f76b206": ["bisher ", ["tokens"]],
-  "5e386a786e68737b": [
-    "Komprimierung und integrierte Subagenten: ",
-    ["input"],
-    " Eingabe, ",
-    ["output"],
-    " Ausgabe. Nicht in den Summen enthalten."
-  ],
   "923f23c203c37117": "Aufgaben",
   "4cfac1a091aae90a": "Alles erledigt",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
@@ -10944,9 +10929,6 @@
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "54aa046892677e0e": "Erneut versuchen",
-  "bee99468b8256bd6": "Eine Schätzung zu API-Listenpreisen. Ein Abo wird anders abgerechnet.",
-  "0e01074cc43f8d7d": "Geschätzte Kosten",
-  "8a7787e36d302109": "Unbekannt",
   "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
   "36b67972144524cb": "Verknüpfe einen in den Einstellungen",
@@ -11051,6 +11033,31 @@
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "76f336fffe09d3f4": [["count"], " nicht in der Liste"],
+  "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
+  "32a0adeb7a2e63cf": "Antworten senden",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Antwort senden"],
+        "other": [["count"], " Antworten senden"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Wartet auf deine Antwort",
+  "c6fda216837ebf4e": "An den Bot gesendet",
+  "639348f571c60d8b": "Geschlossene Fragen",
+  "1cb79e944d17b42f": ["„", ["answer"], "“ gesendet, wartet darauf, dass der Bot sie erfasst"],
+  "64464b63d87c3af8": "Erneut antworten",
+  "8ae9247689a73694": "Wird beim nächsten Senden ausgelassen",
+  "72962eee84a18d12": "Wieder aufnehmen",
+  "e98f16604c716911": "Empfohlen",
+  "321de757f3cb7b62": "Eigene Antwort",
+  "52bf388a5df5047a": "Später antworten",
+  "79977d0c5da9592a": ["Abgebrochen: ", ["reason"]],
+  "8add4081e25298b3": "Beantwortet",
+  "3c759bd460fcd593": ["Antwort: ", ["answer"]],
   "04abeda4a56d909d": "Weitere Repositorys...",
   "320889a026aa8c2a": ["Worktree von ", ["name"], " wird hinzugefügt..."],
   "e89974d6fdbe5552": "Aus diesem Thread entfernen",
@@ -21753,6 +21760,9 @@
   "00ee063e17a0585c": "Die To-do-Liste konnte nicht gelesen werden.",
   "0255ba24b382fc3e": "Im Bot-Ordner gibt es keine To-do-Liste.",
   "25c8f71c429af344": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
+  "e8d85f193aeeb470": "Der Bot hat keine Fragen an dich.",
+  "5ba76e9b0673d28f": "Die Fragen konnten nicht gelesen werden.",
+  "5239526f2074bd27": "Die Fragenliste hat ein Format, das diese Version nicht lesen kann.",
   "915c92ecde05b381": "Ausstehend",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22378,17 +22388,6 @@
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
   "f22f04439026c7a9": "Tokens",
-  "eda926d112e4fc91": "Token-Arten",
-  "0f80253bfc75844a": "Aufschlüsselung",
-  "473a3fb834df2705": "Token-Nutzung gruppieren",
-  "e5467fb4980cf026": "Nach Quelle",
-  "15294ac278cffd4c": "Nach Eintrag",
-  "341fb96f3b34be88": ["heute ", ["hour"]],
-  "5f147898039c1cbb": ["gestern ", ["hour"]],
-  "4a18e3d53d2836f1": "Nach Stunde",
-  "9bad67e184936fd6": "Nach Tag",
-  "e90736fcd3436054": "Gesamter Zeitraum",
-  "0907deddd0c8ba6a": "Läuft",
   "ccc3d1ee721610e0": "Pro 1 Mio. Tokens",
   "d2ab31a194e6bdba": "Cache-Treffer",
   "b8edb943bfbbf168": [["share"], " der Kosten"],
@@ -22576,50 +22575,6 @@
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",
   "0d0ebe731397aaf5": "Ausgabe",
-  "4a26d04eef35d67b": "Dieser Anbieter meldet keine Cache-Schreibvorgänge.",
-  "3e40132babfe79bd": "k. A.",
-  "43152c9559d7130e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Runde hat keine Token-Zahlen gemeldet."],
-        "other": [["count"], " Runden haben keine Token-Zahlen gemeldet."]
-      }
-    ]
-  ],
-  "fd77d497cc6746b0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Runde hat keinen Preis für ihr Modell und fehlt in den Kosten."],
-        "other": [["count"], " Runden haben keinen Preis für ihr Modell und fehlen in den Kosten."]
-      }
-    ]
-  ],
-  "58c42d18c2c73966": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " delegierte Aufgabe lief auf einem anderen Rechner. Ihre Nutzung bleibt dort."
-        ],
-        "other": [
-          ["count"],
-          " delegierte Aufgaben liefen auf anderen Rechnern. Ihre Nutzung bleibt dort."
-        ]
-      }
-    ]
-  ],
-  "0e03c68fcddc00fc": [
-    "Nicht in den Summen: ",
-    ["tokens"],
-    " Tokens für Komprimierung und integrierte Subagenten."
-  ],
-  "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
   "df402692553d8fd4": "Sonstige Ausgabe",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",
@@ -22727,17 +22682,6 @@
       }
     ]
   ],
-  "dd47d3df97fd884f": "Token-Nutzung konnte nicht gelesen werden.",
-  "fc54abde6d3c42ba": "Keine Token-Nutzung in diesem Zeitraum.",
-  "6382e57e6c65d60a": "Unterhaltung",
-  "58f90f8d734c4452": "Routinen",
-  "59d87b787ed2f50c": "Delegierte Aufgaben",
-  "7cf8eee0d8aa5446": "Letzte 24 Stunden",
-  "1de9032a5496f9c2": "Letzte 7 Tage",
-  "41489e7d485c3042": "Letzte 30 Tage",
-  "54720b2f4c11daea": "Hauptunterhaltung",
-  "971989dd105acb00": "Gelöschte Routine",
-  "a6e9aa910cd9c428": "Delegierte Aufgabe",
   "6e273cbecdaed47a": [["count"], " warten auf dich"],
   "eea200a1bede92b3": [["count"], " wartend"],
   "417e75621733422e": [["count"], " beantwortet"],
@@ -24270,12 +24214,13 @@
   "95255d850826cdb5": ["Bot · ", ["machine"]],
   "f04c4d1ccf64a7ea": "Der Bot konnte nicht gestartet werden",
   "ac9a3a5bd81cec7d": "Auf diesem Rechner gibt es kein Modell dafür. Richte in den Einstellungen einen Anbieter ein.",
-  "8bbc0210d9603d41": "Agenten und To-dos",
-  "8b6dfae345964cea": "Agenten und To-dos ein- oder ausblenden",
+  "94b0af4a55f04ff6": "Agenten, Fragen und To-dos",
   "35d7078e0edb4728": "To-dos",
-  "9a021cc460a0ed6e": "Tokens",
+  "914269cb343bd329": "Fragen erneut lesen",
   "7f7d1bafd540ad32": "Coding",
+  "c1bac2dbf9680051": "Fragen",
   "042d313b37e0381f": "To-do-Liste erneut lesen",
+  "a81ffd9e7bfe2154": "Agenten, Fragen und To-dos ein- oder ausblenden",
   "8d7f717587d4fea0": "Bot öffnen",
   "2597cecadb560d01": "Schwebenden Bot umschalten",
   "d93605c42a9f9ebc": "Alle Schritte im Bot anzeigen",
@@ -24305,5 +24250,90 @@
   "ff51077f0799ab09": "Bot-Frage",
   "c004c3f562f4b092": "Antwort eingeben…",
   "3c1b66a2c683daa3": "Senden",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "43e339ae2aca0323": "Token-Nutzung der letzten 24 Stunden. Öffne den Tab „Tokens“ für die Aufschlüsselung.",
+  "185d528ed0bc588c": "24 Std.",
+  "f40cc84709a16b01": ["Beauftragt ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["Eigenständig ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", Kontext ", ["tokens"]],
+  "311e5d0b7f459a5f": ["Kontext ", ["tokens"]],
+  "a11fa822d8a1c7f4": "wird am Ende der Runde gezählt",
+  "fc934bd22f76b206": ["bisher ", ["tokens"]],
+  "5e386a786e68737b": [
+    "Komprimierung und integrierte Subagenten: ",
+    ["input"],
+    " Eingabe, ",
+    ["output"],
+    " Ausgabe. Nicht in den Summen enthalten."
+  ],
+  "bee99468b8256bd6": "Eine Schätzung zu API-Listenpreisen. Ein Abo wird anders abgerechnet.",
+  "0e01074cc43f8d7d": "Geschätzte Kosten",
+  "8a7787e36d302109": "Unbekannt",
+  "eda926d112e4fc91": "Token-Arten",
+  "0f80253bfc75844a": "Aufschlüsselung",
+  "473a3fb834df2705": "Token-Nutzung gruppieren",
+  "e5467fb4980cf026": "Nach Quelle",
+  "15294ac278cffd4c": "Nach Eintrag",
+  "341fb96f3b34be88": ["heute ", ["hour"]],
+  "5f147898039c1cbb": ["gestern ", ["hour"]],
+  "4a18e3d53d2836f1": "Nach Stunde",
+  "9bad67e184936fd6": "Nach Tag",
+  "e90736fcd3436054": "Gesamter Zeitraum",
+  "0907deddd0c8ba6a": "Läuft",
+  "4a26d04eef35d67b": "Dieser Anbieter meldet keine Cache-Schreibvorgänge.",
+  "3e40132babfe79bd": "k. A.",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keine Token-Zahlen gemeldet."],
+        "other": [["count"], " Runden haben keine Token-Zahlen gemeldet."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keinen Preis für ihr Modell und fehlt in den Kosten."],
+        "other": [["count"], " Runden haben keinen Preis für ihr Modell und fehlen in den Kosten."]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegierte Aufgabe lief auf einem anderen Rechner. Ihre Nutzung bleibt dort."
+        ],
+        "other": [
+          ["count"],
+          " delegierte Aufgaben liefen auf anderen Rechnern. Ihre Nutzung bleibt dort."
+        ]
+      }
+    ]
+  ],
+  "0e03c68fcddc00fc": [
+    "Nicht in den Summen: ",
+    ["tokens"],
+    " Tokens für Komprimierung und integrierte Subagenten."
+  ],
+  "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
+  "dd47d3df97fd884f": "Token-Nutzung konnte nicht gelesen werden.",
+  "fc54abde6d3c42ba": "Keine Token-Nutzung in diesem Zeitraum.",
+  "6382e57e6c65d60a": "Unterhaltung",
+  "58f90f8d734c4452": "Routinen",
+  "59d87b787ed2f50c": "Delegierte Aufgaben",
+  "7cf8eee0d8aa5446": "Letzte 24 Stunden",
+  "1de9032a5496f9c2": "Letzte 7 Tage",
+  "41489e7d485c3042": "Letzte 30 Tage",
+  "54720b2f4c11daea": "Hauptunterhaltung",
+  "971989dd105acb00": "Gelöschte Routine",
+  "a6e9aa910cd9c428": "Delegierte Aufgabe",
+  "9a021cc460a0ed6e": "Tokens"
 }

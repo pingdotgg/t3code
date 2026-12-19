@@ -13839,6 +13839,36 @@
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
+  "80ef8d73a3ac3bea": "Nie udało się wysłać odpowiedzi.",
+  "ef5edd2b47698b04": "Czeka na Twoją odpowiedź",
+  "c6fda216837ebf4e": "Wysłane do bota",
+  "639348f571c60d8b": "Zamknięte pytania",
+  "b66b7f57300969f6": "Nie udało się odczytać pytań.",
+  "3e56a26d0d9459e4": "Lista pytań ma format, którego ta wersja nie potrafi odczytać.",
+  "fe486a4dd9c80301": "Bot nie ma do Ciebie pytań.",
+  "32a0adeb7a2e63cf": "Wyślij odpowiedzi",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wyślij ", ["count"], " odpowiedź"],
+        "few": ["Wyślij ", ["count"], " odpowiedzi"],
+        "many": ["Wyślij ", ["count"], " odpowiedzi"],
+        "other": ["Wyślij ", ["count"], " odpowiedzi"]
+      }
+    ]
+  ],
+  "1cb79e944d17b42f": ["Wysłano „", ["answer"], "”, czeka na zapisanie przez bota"],
+  "64464b63d87c3af8": "Odpowiedz ponownie",
+  "8ae9247689a73694": "Pominięte w następnej wysyłce",
+  "72962eee84a18d12": "Przywróć",
+  "e98f16604c716911": "Zalecana",
+  "321de757f3cb7b62": "Własna odpowiedź",
+  "52bf388a5df5047a": "Odpowiedz później",
+  "79977d0c5da9592a": ["Anulowane: ", ["reason"]],
+  "8add4081e25298b3": "Odpowiedziano",
+  "3c759bd460fcd593": ["Odpowiedź: ", ["answer"]],
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
   "dc00611d101531f3": "Przenieś w górę i Przenieś w dół zmieniają kolejność w tej sekcji. Pozostałe działania przenoszą między sekcjami.",
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",
@@ -15738,15 +15768,27 @@
   "e201f553d62bbf4f": ["Odepnij ", ["name"]],
   "6f912b1f808787d4": ["Przypnij ", ["name"]],
   "e5e2176f7186dfa4": "Zamknij bota",
+  "94b0af4a55f04ff6": "Agenci, pytania i zadania",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agenci, pytania i zadania, ", ["count"], " pytanie czeka"],
+        "few": ["Agenci, pytania i zadania, ", ["count"], " pytania czekają"],
+        "many": ["Agenci, pytania i zadania, ", ["count"], " pytań czeka"],
+        "other": ["Agenci, pytania i zadania, ", ["count"], " pytania czeka"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Otwórz bota",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Wybierz komputer bota",
-  "8bbc0210d9603d41": "Agenci i zadania",
   "5dbdbf91e2cddabd": "Nie udało się uruchomić bota",
   "c179aea432feccf4": "Na tym komputerze nie ma dostępnego modelu.",
   "3df86e261140a9e8": "Nie udało się utworzyć wątku bota.",
   "deb0bc25c872b03a": "Uruchamianie bota…",
-  "beee4dc6e979f540": "Zamknij agentów i zadania",
+  "8edb8cf13dad54c5": "Zamknij agentów, pytania i zadania",
   "26ea1bc60a71e117": "Czeka na Twoją odpowiedź",
   "dedfe7bf8e5fe003": "W toku",
   "eda926d112e4fc91": "Typy tokenów",
@@ -15841,6 +15883,8 @@
   "8989dd321826d18b": "Tokeny",
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
   "7f7d1bafd540ad32": "Kodowanie",
+  "1834303e11bbbebd": ["Pytania · ", ["count"]],
+  "c1bac2dbf9680051": "Pytania",
   "c10e3d1fe1c22b07": "Nie udało się odczytać listy zadań.",
   "6cb81447c13cf3b0": "W folderze bota nie ma listy zadań.",
   "ce2f21ed64fe7c82": "Lista zadań ma format, którego ta wersja nie potrafi odczytać.",

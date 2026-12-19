@@ -18,7 +18,7 @@ import {
   ThreadId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -45,7 +45,7 @@ import {
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { botCleanViewAtom } from "../../state/bot";
-import { useProjects, useThreadShell } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
@@ -61,7 +61,7 @@ import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
-import { BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
+import { BotWorkPanel, useBotQuestions, useBotWorkDrawer } from "./BotWorkPanel";
 
 const OPEN_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
 const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
@@ -310,11 +310,9 @@ function BotSheetHeader(props: {
         <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
         <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
       </Pressable>
-      <IconButton
-        icon="sidebar.right"
-        accessibilityLabel={gt`Agents and to-dos`}
-        selected={props.workShown}
-        variant={props.workShown ? "tonal" : "standard"}
+      <BotWorkButton
+        environmentId={props.environmentId}
+        shown={props.workShown}
         onPress={props.onToggleWork}
       />
       <IconButton
@@ -325,6 +323,52 @@ function BotSheetHeader(props: {
         onPress={() => void savePreferences({ botCleanView: !cleanView })}
       />
       <IconButton icon="xmark" accessibilityLabel={gt`Close bot`} onPress={props.onClose} />
+    </View>
+  );
+}
+
+/** Opens the work drawer, with how many of the bot's questions wait on the owner. */
+function BotWorkButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly shown: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const botShell = useQuietThreadShell(
+    scopeThreadRef(props.environmentId, botThreadId(props.environmentId)),
+  );
+  const count = useBotQuestions(props.environmentId, botShell).waiting;
+  return (
+    <View>
+      <IconButton
+        icon="sidebar.right"
+        accessibilityLabel={
+          count === 0
+            ? gt`Agents, questions, and to-dos`
+            : gt`${plural(
+                { count },
+                {
+                  one: part`Agents, questions, and to-dos, ${{ count }} question waiting`,
+                  other: part`Agents, questions, and to-dos, ${{ count }} questions waiting`,
+                },
+              )}`
+        }
+        selected={props.shown}
+        variant={props.shown ? "tonal" : "standard"}
+        onPress={props.onPress}
+      />
+      {count > 0 ? (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-warning px-1"
+        >
+          <Text className="text-3xs font-t3-medium tabular-nums text-warning-foreground">
+            {count}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

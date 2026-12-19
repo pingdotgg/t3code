@@ -9348,11 +9348,6 @@
   "984c25ffcae69300": "Lägg till backend",
   "08570ee0982df89d": "Parkopplar...",
   "3bbae7c96b6cbfc3": "Öppna app",
-  "43e339ae2aca0323": "Tokenanvändning de senaste 24 timmarna. Öppna fliken Token för att se fördelningen.",
-  "185d528ed0bc588c": "24 h",
-  "f40cc84709a16b01": ["På begäran ", ["tokens"]],
-  "c2b6ea32c17cc5da": ["Självmant ", ["tokens"]],
-  "b77fde4fe8577490": [["title"], ", kontext ", ["tokens"]],
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -10711,16 +10706,6 @@
   "1cbc8b5db51b4c77": "Merga",
   "9f6da3c4955bdd3a": "Inte påbörjad",
   "8e87a705b94895b2": "Pågår",
-  "311e5d0b7f459a5f": ["kontext ", ["tokens"]],
-  "a11fa822d8a1c7f4": "räknas när omgången är slut",
-  "fc934bd22f76b206": [["tokens"], " hittills"],
-  "5e386a786e68737b": [
-    "Komprimering och inbyggda subagenter: ",
-    ["input"],
-    " indata, ",
-    ["output"],
-    " utdata. Ingår inte i totalerna."
-  ],
   "923f23c203c37117": "Uppgifter",
   "4cfac1a091aae90a": "Allt klart",
   "89ff0ce41685e2e8": ["Fäll ihop uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
@@ -10778,9 +10763,6 @@
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
   "54aa046892677e0e": "Försök igen",
-  "bee99468b8256bd6": "En uppskattning enligt API:ets listpriser. Ett abonnemang faktureras på ett annat sätt.",
-  "0e01074cc43f8d7d": "Uppskattad kostnad",
-  "8a7787e36d302109": "Okänd",
   "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],
   "eb1ec0903b8ed338": "Den här datorn har inga länkade datorer.",
   "36b67972144524cb": "Länka en i Inställningar",
@@ -10885,6 +10867,31 @@
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "97979066245a093e": ["Visa ", ["count"], " till"],
   "76f336fffe09d3f4": [["count"], " finns inte i listan"],
+  "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
+  "32a0adeb7a2e63cf": "Skicka svar",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skicka ", ["count"], " svar"],
+        "other": ["Skicka ", ["count"], " svar"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Väntar på ditt svar",
+  "c6fda216837ebf4e": "Skickat till boten",
+  "639348f571c60d8b": "Stängda frågor",
+  "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
+  "64464b63d87c3af8": "Svara igen",
+  "8ae9247689a73694": "Utelämnas vid nästa sändning",
+  "72962eee84a18d12": "Ta med igen",
+  "e98f16604c716911": "Rekommenderat",
+  "321de757f3cb7b62": "Eget svar",
+  "52bf388a5df5047a": "Svara senare",
+  "79977d0c5da9592a": ["Avbruten: ", ["reason"]],
+  "8add4081e25298b3": "Besvarad",
+  "3c759bd460fcd593": ["Svar: ", ["answer"]],
   "04abeda4a56d909d": "Andra repon...",
   "320889a026aa8c2a": ["Lägger till en worktree av ", ["name"], "..."],
   "e89974d6fdbe5552": "Ta bort från den här tråden",
@@ -21560,6 +21567,9 @@
   "00ee063e17a0585c": "Det gick inte att läsa att göra-listan.",
   "0255ba24b382fc3e": "Botens mapp har ingen att göra-lista.",
   "25c8f71c429af344": "Att göra-listan har ett format som den här versionen inte kan läsa.",
+  "e8d85f193aeeb470": "Boten har inga frågor till dig.",
+  "5ba76e9b0673d28f": "Det gick inte att läsa frågorna.",
+  "5239526f2074bd27": "Frågelistan har ett format som den här versionen inte kan läsa.",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22174,17 +22184,6 @@
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
-  "eda926d112e4fc91": "Tokentyper",
-  "0f80253bfc75844a": "Fördelning",
-  "473a3fb834df2705": "Gruppera tokenanvändning",
-  "e5467fb4980cf026": "Per källa",
-  "15294ac278cffd4c": "Per objekt",
-  "341fb96f3b34be88": [["hour"], " i dag"],
-  "5f147898039c1cbb": [["hour"], " i går"],
-  "4a18e3d53d2836f1": "Per timme",
-  "9bad67e184936fd6": "Per dag",
-  "e90736fcd3436054": "Hela perioden",
-  "0907deddd0c8ba6a": "Körs",
   "ccc3d1ee721610e0": "Per 1 M token",
   "d2ab31a194e6bdba": "Cacheträff",
   "b8edb943bfbbf168": [["share"], " av kostnaden"],
@@ -22347,50 +22346,6 @@
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",
   "0d0ebe731397aaf5": "Utdata",
-  "4a26d04eef35d67b": "Den här leverantören rapporterar inte cacheskrivningar.",
-  "3e40132babfe79bd": "n/a",
-  "43152c9559d7130e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " omgång rapporterade inga tokenantal."],
-        "other": [["count"], " omgångar rapporterade inga tokenantal."]
-      }
-    ]
-  ],
-  "fd77d497cc6746b0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " omgång saknar pris för sin modell och ingår inte i kostnaden."],
-        "other": [["count"], " omgångar saknar pris för sin modell och ingår inte i kostnaden."]
-      }
-    ]
-  ],
-  "58c42d18c2c73966": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " delegerad uppgift kördes på en annan dator. Dess användning stannar där."
-        ],
-        "other": [
-          ["count"],
-          " delegerade uppgifter kördes på andra datorer. Deras användning stannar där."
-        ]
-      }
-    ]
-  ],
-  "0e03c68fcddc00fc": [
-    "Inte med i summorna: ",
-    ["tokens"],
-    " token för komprimering och inbyggda subagenter."
-  ],
-  "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
   "df402692553d8fd4": "Övriga utdata",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
@@ -22499,17 +22454,6 @@
       }
     ]
   ],
-  "dd47d3df97fd884f": "Det gick inte att läsa tokenanvändningen.",
-  "fc54abde6d3c42ba": "Ingen tokenanvändning under den här perioden.",
-  "6382e57e6c65d60a": "Konversation",
-  "58f90f8d734c4452": "Rutiner",
-  "59d87b787ed2f50c": "Delegeringar",
-  "7cf8eee0d8aa5446": "Senaste 24 timmarna",
-  "1de9032a5496f9c2": "Senaste 7 dagarna",
-  "41489e7d485c3042": "Senaste 30 dagarna",
-  "54720b2f4c11daea": "Huvudkonversation",
-  "971989dd105acb00": "Borttagen rutin",
-  "a6e9aa910cd9c428": "Delegerad uppgift",
   "6e273cbecdaed47a": [["count"], " väntar på dig"],
   "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
@@ -24040,12 +23984,13 @@
   "95255d850826cdb5": ["Bot · ", ["machine"]],
   "f04c4d1ccf64a7ea": "Det gick inte att starta boten",
   "ac9a3a5bd81cec7d": "Den här datorn har ingen modell som kan köra den. Konfigurera en leverantör i Inställningar.",
-  "8bbc0210d9603d41": "Agenter och uppgifter",
-  "8b6dfae345964cea": "Visa eller dölj agenter och uppgifter",
+  "94b0af4a55f04ff6": "Agenter, frågor och uppgifter",
   "35d7078e0edb4728": "Uppgifter",
-  "9a021cc460a0ed6e": "Token",
+  "914269cb343bd329": "Läs frågorna igen",
   "7f7d1bafd540ad32": "Kodning",
+  "c1bac2dbf9680051": "Frågor",
   "042d313b37e0381f": "Läs att göra-listan igen",
+  "a81ffd9e7bfe2154": "Visa eller dölj agenter, frågor och uppgifter",
   "8d7f717587d4fea0": "Öppna boten",
   "2597cecadb560d01": "Växla flytande bot",
   "d93605c42a9f9ebc": "Visa botens alla steg",
@@ -24075,5 +24020,90 @@
   "ff51077f0799ab09": "Bot-fråga",
   "c004c3f562f4b092": "Skriv ett svar…",
   "3c1b66a2c683daa3": "Skicka",
-  "8077d6efcae6cf94": "Läser in ärenden"
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "43e339ae2aca0323": "Tokenanvändning de senaste 24 timmarna. Öppna fliken Token för att se fördelningen.",
+  "185d528ed0bc588c": "24 h",
+  "f40cc84709a16b01": ["På begäran ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["Självmant ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", kontext ", ["tokens"]],
+  "311e5d0b7f459a5f": ["kontext ", ["tokens"]],
+  "a11fa822d8a1c7f4": "räknas när omgången är slut",
+  "fc934bd22f76b206": [["tokens"], " hittills"],
+  "5e386a786e68737b": [
+    "Komprimering och inbyggda subagenter: ",
+    ["input"],
+    " indata, ",
+    ["output"],
+    " utdata. Ingår inte i totalerna."
+  ],
+  "bee99468b8256bd6": "En uppskattning enligt API:ets listpriser. Ett abonnemang faktureras på ett annat sätt.",
+  "0e01074cc43f8d7d": "Uppskattad kostnad",
+  "8a7787e36d302109": "Okänd",
+  "eda926d112e4fc91": "Tokentyper",
+  "0f80253bfc75844a": "Fördelning",
+  "473a3fb834df2705": "Gruppera tokenanvändning",
+  "e5467fb4980cf026": "Per källa",
+  "15294ac278cffd4c": "Per objekt",
+  "341fb96f3b34be88": [["hour"], " i dag"],
+  "5f147898039c1cbb": [["hour"], " i går"],
+  "4a18e3d53d2836f1": "Per timme",
+  "9bad67e184936fd6": "Per dag",
+  "e90736fcd3436054": "Hela perioden",
+  "0907deddd0c8ba6a": "Körs",
+  "4a26d04eef35d67b": "Den här leverantören rapporterar inte cacheskrivningar.",
+  "3e40132babfe79bd": "n/a",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång rapporterade inga tokenantal."],
+        "other": [["count"], " omgångar rapporterade inga tokenantal."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång saknar pris för sin modell och ingår inte i kostnaden."],
+        "other": [["count"], " omgångar saknar pris för sin modell och ingår inte i kostnaden."]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegerad uppgift kördes på en annan dator. Dess användning stannar där."
+        ],
+        "other": [
+          ["count"],
+          " delegerade uppgifter kördes på andra datorer. Deras användning stannar där."
+        ]
+      }
+    ]
+  ],
+  "0e03c68fcddc00fc": [
+    "Inte med i summorna: ",
+    ["tokens"],
+    " token för komprimering och inbyggda subagenter."
+  ],
+  "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
+  "dd47d3df97fd884f": "Det gick inte att läsa tokenanvändningen.",
+  "fc54abde6d3c42ba": "Ingen tokenanvändning under den här perioden.",
+  "6382e57e6c65d60a": "Konversation",
+  "58f90f8d734c4452": "Rutiner",
+  "59d87b787ed2f50c": "Delegeringar",
+  "7cf8eee0d8aa5446": "Senaste 24 timmarna",
+  "1de9032a5496f9c2": "Senaste 7 dagarna",
+  "41489e7d485c3042": "Senaste 30 dagarna",
+  "54720b2f4c11daea": "Huvudkonversation",
+  "971989dd105acb00": "Borttagen rutin",
+  "a6e9aa910cd9c428": "Delegerad uppgift",
+  "9a021cc460a0ed6e": "Token"
 }
