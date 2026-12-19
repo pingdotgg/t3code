@@ -3451,6 +3451,11 @@ function OpenCommandPaletteDialog(props: {
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}
+          onHoverItem={(value) => {
+            if (!highlightClearedRef.current) return;
+            highlightClearedRef.current = false;
+            setHighlightedItemValue(value);
+          }}
           {...(addProjectCloneFlow?.step === "repository"
             ? {
                 emptyStateMessage:
