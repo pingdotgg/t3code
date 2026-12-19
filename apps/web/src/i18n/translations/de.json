@@ -12874,6 +12874,7 @@
   "6040bfe66c32b5d2": "Abfrage des Arbeitsbereichs fehlgeschlagen.",
   "ba30c99f384b47e2": ["'", ["path"], "' existiert nicht."],
   "889dc706634b035f": "Ordner kann nicht geladen werden.",
+  "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
