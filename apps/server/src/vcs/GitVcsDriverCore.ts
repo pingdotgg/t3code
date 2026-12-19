@@ -1452,6 +1452,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // What husky 9 and Vite+ install as every hook: it sources `h` beside it, and that runner
   // starts the script of the hook's name one directory up.
   const SHIM_FOR_SCRIPT_ABOVE = '#!/usr/bin/env sh\n. "$(dirname "$0")/h"';
+  // How husky 9.1's and Vite+'s runner starts, which ends it having run nothing when there is
+  // no such script. Around these it has comments, blank lines, `{` and a tracing switch.
+  const RUNNER_START = [
+    "#!/usr/bin/env sh",
+    'n=$(basename "$0")',
+    's=$(dirname "$(dirname "$0")")/$n',
+    '[ ! -f "$s" ] && exit 0',
+  ];
+  const RUNNER_TRACING =
+    /^(\[ "\$\w+" = "2" \]|\{ \[ "\$\w+" = "2" \]( \|\| \[ "\$\w+" = "2" \])*; \}) && set -x$/;
+  const runnerEndsWithoutScript = (runner: string) => {
+    let matched = 0;
+    for (const [index, line] of runner.replaceAll("\r\n", "\n").split("\n").entries()) {
+      if (line === "" || line === "{" || (index > 0 && line.startsWith("#"))) continue;
+      if (RUNNER_TRACING.test(line)) continue;
+      if (line !== RUNNER_START[matched]) return false;
+      if (++matched === RUNNER_START.length) return true;
+    }
+    return false;
+  };
 
   /** A `hook.<name>` section of Git's configuration: Git 2.54 and later run these beside the hook files. */
   interface ConfiguredHook {
@@ -1568,14 +1588,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const file = path.join(hooksDir, name);
       const contents = yield* read(file, true);
       if (contents === null) continue;
+      const text = new TextDecoder().decode(contents).replaceAll("\r\n", "\n").trim();
+      const shim = text === SHIM_FOR_SCRIPT_ABOVE;
+      const runnerFile = path.join(hooksDir, "h");
+      const scriptFile = path.join(path.dirname(hooksDir), name);
+      const runner = shim ? yield* read(runnerFile, false) : null;
+      const script = shim ? yield* read(scriptFile, false) : null;
+      // The shim runs nothing then, so a push without hooks loses nothing by skipping it.
+      if (
+        runner !== null &&
+        script === null &&
+        runnerEndsWithoutScript(new TextDecoder().decode(runner))
+      ) {
+        continue;
+      }
       hooks.push({ name, file });
       covered.set(file, contents);
-      const text = new TextDecoder().decode(contents).replaceAll("\r\n", "\n").trim();
-      if (text !== SHIM_FOR_SCRIPT_ABOVE) continue;
-      for (const named of [path.join(hooksDir, "h"), path.join(path.dirname(hooksDir), name)]) {
-        const more = yield* read(named, false);
-        if (more !== null) covered.set(named, more);
-      }
+      if (runner !== null) covered.set(runnerFile, runner);
+      if (script !== null) covered.set(scriptFile, script);
     }
     const configured = yield* readConfiguredHooks(cwd);
     const onPush = configured.filter((hook) => hook.pushEvents.length > 0);
