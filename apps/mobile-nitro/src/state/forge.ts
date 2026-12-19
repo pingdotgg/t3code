@@ -26,7 +26,6 @@ import type {
   PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts";
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -180,16 +179,6 @@ export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   pullRequests.refreshes,
 );
 
-function inferProviderKind(host: string): SourceControlProviderKind {
-  const lower = host.toLowerCase();
-  const matched = sourceControlClients.definitions.find(
-    (definition) =>
-      definition.publicHost !== null &&
-      (lower === definition.publicHost || lower.endsWith(`.${definition.publicHost}`)),
-  );
-  return SourceControlProviderKind.make(matched?.kind ?? "github");
-}
-
 /**
  * Finds an already-loaded PR summary from list pages or thread shell links so PR detail renders
  * known fields immediately while the full detail query fetches in the background.
@@ -242,7 +231,11 @@ export function findCachedPullRequestSummary(
       if (link?.snapshot != null) {
         const snap = link.snapshot;
         return {
-          provider: inferProviderKind(link.host),
+          provider: (
+            sourceControlClients.findByChangeRequestUrl(link.url) ??
+            sourceControlClients.findByPublicDomain(link.host) ??
+            sourceControlClients.get(undefined)
+          ).kind,
           projectId: target.projectId,
           repository: link.repository,
           number: link.number,

@@ -74,7 +74,7 @@ function textSidecars(path: string): [string, ...string[]] {
     const v22: [string, ...string[]] = [`${base}-v22.txt`, ...v21];
     const v23: [string, ...string[]] = [`${base}-v23.txt`, ...v22];
     return extension === ".docx"
-      ? [`${base}-v26.txt`, `${base}-v25.txt`, `${base}-v24.txt`, ...v23]
+      ? [`${base}-v27.txt`, `${base}-v26.txt`, `${base}-v25.txt`, `${base}-v24.txt`, ...v23]
       : v23;
   }
   return [v2, legacy];
