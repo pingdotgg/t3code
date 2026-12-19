@@ -34,3 +34,21 @@ export function weakFileEtag(size: bigint, mtimeMs: bigint | number, prefix = ""
   const mtimeHex = (typeof mtimeMs === "bigint" ? mtimeMs : Math.trunc(mtimeMs)).toString(16);
   return `W/"${prefix}${size.toString(16)}-${mtimeHex}"`;
 }
+
+// Longer than the coarsest timestamp step a filesystem keeps (FAT: two seconds).
+const SETTLED_FILE_MS = 2_000;
+
+/**
+ * The validator of a download. Once the file has gone unwritten for longer than a filesystem's
+ * timestamp step, any later write moves the tag, so it is strong and an interrupted download can
+ * resume against it. Until then it is weak and a resumed download starts again.
+ */
+export function downloadFileEtag(size: bigint, mtimeMs: bigint | number, nowMs: number): string {
+  const weak = weakFileEtag(size, mtimeMs);
+  return nowMs - Number(mtimeMs) >= SETTLED_FILE_MS ? weak.slice(2) : weak;
+}
+
+/** RFC 9110 §13.1.5: If-Range compares strongly, so a weak tag on either side never matches. */
+export function matchesIfRange(ifRange: string | undefined, etag: string | undefined): boolean {
+  return etag !== undefined && !etag.startsWith("W/") && ifRange?.trim() === etag;
+}
