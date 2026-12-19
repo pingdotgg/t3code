@@ -1685,23 +1685,24 @@ export const make = Effect.gen(function* () {
             // rowid breaks ties: of a burst of runs sharing one started_at, the newest are kept.
             sql<RunSummaryRow>`
               SELECT ${summaryColumns} FROM (
-                SELECT ${summaryColumns} FROM workflow_runs
-                WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
-                ORDER BY started_at DESC, rowid DESC LIMIT 500
-              )
-              UNION ALL
-              SELECT ${summaryColumns} FROM (
-                SELECT ${summaryColumns} FROM workflow_runs
-                WHERE status = 'skipped' AND parent_run_id IS NULL
-                ORDER BY started_at DESC, rowid DESC LIMIT 500
-              )
-              UNION
-              SELECT ${summaryColumns} FROM workflow_runs
-              WHERE status = 'paused' OR run_id IN (
-                SELECT run_id FROM workflow_waits
-                WHERE request_json IS NOT NULL AND signalled_at IS NULL
-              )
-              ORDER BY started_at DESC
+                SELECT * FROM (
+                  SELECT ${summaryColumns}, rowid AS start_order FROM workflow_runs
+                  WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
+                  ORDER BY started_at DESC, rowid DESC LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                  SELECT ${summaryColumns}, rowid AS start_order FROM workflow_runs
+                  WHERE status = 'skipped' AND parent_run_id IS NULL
+                  ORDER BY started_at DESC, rowid DESC LIMIT 500
+                )
+                UNION
+                SELECT ${summaryColumns}, rowid AS start_order FROM workflow_runs
+                WHERE status = 'paused' OR run_id IN (
+                  SELECT run_id FROM workflow_waits
+                  WHERE request_json IS NOT NULL AND signalled_at IS NULL
+                )
+              ) ORDER BY started_at DESC, start_order DESC
             `
           : sql<RunSummaryRow>`
               SELECT ${summaryColumns} FROM workflow_runs WHERE status = ${status}
