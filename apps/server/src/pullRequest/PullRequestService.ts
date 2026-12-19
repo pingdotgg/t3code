@@ -2428,6 +2428,10 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.checksState === "cancelled" &&
+            !changeRequest.checks.some((check) => check.status === "cancelled")
+              ? { hasHiddenCancellation: true }
+              : {}),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),

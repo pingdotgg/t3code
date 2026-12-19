@@ -174,16 +174,25 @@ export function PullRequestChecksPopover({
       !detailQuery.isPending &&
       detailQuery.error === null);
   const checks = providedChecks ?? detail?.checks;
-  const displayState =
+  const visibleState =
     !stale &&
     checks !== undefined &&
     (currentAnswer ||
+      detail?.hasHiddenCancellation ||
       (checksState === "failing" && checks.some((check) => check.status === "cancelled")))
       ? classifyPullRequestChecks(checks)
       : checksState;
+  const hiddenCancellation =
+    detail?.hasHiddenCancellation && (visibleState === "passing" || visibleState === "none");
+  const displayState = hiddenCancellation ? "cancelled" : visibleState;
   const presentation = pullRequestChecksStatePresentation(displayState, resolve);
+  const stateOnly = displayState === "none" || hiddenCancellation;
   const summary =
-    checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+    checks === undefined || stale
+      ? null
+      : stateOnly
+        ? presentation.label
+        : summarizePullRequestChecks(checks, resolve);
   const variantLabel =
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
@@ -208,7 +217,7 @@ export function PullRequestChecksPopover({
         aria-label={
           variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : label === undefined || displayState === "none"
+            : label === undefined || stateOnly
               ? gt`Checks: ${{ summary: presentation.label }}`
               : undefined
         }
@@ -252,7 +261,7 @@ export function PullRequestChecksPopover({
             ) : (
               label
             )}
-            {displayState !== "none" && (
+            {!stateOnly && (
               <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
             )}
           </>
@@ -269,7 +278,7 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>
-        {summary === null || displayState === "none" ? null : (
+        {summary === null || stateOnly ? null : (
           <p className="mb-2 text-muted-foreground text-xs">{summary}</p>
         )}
         {staleDetail ? (
@@ -278,7 +287,7 @@ export function PullRequestChecksPopover({
           </p>
         ) : detailQuery.error !== null ? (
           <p className="text-muted-foreground text-xs">{detailQuery.error}</p>
-        ) : displayState === "none" ? null : checks !== undefined ? (
+        ) : visibleState === "none" ? null : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <p className="text-muted-foreground text-xs">

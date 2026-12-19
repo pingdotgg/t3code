@@ -140,6 +140,9 @@ describe("PullRequestCapabilities", () => {
       requestReviewers: true,
     });
     expect(decoded.title).toBe(detail.title);
+    expect(decodeDetail({ ...detail, hasHiddenCancellation: true }).hasHiddenCancellation).toBe(
+      true,
+    );
   });
 });
 
