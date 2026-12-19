@@ -32,7 +32,7 @@ import {
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
 import { isElementOfAnyWindow } from "./ownerWindow.ts";
 import { SourceSelection } from "./sourceSelection.ts";
@@ -1187,12 +1187,12 @@ const isSearchElement = (node: EventTarget) =>
 const isScopedSelectAll = (event: KeyboardEvent, surface: HTMLElement) =>
   !event.defaultPrevented &&
   !event.isComposing &&
-  event.key.toLowerCase() === "a" &&
   (isMacPlatform(currentPlatform())
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey) &&
   !event.shiftKey &&
   !event.altKey &&
+  resolveEventKeys(event).has("a") &&
   event.target instanceof Node &&
   surface.contains(event.target);
 

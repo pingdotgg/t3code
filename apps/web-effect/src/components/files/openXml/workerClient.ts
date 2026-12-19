@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { isElementOfAnyWindow } from "../../../lib/ownerWindow.ts";
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 
 // The window's end of apps/web's office/worker-rpc.ts protocol, for its document, presentation and
 // spreadsheet workers: typed calls by method name, a key a newer queued call replaces, transfers,
@@ -178,10 +179,10 @@ export function selectAllWithin(node: HTMLElement, event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
-    event.key.toLowerCase() !== "a" ||
     !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
     event.shiftKey ||
     event.altKey ||
+    !resolveEventKeys(event).has("a") ||
     (origin !== undefined && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
