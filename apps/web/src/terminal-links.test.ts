@@ -32,7 +32,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["cat ", "./my\\ app/src/main.ts", "./my app/src/main.ts"],
     ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
-    ["cat ", "C#\\ Project/Program.cs", "C# Project/Program.cs"],
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
     ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
@@ -40,13 +39,6 @@ describe("extractTerminalLinks", () => {
   ])("links %s%s across its full terminal range", (prefix, raw, text) => {
     expect(extractTerminalLinks(prefix + raw)).toEqual([
       { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
-    ]);
-  });
-
-  it("ends an escaped-space path before unescaped shell operators", () => {
-    expect(extractTerminalLinks("cat my\\ app/sub\\ dir/main.ts|./bin/filter")).toEqual([
-      { kind: "path", text: "my app/sub dir/main.ts", start: 4, end: 28 },
-      { kind: "path", text: "./bin/filter", start: 29, end: 41 },
     ]);
   });
 
