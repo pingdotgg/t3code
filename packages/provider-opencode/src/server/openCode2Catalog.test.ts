@@ -82,6 +82,25 @@ describe("loadOpenCode2Catalog", () => {
     }),
   );
 
+  it.effect("marks the model OpenCode itself defaults to", () =>
+    Effect.gen(function* () {
+      const defaultModel = JSON.parse(MODELS_BODY).data[1];
+      const models = yield* readCatalog({
+        "/api/model": MODELS_BODY,
+        "/api/model/default": JSON.stringify({
+          location: { directory: "/project" },
+          data: defaultModel,
+        }),
+        "/api/provider": PROVIDERS_BODY,
+      });
+
+      assert.deepStrictEqual(
+        models.map((model) => model.isDefault),
+        [undefined, true],
+      );
+    }),
+  );
+
   // regression: #30251 a busy cold OpenCode 2 holds each model read past 5 seconds, then 503s
   it.effect("lists models once OpenCode 2 finishes activating its plugins", () =>
     Effect.gen(function* () {

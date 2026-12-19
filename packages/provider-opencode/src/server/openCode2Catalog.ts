@@ -13,6 +13,14 @@ const locationOf = (directory: string | undefined) =>
 const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
   client.provider.list(locationOf(directory)).pipe(Effect.map((list) => list.data));
 
+/** OpenCode's own pick (configured default, else its fallback); optional, so it cannot stall models. */
+const readDefaultModel = (client: OpenCodeClient, directory: string | undefined) =>
+  client.model.default(locationOf(directory)).pipe(
+    Effect.map((result) => result.data),
+    Effect.timeout(PROVIDER_NAME_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
@@ -23,10 +31,11 @@ const readCatalog = <E>(
       // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
       models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
       providers,
+      defaultModel: readDefaultModel(client, directory),
     },
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(({ models, providers }) => {
+    Effect.map(({ models, providers, defaultModel }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
       return models.map((model) => {
         const providerName = providerNames.get(model.providerID);
@@ -41,6 +50,9 @@ const readCatalog = <E>(
           released: model.time.released,
           deprecated: model.status === "deprecated",
           ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
+          ...(model.providerID === defaultModel?.providerID && model.id === defaultModel.id
+            ? { isDefault: true }
+            : {}),
         };
       });
     }),
