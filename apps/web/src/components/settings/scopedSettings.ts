@@ -63,6 +63,15 @@ export function isConnectedWithConfig(
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
 }
 
+export function isConfigPending(
+  environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
+) {
+  return (
+    environment.connection.phase === "connecting" ||
+    (environment.connection.phase === "connected" && environment.serverConfig === null)
+  );
+}
+
 /**
  * A server save shown before its environment pushes the new settings back. It applies while in
  * flight, and after success only until that environment's settings change from `settledOver`.
@@ -151,13 +160,7 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     null;
-  const configPending =
-    connectedEnvironments.length === 0 &&
-    environments.some(
-      (candidate) =>
-        candidate.connection.phase === "connecting" ||
-        (candidate.connection.phase === "connected" && candidate.serverConfig === null),
-    );
+  const configPending = connectedEnvironments.length === 0 && environments.some(isConfigPending);
   return { environments, connectedEnvironments, environment, configPending };
 }
 
