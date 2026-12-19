@@ -618,7 +618,10 @@ function FloatingBotBubbleRow({
           )}
         >
           <span className="inline-flex items-start gap-1.5">
-            <AlertCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+            <AlertCircleIcon
+              aria-hidden
+              className={cn("mt-0.5 shrink-0", pane ? "size-4" : "size-3")}
+            />
             <span className="wrap-anywhere">{bubble.message}</span>
             {bubble.count > 1 ? (
               <span className="shrink-0 font-medium tabular-nums opacity-70">×{bubble.count}</span>
