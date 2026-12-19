@@ -60,8 +60,11 @@ vi.mock("~/localApi", () => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const Effect = await import("effect/Effect");
+  const { Atom } = await import("effect/reactivity");
   return {
     ...actual,
+    // The mocked catalog has no connection state for the primary environment.
+    primaryServerClientSettingsAtom: Atom.make({}),
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
