@@ -116,6 +116,7 @@ describe("HtmlRender", () => {
           `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
           `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
+          `<svg><foreignObject><math><mi></foreignObject><title><img alt="after nested math integration" src="${png}"></title></svg>`,
           `<svg><script/></svg><svg><style>.s{background:url(${png})}</svg><img alt="after svg script and style" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
@@ -147,6 +148,7 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(quotedInTitle);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
       expect(prepared).toContain(`<img alt="after unclosed svg title" src="${pngUri}">`);
+      expect(prepared).toContain(`<img alt="after nested math integration" src="${pngUri}">`);
       expect(prepared).toContain(
         `<svg><script/></svg><svg><style>.s{background:url(${pngUri})}</svg><img alt="after svg script and style" src="${pngUri}">`,
       );
