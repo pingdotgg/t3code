@@ -168,7 +168,7 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
-  /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+  /** The provider's predicted next prompt; tapping its hint, or typing a space into the empty composer, inserts it. */
   readonly promptSuggestion?: string | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
@@ -597,7 +597,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
-  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
+  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Tap to accept`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
     !isEditorLocked &&
@@ -1226,6 +1226,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                   placeholder={editorPlaceholder}
                   placeholderHint={editorPlaceholderHint}
+                  onPlaceholderHintPress={() => {
+                    if (
+                      offeredPromptSuggestion === null ||
+                      isEditorLocked ||
+                      !ownsActiveDraft() ||
+                      // The editor turns read-only a render after an import starts.
+                      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+                      // A finished import can write the draft before this render's suggestion is replaced.
+                      getComposerDraftSnapshot(composerDraftKey).text.length > 0
+                    ) {
+                      return;
+                    }
+                    const end = offeredPromptSuggestion.length;
+                    props.onChangeDraftMessage(offeredPromptSuggestion);
+                    rememberComposerDraftSelection(composerDraftKey, offeredPromptSuggestion, {
+                      start: end,
+                      end,
+                    });
+                    composerMenu.onSelectionChange({ start: end, end });
+                  }}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>

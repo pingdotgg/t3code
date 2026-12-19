@@ -88,6 +88,8 @@ export declare class ComposerEditorView extends View {
   setOnChipPress(
     listener: ((source: string, start: number, end: number) => void) | undefined,
   ): void;
+  /** The `placeholderHint` was tapped. The tap does not focus the editor. */
+  setOnPlaceholderHintPress(listener: (() => void) | undefined): void;
   /**
    * The text's fitted height without the vertical inset, its width while it fits one line (else
    * 0), and the editor's own width.
