@@ -128,6 +128,12 @@ import {
   type WireTransportMode,
 } from "./WireTransferBenchmarkReport.integration.ts";
 
+// Compact sync is a Labs switch, off until a user turns it on, so the budgets are measured without
+// its opt-ins. T3CODE_WIRE_BENCHMARK_COMPACT_SYNC=1 sends them, to measure what they save.
+const COMPACT_SYNC = process.env.T3CODE_WIRE_BENCHMARK_COMPACT_SYNC === "1";
+const COMPACT_SYNC_HTTP = { columns: "1" } as const;
+const COMPACT_SYNC_WS = { acceptColumns: true } as const;
+
 // Keep client opt-ins exhaustive against contracts so newly added wire optimizations fail
 // typecheck here until the benchmark exercises them.
 const CLIENT_BOUNDED_OPT_INS = {
@@ -139,7 +145,12 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferTurns: "1",
   pruneOffWindowMessages: "1",
   historyGap: "1",
-} satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
+} satisfies Required<
+  Omit<
+    typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type,
+    keyof typeof COMPACT_SYNC_HTTP
+  >
+>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
   compactIds: "1",
@@ -149,7 +160,12 @@ const CLIENT_HISTORY_OPT_INS = {
 } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "throughStart" | "view" | "detach"
+    | "cursor"
+    | "throughEntryId"
+    | "throughStart"
+    | "view"
+    | "detach"
+    | keyof typeof COMPACT_SYNC_HTTP
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -157,7 +173,12 @@ const CLIENT_SHELL_OPT_INS = {
   omitOlderSettled: "1",
   compactShell: "1",
   compactIds: "1",
-} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
+} satisfies Required<
+  Omit<
+    typeof EnvironmentOrchestrationShellSnapshotQuery.Type,
+    "resumeFrom" | keyof typeof COMPACT_SYNC_HTTP
+  >
+>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -170,7 +191,13 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
+} satisfies Required<
+  Omit<
+    OrchestrationV2SubscribeThreadInput,
+    "threadId" | "afterSequence" | keyof typeof COMPACT_SYNC_WS
+  >
+>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -178,10 +205,14 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,
+  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
-    "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities"
+    | "afterSequence"
+    | "httpSnapshotFallback"
+    | "knownProjectIdentities"
+    | keyof typeof COMPACT_SYNC_WS
   >
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
@@ -205,7 +236,8 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   Omit<typeof WsSubscribeServerConfigRpc.payloadSchema.Type, "knownConfigDigest">
 >;
 
-const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
+const query = (optIns: Readonly<Record<string, string>>) =>
+  new URLSearchParams({ ...optIns, ...(COMPACT_SYNC ? COMPACT_SYNC_HTTP : {}) }).toString();
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
 const CLIENT_HISTORY_QUERY = query(CLIENT_HISTORY_OPT_INS);
 const CLIENT_SHELL_QUERY = query(CLIENT_SHELL_OPT_INS);
@@ -1537,7 +1569,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1${COMPACT_SYNC ? "&columns=1" : ""}`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(

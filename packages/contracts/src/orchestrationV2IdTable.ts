@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
+import { packColumns, unpackColumns } from "./orchestrationV2Columns.ts";
+
 /**
  * Opt-in wire form: on each record (top-level array element, top-level object, or `item`), values
  * under `id`, `*Id`, and `*Ids` index the response's `ids` table. Both peers must apply this exact
@@ -88,8 +90,8 @@ const ParsedJson = Schema.declare((_: unknown): _ is unknown => true, {
 });
 
 /**
- * Adds the optional ID table to a snapshot-shaped schema. `container` returns the
- * key whose value holds the records, `null` when records sit at the top level, or
+ * Adds the optional ID table and column form to a snapshot-shaped schema. `container` returns
+ * the key whose value holds the records, `null` when records sit at the top level, or
  * `undefined` when the value has no records (other stream item kinds).
  */
 export const withRecordIdTable = <S extends Schema.Top>(
@@ -98,9 +100,18 @@ export const withRecordIdTable = <S extends Schema.Top>(
 ) => {
   const codec = Schema.toCodecJson(schema);
   type Encoded = typeof codec.Encoded;
+  const internIds = (rest: JsonObject): JsonObject => {
+    const key = container(rest);
+    const ids: Array<string | number> = [];
+    if (key === null) return { ...internRecordIds(rest, ids), ids };
+    const target = key === undefined ? undefined : rest[key];
+    if (key === undefined || !isObject(target)) return rest;
+    return { ...rest, [key]: internRecordIds(target, ids), ids };
+  };
   return ParsedJson.pipe(
     Schema.decodeTo(codec, {
       decode: SchemaGetter.transform((raw: unknown): Encoded => {
+        unpackColumns(raw);
         if (!isObject(raw) || !Array.isArray(raw.ids)) return raw as Encoded;
         // Consumed on the parsed object itself, so decoding it again is a no-op.
         const ids: ReadonlyArray<unknown> = raw.ids;
@@ -111,14 +122,12 @@ export const withRecordIdTable = <S extends Schema.Top>(
         return raw as Encoded;
       }),
       encode: SchemaGetter.transform((encoded: Encoded): unknown => {
-        if (!isObject(encoded) || encoded.idTable !== true) return encoded;
-        const { idTable: _idTable, ...rest } = encoded;
-        const key = container(rest);
-        const ids: Array<string | number> = [];
-        if (key === null) return { ...internRecordIds(rest, ids), ids };
-        const target = key === undefined ? undefined : rest[key];
-        if (key === undefined || !isObject(target)) return rest;
-        return { ...rest, [key]: internRecordIds(target, ids), ids };
+        if (!isObject(encoded) || (encoded.idTable !== true && encoded.columns !== true)) {
+          return encoded;
+        }
+        const { idTable, columns, ...rest } = encoded;
+        const out = idTable === true ? internIds(rest) : rest;
+        return columns === true ? packColumns(out) : out;
       }),
     }),
   );

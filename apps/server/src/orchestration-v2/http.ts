@@ -99,6 +99,7 @@ export const layer = HttpApiBuilder.group(
         readonly omitOlderSettled: boolean;
         readonly compactShell: boolean;
         readonly compactIds: boolean;
+        readonly columns: boolean;
       }) {
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
@@ -119,6 +120,7 @@ export const layer = HttpApiBuilder.group(
           projectIdentities: projectIdentitiesDigest(projects),
           ...(options.compactShell ? { compactShell: true as const } : {}),
           ...(options.compactIds ? { idTable: true as const } : {}),
+          ...(options.columns ? { columns: true as const } : {}),
         };
       },
     );
@@ -130,6 +132,7 @@ export const layer = HttpApiBuilder.group(
       readonly resumeFrom?: string;
       readonly compactShell?: string;
       readonly compactIds?: string;
+      readonly columns?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
       return loadShellUnlessResumable({
@@ -140,6 +143,7 @@ export const layer = HttpApiBuilder.group(
           omitOlderSettled: query.omitOlderSettled === "1",
           compactShell: query.compactShell === "1",
           compactIds: query.compactIds === "1",
+          columns: query.columns === "1",
         }),
       });
     });
@@ -306,6 +310,7 @@ export const layer = HttpApiBuilder.group(
               compactTurnItems,
               dedupeBodies,
               compactIds,
+              columns: args.query.columns === "1",
               compactItemBodies,
             }),
           };
@@ -373,9 +378,11 @@ export const layer = HttpApiBuilder.group(
                   args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
                 const deduped =
                   args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
-                return args.query.compactIds === "1"
-                  ? { ...deduped, idTable: true as const }
-                  : deduped;
+                return {
+                  ...deduped,
+                  ...(args.query.compactIds === "1" ? { idTable: true as const } : {}),
+                  ...(args.query.columns === "1" ? { columns: true as const } : {}),
+                };
               }),
               traceLocalHandlerWork,
               Effect.catch(

@@ -232,7 +232,21 @@ describe("compact shell wire codec", () => {
     const plainParsed = JSON.parse(plainJson) as Record<string, unknown>;
     expect(plainParsed.compactShell).toBeUndefined();
     expect(plainParsed.ids).toBeUndefined();
+    expect(plainParsed.columns).toBeUndefined();
     expect(decodeHttp(plainParsed)).toEqual(snapshot);
+
+    // As columns, alone and on top of the other two forms.
+    for (const markers of [{}, { compactShell: true, idTable: true }] as const) {
+      const columnJson = JSON.stringify(encodeHttp({ ...snapshot, ...markers, columns: true }));
+      const columnWire = JSON.parse(columnJson) as Record<string, unknown>;
+      expect(columnWire.columns).toBe(true);
+      expect((columnWire.threads as ReadonlyArray<unknown>)[0]).toMatch(/^~[cs]$/);
+      expect(columnJson.length).toBeLessThan(
+        JSON.stringify(encodeHttp({ ...snapshot, ...markers })).length,
+      );
+      expect(decodeHttp(columnWire)).toEqual(snapshot);
+      expect(decodeHttp(columnWire)).toEqual(snapshot);
+    }
   });
 
   it("round-trips shell stream items and keeps thread.patched sparse without array defaults", () => {
@@ -257,6 +271,21 @@ describe("compact shell wire codec", () => {
       JSON.stringify(encodeStreamItem({ ...streamSnapshot, compactShell: true, idTable: true })),
     );
     expect(decodeStreamItem(encodedSnapshot)).toEqual(streamSnapshot);
+    const columnSnapshot = {
+      ...streamSnapshot,
+      snapshot: {
+        ...streamSnapshot.snapshot,
+        threads: ["3", "4", "5", "6"].map((name) => makeFullThreadShell(`thread:stream-${name}`)),
+      },
+    };
+    const encodedColumns = JSON.parse(
+      JSON.stringify(
+        encodeStreamItem({ ...columnSnapshot, compactShell: true, idTable: true, columns: true }),
+      ),
+    );
+    expect(encodedColumns.columns).toBe(true);
+    expect(encodedColumns.snapshot.threads[0]).toMatch(/^~[cs]$/);
+    expect(decodeStreamItem(encodedColumns)).toEqual(columnSnapshot);
 
     const threadUpdated = {
       kind: "thread.updated",
@@ -368,6 +397,23 @@ describe("compact shell wire codec", () => {
         JSON.parse(JSON.stringify(encodeOlderPage({ ...emptyOlderPage, compactShell: true }))),
       ),
     ).toEqual(emptyOlderPage);
+
+    const fourThreads = ["a", "b", "c", "d"].map((name) => makeFullThreadShell(`thread:${name}`));
+    const columns = { compactShell: true, idTable: true, columns: true } as const;
+    const overWire = (encoded: unknown): unknown => JSON.parse(JSON.stringify(encoded));
+    const archivedRows = { ...archived, threads: fourThreads };
+    expect(decodeArchived(overWire(encodeArchived({ ...archivedRows, ...columns })))).toEqual(
+      archivedRows,
+    );
+    const familyRows = { snapshotSequence: 9, threads: fourThreads };
+    expect(decodeFamily(overWire(encodeFamily({ ...familyRows, ...columns })))).toEqual(familyRows);
+    const olderRows = { ...olderPage, threads: fourThreads };
+    expect(decodeOlderPage(overWire(encodeOlderPage({ ...olderRows, ...columns })))).toEqual(
+      olderRows,
+    );
+    expect(decodeOlderPage(overWire(encodeOlderPage({ ...emptyOlderPage, ...columns })))).toEqual(
+      emptyOlderPage,
+    );
 
     expect(decodeArchivedInput({})).toEqual({});
     expect(decodeArchivedInput({ compactShell: true, compactIds: true })).toEqual({

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
+import { packColumns, unpackColumns } from "./orchestrationV2Columns.ts";
+
 import type { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import type {
   OrchestrationV2AppThreadLineage,
@@ -588,6 +590,7 @@ export const withCompactShellWire = <S extends Schema.Top>(
   return ParsedJson.pipe(
     Schema.decodeTo(codec, {
       decode: SchemaGetter.transform((raw: unknown): Encoded => {
+        unpackColumns(raw);
         if (!isObject(raw)) return raw as Encoded;
         const hasIds = Array.isArray(raw.ids);
         const hasCompact = raw.compactShell === true;
@@ -620,8 +623,14 @@ export const withCompactShellWire = <S extends Schema.Top>(
         if (!isObject(encoded)) return encoded;
         const wantCompact = encoded.compactShell === true;
         const wantIds = encoded.idTable === true;
-        if (!wantCompact && !wantIds) return encoded;
-        const { compactShell: _compactShell, idTable: _idTable, ...rest } = encoded;
+        const wantColumns = encoded.columns === true;
+        if (!wantCompact && !wantIds && !wantColumns) return encoded;
+        const {
+          compactShell: _compactShell,
+          idTable: _idTable,
+          columns: _columns,
+          ...rest
+        } = encoded;
         const spec = target(rest);
         if (spec === undefined) return rest;
 
@@ -662,7 +671,7 @@ export const withCompactShellWire = <S extends Schema.Top>(
           }
         }
 
-        return out;
+        return wantColumns ? packColumns(out) : out;
       }),
     }),
   );

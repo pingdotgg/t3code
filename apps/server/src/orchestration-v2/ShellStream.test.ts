@@ -1333,6 +1333,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
         const emitted = yield* applyShellStreamWireOptions(guarded, {
           compactShell: true,
           compactIds: true,
+          columns: true,
           acceptShellDeltas: true,
         }).pipe(Stream.runCollect);
 
@@ -1342,6 +1343,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [root] },
             compactShell: true,
             idTable: true,
+            columns: true,
           },
           {
             kind: "snapshot",
@@ -1352,6 +1354,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             },
             compactShell: true,
             idTable: true,
+            columns: true,
           },
           {
             kind: "thread.patched",

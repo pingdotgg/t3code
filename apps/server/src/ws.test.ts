@@ -1347,7 +1347,9 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         requestCompletionMarker: true,
         omitIdleSubagents: true,
         omitOlderSettled: true,
-        ...(compactDeltas ? { compactShell: true, compactIds: true, acceptShellDeltas: true } : {}),
+        ...(compactDeltas
+          ? { compactShell: true, compactIds: true, acceptColumns: true, acceptShellDeltas: true }
+          : {}),
       }).pipe(
         Effect.flatMap((stream) =>
           stream.pipe(
@@ -1468,7 +1470,8 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         assert.isTrue(
           snapItem?.kind === "snapshot" &&
             snapItem.compactShell === true &&
-            snapItem.idTable === true,
+            snapItem.idTable === true &&
+            snapItem.columns === true,
         );
         assert.deepEqual(patchItem, {
           kind: "thread.patched",
@@ -4043,9 +4046,19 @@ it.effect(
       }
       assert.isBelow(JSON.stringify(compactWire).length, JSON.stringify(plainWire).length);
 
+      const columnWire = (yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: activeChildId,
+        compactShell: true,
+        compactIds: true,
+        acceptColumns: true,
+      })) as Record<string, unknown>;
+      assert.isUndefined(compactWire.columns);
+      assert.strictEqual(columnWire.columns, true);
+
       const plainDecoded = yield* decodeWireThreadFamily(plainWire);
       const compactDecoded = yield* decodeWireThreadFamily(compactWire);
       assert.deepEqual(compactDecoded, plainDecoded);
+      assert.deepEqual(yield* decodeWireThreadFamily(columnWire), plainDecoded);
       assert.deepEqual(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),

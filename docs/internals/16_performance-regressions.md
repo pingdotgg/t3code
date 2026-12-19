@@ -37,6 +37,10 @@ whenever changing wire schemas, RPC streaming, compression, config/settings/shel
 query/subscription wiring; CI publishes all three measurements in the single PR comment managed by
 [`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml).
 
+Both server benchmarks send what a default client sends, so the opt-ins behind the Labs Compact
+sync switch are off. Set `T3CODE_WIRE_BENCHMARK_COMPACT_SYNC=1` on a run to send them, and
+`compare` it with a plain run to see what they save.
+
 Core wire invariants:
 
 - **Bounded windows.** Cold opens, history pages, and resume catch-ups enforce byte and row bounds
