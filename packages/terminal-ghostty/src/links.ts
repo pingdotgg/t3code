@@ -157,12 +157,22 @@ const FLAWFINDER_LOCATION_PATTERN = new RegExp(
 );
 // Icarus Verilog names a Verilog or SystemVerilog file as given, e.g. `bad.v:3: syntax error`.
 const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d+(?=: )`, "u");
+// Graphviz names a graph file as given, e.g. `Error: g.dot: syntax error in line 3 near '->'`.
+const GRAPHVIZ_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  "u",
+);
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
 // The path runs to the comma, spaces included.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
+// Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`.
+const RAKU_FRAME_FILE_PATTERN = new RegExp(
+  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
+  "u",
+);
 // `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
 // Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
 const PHP_ERROR_PATTERN = new RegExp(
@@ -174,7 +184,8 @@ const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bash names the failing script before `: line N:` and does not quote paths with spaces.
-const BASH_SPACED_SCRIPT_PATTERN = /^(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash)(?=: line \d+: )/u;
+const BASH_SPACED_SCRIPT_PATTERN =
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -189,8 +200,12 @@ const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
 // Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
 const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
 const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
+// Unescaped shell operators end an unquoted shell path so pipelines keep each command's link.
+const SHELL_LINK_CHAR =
+  /(?:[^\s"'`<>“”‘’«»„‟‹›|;&]|(?<=(?<!\\)\\)[|;&]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}]))/u.source;
+const ESCAPED_FIRST_SEGMENT_CHAR = String.raw`(?:${BARE_CHAR}|[#,%!^~])`;
 // Shells escape spaces in unquoted POSIX paths. Keep the raw span for the terminal.
-const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${BARE_CHAR})${BARE_CHAR}+\/)${LINK_CHAR}+(?:(?<=\\) ${LINK_CHAR}+)+)`;
+const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${ESCAPED_FIRST_SEGMENT_CHAR})${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*\/)${SHELL_LINK_CHAR}+(?:(?<=\\) ${SHELL_LINK_CHAR}+)+|(?<!${ESCAPED_FIRST_SEGMENT_CHAR}|(?<!\\)\\ )${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*(?:\\ ${ESCAPED_FIRST_SEGMENT_CHAR}*)+\/${SHELL_LINK_CHAR}*(?:(?<=\\) ${SHELL_LINK_CHAR}+)*)`;
 // A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Elixir, Go, Haxe, Java, flex, Lua, M4, gettext, ninja, Python, Ruby, Scala or Texinfo `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.ex`, `.exs`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.ninja`, `.po`, `.pot`, `.py`, `.rb`, `.erb`, `.rake`, `.scala`, `.texi`, `.texinfo` or `.txi`, a Ruby or ERB frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, a markdownlint `:12 MD` or `:12 error MD` or mdl `:12: MD` after `.md` or `.markdown`, or at line start a Bash `: line N:` or JSHint `: line N,`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
 const FILE_PATH_PATTERN = new RegExp(
   String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|exs?|go|hx|java|ll?|lua|m4|ninja|pot?|pyi?|rake|e?rb|scala|t(?:exi(?:nfo)?|xi)|[sS])):\d+: |(?<=\.(?:rake|e?rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+(?: (?:(?:error|warning) )?MD\d+\/|: MD\d{3} )))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
@@ -271,6 +286,8 @@ function isBabelPrefix(before: string): boolean {
   const name = before.slice(open + "[plugin:".length, before.length - 2);
   return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
 }
+// The line that Graphviz puts after `Error: <path>`.
+const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
 // its column counts from 1, so both are read.
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
@@ -606,6 +623,9 @@ function collectMatches(
               (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
+              (!continues && before === "Error: "
+                ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
               (!continues && /^(?:ERROR|WARNING) in $/u.test(before)
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -802,6 +822,7 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const rakuFile = continues ? null : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
@@ -824,6 +845,7 @@ function extractUnframedLinks(
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
+  const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -831,6 +853,7 @@ function extractUnframedLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(rakuFile ? [rakuFile] : []),
       ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
@@ -847,6 +870,7 @@ function extractUnframedLinks(
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
+      ...(graphvizFile ? [graphvizFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
