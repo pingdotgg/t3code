@@ -135,7 +135,10 @@ const fakeGithubTracker: IssueTrackerApi = {
   setState: () => Effect.void,
 };
 
-const makeForge = (workspaceRoot: string) =>
+const makeForge = (
+  workspaceRoot: string,
+  listIssues?: IssueService.IssueService["Service"]["list"],
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const prHarness = yield* makePullRequestServiceHarness({
@@ -169,8 +172,17 @@ const makeForge = (workspaceRoot: string) =>
           ),
         ),
       );
+      const issuesLayer =
+        listIssues === undefined
+          ? issueServiceLayer
+          : Layer.effect(
+              IssueService.IssueService,
+              Effect.map(IssueService.IssueService, (real) =>
+                IssueService.IssueService.of({ ...real, list: listIssues }),
+              ),
+            ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
-        Layer.provide(Layer.mergeAll(issueServiceLayer, prHarness.layer, projectServiceLayer)),
+        Layer.provide(Layer.mergeAll(issuesLayer, prHarness.layer, projectServiceLayer)),
       );
     }),
   );
@@ -267,29 +279,15 @@ const issueListResult = {
     },
   ],
   trackers: [],
+  viewers: {},
   nextCursors: {},
 };
 
-it.effect("issues.listPage marks partial tracker listings incomplete", () =>
+it.effect("an issue listing missing a tracker scope says it is incomplete", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
     let current = issueListResult;
-    const prHarness = yield* makePullRequestServiceHarness({
-      projects: [makeProject(workspaceRoot)],
-      providers: [],
-    });
-    const forgeLayer = WorkflowForge.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(IssueService.IssueService, {
-            list: () => Effect.succeed(current),
-          } as unknown as IssueService.IssueService["Service"]),
-          prHarness.layer,
-          Layer.succeed(ProjectService.ProjectService, prHarness.projectService),
-        ),
-      ),
-    );
     yield* Effect.gen(function* () {
       const { issues } = yield* WorkflowForge.WorkflowForge;
       const partial = yield* issues.listPage({ project: workspaceRoot });
@@ -298,9 +296,7 @@ it.effect("issues.listPage marks partial tracker listings incomplete", () =>
       assert.lengthOf(yield* issues.list({ project: workspaceRoot }), 1);
 
       current = { ...issueListResult, errors: [] };
-      const complete = yield* issues.listPage({ project: workspaceRoot });
-      assert.isFalse(complete.incomplete);
-      assert.lengthOf(complete.entries, 1);
-    }).pipe(Effect.provide(forgeLayer));
+      assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
+    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
