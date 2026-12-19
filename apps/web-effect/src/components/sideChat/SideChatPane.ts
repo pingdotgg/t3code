@@ -106,6 +106,7 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
+import { recallableComposerPrompt } from "../../lib/recallablePrompt.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -1404,9 +1405,11 @@ const SideChatPaneBase = Html.component({
                 modelOptions: modelOptionsOf(h.queries.config),
                 modelSelectionOptions: snapshot.detail.modelOptions ?? [],
                 sendsDirectly: true,
-                promptHistory: snapshot.detail.items.flatMap((item) =>
-                  item._tag === "UserMessage" ? [item.text] : [],
-                ),
+                promptHistory: snapshot.detail.items.flatMap((item) => {
+                  if (item._tag !== "UserMessage") return [];
+                  const prompt = recallableComposerPrompt(item.text);
+                  return prompt.length > 0 ? [prompt] : [];
+                }),
                 request: model.composerRequest,
                 hasQueuedMessages: snapshot.meta.queued.length > 0,
                 pendingQuestion: snapshot.meta.pendingQuestions[0] ?? null,

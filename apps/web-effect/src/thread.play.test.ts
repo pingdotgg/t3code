@@ -889,6 +889,42 @@ it.effect("ArrowUp past the loaded page loads older history and recalls its prom
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("prompt recall skips agent messages and appended context, as apps/web", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+    const play = yield* HtmlPlay.make(HostedThreadView, recallProps).pipe(
+      Effect.provide(
+        pagedThreadApi(calls, [
+          historyPage(
+            [
+              promptItem(
+                1,
+                "user-typed",
+                "Ultrathink:\nWhy does this fail?\n\n<terminal_context>\n- shell line 4:\n  boom\n</terminal_context>",
+              ),
+              item(3, {
+                id: "user-agent",
+                type: "user_message",
+                messageId: "msg-user-agent",
+                inputIntent: "turn_start",
+                text: "From another agent",
+                attachments: [],
+                createdBy: "agent",
+                creationSource: "mcp",
+              }),
+            ],
+            false,
+          ),
+        ]),
+      ),
+    );
+    const prompt = HtmlLocator.label("Message Timeline thread");
+
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* recallDraft(play, "Why does this fail?");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("prompt recall stops at the start of the thread once no older history remains", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);

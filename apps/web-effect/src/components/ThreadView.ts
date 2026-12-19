@@ -1,5 +1,6 @@
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
+import { recallableComposerPrompt } from "../lib/recallablePrompt.ts";
 import {
   type ChatAttachment,
   CheckpointId,
@@ -5682,8 +5683,8 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   const diffFiles: Array<DiffFileEntry> = [];
   const promptHistory: Array<string> = [];
   const promptHistoryMentions: Array<ReadonlyArray<ThreadMention>> = [];
-  const contextOfRow = new Map(
-    snapshot.rows.flatMap((row) => (row._tag === "UserMessage" ? [[row.id, row.context]] : [])),
+  const userRows = new Map(
+    snapshot.rows.flatMap((row) => (row._tag === "UserMessage" ? [[row.id, row]] : [])),
   );
   let hasPrompts = false;
   let turnCount = 0;
@@ -5699,9 +5700,27 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   for (const item of snapshot.detail.items) {
     if (item._tag === "UserMessage") {
       hasPrompts = true;
-      if (recallable === null || recallable.has(item.id)) {
-        promptHistory.push(item.text);
-        promptHistoryMentions.push(threadMentionsOf(item.text, contextOfRow.get(item.id) ?? []));
+      const row = userRows.get(item.id);
+      // apps/web: automations and other agents send user-role messages; recall only typed ones.
+      if ((recallable === null || recallable.has(item.id)) && (row?.attribution ?? null) === null) {
+        const context = row?.context ?? [];
+        const prompt = recallableComposerPrompt(
+          item.text,
+          new Set(
+            context.flatMap((chip) =>
+              chip.kind === "thread" && chip.threadId !== null ? [chip.id] : [],
+            ),
+          ),
+        );
+        if (prompt.length > 0 && promptHistory.at(-1) === prompt) {
+          promptHistoryMentions[promptHistoryMentions.length - 1] = threadMentionsOf(
+            prompt,
+            context,
+          );
+        } else if (prompt.length > 0) {
+          promptHistory.push(prompt);
+          promptHistoryMentions.push(threadMentionsOf(prompt, context));
+        }
       }
     } else if (item._tag === "Checkpoint") turnCount += 1;
     else if (item._tag === "FileChange")
