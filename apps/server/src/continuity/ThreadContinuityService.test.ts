@@ -990,11 +990,20 @@ describe("ThreadContinuityService", () => {
         yield* seedThreadWithCompletedRun("t-r1-sub");
         yield* seedThreadWithCompletedRun("t-r1-child-root");
         yield* seedThreadWithCompletedRun("t-r1-orphan");
+        yield* seedThreadWithCompletedRun("t-r1-unavail-used");
+        yield* seedThreadWithCompletedRun("t-r1-no-turn-usage");
         const sql = yield* SqlClient.SqlClient;
         const sink = yield* EventSink.EventSinkV2;
         const continuity = yield* ThreadContinuityService.ThreadContinuityService;
 
-        for (const id of ["t-r1-other", "t-r1-sub", "t-r1-child-root", "t-r1-orphan"]) {
+        for (const id of [
+          "t-r1-other",
+          "t-r1-sub",
+          "t-r1-child-root",
+          "t-r1-orphan",
+          "t-r1-unavail-used",
+          "t-r1-no-turn-usage",
+        ]) {
           yield* continuity.upsertContract({
             threadId: ThreadId.make(id),
             objective: "Obj",
@@ -1169,6 +1178,85 @@ describe("ThreadContinuityService", () => {
         expect(
           (yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r1-orphan") })).items[0]
             ?.primaryReason,
+        ).toBe("incomplete_state");
+
+        // N3a: Completed turn with usageStatus="unavailable" and only tokenUsage.usedTokens fails closed.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json
+          ) VALUES (
+            'run-r1-unavail-2', 't-r1-unavail-used', 2, 'codex', NULL, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z', '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_run_attempts (
+            attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, provider_turn_id, status, payload_json
+          ) VALUES (
+            'att-r1-unavail-2', 't-r1-unavail-used', 'run-r1-unavail-2', 1, 'n1', 'codex', 'pth-r1-unavail', 'pt-r1-unavail-2', 'completed', '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_turns (
+            provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
+          ) VALUES (
+            'pt-r1-unavail-2', 't-r1-unavail-used', 'pth-r1-unavail', 'n1', 'att-r1-unavail-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            ${JSON.stringify({
+              model: "gpt-5",
+              turnTokenUsage: { usageStatus: "unavailable", hasSubagents: false },
+              tokenUsage: { usedTokens: 500 },
+            })}
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-r1-unavail-2', 't-r1-unavail-used', 'run-r1-unavail-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
+          )
+        `;
+        expect(
+          (yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r1-unavail-used") })).items[0]
+            ?.primaryReason,
+        ).toBe("incomplete_state");
+
+        // N3b: Completed turn without turnTokenUsage and only tokenUsage.usedTokens fails closed.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json
+          ) VALUES (
+            'run-r1-noturn-2', 't-r1-no-turn-usage', 2, 'codex', NULL, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z', '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_run_attempts (
+            attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, provider_turn_id, status, payload_json
+          ) VALUES (
+            'att-r1-noturn-2', 't-r1-no-turn-usage', 'run-r1-noturn-2', 1, 'n1', 'codex', 'pth-r1-noturn', 'pt-r1-noturn-2', 'completed', '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_turns (
+            provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
+          ) VALUES (
+            'pt-r1-noturn-2', 't-r1-no-turn-usage', 'pth-r1-noturn', 'n1', 'att-r1-noturn-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            ${JSON.stringify({
+              model: "gpt-5",
+              tokenUsage: { usedTokens: 500 },
+            })}
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-r1-noturn-2', 't-r1-no-turn-usage', 'run-r1-noturn-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
+          )
+        `;
+        expect(
+          (yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r1-no-turn-usage") }))
+            .items[0]?.primaryReason,
         ).toBe("incomplete_state");
       }).pipe(Effect.provide(harness.layer));
     },
@@ -1466,6 +1554,15 @@ describe("ThreadContinuityService", () => {
         NodeFS.writeFileSync(NodePath.join(dir, "tracked.txt"), "clean\n");
         git(["update-index", "--no-assume-unchanged", "tracked.txt"]);
 
+        // 3b. Uppercase skip-worktree ('S') modification is detected in dirtyPaths & digest.
+        git(["update-index", "--skip-worktree", "tracked.txt"]);
+        NodeFS.writeFileSync(NodePath.join(dir, "tracked.txt"), "tampered-skip\n");
+        const withSkip = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
+        expect(withSkip?.dirtyPaths).toContain("tracked.txt");
+        expect(withSkip?.statusDigest).not.toBe(baseDigest);
+        NodeFS.writeFileSync(NodePath.join(dir, "tracked.txt"), "clean\n");
+        git(["update-index", "--no-skip-worktree", "tracked.txt"]);
+
         // 4. File inside an untracked directory appears explicitly (-uall).
         NodeFS.mkdirSync(NodePath.join(dir, "untracked_dir"), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(dir, "untracked_dir", "nested.ts"), "bad");
@@ -1488,6 +1585,17 @@ describe("ThreadContinuityService", () => {
         git(["commit", "-m", "sneak"]);
         const withCommitted = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
         expect(withCommitted?.dirtyPaths).toContain("committed-outside.ts");
+
+        // 6a. Committed rename from outside allowedPaths into allowedPaths reports both paths.
+        const renameBaseHead = git(["rev-parse", "HEAD"]).trim();
+        git(["mv", "tracked.txt", "src/tracked-renamed.txt"]);
+        git(["commit", "-m", "rename outside file into src"]);
+        const withRename = yield* isolation.inspectWorkingTreePaths(dir, {
+          baseHeadSha: renameBaseHead,
+        });
+        expect(withRename?.dirtyPaths).toContain("tracked.txt");
+        expect(withRename?.dirtyPaths).toContain("src/tracked-renamed.txt");
+        git(["reset", "--hard", "HEAD~1"]);
 
         // 6b. Pre-existing committed escaping symlink (mode 120000) is flagged even when clean.
         NodeFS.symlinkSync(

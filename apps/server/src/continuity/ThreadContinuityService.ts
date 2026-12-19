@@ -465,8 +465,11 @@ function estimateProviderTurnCostUsd(
     if (parsed.turnTokenUsage !== undefined) {
       if (parsed.turnTokenUsage.localCommand === true) return 0;
       if (parsed.turnTokenUsage.usageStatus === "unavailable") {
+        if (options.isTerminal) {
+          return null;
+        }
         if (parsed.turnTokenUsage.hasSubagents === true) {
-          return options.isTerminal ? null : 0;
+          return 0;
         }
         const fallbackTokens = parsed.tokenUsage?.usedTokens;
         if (
@@ -476,7 +479,7 @@ function estimateProviderTurnCostUsd(
         ) {
           return fallbackTokens * CEILING_INPUT_USD_PER_TOKEN;
         }
-        return options.isTerminal ? null : 0;
+        return 0;
       }
       if (parsed.turnTokenUsage.usageStatus === "partial" && options.isTerminal) {
         return null;
@@ -526,11 +529,14 @@ function estimateProviderTurnCostUsd(
         otherCostUsd
       );
     }
+    if (options.isTerminal) {
+      return null;
+    }
     const usedTokens = parsed.tokenUsage?.usedTokens;
     if (typeof usedTokens === "number" && Number.isFinite(usedTokens) && usedTokens > 0) {
       return usedTokens * CEILING_INPUT_USD_PER_TOKEN;
     }
-    return options.isTerminal ? null : 0;
+    return 0;
   } catch {
     return null;
   }
