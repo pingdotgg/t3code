@@ -498,6 +498,37 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+// Longest launcher line a startup failure repeats.
+const CLAUDE_LAUNCHER_REASON_LENGTH = 300;
+
+/**
+ * The last stderr line of a launcher the user set as the Claude binary, such
+ * as an account switcher that refuses to start. Claude Code's own stderr can
+ * hold private text, so a binary named claude or a script entry gets nothing.
+ */
+export function claudeLauncherExitReason(
+  binaryPath: string | undefined,
+  stderr: string,
+): { readonly launcher: string; readonly reason: string } | undefined {
+  const launcher = binaryPath?.split(/[\\/]/u).at(-1);
+  if (
+    !launcher ||
+    CLAUDE_SCRIPT_EXTENSIONS.some((ext) => launcher.endsWith(ext)) ||
+    launcher.replace(/\.[a-z0-9]{1,4}$/iu, "").toLowerCase() === "claude"
+  ) {
+    return undefined;
+  }
+  const reason = stderr
+    // Launchers may color their output.
+    .replace(/\u001b\[[0-9;]*m/gu, "")
+    .trim()
+    .split(/\r?\n/u)
+    .at(-1)
+    ?.replace(/^Error:\s*/u, "")
+    .trim()
+    .slice(0, CLAUDE_LAUNCHER_REASON_LENGTH);
+  return reason ? { launcher, reason } : undefined;
+}
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
@@ -893,6 +924,13 @@ export class ClaudeConversationNotFoundError extends Schema.TaggedError<ClaudeCo
   override get message(): string {
     return "Claude Code could not find this conversation to resume. Send the message again to continue in a new Claude session with this thread's history.";
   }
+}
+
+function launcherGuidance(binaryPath: string | undefined, stderr: string): string {
+  const exit = claudeLauncherExitReason(binaryPath, stderr);
+  return exit === undefined
+    ? providerProcessExitGuidance(stderr)
+    : `${exit.launcher} said: ${exit.reason}`;
 }
 
 export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeStartupExitError>()(
@@ -2061,7 +2099,7 @@ export const makeClaudeQueryRunner = (
                       : startupExit !== undefined
                         ? new ClaudeCodeStartupExitError({
                             status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
+                            guidance: launcherGuidance(binaryPath, stderrTail),
                             cause,
                           })
                         : cause,

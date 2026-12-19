@@ -444,9 +444,9 @@ it.effect("times out a CLI that never boots", () =>
   }),
 );
 
-function fakeClaudeCli(script: string): string {
+function fakeClaudeCli(script: string, name = "claude"): string {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-cli-"));
-  const cli = NodePath.join(dir, "claude");
+  const cli = NodePath.join(dir, name);
   NodeFS.writeFileSync(cli, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return cli;
 }
@@ -700,9 +700,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string) =>
+  const startupFailureMessage = (stderr: string, name?: string) =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`);
+      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`, name);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
@@ -735,6 +735,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       );
       assert.include(missingConversation, "could not find this conversation");
       assert.notInclude(missingConversation, "sk-private-123");
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  // A launcher the user put in front of Claude Code explains its own refusal.
+  it.effect("shows the last line a custom Claude launcher prints when it refuses to start", () =>
+    Effect.gen(function* () {
+      const refused = yield* startupFailureMessage(
+        "token=sk-private-123\nError: All 3 Claude accounts are out of quota for claude-fable-5-2.",
+        "account-switcher",
+      );
+      assert.include(
+        refused,
+        "account-switcher said: All 3 Claude accounts are out of quota for claude-fable-5-2.",
+      );
+      assert.notInclude(refused, "sk-private-123");
     }).pipe(Effect.provide(realQueryRunner)),
   );
 
