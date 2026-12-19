@@ -619,6 +619,13 @@ describe("pull request detail decoding", () => {
       ],
       "passing",
     ]);
+
+    const withUnnamed = detailOf([
+      ...rollup,
+      inWorkflow({ ...superseded, name: " ", conclusion: "CANCELLED" }),
+    ]);
+    expect(withUnnamed.checks).toEqual(detail.checks);
+    expect(withUnnamed.checksState).toBe("failing");
   });
 
   it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(

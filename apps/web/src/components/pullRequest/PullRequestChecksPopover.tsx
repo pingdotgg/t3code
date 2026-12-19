@@ -1,8 +1,12 @@
 import type * as React from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { comparePullRequestSummaries } from "@t3tools/client-runtime/state/pull-requests";
 import type {
   EnvironmentId,
   PullRequestCheck,
   PullRequestChecksState,
+  PullRequestListEntry,
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -28,6 +32,8 @@ import {
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const noDetailAnswer = Atom.make(null);
 
 function ChecksBody({
   checks,
@@ -116,6 +122,7 @@ function ChecksBody({
 export function PullRequestChecksPopover({
   checksState,
   checks: providedChecks,
+  listEntry,
   stale = false,
   environmentId,
   reference,
@@ -128,6 +135,7 @@ export function PullRequestChecksPopover({
 }: {
   checksState: PullRequestChecksState;
   checks?: ReadonlyArray<PullRequestCheck>;
+  listEntry?: Pick<PullRequestListEntry, "state" | "updatedAt" | "observedAt">;
   stale?: boolean;
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
@@ -143,25 +151,40 @@ export function PullRequestChecksPopover({
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const [open, setOpen] = useState(false);
-  // List rows only fetch details while their popover is open.
+  const target =
+    !stale && providedChecks === undefined && environmentId !== undefined && reference !== undefined
+      ? { environmentId, input: reference }
+      : null;
   const detailQuery = useEnvironmentQuery(
-    open &&
-      !stale &&
-      providedChecks === undefined &&
-      environmentId !== undefined &&
-      reference !== undefined
-      ? pullRequestEnvironment.detail({ environmentId, input: reference })
-      : null,
+    open && target ? pullRequestEnvironment.detail(target) : null,
     resolve,
   );
-  const checks =
-    providedChecks ?? (detailQuery.error === null ? detailQuery.data?.checks : undefined);
+  // Only live replies populate this atom. Reading it keeps the label on close without polling.
+  const answer = useAtomValue(
+    listEntry && target ? pullRequestEnvironment.detailAnswers(target) : noDetailAnswer,
+  )?.value;
+  const currentAnswer =
+    listEntry && answer && comparePullRequestSummaries(listEntry, answer) >= 0 ? answer : null;
+  const detail = listEntry ? currentAnswer : detailQuery.data;
+  const staleDetail =
+    stale ||
+    (listEntry &&
+      !currentAnswer &&
+      detailQuery.data !== null &&
+      !detailQuery.isPending &&
+      detailQuery.error === null);
+  const checks = providedChecks ?? (detailQuery.error === null ? detail?.checks : undefined);
+  // GitHub's list rollup combines failures and cancellations.
+  const unconfirmed =
+    listEntry &&
+    checksState === "failing" &&
+    !checks?.some((check) => check.status === "failure" || check.status === "cancelled");
   const displayState =
     !stale && checksState === "failing" && checks?.some((check) => check.status === "cancelled")
       ? classifyPullRequestChecks(checks)
       : checksState;
   const presentation = pullRequestChecksStatePresentation(
-    displayState === "none" ? checksState : displayState,
+    unconfirmed ? "unconfirmed" : displayState === "none" ? checksState : displayState,
     resolve,
   );
   const summary =
@@ -190,7 +213,7 @@ export function PullRequestChecksPopover({
         aria-label={
           variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : label === undefined
+            : label === undefined || unconfirmed
               ? gt`Checks: ${{ summary: presentation.label }}`
               : undefined
         }
@@ -229,8 +252,16 @@ export function PullRequestChecksPopover({
         )}
         {label !== undefined && variant === "icon" ? (
           <>
-            {displayState === checksState ? label : <span className="truncate">{summary}</span>}
-            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+            {unconfirmed ? (
+              <span className="truncate">{presentation.label}</span>
+            ) : displayState === checksState ? (
+              label
+            ) : (
+              <span className="truncate">{summary}</span>
+            )}
+            {!unconfirmed && (
+              <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+            )}
           </>
         ) : null}
         {variantLabel !== null ? (
@@ -246,7 +277,7 @@ export function PullRequestChecksPopover({
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>
         {summary === null ? null : <p className="mb-2 text-muted-foreground text-xs">{summary}</p>}
-        {stale ? (
+        {staleDetail ? (
           <p className="text-muted-foreground text-xs">
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>

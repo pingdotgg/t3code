@@ -699,11 +699,10 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
  * (an unexpanded matrix). Other events can run one commit in different scopes (a branch and a
  * tag, dispatch inputs), so their runs replace nothing.
  */
-function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
-  readonly check: PullRequestCheck;
-  readonly workflowName: string | null;
-  readonly at: string | null;
-}> {
+function toChecks(
+  raw: ReadonlyArray<CheckFields> | null | undefined,
+  purpose: "display" | "rollup",
+): ReadonlyArray<PullRequestCheck> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
   const newestRunNumber = new Map<string, number>();
   const note = (key: string, runNumber: number) => {
@@ -717,15 +716,22 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     note(lineageOf(run), run.runNumber);
     note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
-  return (raw ?? []).flatMap((check) => {
+  const unnamed: PullRequestCheck[] = [];
+  const entries = (raw ?? []).flatMap((check) => {
     const name = trimmed(check.name) ?? trimmed(check.context);
-    if (name === null) return [];
     const status = toCheckStatus(check);
     const run = check.workflowRun;
-    if (status === "cancelled" && run != null) {
+    // The rollup includes all nameless statuses, even when a later run replaces a displayed job.
+    if (status === "cancelled" && run != null && (name !== null || purpose === "display")) {
       // Branch protection names required checks, so only a newer same-name check replaces one.
-      const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
+      const replacedBy =
+        check.isRequired === true ? `${lineageOf(run)} ${name ?? ""}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
+    }
+    if (name === null) {
+      // Deduplicating on a fallback label could hide a failure.
+      unnamed.push(toCheck(check, trimmed(check.workflowName) ?? "GitHub", status));
+      return [];
     }
     return [
       {
@@ -738,23 +744,14 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       },
     ];
   });
+  const named = dedupeChecks(entries);
+  return unnamed.length === 0 ? named : sortChecks([...named, ...unnamed]);
 }
 
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksState | null {
-  return rollupCheckStatuses(toChecks(raw).map((check) => check.status));
-}
-
-function toChecks(
-  raw: ReadonlyArray<CheckFields> | null | undefined,
-): ReadonlyArray<PullRequestCheck> {
-  const named = dedupeChecks(toCheckEntries(raw));
-  // A fallback label is not a job identity. Deduplicating on it could hide a failure.
-  const unnamed = (raw ?? [])
-    .filter((check) => trimmed(check.name) === null && trimmed(check.context) === null)
-    .map((check) => toCheck(check, trimmed(check.workflowName) ?? "GitHub", toCheckStatus(check)));
-  return unnamed.length === 0 ? named : sortChecks([...named, ...unnamed]);
+  return rollupCheckStatuses(toChecks(raw, "rollup").map((check) => check.status));
 }
 
 function isReviewVerdict(reviewState: string | null): boolean {
@@ -894,7 +891,7 @@ function toDetail(raw: DetailFields): GitHubPullRequestDetail {
     changedFiles: raw.changedFiles ?? 0,
     mergedAt: trimmed(raw.mergedAt),
     closedAt: trimmed(raw.closedAt),
-    checks: toChecks(raw.statusCheckRollup),
+    checks: toChecks(raw.statusCheckRollup, "display"),
     ...autoMergeFields(raw),
   };
 }
@@ -1425,7 +1422,7 @@ export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubChec
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly checksState: PullRequestChecksState | null;
 } {
-  return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
+  return { checks: toChecks(contexts, "display"), checksState: rollupChecksState(contexts) };
 }
 
 export interface GitHubReviewThreadComments {

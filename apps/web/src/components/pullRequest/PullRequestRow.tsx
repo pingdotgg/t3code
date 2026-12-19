@@ -101,6 +101,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
     entry.checksState === undefined ? null : (
       <PullRequestChecksPopover
         checksState={entry.checksState}
+        listEntry={entry}
         environmentId={entry.environmentId}
         reference={{
           ...pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() }),
