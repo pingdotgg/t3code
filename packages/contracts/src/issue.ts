@@ -363,6 +363,7 @@ export const IssueTrackerSummary = Schema.Struct({
 export type IssueTrackerSummary = typeof IssueTrackerSummary.Type;
 
 export const IssueListProjectError = Schema.Struct({
+  reason: Schema.optional(Schema.Literal("unauthenticated")),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,

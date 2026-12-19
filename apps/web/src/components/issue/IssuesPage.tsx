@@ -24,7 +24,7 @@ import type {
   IssueTrackerSummary,
   ProjectId,
 } from "@t3tools/contracts";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
   AtSignIcon,
@@ -686,6 +686,18 @@ export function IssuesPage() {
                 className="px-3 text-xs text-destructive"
               >
                 {error.projectTitle}: {error.message}
+                {error.reason === "unauthenticated" ? (
+                  <>
+                    {" "}
+                    <Link
+                      to="/settings/source-control"
+                      search={{ machine: error.environmentId }}
+                      className="underline underline-offset-2"
+                    >
+                      {gt`Open settings`}
+                    </Link>
+                  </>
+                ) : null}
               </p>
             ))}
             {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
