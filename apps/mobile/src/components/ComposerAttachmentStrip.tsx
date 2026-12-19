@@ -12,6 +12,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Paths } from "expo-file-system";
 import { Image, Pressable, ScrollView, View } from "react-native";
+import Animated, {
+  Easing,
+  Keyframe,
+  LinearTransition,
+  ReduceMotion,
+} from "react-native-reanimated";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -59,6 +65,8 @@ type ComposerAttachmentThumbnailProps = {
   readonly size: number;
   readonly borderRadius: number;
   readonly compact?: boolean;
+  /** Grows in when it mounts; the strip's tiles get this from their own wrapper. */
+  readonly arriving?: boolean;
   readonly onPressPreview?: (source: FilePreviewSource) => void;
   readonly onPressVideo?: (
     attachment: DraftComposerFileAttachment,
@@ -66,6 +74,28 @@ type ComposerAttachmentThumbnailProps = {
   ) => void;
   readonly onPressDocument?: (attachment: DraftComposerFileAttachment) => void;
 };
+
+const TILE_MOTION_EASING = Easing.out(Easing.cubic);
+
+/** An added attachment grows in from the web composer's arrival scale. */
+const TILE_ENTERING = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: 0.95 }] },
+  100: { opacity: 1, transform: [{ scale: 1 }], easing: TILE_MOTION_EASING },
+})
+  .duration(200)
+  .reduceMotion(ReduceMotion.System);
+
+const TILE_EXITING = new Keyframe({
+  0: { opacity: 1, transform: [{ scale: 1 }] },
+  100: { opacity: 0, transform: [{ scale: 0.9 }], easing: Easing.in(Easing.cubic) },
+})
+  .duration(140)
+  .reduceMotion(ReduceMotion.System);
+
+/** The tiles after a removed or added one slide to their new place. */
+const TILE_LAYOUT = LinearTransition.duration(200)
+  .easing(TILE_MOTION_EASING)
+  .reduceMotion(ReduceMotion.System);
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
@@ -75,7 +105,10 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
   const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
   const name = duration === null ? attachment.name : gt`Audio`;
   return (
-    <View style={duration === null ? { width: props.size, height: props.size } : undefined}>
+    <Animated.View
+      entering={props.arriving ? TILE_ENTERING : undefined}
+      style={duration === null ? { width: props.size, height: props.size } : undefined}
+    >
       {duration !== null && attachment.type === "file" ? (
         <ThreadInlineFilePreview
           draft
@@ -129,7 +162,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           ) : null}
         </Pressable>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -341,9 +374,12 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
       >
         <View className="flex-row gap-2.5">
           {props.attachments.map((attachment) => (
-            <View
+            <Animated.View
               key={attachment.id}
               className="relative"
+              entering={TILE_ENTERING}
+              exiting={TILE_EXITING}
+              layout={TILE_LAYOUT}
               style={{
                 paddingTop: removeButtonGutter,
                 paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
@@ -377,13 +413,16 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                   weight="bold"
                 />
               </Pressable>
-            </View>
+            </Animated.View>
           ))}
           {Array.from({ length: pendingImageCount }, (_, index) => (
-            <View
+            <Animated.View
               key={`pending-${index}`}
               accessibilityLabel={gt`Preparing pasted image`}
               className="items-center justify-center bg-subtle"
+              entering={TILE_ENTERING}
+              exiting={TILE_EXITING}
+              layout={TILE_LAYOUT}
               style={{
                 width: size,
                 height: size,
@@ -392,7 +431,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               }}
             >
               <AppActivityIndicator />
-            </View>
+            </Animated.View>
           ))}
         </View>
       </ScrollView>
