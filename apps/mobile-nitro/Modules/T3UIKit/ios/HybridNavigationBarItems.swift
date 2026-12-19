@@ -145,6 +145,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   var statusIconColor: UIColor? { didSet { if statusIconColor != oldValue { dirty = true } } }
   var onStatusTitlePressed: (any Callback<(), Void>)?
   private var searchController: UISearchController?
+  private weak var pendingDeferredSearch: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
   private var appliedActionKey: String?
@@ -286,6 +287,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     if let searchController, item.searchController === searchController {
       item.searchController = nil
     }
+    pendingDeferredSearch = nil
     if #available(iOS 26.0, *), let appliedSubtitle, item.subtitle == appliedSubtitle {
       item.subtitle = nil
     }
@@ -535,6 +537,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
 
     if let searchPlaceholder {
       var search = searchController ?? makeSearchController()
+      var deferSearchAttach = false
       item.hidesSearchBarWhenScrolling = false
       if #available(iOS 26.0, *) {
         let prevPlacement = item.preferredSearchBarPlacement
@@ -571,10 +574,34 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           search = makeSearchController()
           search.searchBar.text = text
           item.searchController = nil
+          if prevPlacement == .integrated && !usesBottomSearchToolbar {
+            // Leaving the bottom toolbar: clear its search slot and attach on the next run-loop turn
+            // so UIKit commits the nil removal before laying out the top search button.
+            clearBottomSearchToolbar(for: controller)
+            deferSearchAttach = true
+          }
         }
       }
       search.searchBar.placeholder = searchPlaceholder
-      if item.searchController !== search { item.searchController = search }
+      if deferSearchAttach {
+        pendingDeferredSearch = search
+        let pendingSearch = search
+        DispatchQueue.main.async { [weak self, weak item] in
+          guard let self, let item, self.window != nil,
+            self.configuredItem === item, self.searchController === pendingSearch,
+            self.pendingDeferredSearch === pendingSearch, self.searchPlaceholder != nil
+          else { return }
+          self.pendingDeferredSearch = nil
+          if item.searchController !== pendingSearch {
+            item.searchController = pendingSearch
+          }
+        }
+      } else if pendingDeferredSearch === search && !usesBottomSearchToolbar {
+        // A deferred attach from an earlier pass is still pending; let it run after the nil removal.
+      } else {
+        pendingDeferredSearch = nil
+        if item.searchController !== search { item.searchController = search }
+      }
       if #available(iOS 26.0, *), usesBottomSearchToolbar {
         let searchSlot = item.searchBarPlacementBarButtonItem
         let desiredItems: [UIBarButtonItem]
