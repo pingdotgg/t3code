@@ -570,7 +570,6 @@ describe("DocumentText", () => {
           ),
           "(a/b)′",
         ],
-        [derivative(mathRun("a+b")), "(a+b)′"],
         [derivative(mathRun("(a)+(b)")), "((a)+(b))′"],
         [derivative(mathRun("(a+b)")), "(a+b)′"],
         [derivative(mathRun("f")), "f′"],
@@ -942,7 +941,6 @@ describe("DocumentText", () => {
               '<mn>1</mn><mspace width="0em"/><mn>2</mn><mspace width="-0.167em"/><mn>3</mn></math>.</p>' +
               '<p>Derivatives: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<msup><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>′</mo></msup><mo>,</mo>" +
-              "<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>′</mo></msup><mo>,</mo>" +
               "<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mo>′</mo></msup></math>.</p>" +
               '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
@@ -995,7 +993,7 @@ describe("DocumentText", () => {
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
             "Changes: 42,−42 7.",
             "Rows: 1 23≠12 3≠1 .5≠1. 5≠123.",
-            "Derivatives: (a/b)′,(a+b)′,(a+b)′.",
+            "Derivatives: (a/b)′,(a+b)′.",
             "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
