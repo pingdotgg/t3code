@@ -445,6 +445,35 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/**
+ * Whether an account the hub routes the model to has room; undefined when no reading settles it.
+ * A reading taken before `readSince` counts as unread, since a failed probe keeps the last good one.
+ */
+export function hubPoolHasRoom(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  now: number,
+  readSince: number,
+): boolean | undefined {
+  const routes = hubRoutes(sources, driver, model);
+  const accounts = sources.flatMap((source) => source.accounts).filter(routes);
+  const read = accounts.filter(
+    (account) =>
+      !account.usageLimits.unavailable && !(Date.parse(account.usageLimits.checkedAt) < readSince),
+  );
+  const hasRoom = read.some((account) =>
+    account.usageLimits.windows.every(
+      (window) =>
+        window.usedPercent < 100 ||
+        !windowLimitsModel(window, model) ||
+        Date.parse(window.resetsAt ?? "") <= now,
+    ),
+  );
+  if (hasRoom) return true;
+  return read.length > 0 && read.length === accounts.length ? false : undefined;
+}
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,
@@ -476,5 +505,21 @@ export const layerResetFallback = Layer.effect(
         );
       }),
     };
+  }),
+);
+
+/** The last hub snapshots; a server without `layerHubs` has none. */
+export class UsageLimitHubs extends Context.Reference<{
+  readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
+  readonly refresh: Effect.Effect<void>;
+}>("t3/usage/UsageLimitHubs", {
+  defaultValue: () => ({ current: Effect.succeed([]), refresh: Effect.void }),
+}) {}
+
+export const layerHubs = Layer.effect(
+  UsageLimitHubs,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    return { current: sources.current, refresh: sources.refresh };
   }),
 );
