@@ -123,43 +123,16 @@ function runGitReadOnly(
   });
 }
 
-async function resolveDeepestRealPath(targetPath: string): Promise<string> {
-  let current = targetPath;
-  const suffix: Array<string> = [];
-  while (true) {
-    try {
-      const real = await NodeFSP.realpath(current);
-      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.toReversed());
-    } catch {
-      const parent = NodePath.dirname(current);
-      if (parent === current) return targetPath;
-      suffix.push(NodePath.basename(current));
-      current = parent;
-    }
-  }
-}
-
+// Only the filesystem can resolve a link: collapsing ".." in text ignores symlinked parents.
+// A link that does not resolve cannot be verified, so callers treat a rejection as an escape.
 async function checkEscapingSymlink(canonicalRoot: string, fullPath: string): Promise<boolean> {
-  const realRoot = await resolveDeepestRealPath(canonicalRoot);
-  let stat: NodeFS.Stats;
-  try {
-    stat = await NodeFSP.lstat(fullPath);
-  } catch {
-    const realTarget = await resolveDeepestRealPath(fullPath);
-    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
+  const stat = await NodeFSP.lstat(fullPath).catch(() => null);
+  if (stat === null) {
+    if (fullPath === canonicalRoot) return false;
+    return checkEscapingSymlink(canonicalRoot, NodePath.dirname(fullPath));
   }
-  if (stat.isSymbolicLink()) {
-    let linkTarget: string;
-    try {
-      linkTarget = await NodeFSP.readlink(fullPath);
-    } catch {
-      return true;
-    }
-    const resolvedTarget = NodePath.resolve(NodePath.dirname(fullPath), linkTarget);
-    const realTarget = await resolveDeepestRealPath(resolvedTarget);
-    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
-  }
-  const realTarget = await resolveDeepestRealPath(fullPath);
+  const realRoot = await NodeFSP.realpath(canonicalRoot);
+  const realTarget = await NodeFSP.realpath(fullPath);
   return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
 }
 

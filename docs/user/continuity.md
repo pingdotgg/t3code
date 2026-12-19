@@ -19,7 +19,7 @@ Saving needs a readable Git repository with at most 256 changed files. In a spar
 
 ## Pilot mode
 
-In **Mode & limits**, choose **Pilot mode** to let Continuity resume threads by itself. It needs a cost cap and works one thread at a time. Edits also need **Allow edits in isolated worktrees**.
+In **Mode & limits**, choose **Pilot mode** to let Continuity resume threads by itself. It needs a cost cap and, by default, works on one thread at a time. Edits also need **Allow edits in isolated worktrees**.
 
 Pilot mode works only with Codex threads that run in a sandbox. Use **Supervised** for verify-only work. Threads in **Full access** and other providers stay in shadow mode.
 
@@ -34,7 +34,7 @@ Continuity does not resume a thread when:
 - Another thread uses the same checkout, or files changed since you saved the contract.
 - A cost cap is set and a finished turn did not report its usage.
 
-If a resumed thread changes files outside its allowed paths, Continuity pauses the contract and leaves the files for you to review.
+Continuity checks the changed files when a resumed turn completes. If any are outside the allowed paths, it pauses the contract and leaves the files for you to review. A turn that fails may end without this check, so review its changes yourself.
 
 ## Usage limits
 
