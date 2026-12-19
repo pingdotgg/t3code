@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CLI_INSTALL_POWERSHELL_URL,
+  CLI_INSTALL_SCRIPT_URL,
   CLI_RELEASES_PAGE_URL,
   cliArchiveTarCommand,
+  cliInstallVersionCommand,
   cliReleaseAssetUrl,
   cliReleaseIndexPageUrl,
   cliReleaseTagVersion,
+  isForkOrPrBuildVersion,
   newestCliReleaseVersion,
   parseChecksums,
 } from "./cliRelease.ts";
@@ -70,6 +74,33 @@ describe("cliRelease", () => {
     ).toBe("0.1.14-pr.16076.47");
     expect(newestCliReleaseVersion([{ tag_name: "v0.1.15-pr.16076.50" }], "stable")).toBe(
       "0.1.15-pr.16076.50",
+    );
+  });
+
+  it("identifies fork/PR builds and builds GitHub installer commands", () => {
+    expect(CLI_INSTALL_SCRIPT_URL).toBe(
+      "https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh",
+    );
+    expect(CLI_INSTALL_POWERSHELL_URL).toBe(
+      "https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1",
+    );
+    expect(isForkOrPrBuildVersion("0.1.17-pr.16076.71")).toBe(true);
+    expect(isForkOrPrBuildVersion("0.1.12-mvn.20261124210000.gabcdef123")).toBe(true);
+    expect(isForkOrPrBuildVersion("0.1.17")).toBe(false);
+    expect(isForkOrPrBuildVersion("0.1.17-nightly.20261219.6451")).toBe(false);
+    expect(isForkOrPrBuildVersion("0.1.17-preview.20261219.1")).toBe(false);
+
+    expect(cliInstallVersionCommand("0.1.17-pr.16076.71")).toBe(
+      "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.17-pr.16076.71 sh",
+    );
+    expect(cliInstallVersionCommand("0.1.17-pr.16076.71", { platform: "win32" })).toBe(
+      '$env:T3CODE_VERSION="0.1.17-pr.16076.71"; irm https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1 | iex',
+    );
+    expect(cliInstallVersionCommand("0.1.17'$(id)")).toBe(
+      "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION='0.1.17'\\''$(id)' sh",
+    );
+    expect(cliInstallVersionCommand('0.1.17`$"a"', { platform: "win32" })).toBe(
+      '$env:T3CODE_VERSION="0.1.17```$""a"""; irm https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1 | iex',
     );
   });
 });

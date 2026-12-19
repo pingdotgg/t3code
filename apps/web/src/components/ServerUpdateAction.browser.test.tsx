@@ -164,6 +164,31 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
+
+  it.each([undefined, { kind: "npx" } as const])(
+    "copies the mncode GitHub installer for manual fork/PR updates (%j)",
+    async (installation) => {
+      using _state = setup();
+      await using screen = await renderAction({
+        selfUpdate: null,
+        installation,
+        targetVersion: "0.1.17-pr.16076.71",
+      });
+
+      await click(screen, "Copy update command");
+
+      expect(testState.clipboard).toHaveBeenCalledWith(
+        "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.17-pr.16076.71 sh",
+      );
+      expect(testState.clipboard).not.toHaveBeenCalledWith("npx t3@0.1.17-pr.16076.71");
+      expect(testState.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "success",
+          title: "Update command copied",
+        }),
+      );
+    },
+  );
 });
 
 describe("ServerUpdatesAction", () => {

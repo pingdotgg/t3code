@@ -3,7 +3,7 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { isForkOrPrBuildVersion, npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -105,7 +105,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
       }
       if (output.code !== 0) {
         const error = Option.getOrUndefined(decodeError(output.stdout));
-        if (error?.error.code === "E404") return null;
+        if (error?.error.code === "E404" || error?.error.code === "ETARGET") return null;
         yield* Effect.logInfo("npm release lookup failed", {
           exitCode: output.code,
           npmErrorCode: error?.error.code,
@@ -123,6 +123,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );
+      if (isForkOrPrBuildVersion(spec)) return null;
       return yield* Cache.get(cache, spec);
     }),
   });

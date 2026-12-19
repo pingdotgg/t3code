@@ -1,10 +1,12 @@
 import type {
   EnvironmentId,
+  ExecutionEnvironmentPlatformOs,
   ServerConfig,
   ServerInstallation,
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { cliInstallVersionCommand, isForkOrPrBuildVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
@@ -109,17 +111,34 @@ export function supportsDesktopAppUpdate(
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
 }
 
+export function manualServerUpdateInstallsCli(
+  targetVersion: string,
+  installation?: ServerInstallation,
+): boolean {
+  return (
+    installation?.kind === "npm-global" ||
+    installation?.kind === "t3-launcher" ||
+    isForkOrPrBuildVersion(targetVersion)
+  );
+}
+
 export function manualServerUpdateCommand(
   targetVersion: string,
   installation?: ServerInstallation,
+  platformOs?: ExecutionEnvironmentPlatformOs,
 ): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
-  }
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
+  }
+  if (isForkOrPrBuildVersion(targetVersion)) {
+    return cliInstallVersionCommand(targetVersion, {
+      platform: platformOs === "windows" ? "win32" : "posix",
+    });
+  }
+  if (installation?.kind === "npm-global") {
+    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
   }
   const runner =
     installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";

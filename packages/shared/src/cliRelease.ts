@@ -5,8 +5,35 @@ import { compareSemverVersions } from "./semver.ts";
 
 export const CLI_RELEASE_REPOSITORY = "mneves75/mncode";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+export const CLI_INSTALL_SCRIPT_URL = `https://raw.githubusercontent.com/${CLI_RELEASE_REPOSITORY}/main/scripts/install.sh`;
+export const CLI_INSTALL_POWERSHELL_URL = `https://raw.githubusercontent.com/${CLI_RELEASE_REPOSITORY}/main/scripts/install.ps1`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+
+export function isForkOrPrBuildVersion(version: string): boolean {
+  return /-pr\.\d+\.\d+$/.test(version) || /-mvn\./.test(version);
+}
+
+function posixEnvValue(value: string): string {
+  return /^[0-9A-Za-z._+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function powershellDoubleQuoted(value: string): string {
+  return `"${value
+    .replaceAll("`", "``")
+    .replaceAll("$", "`$")
+    .replace(/["\u201C\u201D\u201E]/g, "$&$&")}"`;
+}
+
+export function cliInstallVersionCommand(
+  version: string,
+  options?: { readonly platform?: "posix" | "win32" },
+): string {
+  if (options?.platform === "win32") {
+    return `$env:T3CODE_VERSION=${powershellDoubleQuoted(version)}; irm ${CLI_INSTALL_POWERSHELL_URL} | iex`;
+  }
+  return `curl -fsSL ${CLI_INSTALL_SCRIPT_URL} | T3CODE_VERSION=${posixEnvValue(version)} sh`;
+}
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
