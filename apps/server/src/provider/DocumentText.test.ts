@@ -1241,7 +1241,7 @@ describe("DocumentText", () => {
           '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tasks</title></head><body>' +
           '<ul class="task-list"><li><label><input type="checkbox" />Book the venue</label></li>' +
           '<li><label><input type="checkbox" checked="" />Send invites</label></li></ul>' +
-          '<p>Agree <input type="text" value="x" /> and <input type="radio" /> stay as before.</p></body></html>',
+          '<p>Agree <input type="text" value="x" /> and <input type="radio" /><input type="checkbox" style="visibility: hidden" /> stay as before.</p></body></html>',
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
