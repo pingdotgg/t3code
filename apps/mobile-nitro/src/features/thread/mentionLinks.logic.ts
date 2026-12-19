@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
-import { type MarkdownLinkEntry, markdownLinkPill } from "../markdown/markdownDocument.ts";
+import { type MarkdownLinkEntry } from "../markdown/markdownDocument.ts";
 
 /** A provider skill a message can name as `$name`. */
 export interface MentionSkill {
@@ -199,7 +199,7 @@ export function mentionLinksJson(
       ...font,
       icon: SKILL_CHIP_ICON,
       iconTint: color,
-      pill: markdownLinkPill(formatProviderSkillDisplayName(skill)),
+      label: formatProviderSkillDisplayName(skill),
     });
   }
   for (const model of models) {
@@ -212,7 +212,7 @@ export function mentionLinksJson(
       icon: chip ? `context-chip-icons/provider-${model.driver}.png` : MODEL_CHIP_ICON,
       // A logo with its own accent keeps its colors.
       ...(chip?.accent === undefined ? { iconTint: color } : {}),
-      pill: markdownLinkPill(model.label),
+      label: model.label,
     });
   }
   return JSON.stringify(entries);

@@ -378,16 +378,13 @@ private constructor(
     }
 
     private fun parseLinkVariant(obj: JSONObject): LinkVariant {
-      val pill = obj.optJSONObject("pill")
       return LinkVariant(
         color = parseCssColor(obj.optString("color")),
         icon = obj.optString("icon"),
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
           PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
         },
-        pill = pill?.let {
-          LinkPill(it.optString("label"), it.optDouble("paddingHorizontal", 5.0).toFloat())
-        },
+        label = obj.optString("label"),
       )
     }
 
@@ -751,7 +748,7 @@ private constructor(
       var missingImages = false
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
-      val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
+      var linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
       val awaited = HashSet<String>()
 
       fun dp(value: Float): Int = (value * density).roundToInt()
@@ -1509,7 +1506,7 @@ private constructor(
       return end
     }
 
-    /** A link as its variant draws it: a pill, its text behind an icon, or plain link text. */
+    /** A link as its variant draws it: a replacement label, its text behind an icon, or plain link text. */
     private fun appendLink(
       sb: SpannableStringBuilder,
       label: String,
@@ -1521,23 +1518,20 @@ private constructor(
       val start = sb.length
       val color = variant?.color ?: style.linkColor
       val icon = loadIcon(variant?.icon)
-      val pill = variant?.pill
-      if (variant != null && pill != null) {
-        val shown = pill.label.ifEmpty { label }
-        sb.append(shown)
-        sb.setSpan(
-          MarkdownPillLinkSpan(
-            url,
-            shown,
-            color,
-            icon,
-            variant.iconTint,
-            pill.padHDp * context.density,
-          ),
-          start,
-          sb.length,
-          EXCLUSIVE,
-        )
+      if (!variant?.label.isNullOrEmpty()) {
+        val shown = variant!!.label.replace(Regex("[\\r\\n\\u2028\\u2029]"), " ")
+        // Equal visible labels can stand for different authored text; rebind their accessibility data too.
+        context.linkStamp = context.linkStamp * 31 + label.hashCode()
+        // Only the icon is atomic. Native layout shapes and wraps every label grapheme, including RTL.
+        sb.append("\u2068\u2060")
+        if (icon != null) sb.append("\uFFFC\u2060")
+        sb.append(shown).append("\u2069")
+        sb.setSpan(MarkdownLinkLabel(shown, label), start, sb.length, EXCLUSIVE)
+        sb.setSpan(TypefaceSpan("sans-serif-medium"), start, sb.length, EXCLUSIVE)
+        if (icon != null) {
+          sb.setSpan(MarkdownLinkIconSpan(icon, variant.iconTint, color, style.linkUnderline, iconOnly = true), start + 2, start + 3, EXCLUSIVE)
+        }
+        sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
         return
       }
       sb.append(label)
@@ -1636,7 +1630,7 @@ private constructor(
           escaped != null -> sb.append(escaped)
           codeText != null -> {
             val variant = context.links.byUrl[codeText]
-            if (variant?.pill != null) {
+            if (!variant?.label.isNullOrEmpty()) {
               appendLink(sb, codeText, codeText, context, variant)
             } else {
               // A background needs room around the code; without one the code sits in the text.
@@ -1915,16 +1909,14 @@ private constructor(
   }
 }
 
-internal class LinkPill(val label: String, val padHDp: Float)
-
 internal data class LinkMenuItem(val id: String, val label: String, val disabled: Boolean)
 
-/** How a link is drawn: with a `pill` as one unbreakable box, else as its own text behind the icon. */
+/** How a link is drawn: as `label` with the icon in front, else as its own text behind the icon. */
 internal class LinkVariant(
   val color: Int?,
   val icon: String,
   val iconTint: ColorFilter?,
-  val pill: LinkPill?,
+  val label: String,
 )
 
 /** One document's `linksJson`: its links' variants by URL, and the plain text it links (mentions). */
@@ -2031,77 +2023,6 @@ private fun drawLinkIcon(
   canvas.drawBitmap(icon, null, iconRect, iconPaint)
 }
 
-private var mediumRegular: Typeface? = null
-private var mediumItalic: Typeface? = null
-
-/** The medium weight of the system face; made once, as every chip on the main thread asks for it. */
-private fun mediumTypeface(run: Typeface?): Typeface {
-  val italic = run != null && run.isItalic
-  (if (italic) mediumItalic else mediumRegular)?.let { return it }
-  val made = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-    Typeface.create(Typeface.DEFAULT, 500, italic)
-  } else {
-    Typeface.create("sans-serif-medium", if (italic) Typeface.ITALIC else Typeface.NORMAL)
-  }
-  if (italic) mediumItalic = made else mediumRegular = made
-  return made
-}
-
-/** A link as one unbreakable box: its icon, then `label` in place of the link's text. */
-internal class MarkdownPillLinkSpan(
-  val url: String,
-  private val label: String,
-  private val color: Int,
-  private val icon: Bitmap?,
-  private val iconTint: ColorFilter?,
-  private val padHPx: Float,
-) : ReplacementSpan() {
-  private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-
-  // The run's paint carries the size of the text around the pill, and its weight where that is
-  // bold (a heading); elsewhere a chip's label is medium, as on iOS.
-  private fun labelPaint(source: Paint): TextPaint {
-    textPaint.set(source)
-    val run = source.typeface
-    if (run == null || !run.isBold) textPaint.typeface = mediumTypeface(run)
-    textPaint.color = color
-    textPaint.isUnderlineText = false
-    return textPaint
-  }
-
-  override fun getSize(
-    paint: Paint,
-    text: CharSequence?,
-    start: Int,
-    end: Int,
-    fm: Paint.FontMetricsInt?,
-  ): Int {
-    val labelPaint = labelPaint(paint)
-    val slot = if (icon != null) labelPaint.textSize * ICON_SLOT_RATIO else 0f
-    return ceil(labelPaint.measureText(label) + slot + padHPx * 2f).toInt()
-  }
-
-  override fun draw(
-    canvas: Canvas,
-    text: CharSequence?,
-    start: Int,
-    end: Int,
-    x: Float,
-    top: Int,
-    y: Int,
-    bottom: Int,
-    paint: Paint,
-  ) {
-    val labelPaint = labelPaint(paint)
-    var left = x + padHPx
-    if (icon != null) {
-      drawLinkIcon(canvas, icon, iconTint, left, y.toFloat(), labelPaint)
-      left += labelPaint.textSize * ICON_SLOT_RATIO
-    }
-    canvas.drawText(label, left, y.toFloat(), labelPaint)
-  }
-}
-
 /**
  * A link's icon in front of its first word, which the span covers and draws itself. A line can
  * break on either side of a replacement, so an icon of its own could end a line without its link.
@@ -2111,6 +2032,7 @@ private class MarkdownLinkIconSpan(
   private val iconTint: ColorFilter?,
   private val color: Int,
   private val underline: Boolean,
+  private val iconOnly: Boolean = false,
 ) : ReplacementSpan() {
   override fun getSize(
     paint: Paint,
@@ -2120,7 +2042,7 @@ private class MarkdownLinkIconSpan(
     fm: Paint.FontMetricsInt?,
   ): Int {
     if (text == null) return 0
-    return ceil(paint.textSize * ICON_SLOT_RATIO + paint.measureText(text, start, end)).toInt()
+    return ceil(paint.textSize * ICON_SLOT_RATIO + (if (iconOnly) 0f else paint.measureText(text, start, end))).toInt()
   }
 
   override fun draw(
@@ -2141,7 +2063,7 @@ private class MarkdownLinkIconSpan(
     paint.color = color
     paint.isUnderlineText = underline
     drawLinkIcon(canvas, icon, iconTint, x, y.toFloat(), paint)
-    canvas.drawText(text, start, end, x + paint.textSize * ICON_SLOT_RATIO, y.toFloat(), paint)
+    if (!iconOnly) canvas.drawText(text, start, end, x + paint.textSize * ICON_SLOT_RATIO, y.toFloat(), paint)
     paint.color = oldColor
     paint.isUnderlineText = oldUnderline
   }
@@ -2452,6 +2374,11 @@ internal class MarkdownTextView(context: Context) : View(context) {
     this.renderedLayout = null
     requestLayout()
     invalidate()
+  }
+
+  override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.text = accessibleMarkdownLabelText(text)
   }
 
   /** Lets go of the document before the view waits in the pool. */
