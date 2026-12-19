@@ -8,6 +8,7 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
+import type { McpAppToolReview } from "@t3tools/client-runtime/state/mcp-apps";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -26,7 +27,7 @@ import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
+import { type EdgeInsets, Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
@@ -39,9 +40,9 @@ import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, shareFile } from "../../ui/uikit.ts";
+import { confirmAlert, shareFile, showAlert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
-import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
+import { TIMELINE_GUTTER, useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
@@ -130,6 +131,9 @@ export function McpAppFrame(props: {
   const theme = useTheme();
   const m = useMessages();
   const [height, setHeight] = useState(INLINE_MAX_HEIGHT);
+  const frameView = useRef<ViewRef | null>(null);
+  const [review, setReview] = useState<McpAppToolReview | null>(null);
+  const reviewing = useRef(false);
   const [documentIdentity, setDocumentIdentity] = useState(newDocumentIdentity);
   // The view keeps its first relay page: a re-minted URL would reload the app.
   const [source, setSource] = useState<{ readonly html: string } | null>(null);
@@ -227,7 +231,15 @@ export function McpAppFrame(props: {
   );
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
-  const live = { awaitingUser, theme: htmlTheme, props, insets, toolDefinition, navigation };
+  const live = {
+    awaitingUser,
+    theme: htmlTheme,
+    props,
+    insets,
+    toolDefinition,
+    navigation,
+    review,
+  };
   const latest = useRef(live);
   const [host, setHost] = useState<McpAppHost | null>(null);
   useEffect(() => {
@@ -239,9 +251,12 @@ export function McpAppFrame(props: {
       previous.toolDefinition !== live.toolDefinition ||
       previous.props.width !== live.props.width ||
       previous.props.height !== live.props.height ||
-      previous.props.displayMode !== live.props.displayMode
+      previous.props.displayMode !== live.props.displayMode ||
+      (fullscreen && previous.review !== live.review)
     ) {
-      host?.updateHostContext();
+      // Wait for Nitro to lay out the space below the full-screen controls.
+      if (fullscreen && host !== null) requestAnimationFrame(host.updateHostContext);
+      else host?.updateHostContext();
     }
   });
   // The host sends the stored call once the app initializes, so one that lands late still
@@ -290,7 +305,11 @@ export function McpAppFrame(props: {
         displayMode: isFullscreen ? "fullscreen" : "inline",
         availableDisplayModes: ["inline", "fullscreen"],
         containerDimensions: isFullscreen
-          ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
+          ? {
+              width: current.props.width,
+              height:
+                frameView.current?.getFrame().height || current.props.height || INLINE_MAX_HEIGHT,
+            }
           : {
               // A framed row's border sits inside its width.
               width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
@@ -309,6 +328,7 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
+    const reviews = mcpAppEnvironment.attachToolReviews(() => latest.current.props, setReview);
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
@@ -324,15 +344,14 @@ export function McpAppFrame(props: {
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
-        if (
-          !info.readOnly &&
-          !(await confirm(
-            mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
-            JSON.stringify(args, null, 2),
-            mNow(msg({ context: "verb, confirm button" })`Allow`),
-          ))
-        ) {
-          throw declined();
+        if (!info.readOnly) {
+          const approved = await (reviews.request(name, args, info) ??
+            confirm(
+              mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
+              JSON.stringify(args, null, 2),
+              mNow(msg({ context: "verb, confirm button" })`Allow`),
+            ));
+          if (!approved) throw declined();
         }
         requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
@@ -496,6 +515,7 @@ export function McpAppFrame(props: {
     currentHost.current = { id: documentIdentity.id, host: documentHost };
     return () => {
       if (currentHost.current?.host === documentHost) currentHost.current = null;
+      reviews.dispose();
       // An unmount cannot wait: the request goes out before the view does.
       void documentHost.teardown();
       documentHost.dispose();
@@ -505,13 +525,15 @@ export function McpAppFrame(props: {
 
   // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
   const framed = app.prefersBorder === true && !fullscreen && !unsupported;
+  const margins = fullscreen
+    ? undefined
+    : { marginLeft: TIMELINE_GUTTER, marginRight: TIMELINE_GUTTER };
   const frame = fullscreen
     ? { flex: 1 }
     : {
         height: app.prefersBorder === true ? height + 2 : height,
         marginBottom: ROW_BOTTOM_MARGIN,
-        marginLeft: 16,
-        marginRight: 16,
+        ...margins,
       };
 
   if (presentedFullscreen) {
@@ -551,8 +573,9 @@ export function McpAppFrame(props: {
     );
   }
 
-  return (
+  const content = (
     <View
+      ref={frameView}
       layout={framed ? { ...frame, overflow: "hidden", borderWidth: 1 } : frame}
       style={framed ? { borderColor: theme.border, cornerRadius: 8 } : undefined}
     >
@@ -626,6 +649,43 @@ export function McpAppFrame(props: {
         </View>
       ) : null}
     </View>
+  );
+  const { request, allowed } = review ?? {};
+  return (
+    <>
+      {review ? (
+        <View layout={margins}>
+          {request ? (
+            <Button
+              label={m(msg`Review ${{ tool: request.title }}`)}
+              onPress={async () => {
+                if (reviewing.current) return;
+                reviewing.current = true;
+                const choice = await showAlert(
+                  m(msg`Allow ${{ server: app.server }} to run ${{ tool: request.name }}?`),
+                  `${m(msg("If you allow repeats, this card can resend this exact request until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
+                  [
+                    { title: m(msg("Cancel")), style: "cancel" },
+                    { title: m(msg("Allow repeats")) },
+                    { title: m(msg("Allow once")) },
+                  ],
+                ).catch(() => -1);
+                reviewing.current = false;
+                request.respond(choice === 2 ? "once" : choice === 1 ? "repeat" : "deny");
+              }}
+            />
+          ) : null}
+          {allowed ? (
+            <Button
+              label={m(msg`Revoke approval for ${{ tool: allowed.title }}`)}
+              tone="text"
+              onPress={allowed.revoke}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {content}
+    </>
   );
 }
 

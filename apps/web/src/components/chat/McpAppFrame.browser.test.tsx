@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -45,13 +46,28 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: ((command: { readonly label: string }) => async () => {
-    commands.labels.push(command.label);
-    return {
-      _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
-    };
-  }) as never,
+  useAtomCommand: ((command: { readonly label: string }) =>
+    async ({ input }: { input: { name?: string } }) => {
+      commands.labels.push(command.label);
+      if (
+        command.label === "environment-command:mcp-apps:tool-info" &&
+        input.name === "save_view_state"
+      ) {
+        return {
+          _tag: "Success",
+          value: {
+            callable: true,
+            readOnly: false,
+            canApproveRepeats: true,
+            title: "Save view state",
+          },
+        };
+      }
+      return {
+        _tag: "Success",
+        value: { callable: true, readOnly: true, content: [], contents: [] },
+      };
+    }) as never,
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
@@ -63,10 +79,90 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
+  it("reviews an app-only write on the card and repeats only the approved arguments after reopening", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+const save = (session) => parent.postMessage({
+  jsonrpc: "2.0", id: session, method: "tools/call",
+  params: {
+    name: "save_view_state",
+    arguments: {
+      source: "widget",
+      state: { kind: "generation", flow_id: "sample", session_ids: ["a", "b", "c", session] }
+    }
+  }
+}, "*");
+addEventListener("message", ({ data }) => {
+  if (data.id === "init") save("first");
+  if (data === "change") save("second");
+  if (data.id === "first" && data.result) ${sizeChanged(345)}
+  if (data.id === "second" && data.error) ${sizeChanged(456)}
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const card = (key: string, conversation = "thread") => (
+      <>
+        <ConfirmDialogHost />
+        <McpAppFrame
+          key={key}
+          environmentId={EnvironmentId.make("environment")}
+          threadId={ThreadId.make("thread")}
+          conversationThreadId={ThreadId.make(conversation)}
+          itemId={TurnItemId.make("result")}
+          revision="1"
+          app={{
+            attachmentId: "result",
+            server: "Demo",
+            tool: "show",
+            resourceUri: "ui://demo/app",
+          }}
+          onSendMessage={undefined}
+        />
+      </>
+    );
+    const writes = () => commands.labels.filter((label) => label.endsWith(":call-tool"));
+    await using screen = await render(card("initial"));
+    const dialog = page.getByRole("alertdialog");
+    const review = screen.getByRole("button", { name: "Review Save view state" });
+    const frame = screen.getByTitle("Demo app");
+    await expect.element(page.getByText(/Save view state/)).toBeVisible();
+    expect(dialog.query()).toBeNull();
+    expect(writes()).toHaveLength(0);
+    await review.click();
+    await expect.element(dialog.getByText(/save_view_state/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Allow repeats" }).click();
+    await expect.element(frame).toHaveStyle({ height: "345px" });
+    expect(writes()).toHaveLength(1);
+
+    await screen.rerender(card("fork", "another-thread"));
+    await expect.element(review).toBeVisible();
+    expect(writes()).toHaveLength(1);
+
+    await screen.rerender(card("reopened"));
+    await expect.element(frame).toHaveStyle({ height: "345px" });
+    expect(dialog.query()).toBeNull();
+    expect(writes()).toHaveLength(2);
+    (frame.element() as HTMLIFrameElement).contentWindow!.postMessage("change", "*");
+    await review.click();
+    await expect.element(dialog.getByText(/"second"/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(frame).toHaveStyle({ height: "456px" });
+    expect(writes()).toHaveLength(2);
+    await screen.getByRole("button", { name: "Revoke approval for Save view state" }).click();
+    await screen.rerender(card("revoked"));
+    await expect.element(review).toBeVisible();
+    expect(writes()).toHaveLength(2);
+  });
+
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (

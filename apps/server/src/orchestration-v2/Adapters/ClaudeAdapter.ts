@@ -1126,21 +1126,19 @@ function claudeRulesMayCoverMcpTools(
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T3's prompt, needs readable
- * rules (null when not) with no ask or deny rule that may cover the tool.
+ * Card calls skip Claude's permission check. Neither read-only hints nor prior approvals may
+ * suppress a prompt when an ask or deny rule could cover the tool.
  */
 function claudeMcpToolForApps(
   tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
   rules: ReadonlyArray<ClaudePermissionRule> | null,
 ) {
   const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true ||
-    (rules !== null && !claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]))
-      ? annotations.readOnly
-      : undefined;
+  const requiresApproval = rules === null || claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]);
+  const readOnlyHint = requiresApproval && annotations.readOnly ? undefined : annotations.readOnly;
   return {
     name: tool.name,
+    requiresApproval,
     ...(tool.description === undefined ? {} : { description: tool.description }),
     // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
     inputSchema: { type: "object" },

@@ -9,6 +9,7 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
+import type { McpAppToolReview } from "@t3tools/client-runtime/state/mcp-apps";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   clampMcpAppHeight,
@@ -22,8 +23,15 @@ import {
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
-import { Minimize2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import { Minimize2Icon, ShieldQuestionIcon } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type RefObject,
+  type ToggleEvent,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -31,6 +39,15 @@ import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
@@ -87,6 +104,78 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+function ToolReview({
+  review: { request, allowed },
+  server,
+  container,
+}: {
+  review: McpAppToolReview;
+  server: string;
+  container: RefObject<HTMLDivElement | null> | undefined;
+}) {
+  const m = useMessages();
+  const [reviewing, setReviewing] = useState<McpAppToolReview["request"]>();
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-border border-b bg-background p-2">
+      {request ? (
+        <Button
+          size="xs"
+          variant="outline"
+          aria-haspopup="dialog"
+          onClick={() => setReviewing(request)}
+        >
+          <ShieldQuestionIcon />
+          <span className="truncate">{m(msg`Review ${{ tool: request.title }}`)}</span>
+        </Button>
+      ) : null}
+      {allowed ? (
+        <Button size="xs" variant="ghost" onClick={allowed.revoke}>
+          <span className="truncate">{m(msg`Revoke approval for ${{ tool: allowed.title }}`)}</span>
+        </Button>
+      ) : null}
+      {request && request === reviewing ? (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) request.respond("deny");
+          }}
+        >
+          <AlertDialogPopup portalContainer={container}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {m(msg`Allow ${{ server }} to run ${{ tool: request.title }}?`)}
+              </AlertDialogTitle>
+              <div className="shrink-0">
+                <AlertDialogDescription>
+                  {m(
+                    msg(
+                      "If you allow repeats, this card can resend this exact request until you reload.",
+                    ),
+                  )}
+                </AlertDialogDescription>
+              </div>
+              <pre className="min-h-0 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-muted p-2 text-left text-xs select-text">
+                {request.name}
+                {"\n"}
+                {JSON.stringify(request.args, null, 2)}
+              </pre>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button variant="outline" onClick={() => request.respond("repeat")}>
+                {m(msg("Allow repeats"))}
+              </Button>
+              <Button onClick={() => request.respond("once")}>{m(msg("Allow once"))}</Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
+      ) : null}
+    </div>
+  );
+}
+
 export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -107,6 +196,7 @@ export function McpAppFrame(props: {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(MCP_APP_DEFAULT_HEIGHT);
+  const [review, setReview] = useState<McpAppToolReview | null>(null);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
@@ -279,12 +369,14 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
+    const reviews = mcpAppEnvironment.attachToolReviews(() => readLive().props, setReview);
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
       (data) => host.receive(data),
       (reason) => {
         hostRef.current = null;
+        reviews.dispose();
         host.dispose();
         if (reason === "missing") setBridgeMissing(true);
         else setNavigatedAway(true);
@@ -304,9 +396,10 @@ export function McpAppFrame(props: {
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (!info.value.readOnly) {
-          const approved = await ask(
-            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
-          );
+          const approved = await (reviews.request(name, args, info.value) ??
+            ask(
+              `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
+            ));
           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
@@ -437,17 +530,18 @@ export function McpAppFrame(props: {
     return () => {
       hostRef.current = null;
       frameRef.current = null;
+      reviews.dispose();
       void host.teardown();
       host.dispose();
       documentLink.dispose();
     };
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme, width, display mode and tool definition to the MCP app host in the iframe
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes context to the iframe, including the space left below the full-screen review controls
   useEffect(() => {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
-  }, [theme, width, displayMode, toolDefinition]);
+  }, [theme, width, displayMode, toolDefinition, review]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
@@ -503,7 +597,7 @@ export function McpAppFrame(props: {
           ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined
       }
-      style={{ height }}
+      style={{ height: review && !fullscreen ? undefined : height }}
     >
       <div
         ref={attachBox}
@@ -537,6 +631,13 @@ export function McpAppFrame(props: {
             </Button>
           </div>
         ) : null}
+        {review ? (
+          <ToolReview
+            review={review}
+            server={app.server}
+            container={fullscreen ? boxRef : undefined}
+          />
+        ) : null}
         {navigatedAway ? (
           <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
             <T>
@@ -553,7 +654,7 @@ export function McpAppFrame(props: {
             sandbox="allow-scripts allow-forms"
             allow={mcpAppAllowAttribute(app.permissions)}
             className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
-            style={{ colorScheme: theme.appearance }}
+            style={{ colorScheme: theme.appearance, height: fullscreen ? undefined : height }}
           />
         ) : asset._tag === "Failure" ? (
           <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
