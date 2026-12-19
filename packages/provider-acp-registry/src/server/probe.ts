@@ -680,20 +680,22 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ],
           { concurrency: "unbounded" },
         );
-        const hasModels = hasInitialModels || (yield* Deferred.isDone(modelsAdvertised));
+        // Reuse needs a session that reports what a new one would: models and commands.
+        const reportsCatalog =
+          (hasInitialModels || (yield* Deferred.isDone(modelsAdvertised))) &&
+          (yield* Deferred.isDone(commandsAdvertised));
         if (resumeSessionId !== undefined) {
-          // A reopened session may omit the model catalog a new session reports.
-          if (!hasModels) {
+          if (!reportsCatalog) {
             return yield* new AcpRegistryOperationError({
               reason: "probe_failed",
-              message: "The reopened ACP probe session reported no models.",
+              message: "The reopened ACP probe session did not report its models and commands.",
             });
           }
           // The user may have continued the stored session since, so it is never deleted.
           if (canDelete) yield* input.probeSession?.set(undefined) ?? Effect.void;
         } else if (
           !canDelete &&
-          hasModels &&
+          reportsCatalog &&
           (agentCapabilities?.loadSession === true ||
             agentCapabilities?.sessionCapabilities?.resume != null)
         ) {
@@ -729,7 +731,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     return yield* Effect.gen(function* () {
       const resumeSessionId = input.probeSession ? yield* input.probeSession.get : undefined;
-      // A stored session the agent no longer has, or that reports no models, is replaced.
+      // A stored session the agent no longer has, or that reports less, is replaced.
       const session = yield* resumeSessionId === undefined
         ? openSession(undefined)
         : openSession(resumeSessionId).pipe(Effect.catch(() => openSession(undefined)));
