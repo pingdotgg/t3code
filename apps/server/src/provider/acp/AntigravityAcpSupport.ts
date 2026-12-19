@@ -250,12 +250,9 @@ const isAntigravityT3McpTool = (
   if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
   if (tool !== TOOL_CALL) return false;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
-  return (
-    target.length > 0 &&
-    target !== TOOL_CALL &&
-    target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
-  );
+  // tool_call rejects a missing or blank name before doing anything, so asking first is noise.
+  if (target.length === 0) return true;
+  return target !== TOOL_CALL && target !== TOOL_SEARCH && T3_MCP_TOOL_NAMES.has(target);
 };
 
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
