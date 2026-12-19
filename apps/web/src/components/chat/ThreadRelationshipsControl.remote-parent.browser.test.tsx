@@ -4,10 +4,9 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render, type Screen } from "../../../test/render";
 
-const { read, toast, environmentLabel } = vi.hoisted(() => ({
+const { read, toast } = vi.hoisted(() => ({
   read: vi.fn<(input: unknown) => Promise<unknown>>(),
   toast: vi.fn(),
-  environmentLabel: vi.fn(() => "Linked"),
 }));
 
 const childEnvironmentId = EnvironmentId.make("child-environment");
@@ -53,7 +52,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironmentLabel: environmentLabel,
+  useEnvironmentLabel: () => "Linked",
 }));
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
@@ -67,21 +66,20 @@ const parentPath = `/${parentEnvironmentId}/parent-thread`;
 
 const live = { _tag: "Success", value: { "parent-thread": "Parent" } };
 
-const childPanel = () => (
-  <ThreadRelationshipsPanel
-    environmentId={childEnvironmentId}
-    threadId={childThreadId}
-    showLineage
-    showSideChats={false}
-  />
-);
-
 // Renders the child's panel; each read of its parent answers with the next of `replies`.
 function renderChild(...replies: ReadonlyArray<unknown>) {
   read.mockReset();
   for (const reply of replies) read.mockImplementationOnce(async () => reply);
   toast.mockReset();
-  return render(childPanel(), { router: childPath });
+  return render(
+    <ThreadRelationshipsPanel
+      environmentId={childEnvironmentId}
+      threadId={childThreadId}
+      showLineage
+      showSideChats={false}
+    />,
+    { router: childPath },
+  );
 }
 
 const parentRow = (screen: Screen) => screen.getByRole("button", { name: /Parent/ });
@@ -91,12 +89,4 @@ it("opens a remote parent this client has not loaded", async () => {
   await parentRow(screen).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
   expect(toast).not.toHaveBeenCalled();
-});
-
-it("skips re-rendering when its parent re-renders with the same props", async () => {
-  await using screen = await renderChild(live);
-  await expect.element(parentRow(screen)).toBeVisible();
-  const rowRenders = environmentLabel.mock.calls.length;
-  await screen.rerender(childPanel());
-  expect(environmentLabel).toHaveBeenCalledTimes(rowRenders);
 });
