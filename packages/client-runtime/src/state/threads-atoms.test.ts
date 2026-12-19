@@ -34,7 +34,9 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { runAtomCommand } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
@@ -54,6 +56,8 @@ const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, pro
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly socketSnapshot?: false;
+  readonly paged?: false;
+  readonly beforeHttpSnapshot?: Effect.Effect<void>;
 }) {
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
@@ -66,6 +70,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     readonly closed: Deferred.Deferred<void>;
   }>();
   const snapshot = options?.snapshot ?? SNAPSHOT;
+  const backgroundSaves: Array<OrchestrationV2ThreadDetailSnapshot> = [];
   let httpLoads = 0;
   let diskLoads = 0;
   let opened = 0;
@@ -99,7 +104,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     client,
     initialConfig: Effect.succeed({
       threadResumeCompletionMarker: true,
-      threadSnapshotPagination: true,
+      threadSnapshotPagination: options?.paged !== false,
     } as never),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
@@ -128,7 +133,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   });
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
     entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-      new Map(),
+      new Map([[TARGET.environmentId, {} as ConnectionCatalogEntry]]),
     ),
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
     start: Effect.void,
@@ -181,6 +186,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
               return Option.none();
             }),
           saveThread: () => Effect.void,
+          saveThreadIfNewer: (_environmentId, saved, wanted) =>
+            Effect.sync(() => {
+              if (wanted()) backgroundSaves.push(saved);
+              return wanted();
+            }),
           removeThread: () => Effect.void,
           loadServerConfig: () => Effect.succeedNone,
           saveServerConfig: () => Effect.void,
@@ -210,7 +220,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
                       },
                     }),
               };
-            }),
+            }).pipe(Effect.tap(options?.beforeHttpSnapshot ?? Effect.void)),
         }),
       ),
     ),
@@ -234,6 +244,13 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     ref,
     subscriptions,
     olderLoads,
+    backgroundSaves,
+    saveLatestPage: Effect.promise(() =>
+      runAtomCommand(registry, raw.saveLatestPage, {
+        environmentId: TARGET.environmentId,
+        input: { threadId: THREAD_ID },
+      }),
+    ),
     loadEarlier: () => historyController.loadEarlier(TARGET.environmentId, THREAD_ID),
     counts: () => ({ httpLoads, diskLoads, opened, active }),
   };
@@ -409,6 +426,66 @@ describe("createEnvironmentThreadStateAtoms", () => {
     }),
   );
 });
+
+const LATEST_PAGE: OrchestrationV2ThreadDetailSnapshot = {
+  ...SNAPSHOT,
+  snapshotSequence: 11,
+  historyCursor: "opaque-cursor",
+  hasMoreHistory: true,
+};
+
+it.effect("saves a finished thread's latest page only while nothing holds the thread", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const h = yield* makeHarness({ snapshot: LATEST_PAGE });
+    const unmount = h.registry.mount(h.stateAtom);
+    const reader = yield* Queue.take(h.subscriptions);
+    yield* Queue.offer(reader.events, { kind: "synchronized" });
+    yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+
+    yield* h.saveLatestPage;
+    unmount();
+    yield* Deferred.await(reader.closed);
+    yield* h.saveLatestPage;
+    expect(h.counts()).toMatchObject({ httpLoads: 0, opened: 1 });
+
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2 * THREAD_SNAPSHOT_IDLE_TTL_MS));
+    yield* h.saveLatestPage;
+    expect(h.counts()).toMatchObject({ httpLoads: 1, opened: 1, active: 0 });
+    expect(h.backgroundSaves).toMatchObject([
+      { snapshotSequence: 11, historyCursor: "opaque-cursor", hasMoreHistory: true },
+    ]);
+  }),
+);
+
+it.effect("drops a latest page whose thread is opened while the page loads", () =>
+  Effect.gen(function* () {
+    const loading = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const h = yield* makeHarness({
+      snapshot: LATEST_PAGE,
+      beforeHttpSnapshot: Deferred.succeed(loading, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      ),
+    });
+    const saving = yield* h.saveLatestPage.pipe(Effect.forkScoped);
+    yield* Deferred.await(loading);
+    const unmount = h.registry.mount(h.stateAtom);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(saving);
+    expect(h.backgroundSaves).toEqual([]);
+    unmount();
+  }),
+);
+
+it.effect("does not load a latest page from a server that sends the whole thread", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ snapshot: LATEST_PAGE, paged: false });
+    yield* h.saveLatestPage;
+    expect(h.counts().httpLoads).toBe(0);
+  }),
+);
 
 it.effect("keeps snapshot boundaries and completion markers ordered inside a replay batch", () =>
   Effect.gen(function* () {

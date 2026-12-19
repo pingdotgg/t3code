@@ -74,6 +74,7 @@ const cacheStoreStub = Persistence.EnvironmentCacheStore.of({
   saveShell: () => Effect.void,
   loadThread: () => Effect.succeedNone,
   saveThread: () => Effect.void,
+  saveThreadIfNewer: () => Effect.succeed(false),
   removeThread: () => Effect.void,
   loadServerConfig: () => Effect.succeedNone,
   saveServerConfig: () => Effect.void,
@@ -1264,6 +1265,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
         let removedThreads = 0;
         const cacheStore = Persistence.EnvironmentCacheStore.of({
           ...cacheStoreStub,
+          saveThreadIfNewer: () => Effect.succeed(false),
           removeThread: () =>
             Effect.sync(() => {
               removedThreads += 1;

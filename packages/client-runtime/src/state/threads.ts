@@ -39,6 +39,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -56,7 +57,7 @@ import {
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import { createEnvironmentCommand, followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
@@ -172,6 +173,46 @@ function shouldPersistThread(
     (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
   );
 }
+
+/**
+ * Fetches the latest page of a thread this client holds no state for and saves it. It never
+ * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
+ * `unheld` turns false once a reader takes the thread or its environment is removed.
+ */
+const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
+  threadId: ThreadIdType,
+  unheld: () => boolean,
+) {
+  // Without the history controller a client cannot page past a saved bounded window.
+  const historyController = yield* Effect.serviceOption(
+    ThreadHistoryController.ThreadHistoryController,
+  );
+  if (Option.isNone(historyController) || !unheld()) return;
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const session = yield* SubscriptionRef.get(supervisor.session);
+  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  const config = yield* Effect.option(session.value.initialConfig);
+  // A server that does not page snapshots would answer with the whole thread.
+  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+  const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  const result = yield* snapshotLoader.load(
+    prepared.value,
+    threadId,
+    historyGap ? { historyGap } : undefined,
+  );
+  if (result._tag !== "present" || result.history === undefined) return;
+  const { snapshotSequence, eventLogId, projection } = result.snapshot;
+  const history = historyMetaFromCachedSnapshot({ ...result.snapshot, ...result.history });
+  if (!shouldPersistThread(projection, history)) return;
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  yield* cache.saveThreadIfNewer(
+    supervisor.target.environmentId,
+    snapshotToPersist(snapshotSequence, eventLogId, projection, history, true),
+    unheld,
+  );
+});
 
 // Only still-active local copies take the server's item: events applied meanwhile win,
 // and inherited rows belong to another thread.
@@ -1883,11 +1924,13 @@ export function createEnvironmentThreadStateAtoms<R, E>(
 ) {
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
+  const heldThreads = new Set<string>();
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      heldThreads.add(key);
+      get.addFinalizer(() => heldThreads.delete(key));
+      return { snapshot: undefined, owner: undefined };
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1912,9 +1955,36 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const saveLatestPage = Effect.fn("EnvironmentThreads.saveLatestPage")(function* (input: {
+    readonly threadId: ThreadIdType;
+  }) {
+    const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
+    const { entries } = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const ref = { environmentId, threadId: input.threadId };
+    // A resume entry outlives its readers by the idle TTL, so it covers both.
+    const unheld = () =>
+      !heldThreads.has(threadKey(ref)) && SubscriptionRef.getUnsafe(entries).has(environmentId);
+    yield* saveLatestThreadPage(input.threadId, unheld).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save the thread's latest page.").pipe(
+          Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+        ),
+      ),
+    );
+  });
+
   return {
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
+    /**
+     * Saves the latest page of a thread without a resume snapshot, which would seed the next
+     * open instead. Pages load one at a time per environment.
+     */
+    saveLatestPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-latest-page",
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+      execute: saveLatestPage,
+    }),
   };
 }
 
@@ -1934,3 +2004,4 @@ export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
 export * from "./threadTagFilter.ts";
+export * from "./idleThreadPages.ts";
