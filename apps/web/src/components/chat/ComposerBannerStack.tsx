@@ -1,11 +1,24 @@
 import { useGT } from "gt-react";
 import { InfoIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
+import { ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { isPreviewFocused } from "~/lib/previewFocus";
+import { getTerminalFocusOwner } from "~/lib/terminalFocus";
+import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "~/speech/voiceInputSession";
 
 /**
  * Where a notice sits in the stack. The machine comes first, then what needs you; the
@@ -24,6 +37,8 @@ export interface ComposerBannerStackItem {
   readonly actions?: ReactNode;
   readonly dismissLabel?: string;
   readonly onDismiss?: () => void;
+  /** For a card the user opened: Escape dismisses it before reaching window shortcuts such as Stop. */
+  readonly closesOnEscape?: boolean;
 }
 
 const GROUPS = ["environment", "attention"] as const;
@@ -166,6 +181,48 @@ function NoticeText({
   );
 }
 
+/**
+ * Whether a visible card that closes on Escape takes this key. It listens on its document while
+ * bubbling, so the composer's own Escape (menus, suggestions, held sends) runs first and window
+ * shortcuts such as Stop run after. It yields to open layers, find bars, terminals, previews,
+ * dictation and other text fields, and only takes Escape from its own chat pane.
+ */
+function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
+  if (event.key !== "Escape" || event.defaultPrevented) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  // A maximized right panel leaves the chat column mounted but inert.
+  if (banner.closest("[inert]") || banner.getClientRects().length === 0) return false;
+  const doc = banner.ownerDocument;
+  // A layer hosting the card, such as the narrow right panel sheet, does not outrank it.
+  for (const layer of doc.querySelectorAll(ESCAPE_LAYER_SELECTOR)) {
+    if (!layer.contains(banner)) return false;
+  }
+  if (getTerminalFocusOwner(doc) !== null || isPreviewFocused(doc)) return false;
+  if (hasPresentedActiveVoiceInput() || backgroundVoiceInput() !== null) return false;
+  const target = event.target;
+  if (!isElementOfAnyWindow(target)) return false;
+  const pane = banner.closest("[data-side-chat-pane]");
+  // Escape from the page body belongs to the main chat, whose Stop also takes it.
+  const targetPane = target === doc.body ? null : target.closest("[data-side-chat-pane]");
+  if (targetPane !== pane) return false;
+  for (const bar of doc.querySelectorAll("[data-thread-find-bar]")) {
+    if (bar.closest("[data-side-chat-pane]") === pane) return false;
+  }
+  return !isEditableFocused(target) || target.closest('[data-testid="composer-editor"]') !== null;
+}
+
+/** The composer of the chat pane that hosts this card, to keep keyboard focus when it closes. */
+function composerOf(banner: HTMLElement): HTMLElement | null {
+  const pane = banner.closest("[data-side-chat-pane]");
+  for (const editor of banner.ownerDocument.querySelectorAll<HTMLElement>(
+    '[data-testid="composer-editor"]',
+  )) {
+    if (editor.closest("[data-side-chat-pane]") === pane) return editor;
+  }
+  return null;
+}
+
 function NoticeCard({
   item,
   detached = false,
@@ -174,8 +231,27 @@ function NoticeCard({
   readonly detached?: boolean;
 }) {
   const gt = useGT();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closesOnEscape = item.closesOnEscape === true && item.onDismiss !== undefined;
+  const dismissOnEscape = useEffectEvent((event: KeyboardEvent) => {
+    const root = rootRef.current;
+    if (!root || !item.onDismiss || !bannerTakesEscape(root, event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (root.contains(root.ownerDocument.activeElement)) composerOf(root)?.focus();
+    item.onDismiss();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape on the card's own document, which may be a pop-out window
+  useEffect(() => {
+    const doc = rootRef.current?.ownerDocument;
+    if (!closesOnEscape || !doc) return;
+    const onKeyDown = (event: KeyboardEvent) => dismissOnEscape(event);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => doc.removeEventListener("keydown", onKeyDown);
+  }, [closesOnEscape]);
   return (
     <ComposerBanner.Root
+      ref={rootRef}
       role={item.variant === "error" || item.variant === "warning" ? "alert" : undefined}
       variant={item.variant}
       detached={detached}

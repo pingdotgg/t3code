@@ -587,19 +587,26 @@ it("Escape in the empty composer closes usage limits, then shows Stop as Stoppin
   });
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
-  // Escape closes the usage-limits panel first and leaves the turn running.
+  // The composer's own Escape closes its slash menu first; the usage-limits panel takes the
+  // next Escape even with a draft, and the turn keeps running until the composer is empty.
+  const stops = () =>
+    dispatchedCommands().filter((command) => /^(thread\.stop|run\.interrupt)$/.test(command.type));
   await userEvent.click(page.getByTestId("composer-editor"));
   await insertText("/usage-limits");
   await userEvent.keyboard("{Enter}");
   const dismissUsage = page.getByRole("button", { name: "Dismiss usage limits" });
   await expect.element(dismissUsage).toBeVisible();
+  await insertText("/");
+  const slashMenu = page.getByRole("listbox");
+  await expect.element(slashMenu).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(slashMenu).not.toBeInTheDocument();
+  await expect.element(dismissUsage).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(dismissUsage).not.toBeInTheDocument();
-  expect(dispatchedCommands()).not.toContainEqual(
-    expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
-  );
+  expect(stops()).toEqual([]);
 
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Backspace}{Escape}");
 
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(

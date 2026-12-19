@@ -1804,7 +1804,6 @@ export default function ChatView(props: ChatViewProps) {
     banner: usageLimitsBanner,
     offered: providerOffersUsageLimits,
     open: openUsageLimits,
-    close: closeUsageLimits,
     clearFor: clearUsageLimitsFor,
   } = useUsageLimitsPanel({
     environmentId,
@@ -3448,21 +3447,6 @@ export default function ChatView(props: ChatViewProps) {
             backgroundVoiceInput())
         ) {
           return false;
-        }
-        // Escape closes the usage-limits panel the user opened before it stops the turn.
-        // A shown question drawer or a maximized right panel hides it; Escape stops the turn then.
-        // The composer holds a question's drawer while the user types, which leaves the panel visible.
-        const questionDrawerShown =
-          pendingUserInputs[0] !== undefined &&
-          !heldApprovalRequestIds.has(pendingUserInputs[0].requestId);
-        if (
-          event.key === "Escape" &&
-          usageLimitsBanner !== null &&
-          !questionDrawerShown &&
-          !rightPanelMaximized
-        ) {
-          closeUsageLimits();
-          return;
         }
         if (!event.repeat && composerRef.current?.requestStop() !== true) void onInterruptStable();
       },

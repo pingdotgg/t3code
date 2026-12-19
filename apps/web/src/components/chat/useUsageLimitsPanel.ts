@@ -50,7 +50,6 @@ export function useUsageLimitsPanel(input: {
   if (panel !== null && panelKey !== null && panel.key !== panelKey) {
     setPanel(null);
   }
-  const close = useStableCallback(() => setPanel(null));
   const activePanel =
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
       ? panel
@@ -81,7 +80,7 @@ export function useUsageLimitsPanel(input: {
           `usage-limits:${activePanel.key}:${activePanel.now}`,
           report,
           environmentId,
-          close,
+          () => setPanel(null),
           messages,
         )
       : null;
@@ -115,5 +114,5 @@ export function useUsageLimitsPanel(input: {
     ),
   );
 
-  return { banner, offered, open, close, clearFor };
+  return { banner, offered, open, clearFor };
 }
