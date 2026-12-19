@@ -522,6 +522,19 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+/**
+ * glab 1.110 and older ignore GITLAB_HOST for `glab api` inside a checkout and use one of its
+ * remotes, so `api` also names the host. glab rejects ports and IPv6 in --hostname, so those
+ * stay with GITLAB_HOST alone.
+ */
+const withApiHostname = (args: ReadonlyArray<string>, host: string | undefined) => {
+  if (args[0] !== "api" || host === undefined || args.includes("--hostname")) return args;
+  const hostname = hostOf(host);
+  return hostname === "" || /[:[\]]/.test(hostname)
+    ? args
+    : ["api", "--hostname", hostname, ...args.slice(1)];
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
@@ -564,7 +577,7 @@ export const make = Effect.gen(function* () {
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
-        args: input.args,
+        args: withApiHostname(input.args, input.host),
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
