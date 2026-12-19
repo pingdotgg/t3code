@@ -11,8 +11,9 @@ import {
   type CouncilSessionSnapshot,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -498,6 +499,7 @@ export function CouncilSessionBody(props: {
   readonly environmentId: EnvironmentId;
   readonly snapshot: CouncilSessionSnapshot;
   readonly onUpdated: () => void;
+  readonly onNavigateThread?: () => void;
 }) {
   const m = useMessages();
   const { snapshot } = props;
@@ -539,9 +541,31 @@ export function CouncilSessionBody(props: {
                   </span>
                 ) : null}
               </div>
-              <Badge size="sm" variant="outline">
-                {m(COUNCIL_PARTICIPANT_STATUS_LABELS[participant.status])}
-              </Badge>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {participant.threadId !== null &&
+                participant.threadId !== snapshot.session.hostThreadId ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    render={
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={{
+                          environmentId: props.environmentId,
+                          threadId: participant.threadId,
+                        }}
+                        onClick={() => props.onNavigateThread?.()}
+                      />
+                    }
+                  >
+                    <ExternalLinkIcon aria-hidden />
+                    <T>Open thread</T>
+                  </Button>
+                ) : null}
+                <Badge size="sm" variant="outline">
+                  {m(COUNCIL_PARTICIPANT_STATUS_LABELS[participant.status])}
+                </Badge>
+              </div>
             </div>
           ))}
         </div>
@@ -697,6 +721,7 @@ export function CouncilSessionDialog(props: {
               environmentId={props.environmentId}
               snapshot={snapshot}
               onUpdated={handleUpdated}
+              onNavigateThread={props.onClose}
             />
           ) : null}
         </DialogPanel>

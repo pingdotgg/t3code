@@ -131,7 +131,16 @@ export function collectCouncilModelOptions(
   if (!providers) return [];
   const options: Array<CouncilModelOption> = [];
   for (const provider of providers) {
-    if (!provider.enabled || provider.status === "disabled") continue;
+    if (
+      !provider.enabled ||
+      !provider.installed ||
+      provider.status === "disabled" ||
+      provider.status === "error" ||
+      provider.auth.status === "unauthenticated" ||
+      provider.availability === "unavailable"
+    ) {
+      continue;
+    }
     const providerName = provider.displayName ?? provider.driver;
     for (const model of provider.models) {
       options.push({
