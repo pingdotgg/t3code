@@ -422,11 +422,20 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     if (interactiveRect === null) return null;
   }
 
+  let backdrop: FloatingBotGlassFrame["backdrop"] = null;
+  if (value.backdrop !== null && value.backdrop !== undefined) {
+    const rect = parseInteractiveRect(value.backdrop);
+    const cornerRadius = parseFrameNumber((value.backdrop as Record<string, unknown>).cornerRadius);
+    if (rect === null || cornerRadius === null) return null;
+    backdrop = { ...rect, cornerRadius: Math.max(0, cornerRadius) };
+  }
+
   return {
     rects,
     feedRects,
     feedMask,
     interactiveRect,
+    backdrop,
     isDark: value.isDark,
   };
 }
@@ -471,10 +480,13 @@ const NS_WINDOW_BELOW = -1;
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
+const NS_VISUAL_EFFECT_MATERIAL_POPOVER = 6;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
 const NS_VISUAL_EFFECT_STATE_ACTIVE = 1;
 const NS_GLASS_EFFECT_VIEW_STYLE_REGULAR = 0;
+const FLOATING_BOT_BACKDROP_ALPHA = 0.8;
+const FLOATING_BOT_BACKDROP_FADE_SECONDS = 0.2;
 
 let macObjcRuntimePromise: Promise<MacObjcRuntime | null> | undefined;
 
@@ -568,6 +580,8 @@ export async function attachFloatingBotNativeGlass(
     const nsAppearanceClass = rt.objcGetClass("NSAppearance");
     const nsEventClass = rt.objcGetClass("NSEvent");
     const caTransactionClass = rt.objcGetClass("CATransaction");
+    const nsAnimationContextClass = rt.objcGetClass("NSAnimationContext");
+    const nsWorkspaceClass = rt.objcGetClass("NSWorkspace");
     const caGradientLayerClass = rt.objcGetClass("CAGradientLayer");
     const glassClass = rt.objcGetClass("NSGlassEffectView");
     const visualClass = rt.objcGetClass("NSVisualEffectView");
@@ -728,6 +742,37 @@ export async function attachFloatingBotNativeGlass(
       releaseFeedViews();
       return makeNoopGlass("none");
     }
+    // A plain blur, not glass, so the glass islands never sit on glass. It stays below them all.
+    let backdropView: unknown = null;
+    if (visualClass) {
+      backdropView = rt.msgSendPtrRect(
+        rt.msgSendPtr(visualClass, rt.sel("alloc")),
+        rt.sel("initWithFrame:"),
+        zeroRect,
+      );
+    }
+    if (backdropView) {
+      rt.msgSendVoidBool(backdropView, rt.sel("setWantsLayer:"), true);
+      rt.msgSendVoidUInt64(backdropView, rt.sel("setAutoresizingMask:"), NS_VIEW_TOP_PINNED);
+      rt.msgSendVoidDouble(backdropView, rt.sel("setAlphaValue:"), 0);
+      rt.msgSendVoidInt64(backdropView, rt.sel("setMaterial:"), NS_VISUAL_EFFECT_MATERIAL_POPOVER);
+      rt.msgSendVoidInt64(
+        backdropView,
+        rt.sel("setBlendingMode:"),
+        NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW,
+      );
+      rt.msgSendVoidInt64(backdropView, rt.sel("setState:"), NS_VISUAL_EFFECT_STATE_ACTIVE);
+      const layer = rt.msgSendPtr(backdropView, rt.sel("layer"));
+      if (layer) rt.msgSendVoidBool(layer, rt.sel("setMasksToBounds:"), true);
+      rt.msgSendAddSubview(
+        contentView,
+        rt.sel("addSubview:positioned:relativeTo:"),
+        backdropView,
+        NS_WINDOW_BELOW,
+        feedContainer,
+      );
+    }
+    let backdropShown = false;
     const chromePool: unknown[] = [firstChromeView];
     const feedPool: unknown[] = [];
 
@@ -812,6 +857,51 @@ export async function attachFloatingBotNativeGlass(
       rt.msgSendVoidPtr(feedMaskLayer, rt.sel("setLocations:"), values);
     };
 
+    const placeBackdrop = (
+      backdrop: NonNullable<FloatingBotGlassFrame["backdrop"]>,
+      viewHeight: number,
+    ) => {
+      const rect = toAppKitViewRect(backdrop, viewHeight, isFlipped);
+      rt.msgSendVoidRect(backdropView, rt.sel("setFrame:"), {
+        origin: { x: rect.x, y: rect.y },
+        size: { width: rect.width, height: rect.height },
+      });
+      const layer = rt.msgSendPtr(backdropView, rt.sel("layer"));
+      if (layer) {
+        const radius = Math.min(backdrop.cornerRadius, rect.width / 2, rect.height / 2);
+        rt.msgSendVoidDouble(layer, rt.sel("setCornerRadius:"), radius);
+      }
+    };
+
+    const prefersReducedMotion = () =>
+      rt.msgSendBool(
+        rt.msgSendPtr(nsWorkspaceClass, rt.sel("sharedWorkspace")),
+        rt.sel("accessibilityDisplayShouldReduceMotion"),
+      );
+
+    const fadeBackdrop = (show: boolean) => {
+      if (show === backdropShown) return;
+      backdropShown = show;
+      const alpha = show ? FLOATING_BOT_BACKDROP_ALPHA : 0;
+      if (!nsAnimationContextClass || prefersReducedMotion()) {
+        rt.msgSendVoidDouble(backdropView, rt.sel("setAlphaValue:"), alpha);
+        return;
+      }
+      // AppKit's animator needs the layer actions that the frame's own transaction turns off.
+      rt.msgSendVoid(nsAnimationContextClass, rt.sel("beginGrouping"));
+      rt.msgSendVoidDouble(
+        rt.msgSendPtr(nsAnimationContextClass, rt.sel("currentContext")),
+        rt.sel("setDuration:"),
+        FLOATING_BOT_BACKDROP_FADE_SECONDS,
+      );
+      rt.msgSendVoidDouble(
+        rt.msgSendPtr(backdropView, rt.sel("animator")),
+        rt.sel("setAlphaValue:"),
+        alpha,
+      );
+      rt.msgSendVoid(nsAnimationContextClass, rt.sel("endGrouping"));
+    };
+
     return {
       kind,
       updateFrame: (frame, viewSize) => {
@@ -861,11 +951,18 @@ export async function attachFloatingBotNativeGlass(
             feedIsFlipped,
             changedAppearance,
           );
+          if (backdropView && changedAppearance) {
+            rt.msgSendVoidPtr(backdropView, rt.sel("setAppearance:"), changedAppearance);
+          }
+          if (backdropView && frame.backdrop !== null) {
+            placeBackdrop(frame.backdrop, viewSize.height);
+          }
         } finally {
           if (caTransactionClass) {
             rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
           }
         }
+        if (backdropView) fadeBackdrop(frame.backdrop !== null);
       },
       isPrimaryMouseButtonDown: () => {
         if (disposed || !nsEventClass) return null;
@@ -879,7 +976,8 @@ export async function attachFloatingBotNativeGlass(
       dispose: () => {
         if (disposed) return;
         disposed = true;
-        for (const view of [...chromePool, ...feedPool, feedContainer]) {
+        for (const view of [...chromePool, ...feedPool, feedContainer, backdropView]) {
+          if (!view) continue;
           try {
             rt.msgSendVoid(view, rt.sel("removeFromSuperview"));
             rt.msgSendVoid(view, rt.sel("release"));
