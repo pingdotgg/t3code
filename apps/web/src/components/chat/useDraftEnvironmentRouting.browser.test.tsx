@@ -614,6 +614,29 @@ it("takes the destination's default workspace when the draft switches machine by
   expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
 });
 
+it("unblocks sending to the chosen destination when its project file read times out", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, { envMode: "local" });
+  holdProjectFile();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
+    />,
+  );
+  const deadline = new AbortController();
+  using _timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+  const send = screen.getByRole("button", { name: "Send" });
+  await expect.element(send).toBeDisabled();
+
+  await act(async () => deadline.abort());
+  await expect.element(send).toBeEnabled();
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    environmentSelection: "manual",
+  });
+});
+
 it("keeps a workspace the user picked when the draft switches machine by hand", async () => {
   const { b, draftId, input, store } = fanoutSetup();
   resources.projects = resources.projects.map((project) =>

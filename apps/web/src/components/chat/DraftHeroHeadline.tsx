@@ -287,29 +287,26 @@ export function DraftHeroHeadline({
             onChooseCheckout(activeProject.environmentId, id);
           }}
         >
-          <SelectTrigger
-            variant="ghost"
-            size="sm"
-            aria-label={gt`Project folder`}
-            className="pointer-events-auto mt-2 max-w-full"
-          >
-            <FolderIcon aria-hidden />
-            <SelectValue className="text-start" dir="rtl">
-              <bdi>{automaticEnvironment ? gt`Auto balance` : activeProject.workspaceRoot}</bdi>
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup
-            align="center"
-            alignItemWithTrigger={false}
-            className="max-w-[min(40rem,var(--available-width))]"
-          >
-            {checkouts.map((checkout) => (
-              <SelectItem key={checkout.id} value={checkout.id}>
-                <span dir="auto" className="[overflow-wrap:anywhere]">
-                  {checkout.workspaceRoot}
+          <div className="pointer-events-auto mt-2 grid max-w-full grid-cols-1">
+            <SelectTrigger variant="ghost" size="sm" aria-label={gt`Project folder`}>
+              <FolderIcon aria-hidden />
+              <SelectValue>
+                <span dir="rtl" className="block truncate text-start">
+                  <bdi>{automaticEnvironment ? gt`Auto balance` : activeProject.workspaceRoot}</bdi>
                 </span>
-              </SelectItem>
-            ))}
+              </SelectValue>
+            </SelectTrigger>
+          </div>
+          <SelectPopup align="center" alignItemWithTrigger={false}>
+            <div className="max-w-[min(40rem,calc(var(--available-width)-0.5rem))]">
+              {checkouts.map((checkout) => (
+                <SelectItem key={checkout.id} value={checkout.id}>
+                  <span dir="auto" className="[overflow-wrap:anywhere]">
+                    {checkout.workspaceRoot}
+                  </span>
+                </SelectItem>
+              ))}
+            </div>
           </SelectPopup>
         </Select>
       ) : null}
