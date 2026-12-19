@@ -4,6 +4,7 @@ import type {
   PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
+  PullRequestDetail,
   PullRequestLabel,
   PullRequestMergeability,
   PullRequestReviewDecision,
@@ -311,26 +312,34 @@ const CHECKS_STATE_PRESENTATION = {
     Icon: CircleDotIcon,
     toneClassName: "text-amber-600 dark:text-amber-400/90",
   },
+  cancelled: CHECK_STATUS_PRESENTATION.cancelled,
 } as const satisfies Record<
   PullRequestChecksState,
-  { label: string; Icon: typeof CircleCheckIcon; toneClassName: string }
+  { label: Parameters<MessageResolver>[0]; Icon: typeof CircleCheckIcon; toneClassName: string }
 >;
 
 export function pullRequestChecksStatePresentation(
-  state: PullRequestChecksState,
+  state: PullRequestChecksState | "none",
   resolve: MessageResolver = mSource,
 ) {
+  if (state === "none") {
+    return {
+      ...CHECK_STATUS_PRESENTATION.neutral,
+      label: resolve(msg("No checks reported")),
+    };
+  }
   const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
 }
 
-export function pullRequestChecksState(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
-  if (checks.length === 0) return null;
+export function pullRequestChecksState({
+  checks,
+  hasHiddenCancellation,
+}: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">): PullRequestChecksState | null {
   const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+  if (statuses.has("failure")) return "failing";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
+  if (hasHiddenCancellation || statuses.has("cancelled")) return "cancelled";
   return statuses.has("success") ? "passing" : null;
 }
 
@@ -637,7 +646,7 @@ export function pullRequestChecksCountLabel(
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
-  const failed = count(["failure", "cancelled"]);
+  const failed = count(["failure"]);
   if (failed > 0) {
     return resolve(
       msg`${plural(
@@ -673,7 +682,8 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  return null;
+  const cancelled = count(["cancelled"]);
+  return cancelled ? resolve(msg`${{ cancelled }} cancelled`) : null;
 }
 
 export function summarizePullRequestChecks(
@@ -684,9 +694,7 @@ export function summarizePullRequestChecks(
   const actionRequired = checks.filter((check) => check.status === "action-required");
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
   const otherActionRequired = actionRequired.length - workflowApprovalRequired;
-  const failed = checks.filter(
-    (check) => check.status === "failure" || check.status === "cancelled",
-  ).length;
+  const failed = checks.filter((check) => check.status === "failure").length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const passed = checks.filter((check) => check.status === "success").length;
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
@@ -730,6 +738,8 @@ export function summarizePullRequestChecks(
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
+  const cancelled = checks.filter((check) => check.status === "cancelled").length;
+  if (cancelled) return resolve(msg`${{ cancelled }} cancelled`);
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

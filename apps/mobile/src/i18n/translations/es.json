@@ -1550,6 +1550,7 @@
   "c269e209043238c5": "Mostrar más",
   "9ff8fea51677383d": "Comprobaciones completadas",
   "157fff4c984665e4": "Comprobaciones con fallos",
+  "f91dca795a2985f4": "Comprobaciones canceladas",
   "e4069c27c3532b77": "Comprobaciones en curso",
   "27e71ebb36b13ff4": "Comprobaciones",
   "ce1b5bbd4fb7b003": "Revisiones",
@@ -1945,6 +1946,7 @@
       }
     ]
   ],
+  "7be2ab9542691991": ["Canceladas: ", ["cancelled"]],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "2e27dde274c005b2": "No se informó de ninguna comprobación",
   "473ee737e88958f1": [
@@ -11788,6 +11790,7 @@
   "00fc5b2c45e1e66c": "Comprobaciones con fallos",
   "02a2c1ebc7233b0e": "comprobaciones correctas",
   "4456903b0fe7a3e5": "comprobaciones con fallos",
+  "abb19e368dc660ad": "comprobaciones canceladas",
   "1ccdf4fc5e883bf8": "comprobaciones pendientes",
   "5c1d2b6a4c2adc66": "Comprobaciones correctas",
   "0ebc3a7fd7185e43": "Comprobaciones pendientes",

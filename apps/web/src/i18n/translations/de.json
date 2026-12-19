@@ -15426,6 +15426,7 @@
   "d9d94f6262580527": [["actionRequired"], " von ", ["total"], " warten auf Aktion"],
   "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
+  "7be2ab9542691991": [["cancelled"], " abgebrochen"],
   "6ec90227c1607200": "Alle Checks bestanden",
   "60da053abc3c4c8d": [["passed"], " von ", ["total"], " bestanden"],
   "e8e00a75a64613fd": [
@@ -15507,6 +15508,7 @@
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
   "f123603fdca4349c": "Checks fehlgeschlagen",
+  "a90f6d32c41fe5d0": "Checks abgebrochen",
   "f73f0112ae73e143": "Dein Review",
   "a96d64f451f486ff": "Checks laufen",
   "c4da46c1c7f9360f": "Review erforderlich",

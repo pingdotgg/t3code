@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Effect from "effect/Effect";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -49,8 +50,53 @@ export const PullRequestListFilters = Schema.Struct({
 });
 export type PullRequestListFilters = typeof PullRequestListFilters.Type;
 
-export const PullRequestChecksState = Schema.Literals(["passing", "failing", "pending"]);
+export const PullRequestChecksState = Schema.Literals([
+  "passing",
+  "failing",
+  "pending",
+  "cancelled",
+]);
 export type PullRequestChecksState = typeof PullRequestChecksState.Type;
+
+/**
+ * Older clients and servers, and persisted thread events, accept only the first three states, so
+ * "cancelled" travels as "failing" plus a `checksCancelled` flag those readers ignore.
+ */
+export const withCancelledChecksOnWire = <Fields extends Schema.Struct.Fields>(
+  schema: Schema.Struct<Fields>,
+) => {
+  const wire = schema.mapFields((fields) => ({
+    ...fields,
+    checksState: Schema.optional(Schema.NullOr(Schema.Literals(["passing", "failing", "pending"]))),
+    checksCancelled: Schema.optionalKey(Schema.Literal(true)),
+  }));
+  type Value = Schema.Struct<Fields>["Type"];
+  type Wire = typeof wire.Type;
+  type Loose = { readonly checksState?: string | null; readonly checksCancelled?: true };
+  return wire.pipe(
+    Schema.decodeTo(
+      Schema.toType(schema),
+      SchemaTransformation.transform<Value, Wire>({
+        decode: (raw) => {
+          const { checksCancelled, ...value } = raw as Loose;
+          const decoded =
+            checksCancelled && value.checksState === "failing"
+              ? { ...value, checksState: "cancelled" }
+              : value;
+          return decoded as unknown as Value;
+        },
+        encode: (value) => {
+          const loose = value as Loose;
+          const encoded =
+            loose.checksState === "cancelled"
+              ? { ...loose, checksState: "failing", checksCancelled: true }
+              : loose;
+          return encoded as unknown as Wire;
+        },
+      }),
+    ),
+  );
+};
 
 export const PullRequestMergeability = Schema.Literals(["mergeable", "conflicting", "unknown"]);
 export type PullRequestMergeability = typeof PullRequestMergeability.Type;
@@ -367,42 +413,44 @@ export type PullRequestStackMembership = typeof PullRequestStackMembership.Type;
 export const PullRequestVisibility = Schema.Literals(["public", "private"]);
 export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
-export const PullRequestListEntry = Schema.Struct({
-  stack: Schema.optional(PullRequestStackMembership),
-  /**
-   * The login this row was read as, which is what "authored" compares its author with. Absent
-   * from a server that predates it, where `viewers` names the host's one account. Two rows on one
-   * host can differ: GitHub reads each repository owner as the account Settings choose for it.
-   */
-  viewer: Schema.optional(TrimmedNonEmptyString),
-  provider: SourceControlProviderKind,
-  host: TrimmedNonEmptyString,
-  projectId: ProjectId,
-  projectTitle: TrimmedNonEmptyString,
-  repository: TrimmedNonEmptyString,
-  number: PositiveInt,
-  title: TrimmedNonEmptyString,
-  url: TrimmedNonEmptyString,
-  author: Schema.NullOr(PullRequestActor),
-  headBranch: GitRefName,
-  baseBranch: GitRefName,
-  state: PullRequestState,
-  isDraft: Schema.Boolean,
-  mergeability: PullRequestMergeability,
-  rebaseRequired: Schema.optional(Schema.Boolean),
-  /** Zero until fetched through `PullRequestListStatsInput`; GitHub listings omit counts. */
-  additions: NonNegativeInt,
-  deletions: NonNegativeInt,
-  createdAt: IsoDateTime,
-  updatedAt: IsoDateTime,
-  observedAt: Schema.optional(Schema.Finite),
-  viewerReviewRequested: Schema.Boolean,
-  labels: Schema.Array(PullRequestLabel),
-  reviewDecision: Schema.optional(PullRequestReviewDecision),
-  checksState: Schema.optional(PullRequestChecksState),
-  /** Absent where the host has no private pull requests or names no visibility. */
-  visibility: Schema.optional(PullRequestVisibility),
-});
+export const PullRequestListEntry = withCancelledChecksOnWire(
+  Schema.Struct({
+    stack: Schema.optional(PullRequestStackMembership),
+    /**
+     * The login this row was read as, which is what "authored" compares its author with. Absent
+     * from a server that predates it, where `viewers` names the host's one account. Two rows on one
+     * host can differ: GitHub reads each repository owner as the account Settings choose for it.
+     */
+    viewer: Schema.optional(TrimmedNonEmptyString),
+    provider: SourceControlProviderKind,
+    host: TrimmedNonEmptyString,
+    projectId: ProjectId,
+    projectTitle: TrimmedNonEmptyString,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    title: TrimmedNonEmptyString,
+    url: TrimmedNonEmptyString,
+    author: Schema.NullOr(PullRequestActor),
+    headBranch: GitRefName,
+    baseBranch: GitRefName,
+    state: PullRequestState,
+    isDraft: Schema.Boolean,
+    mergeability: PullRequestMergeability,
+    rebaseRequired: Schema.optional(Schema.Boolean),
+    /** Zero until fetched through `PullRequestListStatsInput`; GitHub listings omit counts. */
+    additions: NonNegativeInt,
+    deletions: NonNegativeInt,
+    createdAt: IsoDateTime,
+    updatedAt: IsoDateTime,
+    observedAt: Schema.optional(Schema.Finite),
+    viewerReviewRequested: Schema.Boolean,
+    labels: Schema.Array(PullRequestLabel),
+    reviewDecision: Schema.optional(PullRequestReviewDecision),
+    checksState: Schema.optional(PullRequestChecksState),
+    /** Absent where the host has no private pull requests or names no visibility. */
+    visibility: Schema.optional(PullRequestVisibility),
+  }),
+);
 export type PullRequestListEntry = typeof PullRequestListEntry.Type;
 
 export const PullRequestListCursors = Schema.Record(
@@ -569,37 +617,39 @@ export const PullRequestMergeQueueEntry = Schema.Struct({
 });
 export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
 
-export const PullRequestSummary = Schema.Struct({
-  provider: SourceControlProviderKind,
-  projectId: ProjectId,
-  repository: TrimmedNonEmptyString,
-  number: PositiveInt,
-  title: TrimmedNonEmptyString,
-  url: TrimmedNonEmptyString,
-  state: PullRequestState,
-  isDraft: Schema.optional(Schema.Boolean),
-  headBranch: GitRefName,
-  baseBranch: GitRefName,
-  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  updatedAt: IsoDateTime,
-  observedAt: Schema.optional(Schema.Finite),
-  author: Schema.optional(Schema.NullOr(PullRequestActor)),
-  additions: Schema.optional(NonNegativeInt),
-  deletions: Schema.optional(NonNegativeInt),
-  changedFiles: Schema.optional(NonNegativeInt),
-  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
-  checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
-  mergeability: Schema.optional(PullRequestMergeability),
-  rebaseRequired: Schema.optional(Schema.Boolean),
-  /** Null when the host says the pull request is in no stack; absent when the read did not ask. */
-  stack: Schema.optional(Schema.NullOr(PullRequestStackMembership)),
-  headSha: Schema.optional(TrimmedNonEmptyString),
-  /** Absent means the read did not report auto-merge state, not that it is off. */
-  autoMergeEnabled: Schema.optional(Schema.Boolean),
-  autoMergeMethod: Schema.optional(PullRequestMergeMethod),
-  mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
-});
+export const PullRequestSummary = withCancelledChecksOnWire(
+  Schema.Struct({
+    provider: SourceControlProviderKind,
+    projectId: ProjectId,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    title: TrimmedNonEmptyString,
+    url: TrimmedNonEmptyString,
+    state: PullRequestState,
+    isDraft: Schema.optional(Schema.Boolean),
+    headBranch: GitRefName,
+    baseBranch: GitRefName,
+    closedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    updatedAt: IsoDateTime,
+    observedAt: Schema.optional(Schema.Finite),
+    author: Schema.optional(Schema.NullOr(PullRequestActor)),
+    additions: Schema.optional(NonNegativeInt),
+    deletions: Schema.optional(NonNegativeInt),
+    changedFiles: Schema.optional(NonNegativeInt),
+    reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
+    checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+    mergeability: Schema.optional(PullRequestMergeability),
+    rebaseRequired: Schema.optional(Schema.Boolean),
+    /** Null when the host says the pull request is in no stack; absent when the read did not ask. */
+    stack: Schema.optional(Schema.NullOr(PullRequestStackMembership)),
+    headSha: Schema.optional(TrimmedNonEmptyString),
+    /** Absent means the read did not report auto-merge state, not that it is off. */
+    autoMergeEnabled: Schema.optional(Schema.Boolean),
+    autoMergeMethod: Schema.optional(PullRequestMergeMethod),
+    mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
+  }),
+);
 export type PullRequestSummary = typeof PullRequestSummary.Type;
 
 export const PullRequestStack = Schema.Struct({
@@ -736,6 +786,8 @@ export const PullRequestDetail = Schema.Struct({
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
+  /** The provider still counts a cancellation after removing the superseded job from this list. */
+  hasHiddenCancellation: Schema.optionalKey(Schema.Literal(true)),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),
@@ -760,6 +812,7 @@ export const PullRequestChecks = Schema.Struct({
   observedAt: Schema.optional(Schema.Finite),
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
+  hasHiddenCancellation: Schema.optionalKey(Schema.Literal(true)),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;

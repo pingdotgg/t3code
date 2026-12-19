@@ -1552,6 +1552,7 @@
   "c269e209043238c5": "Mehr anzeigen",
   "9ff8fea51677383d": "Checks abgeschlossen",
   "157fff4c984665e4": "Checks fehlgeschlagen",
+  "f91dca795a2985f4": "Checks abgebrochen",
   "e4069c27c3532b77": "Checks laufen",
   "27e71ebb36b13ff4": "Checks",
   "ce1b5bbd4fb7b003": "Reviews",
@@ -1923,6 +1924,7 @@
       }
     ]
   ],
+  "7be2ab9542691991": [["cancelled"], " abgebrochen"],
   "6ec90227c1607200": "Alle Checks bestanden",
   "2e27dde274c005b2": "Keine Checks gemeldet",
   "473ee737e88958f1": [
@@ -11817,6 +11819,7 @@
   "00fc5b2c45e1e66c": "Fehlgeschlagene Checks",
   "02a2c1ebc7233b0e": "Checks erfolgreich",
   "4456903b0fe7a3e5": "Checks fehlgeschlagen",
+  "abb19e368dc660ad": "Checks abgebrochen",
   "1ccdf4fc5e883bf8": "Checks ausstehend",
   "5c1d2b6a4c2adc66": "Checks erfolgreich",
   "0ebc3a7fd7185e43": "Checks ausstehend",

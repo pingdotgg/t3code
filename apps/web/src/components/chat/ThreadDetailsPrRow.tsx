@@ -47,6 +47,7 @@ import {
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
   pullRequestChecksState,
+  pullRequestChecksStatePresentation,
   PullRequestCheckStatusIcon,
   PullRequestDiffStat,
   resolvePullRequestState,
@@ -200,8 +201,8 @@ export function ThreadDetailsPrRow({
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
-  const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
+  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail);
+  const checksRollup = detail === null ? null : pullRequestChecksState(detail);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     allowedPullRequestMergeMethods(detail),
     null,
@@ -376,13 +377,15 @@ export function ThreadDetailsPrRow({
                       status={
                         checksState === "failing"
                           ? "failure"
-                          : checksState === "pending"
-                            ? "pending"
+                          : checksState === "pending" || checksState === "cancelled"
+                            ? checksState
                             : "success"
                       }
                     />
                     <div className="min-w-0 truncate text-foreground/75">
-                      {describePullRequestChecks(detail.checks, m)}
+                      {checksState === "cancelled" && detail.hasHiddenCancellation
+                        ? pullRequestChecksStatePresentation(checksState, m).label
+                        : describePullRequestChecks(detail.checks, m)}
                     </div>
                   </div>
                 ) : null}
@@ -593,7 +596,7 @@ export function ThreadDetailsPrRow({
             {showChecks && checksRollup !== null ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
-                checks={detail.checks}
+                detail={detail}
                 variant="summary"
                 render={<ThreadDetailsControl part="checks" />}
               />

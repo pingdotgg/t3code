@@ -547,7 +547,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        { ...detail, checksState: pullRequestChecksState(detail.checks) },
+        { ...detail, checksState: pullRequestChecksState(detail) },
         at,
       );
     }),
@@ -559,7 +559,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         checkoutObservationKey(registry, environmentId, input),
         (current) =>
           observePullRequestChecks(current, {
-            checksState: pullRequestChecksState(checks.checks),
+            checksState: pullRequestChecksState(checks),
             readAt: checks.observedAt,
             observedAt,
           }),
@@ -813,6 +813,25 @@ export function sharedPullRequestSummaryAtom(
   return sharedPullRequestSummaries(
     JSON.stringify([environmentId, { projectId, host, repository, number }, restoreDetail]),
   );
+}
+
+/** A checks poll can supersede an older detail answer without advancing the PR metadata. */
+export function watchedPullRequestSummary(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef | null,
+): PullRequestSummary | null {
+  const summary = get(sharedPullRequestSummaryAtom(environmentId, reference));
+  if (!summary || !reference) return summary;
+  const identity = projectRepositoryIdentity(get, environmentId, reference);
+  const key = pullRequestSummaryKey(
+    environmentId,
+    pullRequestObservationReference(reference, identity),
+  );
+  const readAt = get(pullRequestObservationsAtom(key)).checks?.readAt;
+  return readAt !== undefined && readAt > (summary.observedAt ?? -Infinity)
+    ? { ...summary, observedAt: readAt }
+    : summary;
 }
 
 export function useSharedPullRequestSummary(

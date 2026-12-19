@@ -1,5 +1,6 @@
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
+import { hiddenCancellation } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -2428,6 +2429,7 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...hiddenCancellation(changeRequest),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -4020,6 +4022,7 @@ const make = Effect.gen(function* () {
               yield* Cache.set(checksCache, key, {
                 state: value.state,
                 checks: value.checks,
+                ...(value.hasHiddenCancellation ? { hasHiddenCancellation: true } : {}),
                 observedAt: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
@@ -4871,11 +4874,13 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const read: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks === undefined
+      ? project.api.getChangeRequest(ref)
+      : project.api.getChangeRequestChecks(ref);
+    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined

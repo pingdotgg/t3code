@@ -1540,6 +1540,7 @@
   "c269e209043238c5": "Visa mer",
   "9ff8fea51677383d": "Kontrollerna är klara",
   "157fff4c984665e4": "Kontroller misslyckas",
+  "f91dca795a2985f4": "Kontroller avbrutna",
   "e4069c27c3532b77": "Kontrollerna körs",
   "27e71ebb36b13ff4": "Kontroller",
   "ce1b5bbd4fb7b003": "Granskningar",
@@ -1935,6 +1936,7 @@
       }
     ]
   ],
+  "7be2ab9542691991": ["Avbrutna: ", ["cancelled"]],
   "6ec90227c1607200": "Alla kontroller godkända",
   "2e27dde274c005b2": "Inga kontroller rapporterade",
   "473ee737e88958f1": [
@@ -11683,6 +11685,7 @@
   "00fc5b2c45e1e66c": "Misslyckade kontroller",
   "02a2c1ebc7233b0e": "kontroller godkända",
   "4456903b0fe7a3e5": "kontroller misslyckas",
+  "abb19e368dc660ad": "kontroller avbrutna",
   "1ccdf4fc5e883bf8": "kontroller väntar",
   "5c1d2b6a4c2adc66": "Kontroller godkända",
   "0ebc3a7fd7185e43": "Kontroller väntar",

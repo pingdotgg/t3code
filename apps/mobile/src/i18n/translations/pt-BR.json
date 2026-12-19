@@ -1546,6 +1546,7 @@
   "c269e209043238c5": "Mostrar mais",
   "9ff8fea51677383d": "Verificações concluídas",
   "157fff4c984665e4": "Verificações falhando",
+  "f91dca795a2985f4": "Verificações canceladas",
   "e4069c27c3532b77": "Verificações em execução",
   "27e71ebb36b13ff4": "Verificações",
   "ce1b5bbd4fb7b003": "Revisões",
@@ -1941,6 +1942,7 @@
       }
     ]
   ],
+  "7be2ab9542691991": ["Canceladas: ", ["cancelled"]],
   "6ec90227c1607200": "Todas as verificações passaram",
   "2e27dde274c005b2": "Nenhuma verificação informada",
   "473ee737e88958f1": [
@@ -11775,6 +11777,7 @@
   "00fc5b2c45e1e66c": "Verificações falhando",
   "02a2c1ebc7233b0e": "verificações passando",
   "4456903b0fe7a3e5": "verificações falhando",
+  "abb19e368dc660ad": "verificações canceladas",
   "1ccdf4fc5e883bf8": "verificações pendentes",
   "5c1d2b6a4c2adc66": "Verificações passando",
   "0ebc3a7fd7185e43": "Verificações pendentes",

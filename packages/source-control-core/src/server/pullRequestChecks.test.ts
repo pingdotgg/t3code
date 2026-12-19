@@ -1,7 +1,7 @@
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { dedupeChecks } from "./pullRequestChecks.ts";
+import { dedupeChecks, rollupCheckStatuses } from "./pullRequestChecks.ts";
 
 function entry(
   name: string,
@@ -83,5 +83,13 @@ describe("dedupeChecks", () => {
       ["Release / build", "failure"],
       ["CI / build", "success"],
     ]);
+  });
+});
+
+describe("rollupCheckStatuses", () => {
+  it("reports cancellations apart from failures, below failing and running checks", () => {
+    expect(rollupCheckStatuses(["success", "cancelled"])).toBe("cancelled");
+    expect(rollupCheckStatuses(["cancelled", "pending"])).toBe("pending");
+    expect(rollupCheckStatuses(["cancelled", "failure"])).toBe("failing");
   });
 });

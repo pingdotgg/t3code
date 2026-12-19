@@ -119,7 +119,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
 }
 
 export function isFailingCheck(check: PullRequestCheck) {
-  return check.status === "failure" || check.status === "cancelled";
+  return check.status === "failure";
 }
 
 export function pullRequestChecksSummary(
@@ -198,6 +198,11 @@ export function pullRequestChecksSummary(
       icon: "clock",
       tint: "accent-warning-foreground",
     } as const;
+  const cancelled = pr.checks.filter((check) => check.status === "cancelled").length;
+  if (cancelled) {
+    const title = resolve(msg`${{ cancelled }} cancelled`);
+    return { label: title, title, count, icon: "minus", tint: "accent-icon-muted" } as const;
+  }
   if (passed)
     return {
       label: resolve(msg`${{ passed }} of ${{ total }} passed`),
@@ -367,5 +372,6 @@ export function pullRequestChecksStatus(state: PullRequestChecksState) {
     return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
+  if (state === "cancelled") return { icon: "minus", tint: "accent-icon-muted" } as const;
   return { icon: "clock", tint: "accent-warning-foreground" } as const;
 }
