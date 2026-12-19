@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -39,9 +38,7 @@ const SCAN_RETICLE_RADIUS = 28;
 
 function firstError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (errorDisplayMessage(error, mNow) ?? error.message)
-    : String(error);
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function AddEnvironmentScreen() {
@@ -59,7 +56,6 @@ export function AddEnvironmentScreen() {
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const routeFor = params?.routeFor;
   const linkedPairingUrl = params?.pairingUrl ?? "";
-  const [activeRouteFor, setActiveRouteFor] = useState(routeFor);
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
@@ -81,14 +77,8 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
-  // Reset when a reused route switches targets; a second link over the same target refills it.
-  if (routeFor !== activeRouteFor) {
-    setActiveRouteFor(routeFor);
-    setPrefilledFrom(linkedPairingUrl);
-    fill(parsePairingUrl(linkedPairingUrl));
-    setScannerPaused(signInFirst);
-    setError(null);
-  } else if (linkedPairingUrl !== prefilledFrom) {
+  // A second link over the open form replaces its params; refill from it.
+  if (linkedPairingUrl !== prefilledFrom) {
     setPrefilledFrom(linkedPairingUrl);
     if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
