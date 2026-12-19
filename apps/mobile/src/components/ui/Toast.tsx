@@ -31,6 +31,8 @@ import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
+import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { MOBILE_TYPOGRAPHY } from "../../lib/typography";
 
 export type ToastProps = {
   readonly message: string;
@@ -62,10 +64,17 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
+  const typography = useScaledTextRole("footnote");
+  const scale =
+    Platform.OS === "android"
+      ? (typography.fontSize / MOBILE_TYPOGRAPHY.footnote.fontSize) * fontScale
+      : 1;
   const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
   const { onCollapsedHeightChange } = props;
   // Explicit single-line notices reserve the action's width and truncate the text.
-  const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
+  const inlineAction =
+    props.singleLine ||
+    (!props.description && (Platform.OS === "android" ? scale : fontScale) < 1.5);
   const message =
     props.singleLine && props.description
       ? `${props.message}: ${props.description}`
@@ -81,12 +90,20 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
+  const hasTrailingControl =
+    Boolean(inlineAction && action) ||
+    Boolean(props.onExpandedChange) ||
+    Boolean(props.onDismiss && props.dismissMode !== "swipe");
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
       chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
       tintColor={Platform.OS === "ios" ? null : undefined}
-      className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
+      className={
+        Platform.OS === "ios"
+          ? "bg-transparent p-2"
+          : cn("min-h-12 justify-center py-2 pl-4", hasTrailingControl ? "pr-2" : "pr-4")
+      }
       style={{ borderRadius }}
     >
       <View
@@ -108,7 +125,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           )}
         >
           {props.busy ? (
-            <AppActivityIndicator />
+            <AppActivityIndicator size={Platform.OS === "android" ? 20 * scale : "small"} />
           ) : (
             <SymbolView
               name={
@@ -116,7 +133,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
                   ? "exclamationmark.triangle"
                   : "checkmark.circle"
               }
-              size={20}
+              size={20 * scale}
               tintColorClassName={
                 props.tone === "danger"
                   ? "accent-danger-foreground"
