@@ -3697,6 +3697,38 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("cancels an unanswered approval when its agent process exits", () =>
+    Effect.gen(function* () {
+      let asking: Fiber.Fiber<unknown, unknown> | undefined;
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: Effect.fn("approvalExit.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(u.tc("tool-call-1", "Run cmd", "execute", "in_progress"));
+            asking = yield* Effect.forkDetach(
+              ctrl.requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: { toolCallId: "tool-call-1", title: "Run cmd", kind: "execute" },
+                options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+              }),
+            );
+            return yield* Effect.never;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("Deploy it.");
+      const request = yield* turn.awaitRequest();
+      // A dying agent's transport interrupts its open requests before the exit is reported.
+      yield* Fiber.interrupt(asking!);
+      yield* acp.controller().terminate(acpTransportError("exited"));
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.equal(
+        acp.harness.requests().find((candidate) => candidate.id === request.id)?.status,
+        "cancelled",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("negotiates and executes optional native session forks through the ACP runtime", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test");

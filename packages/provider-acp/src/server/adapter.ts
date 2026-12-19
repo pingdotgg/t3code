@@ -9286,15 +9286,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ),
                     ),
                   ),
-                  Effect.ensuring(
-                    runRuntimeCallbackAtGeneration(
-                      generation,
-                      Ref.update(pendingRuntimeRequests, (current) => {
-                        const updated = new Map(current);
-                        updated.delete(String(requestId));
-                        return updated;
-                      }),
-                    ).pipe(Effect.asVoid),
+                  // An unanswered request stays listed so the exit cleanup cancels its card.
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit)
+                      ? runRuntimeCallbackAtGeneration(
+                          generation,
+                          Ref.update(pendingRuntimeRequests, (current) => {
+                            const updated = new Map(current);
+                            updated.delete(String(requestId));
+                            return updated;
+                          }),
+                        ).pipe(Effect.asVoid)
+                      : Effect.void,
                   ),
                 );
               }),
@@ -10220,15 +10223,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               } = admitted.value.pending;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
-                    }),
-                  ).pipe(Effect.asVoid),
+                // An unanswered request stays listed so the exit cleanup cancels its card.
+                Effect.onExit((exit) =>
+                  Exit.isSuccess(exit)
+                    ? runRuntimeCallbackAtGeneration(
+                        handlerGeneration,
+                        Ref.update(pendingRuntimeRequests, (current) => {
+                          const updated = new Map(current);
+                          updated.delete(String(requestId));
+                          return updated;
+                        }),
+                      ).pipe(Effect.asVoid)
+                    : Effect.void,
                 ),
               );
               // A card that never offered "this session" (Kiro's, whose
