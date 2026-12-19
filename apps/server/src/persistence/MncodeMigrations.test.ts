@@ -142,6 +142,7 @@ describe("MncodeMigrations", () => {
           [8, "Training"],
           [9, "StretchDelegateLeases"],
           [10, "HotQueryIndexes"],
+          [11, "ThreadContinuity"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -160,6 +161,21 @@ describe("MncodeMigrations", () => {
           [8, "Training"],
           [9, "StretchDelegateLeases"],
           [10, "HotQueryIndexes"],
+          [11, "ThreadContinuity"],
+        ],
+      );
+      const continuityTables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name LIKE 'thread_continuity_%'
+        ORDER BY name ASC
+      `;
+      assert.deepEqual(
+        continuityTables.map((row) => row.name),
+        [
+          "thread_continuity_contracts",
+          "thread_continuity_decisions",
+          "thread_continuity_episodes",
+          "thread_continuity_workspace_leases",
         ],
       );
       const botsTable =

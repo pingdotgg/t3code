@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 
 import * as AgentProfileService from "../../../agentProfiles/AgentProfileService.ts";
 import * as AttentionProjectionService from "../../../attention/AttentionProjectionService.ts";
+import * as ThreadContinuityService from "../../../continuity/ThreadContinuityService.ts";
 import * as McpApprovalService from "../../../mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "../../../mcpGovernance/McpAuditStore.ts";
 import * as AgentMemoryService from "../../../memory/AgentMemoryService.ts";
@@ -156,6 +157,20 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
             .pipe(Effect.mapError(toMcpFailure))),
         ],
       };
+    }),
+  ),
+  mn_continuity_status: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const continuity = yield* requireOptionalService(
+        ThreadContinuityService.ThreadContinuityService,
+        "ThreadContinuityService",
+      );
+      // Thread callers inspect only their own continuity entry; never grant cross-thread authority.
+      const effectiveThreadId = scope.thread?.threadId ?? input.threadId;
+      return yield* continuity
+        .getMcpStatus(effectiveThreadId === undefined ? undefined : { threadId: effectiveThreadId })
+        .pipe(Effect.mapError(toMcpFailure));
     }),
   ),
 });

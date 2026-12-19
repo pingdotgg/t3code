@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BotIcon,
@@ -287,6 +288,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleContinuityClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/continuity" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -361,6 +367,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleToggleBotsMode}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<ActivityIcon />}
+            label={gt`Continuity`}
+            onClick={handleContinuityClick}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />

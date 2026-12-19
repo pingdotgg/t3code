@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as ControlPlaneLayer from "../../../controlPlane/ControlPlaneLayer.ts";
+import * as ThreadContinuityService from "../../../continuity/ThreadContinuityService.ts";
 import * as McpApprovalService from "../../../mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "../../../mcpGovernance/McpAuditStore.ts";
 import * as AgentMemoryService from "../../../memory/AgentMemoryService.ts";
@@ -424,4 +425,57 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       }).pipe(Effect.provide(testLayer));
     },
   );
+
+  it.effect("serves read-only mn_continuity_status for external control-plane MCP callers", () => {
+    const requested: Array<ThreadId | undefined> = [];
+    const base = makeLayer({ mode: "dry-run", rules: [] });
+    const withContinuity = Layer.merge(
+      base,
+      Layer.succeed(
+        ThreadContinuityService.ThreadContinuityService,
+        ThreadContinuityService.ThreadContinuityService.of({
+          getMcpStatus: (input: { readonly threadId?: ThreadId } | undefined) => {
+            requested.push(input?.threadId);
+            return Effect.succeed({
+              mode: "shadow",
+              paused: false,
+              activePilotCount: 0,
+              partialCoverage: false,
+              reconciledAt: "2026-12-19T12:00:00.000Z",
+              counts: { canResume: 0, needsYou: 1, waiting: 0, running: 0, closed: 0 },
+              items: [
+                {
+                  threadId: ThreadId.make("thread-1"),
+                  destination: "needs_you",
+                  primaryCause: "indeterminate",
+                  primaryReason: "missing_contract",
+                  ownerKind: "human",
+                  hasActiveContract: false,
+                  canAutoAdmitInPilot: false,
+                  pilotBlockReason: null,
+                },
+              ],
+            });
+          },
+        } as never),
+      ),
+    );
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const result = yield* server
+        .callTool({
+          name: "mn_continuity_status",
+          arguments: { threadId: ThreadId.make("thread-1") },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...makeScope(),
+            thread: undefined,
+          }),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+      expect(result.isError).not.toBe(true);
+      expect(requested).toEqual([ThreadId.make("thread-1")]);
+    }).pipe(Effect.provide(withContinuity));
+  });
 });

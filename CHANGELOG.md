@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.71] - 2026-12-19
+
+- Added shadow-first Thread Continuity (Retomadas) across server, contracts, web/desktop, mobile, and mobile-nitro: deterministic eligibility policy, fail-closed free-text veto from persisted assistant messages, real per-contract spend tracking, isolated-worktree lease and drift enforcement, atomic Orchestrator continuation guards, and `Mncode011_ThreadContinuity` migration.
+- Added the `/continuity` workspace, chat composer continuity banner, Control Plane continuity tab, `CommandPaletteDialog` entry, `SidebarChrome` utility link, localized `pt-BR` copy, mobile partial pause toggle (`AuthAccessWriteScope`), and the read-only `mn_continuity_status` MCP tool (`hiddenFromThreads`). Defaults strictly to `mode: "shadow"` with zero automatic turn dispatches.
+- Hardened working-tree digest inspection against symlinks and special files with `lstat`, `readLink`, and bounded reads, and registered `threadContinuity` in the managed policy baseline (`apps/server/src/policy/fixtures/current.json`).
+
 ## [0.1.17-pr.16076.70] - 2026-12-19
 
 - **Dependencies & CI (#18):** Scoped `pnpm-workspace.yaml` overrides (`0` critical, `21` pinned `tar@7` build-tools, `1` `glob@7` moderate remaining), split server Vitest into parallel `t3:unit` (`225/225` in `24.10s`) and serial `t3:serial` suites, enabled `.vitest-cache`, and wired `verify-tla.ts` into CI lint checks (enforced locally with `--require-everystate`; skips cleanly on runners without the `everystate` binary).

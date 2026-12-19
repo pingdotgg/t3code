@@ -29,6 +29,19 @@ import {
   ControlPlanePreviewControlGetInput,
   ControlPlanePreviewControlReleaseInput,
   ControlPlanePreviewControlTakeInput,
+  ControlPlaneContinuityAdmitOnceInput,
+  ControlPlaneContinuityAdmitOnceResult,
+  ControlPlaneContinuityAuditListInput,
+  ControlPlaneContinuityAuditListResult,
+  ControlPlaneContinuityContractRevokeInput,
+  ControlPlaneContinuityContractUpsertInput,
+  ControlPlaneContinuityEvaluateInput,
+  ControlPlaneContinuityEvaluateResult,
+  ControlPlaneContinuityFeedbackInput,
+  ControlPlaneContinuitySnapshotInput,
+  ContinuityContract,
+  ContinuityDecisionRecord,
+  ContinuitySnapshotResult,
   ControlPlaneStretchContinueInput,
   ControlPlaneStretchContinueResult,
   ControlPlaneTreeUsageInput,
@@ -837,6 +850,13 @@ export const WS_METHODS = {
   controlPlanePreviewControlGet: "controlPlane.previewControlGet",
   controlPlanePreviewControlTake: "controlPlane.previewControlTake",
   controlPlanePreviewControlRelease: "controlPlane.previewControlRelease",
+  controlPlaneContinuitySnapshot: "controlPlane.continuitySnapshot",
+  controlPlaneContinuityEvaluate: "controlPlane.continuityEvaluate",
+  controlPlaneContinuityContractUpsert: "controlPlane.continuityContractUpsert",
+  controlPlaneContinuityContractRevoke: "controlPlane.continuityContractRevoke",
+  controlPlaneContinuityAdmitOnce: "controlPlane.continuityAdmitOnce",
+  controlPlaneContinuityAuditList: "controlPlane.continuityAuditList",
+  controlPlaneContinuityFeedbackRecord: "controlPlane.continuityFeedbackRecord",
   ...BOT_WS_METHODS,
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
@@ -3042,6 +3062,57 @@ const WsControlPlanePreviewControlReleaseRpc = Rpc.make(
   },
 );
 
+const WsControlPlaneContinuitySnapshotRpc = Rpc.make(WS_METHODS.controlPlaneContinuitySnapshot, {
+  payload: ControlPlaneContinuitySnapshotInput,
+  success: ContinuitySnapshotResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneContinuityEvaluateRpc = Rpc.make(WS_METHODS.controlPlaneContinuityEvaluate, {
+  payload: ControlPlaneContinuityEvaluateInput,
+  success: ControlPlaneContinuityEvaluateResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneContinuityContractUpsertRpc = Rpc.make(
+  WS_METHODS.controlPlaneContinuityContractUpsert,
+  {
+    payload: ControlPlaneContinuityContractUpsertInput,
+    success: ContinuityContract,
+    error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsControlPlaneContinuityContractRevokeRpc = Rpc.make(
+  WS_METHODS.controlPlaneContinuityContractRevoke,
+  {
+    payload: ControlPlaneContinuityContractRevokeInput,
+    success: ContinuityContract,
+    error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsControlPlaneContinuityAdmitOnceRpc = Rpc.make(WS_METHODS.controlPlaneContinuityAdmitOnce, {
+  payload: ControlPlaneContinuityAdmitOnceInput,
+  success: ControlPlaneContinuityAdmitOnceResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneContinuityAuditListRpc = Rpc.make(WS_METHODS.controlPlaneContinuityAuditList, {
+  payload: ControlPlaneContinuityAuditListInput,
+  success: ControlPlaneContinuityAuditListResult,
+  error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneContinuityFeedbackRecordRpc = Rpc.make(
+  WS_METHODS.controlPlaneContinuityFeedbackRecord,
+  {
+    payload: ControlPlaneContinuityFeedbackInput,
+    success: ContinuityDecisionRecord,
+    error: Schema.Union([ControlPlaneOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3304,6 +3375,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsControlPlanePreviewControlGetRpc,
   WsControlPlanePreviewControlTakeRpc,
   WsControlPlanePreviewControlReleaseRpc,
+  WsControlPlaneContinuitySnapshotRpc,
+  WsControlPlaneContinuityEvaluateRpc,
+  WsControlPlaneContinuityContractUpsertRpc,
+  WsControlPlaneContinuityContractRevokeRpc,
+  WsControlPlaneContinuityAdmitOnceRpc,
+  WsControlPlaneContinuityAuditListRpc,
+  WsControlPlaneContinuityFeedbackRecordRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

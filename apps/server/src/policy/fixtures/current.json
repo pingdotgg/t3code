@@ -155,6 +155,18 @@
       "locked": true
     },
     "textGenerators": { "value": {}, "locked": true },
+    "threadContinuity": {
+      "value": {
+        "mode": "shadow",
+        "paused": false,
+        "maxConcurrentPerEnvironment": 1,
+        "maxAutoResumesPerObjective": 1,
+        "maxExtraMinutesPerAttempt": 10,
+        "maxCostUsdPerObjective": null,
+        "allowIsolatedWorktreeEdits": false
+      },
+      "locked": true
+    },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },
     "usageHistoryRetentionDays": { "value": 92, "locked": true },

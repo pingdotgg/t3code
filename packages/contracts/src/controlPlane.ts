@@ -6,6 +6,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -497,3 +498,411 @@ export const ControlPlanePreviewControlGetInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type ControlPlanePreviewControlGetInput = typeof ControlPlanePreviewControlGetInput.Type;
+
+export const ContinuityMode = Schema.Literals(["shadow", "pilot"]);
+export type ContinuityMode = typeof ContinuityMode.Type;
+
+export const ContinuityDestination = Schema.Literals([
+  "can_resume",
+  "needs_you",
+  "waiting",
+  "running",
+  "closed",
+]);
+export type ContinuityDestination = typeof ContinuityDestination.Type;
+
+export const ContinuityAllowedAction = Schema.Literals(["verify_only", "edit_and_verify"]);
+export type ContinuityAllowedAction = typeof ContinuityAllowedAction.Type;
+
+export const ContinuityContractStatus = Schema.Literals([
+  "active",
+  "paused",
+  "revoked",
+  "completed",
+]);
+export type ContinuityContractStatus = typeof ContinuityContractStatus.Type;
+
+export const ContinuityPrimaryCause = Schema.Literals([
+  "legitimate_wait",
+  "technical_failure",
+  "premature_return",
+  "human_decision",
+  "repetition_or_collision",
+  "intentional_stop_or_complete",
+  "indeterminate",
+]);
+export type ContinuityPrimaryCause = typeof ContinuityPrimaryCause.Type;
+
+export const ContinuityReasonCode = Schema.Literals([
+  "incomplete_state",
+  "offline_environment",
+  "manual_stop",
+  "contract_revoked",
+  "contract_paused",
+  "snoozed",
+  "archived_or_settled",
+  "completed_verified",
+  "pending_approval",
+  "pending_user_input",
+  "pending_secret",
+  "pending_mcp_approval",
+  "pending_plan_review",
+  "free_text_question_or_external",
+  "base_changed",
+  "scope_changed",
+  "budget_or_time_exhausted",
+  "write_not_authorized",
+  "already_running",
+  "newer_run_started",
+  "native_owner_active",
+  "queued_turn_present",
+  "shared_or_unisolated_checkout",
+  "repeat_loop_detected",
+  "attempt_limit_reached",
+  "missing_contract",
+  "provider_unsupported_for_pilot",
+  "cost_cap_required",
+  "environment_slot_busy",
+  "pilot_paused",
+  "eligible_for_resume",
+]);
+export type ContinuityReasonCode = typeof ContinuityReasonCode.Type;
+
+export const ContinuityOwnerKind = Schema.Literals([
+  "none",
+  "provider_goal",
+  "usage_limit_recovery",
+  "restart_recovery",
+  "pull_request_watch",
+  "workflow",
+  "subagent_delegation",
+  "background_task",
+  "remote_wait",
+  "continuity_pilot",
+  "human",
+]);
+export type ContinuityOwnerKind = typeof ContinuityOwnerKind.Type;
+
+export const ContinuityFeedbackVerdict = Schema.Literals([
+  "should_have_continued",
+  "should_have_stopped",
+  "accurate",
+]);
+export type ContinuityFeedbackVerdict = typeof ContinuityFeedbackVerdict.Type;
+
+export const ContinuityDecisionOutcome = Schema.Literals([
+  "shadow_eligible",
+  "shadow_vetoed",
+  "shadow_waiting",
+  "shadow_needs_you",
+  "shadow_closed",
+  "pilot_admitted",
+  "pilot_completed",
+  "pilot_failed",
+  "pilot_refused_at_admission",
+  "pilot_stopped_by_user",
+  "pilot_budget_exceeded",
+  "pilot_uncertain",
+  "manual_admitted",
+]);
+export type ContinuityDecisionOutcome = typeof ContinuityDecisionOutcome.Type;
+
+const PositiveCostUsd = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0));
+
+export const ThreadContinuityConfig = Schema.Struct({
+  mode: ContinuityMode.pipe(Schema.withDecodingDefault(Effect.succeed("shadow" as const))),
+  paused: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  maxConcurrentPerEnvironment: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(1)),
+  ),
+  maxAutoResumesPerObjective: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(1)),
+  ),
+  maxExtraMinutesPerAttempt: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(10)),
+  ),
+  maxCostUsdPerObjective: Schema.NullOr(PositiveCostUsd).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  allowIsolatedWorktreeEdits: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+});
+export type ThreadContinuityConfig = typeof ThreadContinuityConfig.Type;
+
+export const ThreadContinuityConfigPatch = Schema.Struct({
+  mode: Schema.optionalKey(ContinuityMode),
+  paused: Schema.optionalKey(Schema.Boolean),
+  maxConcurrentPerEnvironment: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })),
+  ),
+  maxAutoResumesPerObjective: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })),
+  ),
+  maxExtraMinutesPerAttempt: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
+  ),
+  maxCostUsdPerObjective: Schema.optionalKey(Schema.NullOr(PositiveCostUsd)),
+  allowIsolatedWorktreeEdits: Schema.optionalKey(Schema.Boolean),
+});
+export type ThreadContinuityConfigPatch = typeof ThreadContinuityConfigPatch.Type;
+
+export const DEFAULT_THREAD_CONTINUITY_CONFIG: ThreadContinuityConfig = Schema.decodeSync(
+  ThreadContinuityConfig,
+)({});
+
+export const ContinuityContract = Schema.Struct({
+  contractId: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  revision: PositiveInt,
+  objective: TrimmedNonEmptyString,
+  exitCriteria: TrimmedNonEmptyString,
+  nextStep: TrimmedNonEmptyString,
+  allowedAction: ContinuityAllowedAction,
+  allowedPaths: Schema.Array(TrimmedNonEmptyString),
+  requireIsolatedWorktree: Schema.Boolean,
+  baseHeadSha: Schema.NullOr(Schema.String),
+  baseStatusDigest: Schema.NullOr(Schema.String),
+  maxAutoResumes: PositiveInt,
+  maxExtraMinutes: PositiveInt,
+  maxCostUsd: Schema.NullOr(PositiveCostUsd),
+  attemptsUsed: NonNegativeInt,
+  revocationGeneration: NonNegativeInt,
+  status: ContinuityContractStatus,
+  expiresAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ContinuityContract = typeof ContinuityContract.Type;
+
+export const ContinuityWorkspaceInfo = Schema.Struct({
+  effectiveCwd: Schema.NullOr(Schema.String),
+  canonicalRoot: Schema.NullOr(Schema.String),
+  isIsolatedWorktree: Schema.Boolean,
+  headSha: Schema.NullOr(Schema.String),
+  statusDigest: Schema.NullOr(Schema.String),
+  dirtyFileCount: NonNegativeInt,
+  sharedWithThreadIds: Schema.Array(ThreadId),
+  leaseHeldByThreadId: Schema.NullOr(ThreadId),
+});
+export type ContinuityWorkspaceInfo = typeof ContinuityWorkspaceInfo.Type;
+
+export const ContinuityThreadItem = Schema.Struct({
+  threadId: ThreadId,
+  rootThreadId: ThreadId,
+  projectId: Schema.NullOr(ProjectId),
+  projectName: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  worktreePath: Schema.NullOr(Schema.String),
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  providerDriver: Schema.NullOr(Schema.String),
+  latestRunId: Schema.NullOr(RunId),
+  latestRunStatus: Schema.NullOr(Schema.String),
+  lastActivityAt: IsoDateTime,
+  destination: ContinuityDestination,
+  primaryCause: ContinuityPrimaryCause,
+  primaryReason: ContinuityReasonCode,
+  secondaryReasons: Schema.Array(ContinuityReasonCode),
+  ownerKind: ContinuityOwnerKind,
+  explanation: Schema.String,
+  nextStepLabel: Schema.NullOr(Schema.String),
+  canAutoAdmitInPilot: Schema.Boolean,
+  pilotBlockReason: Schema.NullOr(ContinuityReasonCode),
+  providerPilotSupported: Schema.Boolean,
+  contract: Schema.NullOr(ContinuityContract),
+  workspace: Schema.NullOr(ContinuityWorkspaceInfo),
+  lastDecisionId: Schema.NullOr(Schema.String),
+  lastDecisionOutcome: Schema.NullOr(ContinuityDecisionOutcome),
+  lastFeedbackVerdict: Schema.NullOr(ContinuityFeedbackVerdict),
+  childCount: NonNegativeInt,
+  pullRequestCount: NonNegativeInt,
+});
+export type ContinuityThreadItem = typeof ContinuityThreadItem.Type;
+
+export const ContinuityCauseMetric = Schema.Struct({
+  cause: ContinuityPrimaryCause,
+  episodes: NonNegativeInt,
+  mechanicalInterventions: NonNegativeInt,
+  stalledMinutes: Schema.Number,
+  predictedResumes: NonNegativeInt,
+  admittedResumes: NonNegativeInt,
+});
+export type ContinuityCauseMetric = typeof ContinuityCauseMetric.Type;
+
+export const ContinuityDecisionRecord = Schema.Struct({
+  decisionId: TrimmedNonEmptyString,
+  episodeId: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  threadTitle: Schema.NullOr(Schema.String),
+  contractId: Schema.NullOr(Schema.String),
+  contractRevision: Schema.NullOr(PositiveInt),
+  observedRunId: Schema.NullOr(RunId),
+  causalKey: TrimmedNonEmptyString,
+  policyVersion: TrimmedNonEmptyString,
+  mode: ContinuityMode,
+  destination: ContinuityDestination,
+  primaryCause: ContinuityPrimaryCause,
+  primaryReason: ContinuityReasonCode,
+  secondaryReasons: Schema.Array(ContinuityReasonCode),
+  ownerKind: ContinuityOwnerKind,
+  outcome: ContinuityDecisionOutcome,
+  admittedRunId: Schema.NullOr(RunId),
+  attemptNumber: Schema.NullOr(PositiveInt),
+  explanation: Schema.String,
+  feedbackVerdict: Schema.NullOr(ContinuityFeedbackVerdict),
+  feedbackNote: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ContinuityDecisionRecord = typeof ContinuityDecisionRecord.Type;
+
+export const ContinuityUnboundAlert = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: AttentionItemKind,
+  title: Schema.String,
+  detail: Schema.String,
+  severity: Schema.Literals(["info", "warn", "danger"]),
+  createdAt: IsoDateTime,
+});
+export type ContinuityUnboundAlert = typeof ContinuityUnboundAlert.Type;
+
+export const ContinuitySnapshotResult = Schema.Struct({
+  policyVersion: TrimmedNonEmptyString,
+  config: ThreadContinuityConfig,
+  reconciledAt: IsoDateTime,
+  partialCoverage: Schema.Boolean,
+  partialCoverageReason: Schema.NullOr(Schema.String),
+  activePilotCount: NonNegativeInt,
+  items: Schema.Array(ContinuityThreadItem),
+  unboundAlerts: Schema.Array(ContinuityUnboundAlert),
+  causeMetrics: Schema.Array(ContinuityCauseMetric),
+  openEpisodes: NonNegativeInt,
+  indeterminateEpisodes: NonNegativeInt,
+});
+export type ContinuitySnapshotResult = typeof ContinuitySnapshotResult.Type;
+
+export const ControlPlaneContinuitySnapshotInput = Schema.Struct({
+  includeClosed: Schema.optionalKey(Schema.Boolean),
+  threadId: Schema.optionalKey(ThreadId),
+});
+export type ControlPlaneContinuitySnapshotInput = typeof ControlPlaneContinuitySnapshotInput.Type;
+
+export const ControlPlaneContinuityEvaluateInput = Schema.Struct({
+  dryRun: Schema.optionalKey(Schema.Boolean),
+  threadId: Schema.optionalKey(ThreadId),
+});
+export type ControlPlaneContinuityEvaluateInput = typeof ControlPlaneContinuityEvaluateInput.Type;
+
+export const ControlPlaneContinuityEvaluateResult = Schema.Struct({
+  evaluatedCount: NonNegativeInt,
+  eligibleCount: NonNegativeInt,
+  admittedCount: NonNegativeInt,
+  recordedDecisions: NonNegativeInt,
+  mode: ContinuityMode,
+  dryRun: Schema.Boolean,
+  reconciledAt: IsoDateTime,
+});
+export type ControlPlaneContinuityEvaluateResult = typeof ControlPlaneContinuityEvaluateResult.Type;
+
+export const ControlPlaneContinuityContractUpsertInput = Schema.Struct({
+  threadId: ThreadId,
+  objective: TrimmedNonEmptyString,
+  exitCriteria: TrimmedNonEmptyString,
+  nextStep: TrimmedNonEmptyString,
+  allowedAction: ContinuityAllowedAction,
+  allowedPaths: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  requireIsolatedWorktree: Schema.optionalKey(Schema.Boolean),
+  maxAutoResumes: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })),
+  ),
+  maxExtraMinutes: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
+  ),
+  maxCostUsd: Schema.optionalKey(Schema.NullOr(PositiveCostUsd)),
+  expiresAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+});
+export type ControlPlaneContinuityContractUpsertInput =
+  typeof ControlPlaneContinuityContractUpsertInput.Type;
+
+export const ControlPlaneContinuityContractRevokeInput = Schema.Struct({
+  threadId: ThreadId,
+  status: Schema.optionalKey(Schema.Literals(["active", "paused", "revoked", "completed"])),
+});
+export type ControlPlaneContinuityContractRevokeInput =
+  typeof ControlPlaneContinuityContractRevokeInput.Type;
+
+export const ControlPlaneContinuityAdmitOnceInput = Schema.Struct({
+  threadId: ThreadId,
+  expectedRunId: Schema.NullOr(RunId),
+  dryRun: Schema.optionalKey(Schema.Boolean),
+});
+export type ControlPlaneContinuityAdmitOnceInput = typeof ControlPlaneContinuityAdmitOnceInput.Type;
+
+export const ControlPlaneContinuityAdmitOnceResult = Schema.Struct({
+  accepted: Schema.Boolean,
+  outcome: ContinuityDecisionOutcome,
+  reason: ContinuityReasonCode,
+  explanation: Schema.String,
+  decisionId: Schema.NullOr(Schema.String),
+  admittedRunId: Schema.NullOr(RunId),
+  reusedReceipt: Schema.Boolean,
+});
+export type ControlPlaneContinuityAdmitOnceResult =
+  typeof ControlPlaneContinuityAdmitOnceResult.Type;
+
+export const ControlPlaneContinuityAuditListInput = Schema.Struct({
+  threadId: Schema.optionalKey(ThreadId),
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type ControlPlaneContinuityAuditListInput = typeof ControlPlaneContinuityAuditListInput.Type;
+
+export const ControlPlaneContinuityAuditListResult = Schema.Struct({
+  decisions: Schema.Array(ContinuityDecisionRecord),
+  causeMetrics: Schema.Array(ContinuityCauseMetric),
+  openEpisodes: NonNegativeInt,
+  indeterminateEpisodes: NonNegativeInt,
+});
+export type ControlPlaneContinuityAuditListResult =
+  typeof ControlPlaneContinuityAuditListResult.Type;
+
+export const ControlPlaneContinuityFeedbackInput = Schema.Struct({
+  decisionId: TrimmedNonEmptyString,
+  verdict: ContinuityFeedbackVerdict,
+  note: Schema.optionalKey(Schema.String),
+});
+export type ControlPlaneContinuityFeedbackInput = typeof ControlPlaneContinuityFeedbackInput.Type;
+
+export const ControlPlaneContinuityMcpStatusInput = Schema.Struct({
+  threadId: Schema.optionalKey(ThreadId),
+});
+export type ControlPlaneContinuityMcpStatusInput = typeof ControlPlaneContinuityMcpStatusInput.Type;
+
+export const ControlPlaneContinuityMcpStatusResult = Schema.Struct({
+  mode: ContinuityMode,
+  paused: Schema.Boolean,
+  activePilotCount: NonNegativeInt,
+  partialCoverage: Schema.Boolean,
+  reconciledAt: IsoDateTime,
+  counts: Schema.Struct({
+    canResume: NonNegativeInt,
+    needsYou: NonNegativeInt,
+    waiting: NonNegativeInt,
+    running: NonNegativeInt,
+    closed: NonNegativeInt,
+  }),
+  items: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      destination: ContinuityDestination,
+      primaryCause: ContinuityPrimaryCause,
+      primaryReason: ContinuityReasonCode,
+      ownerKind: ContinuityOwnerKind,
+      hasActiveContract: Schema.Boolean,
+      canAutoAdmitInPilot: Schema.Boolean,
+      pilotBlockReason: Schema.NullOr(ContinuityReasonCode),
+    }),
+  ),
+});
+export type ControlPlaneContinuityMcpStatusResult =
+  typeof ControlPlaneContinuityMcpStatusResult.Type;

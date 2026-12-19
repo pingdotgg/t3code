@@ -559,6 +559,7 @@ export function applyServerSettingsPatch(
     providerQuotaPools: providerQuotaPoolsPatch,
     agentProfiles: agentProfilesPatch,
     mcpPolicy: mcpPolicyPatch,
+    threadContinuity: threadContinuityPatch,
 
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
@@ -865,6 +866,14 @@ export function applyServerSettingsPatch(
           mcpPolicy: {
             ...current.mcpPolicy,
             ...mcpPolicyPatch,
+          },
+        }
+      : {}),
+    ...(threadContinuityPatch !== undefined
+      ? {
+          threadContinuity: {
+            ...current.threadContinuity,
+            ...threadContinuityPatch,
           },
         }
       : {}),

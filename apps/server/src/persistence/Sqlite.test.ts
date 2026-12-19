@@ -198,3 +198,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
+
+it.effect(
+  "runs pending fork mncode_migrations even when upstream migrations are already at BUILD_MIGRATION_HEAD",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-mncode-upgrade-" });
+      const dbPath = path.join(tempDir, "state.sqlite");
+
+      yield* runMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name = 'thread_continuity_contracts'
+        `;
+        assert.deepStrictEqual(
+          rows.map((row) => row.name),
+          ["thread_continuity_contracts"],
+        );
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

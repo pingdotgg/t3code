@@ -10,8 +10,11 @@ import {
   AgentSafetyConfig,
   DEFAULT_AGENT_SAFETY_CONFIG,
   DEFAULT_MCP_POLICY_CONFIG,
+  DEFAULT_THREAD_CONTINUITY_CONFIG,
   McpPolicyConfig,
   ProviderQuotaPools,
+  ThreadContinuityConfig,
+  ThreadContinuityConfigPatch,
 } from "./controlPlane.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
@@ -1852,6 +1855,11 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MCP_POLICY_CONFIG)),
   ),
 
+  /** Guarded thread continuity mode, limits, and pilot switches (defaults strictly to shadow). */
+  threadContinuity: ThreadContinuityConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_CONTINUITY_CONFIG)),
+  ),
+
   /** MCP servers T3 adds to every provider session, keyed by server name. */
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   codexMcpToolApprovals: Schema.Array(CodexMcpToolApproval).pipe(
@@ -2594,6 +2602,7 @@ export const ServerSettingsPatch = Schema.Struct({
   agentSafety: Schema.optionalKey(AgentSafetyConfig),
   agentProfiles: Schema.optionalKey(Schema.Record(AgentProfileId, Schema.NullOr(AgentProfile))),
   mcpPolicy: Schema.optionalKey(McpPolicyConfig),
+  threadContinuity: Schema.optionalKey(ThreadContinuityConfigPatch),
 
   /**
    * Each entry replaces one server; `null` removes it. A sensitive variable
@@ -2650,7 +2659,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "enablePreviewTunnel" ||
       key === "mcpPolicy" ||
       key === "agentSafety" ||
-      key === "agentProfiles"
+      key === "agentProfiles" ||
+      key === "threadContinuity"
     ) {
       changesAccess = true;
     } else if (

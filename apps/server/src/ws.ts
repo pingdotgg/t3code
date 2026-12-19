@@ -370,6 +370,7 @@ import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as TrainingService from "./training/TrainingService.ts";
 import * as AgentProfileService from "./agentProfiles/AgentProfileService.ts";
 import * as AttentionProjectionService from "./attention/AttentionProjectionService.ts";
+import * as ThreadContinuityService from "./continuity/ThreadContinuityService.ts";
 import * as McpApprovalExecutor from "./mcpGovernance/McpApprovalExecutor.ts";
 import * as McpApprovalService from "./mcpGovernance/McpApprovalService.ts";
 import * as McpAuditStore from "./mcpGovernance/McpAuditStore.ts";
@@ -3613,24 +3614,44 @@ const layerWsRpc = (
         const previewAutomationBroker = yield* Effect.serviceOption(
           PreviewAutomationBroker.PreviewAutomationBroker,
         );
+        const threadContinuity = yield* Effect.serviceOption(
+          ThreadContinuityService.ThreadContinuityService,
+        );
+        const requireThreadContinuity = Effect.fromOption(threadContinuity).pipe(
+          Effect.catchTags({
+            NoSuchElementError: () =>
+              Effect.fail(
+                new ControlPlaneOperationError({
+                  code: "internal_error",
+                  message: "Thread continuity service is unavailable.",
+                }),
+              ),
+          }),
+        );
         const toControlPlaneError = (error: {
           readonly _tag?: string;
+          readonly code?: ControlPlaneOperationError["code"];
           readonly message?: string;
         }) =>
-          new ControlPlaneOperationError({
-            code:
-              error._tag === "McpApprovalNotFoundError" || error._tag === "AgentMemoryNotFoundError"
-                ? "not_found"
-                : error._tag === "AgentMemoryUntrustedWriteError" ||
-                    error._tag === "AgentMemorySecretRejectedError"
-                  ? "policy_denied"
-                  : error._tag === "McpApprovalValidationError" ||
-                      error._tag === "McpApprovalStateError" ||
-                      error._tag === "AgentMemoryInvalidInputError"
-                    ? "invalid_request"
-                    : "internal_error",
-            message: error.message ?? "Control plane operation failed.",
-          });
+          error._tag === "ControlPlaneOperationError" && error.code !== undefined
+            ? (error as ControlPlaneOperationError)
+            : new ControlPlaneOperationError({
+                code:
+                  error._tag === "ThreadContinuityError" && error.code !== undefined
+                    ? error.code
+                    : error._tag === "McpApprovalNotFoundError" ||
+                        error._tag === "AgentMemoryNotFoundError"
+                      ? "not_found"
+                      : error._tag === "AgentMemoryUntrustedWriteError" ||
+                          error._tag === "AgentMemorySecretRejectedError"
+                        ? "policy_denied"
+                        : error._tag === "McpApprovalValidationError" ||
+                            error._tag === "McpApprovalStateError" ||
+                            error._tag === "AgentMemoryInvalidInputError"
+                          ? "invalid_request"
+                          : "internal_error",
+                message: error.message ?? "Control plane operation failed.",
+              });
         const botService = yield* BotService.BotService;
         const botStore = yield* BotStore.BotStore;
         const botMemory = yield* BotMemoryService.BotMemoryService;
@@ -5442,6 +5463,41 @@ const layerWsRpc = (
               ...(input.note === undefined ? {} : { humanNote: input.note }),
             });
           }),
+          [WS_METHODS.controlPlaneContinuitySnapshot]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.getSnapshot(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityEvaluate]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.evaluateAll(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityContractUpsert]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.upsertContract(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityContractRevoke]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.revokeContract(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityAdmitOnce]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.admitOnce(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityAuditList]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.listAudit(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
+          [WS_METHODS.controlPlaneContinuityFeedbackRecord]: (input) =>
+            requireThreadContinuity.pipe(
+              Effect.flatMap((continuity) => continuity.recordFeedback(input)),
+              Effect.mapError(toControlPlaneError),
+            ),
           ...makeBotsWsHandlers({
             botService,
             botStore,
