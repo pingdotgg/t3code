@@ -129,7 +129,13 @@ function odfStyleMarks(
       "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
-    found.font ??= (properties["style:font-name"] ?? properties["fo:font-family"])?.trim();
+    // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
+    const face = properties["style:font-name"];
+    found.font ??= (
+      face === undefined
+        ? properties["fo:font-family"]
+        : (styles.get(`font\n${face}`)?.attrs["svg:font-family"] ?? face)
+    )?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
@@ -697,12 +703,14 @@ export async function openDocument(
   const listStyles = new Map<string, XmlNode>();
   // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
+  let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
     if (styles?.length) {
       const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
       named = find(stylesRoot, "office:styles");
+      fontFaces = find(stylesRoot, "style:font-face");
       if (kind === "odp")
         for (const layer of find(stylesRoot, "draw:layer"))
           if (
@@ -718,6 +726,8 @@ export async function openDocument(
     find(part, "text:list-style", "office:body"),
   ))
     if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
+  for (const face of [...fontFaces, ...find(root, "style:font-face", "office:body")])
+    if (face.attrs["style:name"]) listStyles.set(`font\n${face.attrs["style:name"]}`, face);
   for (const [prefix, part] of [
     ...named.map((part) => ["common", part] as const),
     ["auto", root] as const,
