@@ -1461,6 +1461,12 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
     ["[error] bad.js: SyntaxError: Unexpected token (2:11)", "bad.js", "2:11"],
+    ["[error] my app/x.js: SyntaxError: Unexpected token (1:11)", "my app/x.js", "1:11"],
+    [
+      "[error] ../../tmp/my app/x.js: SyntaxError: Unexpected token (1:11)",
+      "../../tmp/my app/x.js",
+      "1:11",
+    ],
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
   ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
