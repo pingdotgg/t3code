@@ -2701,13 +2701,39 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         const agy = yield* openRunningCommand(
           {},
-          { profileDirectory: profile.dir, detachedChild: true },
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [
+              u.tc("call_research", "Run invoke_subagent", "other", "in_progress", {
+                TypeName: "research",
+                Role: "Researcher",
+                Prompt: "Read it",
+                model: "requested-at-launch",
+              }),
+            ],
+          },
         );
         const turn = yield* agy.thread.startTurn("research");
         yield* agy.awaitPromptSettled();
         const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
         assert.isDefined(childThreadId);
         yield* TestClock.adjust("1 second");
+
+        const before = agy.harness.eventsOf("subagent.updated").length;
+        yield* agy.send(u.tcu("call_research", "in_progress"));
+        yield* agy.send(
+          u.tcu("call_research", "completed", {
+            rawOutput: { model: "gemini-4-neon-medium" },
+          }),
+        );
+        const changed = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (event) => event.subagent.model === "gemini-4-neon-medium",
+        );
+        const repeated = agy.harness.eventsOf("subagent.updated")[before]?.subagent;
+        assert.equal(repeated?.model, "gemini-4-neon-high");
+        assert.equal(repeated?.modelSelection?.options?.[0]?.value, "high");
+        assert.isUndefined(changed.subagent.modelSelection);
 
         yield* profile.writeTranscript("child-1", [
           ...baseSteps,

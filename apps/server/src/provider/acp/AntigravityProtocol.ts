@@ -1472,16 +1472,8 @@ export function antigravitySwarmAddChildSessionId(toolCall: AcpToolCallState): s
   return id.length > 0 ? id : null;
 }
 
-export function antigravitySwarmAddModel(toolCall: AcpToolCallState): string | null {
-  const output = toolCall.data.rawOutput;
-  if (Predicate.isObject(output) && typeof output.model === "string" && output.model.trim()) {
-    return output.model.trim();
-  }
-  const input = toolCall.data.rawInput;
-  if (Predicate.isObject(input) && typeof input.model === "string" && input.model.trim()) {
-    return input.model.trim();
-  }
-  return null;
+export function antigravitySwarmModel(payload: unknown): string | null {
+  return firstNonBlankString(payload, ["model"])?.trim() ?? null;
 }
 
 /** Classifies native Antigravity subagent and `swarm` worker launch tool calls. */

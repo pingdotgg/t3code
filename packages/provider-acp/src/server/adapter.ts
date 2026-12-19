@@ -767,6 +767,7 @@ export interface AcpAdapterFlavor {
   ) => AcpSubagentSessionEvent | undefined;
   readonly extractSubagentUpdate?: (
     toolCall: AcpToolCallState,
+    incoming?: AcpToolCallState,
   ) => AcpAdapterSubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
@@ -947,6 +948,8 @@ export interface AcpAdapterSubagentUpdate {
   readonly prompt: string;
   readonly title: string | null;
   readonly model: string | null;
+  /** A launch hint must not replace the model reported by the child. */
+  readonly initialModel?: string | null;
   readonly status:
     | "pending"
     | "running"
@@ -2988,10 +2991,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
-        const extractSubagentUpdate = (tool: AcpToolCallState) =>
+        const extractSubagentUpdate = (tool: AcpToolCallState, incoming?: AcpToolCallState) =>
           flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
-            : flavor.extractSubagentUpdate?.(tool);
+            : flavor.extractSubagentUpdate?.(tool, incoming);
         let turnAttached = yield* Deferred.make<boolean>();
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
@@ -5282,7 +5285,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
           const taskStatus = update.status;
-          const model = update.model?.trim() || existing?.task.model || null;
+          const model =
+            update.model?.trim() || existing?.task.model || update.initialModel?.trim() || null;
           const selection = existing?.task.modelSelection;
           const task: OrchestrationV2Subagent = withSubagentParked(
             {
@@ -6445,7 +6449,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* rearmDeferredFinalize(context);
             return;
           }
-          const subagentUpdate = extractSubagentUpdate(toolCall);
+          const subagentUpdate = extractSubagentUpdate(toolCall, incoming);
           if (subagentUpdate !== undefined) {
             const existingSubagent =
               context.subagents.get(subagentUpdate.nativeTaskId) ??
