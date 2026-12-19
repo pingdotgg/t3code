@@ -362,6 +362,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly idleDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -1167,9 +1168,13 @@ export const layerWithOptions = (
         const isLatestOpen = Effect.sync(
           () => latestOpenGeneration.get(key) === input.entry.openGeneration,
         );
+        const { attachedThreadIds, idleDetachedThreadId } = input.entry;
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
-          threadIds: input.entry.attachedThreadIds,
+          threadIds:
+            attachedThreadIds.size === 0 && idleDetachedThreadId !== undefined
+              ? [idleDetachedThreadId]
+              : attachedThreadIds,
           type: "provider-session.updated",
           payload,
           onlyIf: isLatestOpen,
@@ -2722,6 +2727,7 @@ export const layerWithOptions = (
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
+                        ...(detach ? { idleDetachedThreadId: input.threadId } : {}),
                       }),
                     ] as const;
                   }),
