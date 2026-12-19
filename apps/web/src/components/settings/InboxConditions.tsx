@@ -3,6 +3,14 @@ import {
   AtSignIcon,
   BookIcon,
   Building2Icon,
+  CircleCheckIcon,
+  GitCommitHorizontalIcon,
+  InboxIcon,
+  MailPlusIcon,
+  MessagesSquareIcon,
+  PlayIcon,
+  ShieldAlertIcon,
+  TagIcon,
   ShapesIcon,
   PlusIcon,
   UserIcon,
@@ -12,6 +20,8 @@ import { useState } from "react";
 
 import type { InboxCondition, InboxConditionKind } from "../inbox/inbox";
 import { useInbox, useInboxSettings } from "../inbox/useInbox";
+import { IssueGlyph } from "../issue/issuePresentation";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import {
   Autocomplete,
@@ -22,6 +32,7 @@ import {
 } from "../ui/autocomplete";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { useInboxRepositoryLists } from "~/state/pullRequests";
 
@@ -47,13 +58,38 @@ function useConditionLabels() {
   };
 }
 
+const TYPE_ICONS: Record<string, typeof InboxIcon> = {
+  pullRequest: PullRequestGlyph.pullRequest,
+  issue: IssueGlyph.issue,
+  Discussion: MessagesSquareIcon,
+  Release: TagIcon,
+  Commit: GitCommitHorizontalIcon,
+  CheckSuite: CircleCheckIcon,
+  WorkflowRun: PlayIcon,
+  RepositoryInvitation: MailPlusIcon,
+  RepositoryVulnerabilityAlert: ShieldAlertIcon,
+  RepositoryDependabotAlertsThread: ShieldAlertIcon,
+  SecurityAdvisory: ShieldAlertIcon,
+  notification: InboxIcon,
+};
+
 function useValueLabels(kind: InboxConditionKind) {
   const gt = useGT();
   switch (kind) {
     case "type":
+      // "notification" is the original catch-all and still matches every other notification.
       return new Map([
         ["pullRequest", gt`Pull request`],
         ["issue", gt`Issue`],
+        ["Discussion", gt`Discussion`],
+        ["Release", gt`Release`],
+        ["Commit", gt`Commit`],
+        ["CheckSuite", gt`Check suite`],
+        ["WorkflowRun", gt`Workflow run`],
+        ["RepositoryInvitation", gt`Invitation`],
+        ["RepositoryVulnerabilityAlert", gt`Vulnerability alert`],
+        ["RepositoryDependabotAlertsThread", gt`Dependabot alerts`],
+        ["SecurityAdvisory", gt`Security advisory`],
         ["notification", gt`Other notifications`],
       ]);
     case "ping":
@@ -200,6 +236,7 @@ function ConditionForm({
   const labels = useConditionLabels();
   const choices = useValueLabels(kind);
   const [checked, setChecked] = useState(initial);
+  const [search, setSearch] = useState("");
   const [text, setText] = useState(initial.join(", "));
   const values = choices
     ? checked
@@ -227,17 +264,42 @@ function ConditionForm({
               <T>Only since you last marked the item done.</T>
             </p>
           )}
-          {Array.from(choices, ([key, label]) => (
-            <label key={key} className="flex cursor-pointer items-center gap-2 text-sm">
-              <Checkbox
-                checked={checked.includes(key)}
-                onCheckedChange={(next) =>
-                  setChecked(next ? [...checked, key] : checked.filter((value) => value !== key))
-                }
-              />
-              {label}
-            </label>
-          ))}
+          {kind === "type" && (
+            <Input
+              type="search"
+              size="sm"
+              aria-label={labels.type}
+              placeholder={labels.type}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          )}
+          <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+            {kind === "type" && (
+              <span className="text-xs font-medium text-muted-foreground">
+                <T>Types</T>
+              </span>
+            )}
+            {Array.from(choices)
+              .filter(([, label]) => label.toLowerCase().includes(search.trim().toLowerCase()))
+              .map(([key, label]) => {
+                const TypeIcon = kind === "type" ? TYPE_ICONS[key] : undefined;
+                return (
+                  <label key={key} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={checked.includes(key)}
+                      onCheckedChange={(next) =>
+                        setChecked(
+                          next ? [...checked, key] : checked.filter((value) => value !== key),
+                        )
+                      }
+                    />
+                    {TypeIcon && <TypeIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+                    {label}
+                  </label>
+                );
+              })}
+          </div>
         </>
       ) : (
         <div className="flex flex-col gap-1.5">

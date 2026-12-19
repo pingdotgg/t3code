@@ -69,6 +69,14 @@ function matchesCondition(item: InboxItem, condition: InboxCondition) {
   if (kind === "ping" || kind === "newPing") {
     return (kind === "ping" ? item.pings : item.newPings).some((ping) => values.includes(ping));
   }
+  if (kind === "type") {
+    // A saved "notification" keeps meaning every notification that is not a pull request or issue.
+    const subject = item.subjectType?.toLowerCase();
+    return values.some((value) => {
+      const wanted = value.trim().toLowerCase();
+      return wanted === item.type.toLowerCase() || (subject !== undefined && wanted === subject);
+    });
+  }
   const text =
     kind === "org" ? item.repository.split("/")[0] : kind === "repo" ? item.repository : item[kind];
   return !!text && values.some((value) => value.trim().toLowerCase() === text.toLowerCase());
