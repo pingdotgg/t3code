@@ -16,6 +16,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
+  scriptNumber,
   setBareLinkMeasure,
 } from "@t3tools/shared/markdownClipboard";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
@@ -635,6 +636,11 @@ function renderedText(node: Node): string {
         )
         .join("")
     : [...node.childNodes].map(renderedText).join(" ");
+  // Like copied text: 10<sup>6</sup> is not 106.
+  if ([...node.childNodes].every((child) => child instanceof Text)) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   // A thread autolink's only text is its URL.
   return node.tagName === "A" && parseChatThreadLinkHref(text) !== null ? "a thread" : text;
 }
