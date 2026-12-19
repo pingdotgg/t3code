@@ -275,7 +275,15 @@ export class DeviceService extends Context.Service<
       input: DeviceOpenInput,
       context?: DeviceHost.DeviceOpenContext,
     ) => Effect.Effect<DeviceSession, DeviceError>;
-    readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
+    /**
+     * `shutdown: "booted-by-thread"` shuts down only devices this thread's open booted, on this
+     * machine or an SSH host, that no other thread holds; it releases the rest.
+     */
+    readonly close: (
+      input: Omit<DeviceCloseInput, "shutdown"> & {
+        readonly shutdown?: boolean | "booted-by-thread" | undefined;
+      },
+    ) => Effect.Effect<void, DeviceError>;
     readonly stopLocalHelpers: Effect.Effect<void>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
@@ -1004,6 +1012,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
   });
 
+  // Another thread's open reads the device as running before it publishes its claim.
+  const opening = new Set<{
+    readonly threadId: ThreadId;
+    readonly hostId: DeviceHostId | undefined;
+  }>();
   const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
     function* (input, context) {
       const host = yield* resolveHost(input.hostId);
@@ -1042,6 +1055,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           });
         }
       }
+      let booted = false;
       if (!device.booted && input.boot !== false) {
         const booting = { ...device, threadId: input.threadId };
         yield* publish((current) => ({
@@ -1075,6 +1089,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         if (!device) {
           return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
         }
+        booted = true;
       } else if (device.booted) {
         yield* ready.devices.attach(device);
       }
@@ -1093,6 +1108,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         platform: device.platform,
         openedAt,
       };
+      let stored = session;
       yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
           if (!(yield* readDeviceSettings).enabled)
@@ -1110,18 +1126,31 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             );
             // Reopening by the booted id keeps the id the device was first opened as.
             const openedAs = session.openedAs ?? replaced?.openedAs;
+            const bootedByThread = booted || replaced?.bootedByThread === true;
+            stored = {
+              ...session,
+              ...(openedAs === undefined ? {} : { openedAs }),
+              ...(bootedByThread ? { bootedByThread } : {}),
+            };
             return {
               ...current,
-              sessions: [
-                ...current.sessions.filter((existing) => existing !== replaced),
-                openedAs === undefined ? session : { ...session, openedAs },
-              ],
+              sessions: [...current.sessions.filter((existing) => existing !== replaced), stored],
             };
           });
         }),
       );
-      return session;
+      return stored;
     },
+    (effect, input) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const entry = { threadId: input.threadId, hostId: input.hostId };
+          opening.add(entry);
+          return entry;
+        }),
+        () => effect,
+        (entry) => Effect.sync(() => opening.delete(entry)),
+      ),
   );
 
   const refreshAfterShutdown = (ready: DeviceReadiness) =>
@@ -1150,7 +1179,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const close: DeviceService["Service"]["close"] = Effect.fn("DeviceService.close")(
     function* (input) {
       // Open publishes under the same lock; an old close must not release a reopened claim.
-      const closing = yield* lifecycleLock.withPermit(
+      const poweringOff = yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
           const { state } = yield* SynchronizedRef.get(stateRef);
           const inScope = state.sessions.filter(
@@ -1160,14 +1189,40 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           );
           const closing =
             input.deviceId === undefined ? inScope : sessionsOpenedBy(inScope, input.deviceId);
-          const ending = input.shutdown
-            ? state.sessions.filter((session) =>
-                closing.some(
-                  (closed) =>
-                    closed.hostId === session.hostId && closed.deviceId === session.deviceId,
-                ),
+          const sameDevice = (a: DeviceSession, b: DeviceSession) =>
+            a.hostId === b.hostId && a.deviceId === b.deviceId;
+          const ownsBoot = Effect.fn("DeviceService.ownsBoot")(function* (session: DeviceSession) {
+            if (
+              session.bootedByThread !== true ||
+              state.sessions.some(
+                (other) => other.threadId !== session.threadId && sameDevice(other, session),
+              ) ||
+              [...opening].some(
+                (other) =>
+                  other.threadId !== session.threadId &&
+                  (other.hostId === undefined || other.hostId === session.hostId),
               )
-            : closing;
+            )
+              return false;
+            const host = yield* resolveHost(session.hostId);
+            // Leased and cloud devices follow their host's own shutdown rules.
+            const { kind } = yield* host.summary;
+            return (kind === "local" || kind === "ssh") && (yield* host.current) !== null;
+          });
+          const poweringOff =
+            input.shutdown === "booted-by-thread"
+              ? yield* Effect.filter(closing, ownsBoot)
+              : input.shutdown
+                ? closing
+                : [];
+          const ending = [
+            ...closing,
+            ...state.sessions.filter(
+              (session) =>
+                !closing.includes(session) &&
+                poweringOff.some((closed) => sameDevice(closed, session)),
+            ),
+          ];
           for (const session of ending) {
             const host = yield* resolveHost(session.hostId);
             const ready = yield* host.current;
@@ -1187,28 +1242,29 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               yield* ready.releaseAgentSession(name, session.deviceId);
             }
           }
-          if (input.shutdown) yield* releaseLaunchers(ending);
-          if (input.shutdown) {
-            for (const session of closing) {
-              const ready = yield* currentReadiness(session.hostId);
-              if (!ready)
-                return yield* new DeviceHostUnavailableError({
-                  hostId: session.hostId,
-                  reason: "Device host is not running. Reconnect before retrying close.",
-                });
-              yield* shutdownDevice(ready, session.deviceId, session.platform);
-            }
+          if (poweringOff.length > 0)
+            yield* releaseLaunchers(
+              ending.filter((session) => poweringOff.some((off) => sameDevice(off, session))),
+            );
+          for (const session of poweringOff) {
+            const ready = yield* currentReadiness(session.hostId);
+            if (!ready)
+              return yield* new DeviceHostUnavailableError({
+                hostId: session.hostId,
+                reason: "Device host is not running. Reconnect before retrying close.",
+              });
+            yield* shutdownDevice(ready, session.deviceId, session.platform);
           }
           yield* publish((current) => ({
             ...current,
             sessions: current.sessions.filter((session) => !ending.includes(session)),
           }));
-          return closing;
+          return poweringOff;
         }),
       );
-      if (input.shutdown)
+      if (poweringOff.length > 0)
         yield* Effect.forEach(
-          closing,
+          poweringOff,
           (session) =>
             currentReadiness(session.hostId).pipe(
               Effect.flatMap((ready) => (ready ? refreshAfterShutdown(ready) : Effect.void)),

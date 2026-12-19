@@ -205,7 +205,10 @@ async function install(name, version, entry) {
     // The hub's imagefile camera mode is not supported by every installed SDK emulator.
     return help.status === 0 && /\bemulated\b/.test(text) && !/\bimagefile\b/.test(text) ? ['-camera-' + facing, 'emulated'] : [];
   }) : [];
-  const emulatorExtraArgs = [cameraArgs.join(' '), process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS].filter(Boolean).join(' ');
+  const userEmulatorArgs = process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS || '';
+  // The hub passes -gpu auto, which headless macOS renders in software; a later -gpu wins.
+  const gpuArgs = android && process.platform === 'darwin' && !/(?:^|\s)-gpu\b/.test(userEmulatorArgs) ? '-gpu host' : '';
+  const emulatorExtraArgs = [cameraArgs.join(' '), gpuArgs, userEmulatorArgs].filter(Boolean).join(' ');
   let hub = read(hubFile);
   // A hub recorded without a token predates --require-token and is replaced.
   if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || !await healthy(hub.port, '/readyz')) {

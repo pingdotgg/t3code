@@ -413,7 +413,8 @@ it.effect.each([
     back: "emulated virtualscene none",
     code: 0,
     extra: undefined,
-    expected: "-camera-front emulated -camera-back emulated",
+    platform: "darwin",
+    expected: "-camera-front emulated -camera-back emulated -gpu host",
   },
   {
     name: "imagefile-capable SDK",
@@ -421,28 +422,58 @@ it.effect.each([
     back: "emulated imagefile:<path> none",
     code: 0,
     extra: undefined,
+    platform: "darwin",
+    expected: "-gpu host",
+  },
+  {
+    name: "user arguments on macOS",
+    front: "emulated imagefile:<path> none",
+    back: "emulated imagefile:<path> none",
+    code: 0,
+    extra: "-no-snapshot",
+    platform: "darwin",
+    expected: "-gpu host -no-snapshot",
+  },
+  {
+    name: "a user GPU mode on macOS",
+    front: "emulated imagefile:<path> none",
+    back: "emulated imagefile:<path> none",
+    code: 0,
+    extra: "-gpu host",
+    platform: "darwin",
+    expected: "-gpu host",
+  },
+  {
+    name: "Linux",
+    front: "emulated imagefile:<path> none",
+    back: "emulated imagefile:<path> none",
+    code: 0,
+    extra: undefined,
+    platform: "linux",
     expected: undefined,
   },
-])("configures supported emulator cameras for $name", ({ front, back, code, extra, expected }) =>
-  Effect.gen(function* () {
-    const result = yield* LocalDeviceHost.__testing
-      .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
-      .pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(HostProcess.UserId, 1000),
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            expect(input.command).toBe("/sdk/emulator/emulator");
-            expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
-            return Effect.succeed(
-              processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
-            );
-          },
-        }),
-        Effect.provide(NodeServices.layer),
-      );
-    expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
-  }),
+] as const)(
+  "configures emulator cameras and GPU for $name",
+  ({ front, back, code, extra, platform, expected }) =>
+    Effect.gen(function* () {
+      const result = yield* LocalDeviceHost.__testing
+        .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
+        .pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(HostProcess.UserId, 1000),
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              expect(input.command).toBe("/sdk/emulator/emulator");
+              expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
+              return Effect.succeed(
+                processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
+              );
+            },
+          }),
+          Effect.provide(NodeServices.layer),
+        );
+      expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
+    }),
 );
 
 it.effect("keeps local Android and iOS available without ffmpeg", () =>
