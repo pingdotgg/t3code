@@ -10,6 +10,7 @@ import {
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+import { ThreadPullRequestSnapshot } from "./threadPullRequest.ts";
 
 // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
 const decodeDetailExit = Schema.decodeUnknownSync(
@@ -146,5 +147,33 @@ describe("resolvePullRequestAuthorFilter", () => {
   it("reads me as the signed-in account on the host", () => {
     expect(resolvePullRequestAuthorFilter("me", "bilal")).toBe("bilal");
     expect(resolvePullRequestAuthorFilter(" @Me ", "bilal")).toBe("bilal");
+  });
+});
+
+const encodeSnapshot = Schema.encodeSync(ThreadPullRequestSnapshot);
+const decodeSnapshot = Schema.decodeSync(ThreadPullRequestSnapshot);
+// What a reader built before `cancelled` existed accepts for `checksState`.
+const decodeAsOlderReader = Schema.decodeSync(
+  Schema.Struct({
+    checksState: Schema.optional(Schema.NullOr(Schema.Literals(["passing", "failing", "pending"]))),
+  }),
+);
+
+describe("cancelled checks on the wire", () => {
+  it("reaches older readers as failing and round-trips for newer ones", () => {
+    const snapshot = {
+      state: "open",
+      title: "Fix",
+      headBranch: "fix",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: null,
+      syncedAt: "2026-12-01T00:00:00.000Z",
+      checksState: "cancelled",
+    } as const;
+    const wire = encodeSnapshot(snapshot);
+    expect(wire).toMatchObject({ checksState: "failing", checksCancelled: true });
+    expect(decodeAsOlderReader(wire)).toEqual({ checksState: "failing" });
+    expect(decodeSnapshot(wire)).toEqual(snapshot);
   });
 });

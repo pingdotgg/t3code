@@ -311,17 +311,17 @@ const CHECKS_STATE_PRESENTATION = {
     Icon: CircleDotIcon,
     toneClassName: "text-amber-600 dark:text-amber-400/90",
   },
+  cancelled: CHECK_STATUS_PRESENTATION.cancelled,
 } as const satisfies Record<
   PullRequestChecksState,
-  { label: string; Icon: typeof CircleCheckIcon; toneClassName: string }
+  { label: Parameters<MessageResolver>[0]; Icon: typeof CircleCheckIcon; toneClassName: string }
 >;
 
 export function pullRequestChecksStatePresentation(
-  state: PullRequestChecksState | "cancelled",
+  state: PullRequestChecksState,
   resolve: MessageResolver = mSource,
 ) {
-  const presentation =
-    state === "cancelled" ? CHECK_STATUS_PRESENTATION.cancelled : CHECKS_STATE_PRESENTATION[state];
+  const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
 }
 
@@ -330,8 +330,9 @@ export function pullRequestChecksState(
 ): PullRequestChecksState | null {
   if (checks.length === 0) return null;
   const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+  if (statuses.has("failure")) return "failing";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
+  if (statuses.has("cancelled")) return "cancelled";
   return statuses.has("success") ? "passing" : null;
 }
 

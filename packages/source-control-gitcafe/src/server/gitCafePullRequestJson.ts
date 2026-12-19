@@ -724,7 +724,8 @@ export function checksStateOf(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState | null {
   const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+  if (statuses.has("failure")) return "failing";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
+  if (statuses.has("cancelled")) return "cancelled";
   return statuses.has("success") ? "passing" : null;
 }

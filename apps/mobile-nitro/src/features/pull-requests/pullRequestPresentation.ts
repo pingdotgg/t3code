@@ -410,6 +410,7 @@ export function pullRequestListChecks(state: PullRequestListEntry["checksState"]
   if (state === "passing") return { icon: "checkmark.circle", tone: "success" } as const;
   if (state === "failing") return { icon: "xmark.circle.fill", tone: "danger" } as const;
   if (state === "pending") return { icon: "clock", tone: "warning" } as const;
+  if (state === "cancelled") return { icon: "minus", tone: "muted" } as const;
   return null;
 }
 

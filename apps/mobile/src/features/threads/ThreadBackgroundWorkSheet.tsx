@@ -389,7 +389,9 @@ function WatchRow({
             ? gt`checks passing`
             : pr?.checksState === "failing"
               ? gt`checks failing`
-              : gt`checks pending`
+              : pr?.checksState === "cancelled"
+                ? gt`checks cancelled`
+                : gt`checks pending`
           : null,
       ]
         .filter(Boolean)

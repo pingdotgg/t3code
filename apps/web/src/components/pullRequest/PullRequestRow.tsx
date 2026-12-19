@@ -148,6 +148,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
     );
   }
   if (entry.checksState === "pending") return checks(<T>Checks running</T>);
+  if (entry.checksState === "cancelled") return checks(<T>Checks cancelled</T>);
   if (review && entry.reviewDecision === "review-required") {
     return (
       <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>

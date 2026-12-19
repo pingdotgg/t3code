@@ -59,8 +59,9 @@ export function rollupCheckStatuses(
   statuses: ReadonlyArray<PullRequestCheckStatus>,
 ): PullRequestChecksState | null {
   if (statuses.length === 0) return null;
-  if (statuses.includes("failure") || statuses.includes("cancelled")) return "failing";
+  if (statuses.includes("failure")) return "failing";
   if (statuses.includes("pending") || statuses.includes("action-required")) return "pending";
+  if (statuses.includes("cancelled")) return "cancelled";
   return statuses.includes("success") ? "passing" : null;
 }
 

@@ -372,5 +372,6 @@ export function pullRequestChecksStatus(state: PullRequestChecksState) {
     return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
+  if (state === "cancelled") return { icon: "minus", tint: "accent-icon-muted" } as const;
   return { icon: "clock", tint: "accent-warning-foreground" } as const;
 }

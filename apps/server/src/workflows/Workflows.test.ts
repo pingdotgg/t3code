@@ -956,7 +956,7 @@ const issueAt = (key: string, createdAt: string) =>
     labels: [],
     commentCount: 0,
   });
-const decodePullRequest = Schema.decodeSync(PullRequest);
+const decodePullRequest = Schema.decodeUnknownSync(PullRequest);
 const pullRequestAt = (number: number, createdAt: string, updatedAt: string) =>
   decodePullRequest({
     provider: "github",

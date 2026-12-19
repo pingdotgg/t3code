@@ -19,7 +19,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { classifyPullRequestChecks, groupPullRequestChecks } from "./pullRequestDetail.logic";
+import { groupPullRequestChecks } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
@@ -170,14 +170,7 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const displayState =
-    !stale && checksState === "failing" && checks?.some((check) => check.status === "cancelled")
-      ? classifyPullRequestChecks(checks)
-      : checksState;
-  const presentation = pullRequestChecksStatePresentation(
-    displayState === "none" ? checksState : displayState,
-    resolve,
-  );
+  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
   const variantLabel =
@@ -226,7 +219,7 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         {variant === "summary" &&
-        displayState === "pending" &&
+        checksState === "pending" &&
         !stale &&
         checks !== undefined &&
         !checks.some((check) => check.status === "action-required") ? (
