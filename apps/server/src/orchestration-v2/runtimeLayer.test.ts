@@ -6243,6 +6243,14 @@ describe("subagent lifecycle cascade", () => {
             .filter(({ event }) => event.type === "thread.deleted")
             .map(({ event }) => event.threadId);
           assert.sameMembers(deleted, [parent, native, grandchild, side, sideChild]);
+          using _discovery = vi
+            .spyOn(store, "listNestedThreadIds")
+            .mockReturnValue(
+              Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: parent })),
+            );
+          const replay = yield* f.run("delete");
+          assert.isTrue(replay.replayed);
+          assert.equal(replay.sequence, result.sequence);
           assert.isTrue(
             Option.isNone(
               yield* f.outbox.get("effect:delete:parent:cascade:app:thread-content.purge"),

@@ -19708,7 +19708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* threadDispatch.withLock(
             id,
             Effect.gen(function* () {
-              if (id === command.threadId && command.onlyIfUnused) {
+              if (id === command.threadId) {
                 const receipt = yield* commandReceipts
                   .getByCommandId(command.commandId)
                   .pipe(mapDispatchError(command));
