@@ -4696,45 +4696,40 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "fails a buffered continuation turn when the inherited outcome check reports usage_limit",
-    () =>
-      Effect.gen(function* () {
-        const quota = {
-          class: "usage_limit",
-          message: "Quota reached.",
-          code: "RESOURCE_EXHAUSTED",
-          retryable: true,
-          resetAt: "2030-01-01T00:00:00.000Z",
-        } as const;
-        let checkCalls = 0;
-        const acp = yield* openAcpHarness({
-          continuation: true,
-          flavor: {
-            deferFinalizeForBackgroundWork: true,
-            enablePostSettleContinuation: true,
-            watchPromptOutcome: () =>
-              Effect.succeed(() =>
-                Effect.sync(() =>
-                  ++checkCalls === 1
-                    ? undefined
-                    : { failure: quota, threadDisposition: "reusable" as const },
-                ),
+  it.effect("fails a buffered continuation when the inherited check reports usage_limit", () =>
+    Effect.gen(function* () {
+      const quota = {
+        class: "usage_limit",
+        message: "Quota reached.",
+        code: "RESOURCE_EXHAUSTED",
+        retryable: true,
+        resetAt: "2030-01-01T00:00:00.000Z",
+      } as const;
+      let checks = 0;
+      const acp = yield* openAcpHarness({
+        continuation: true,
+        flavor: {
+          deferFinalizeForBackgroundWork: true,
+          enablePostSettleContinuation: true,
+          watchPromptOutcome: () =>
+            Effect.succeed(() =>
+              Effect.sync(() =>
+                ++checks === 1
+                  ? undefined
+                  : { failure: quota, threadDisposition: "reusable" as const },
               ),
-          },
-          runtime: {
-            onPrompt: () => Effect.succeed(END_TURN),
-          },
-        });
-        assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
-        yield* acp.controller().emitSessionUpdate(u.msg("BUFFERED_WAKE_AFTER_QUOTA"));
-
-        const cont = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
-        yield* TestClock.adjust("3 seconds");
-        const terminal = yield* cont.awaitTerminal();
-        assert.equal(terminal.status, "failed");
-        assert.deepEqual(terminal.failure, quota);
-      }).pipe(Effect.provide(layerTest)),
+            ),
+        },
+        runtime: { onPrompt: () => Effect.succeed(END_TURN) },
+      });
+      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      yield* acp.controller().emitSessionUpdate(u.msg("BUFFERED_WAKE_AFTER_QUOTA"));
+      const cont = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
+      yield* TestClock.adjust("3 seconds");
+      const terminal = yield* cont.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, quota);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   const monitorMutation = (ids: ReadonlyArray<string>) => (text: string) =>
