@@ -9,7 +9,11 @@ import {
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
-import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import {
+  readComposerDraft,
+  waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -46,7 +50,6 @@ async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
 ): Promise<void> {
-  await waitForComposerDraftsLoaded().catch(() => undefined);
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
@@ -117,6 +120,14 @@ async function ingestOnce(): Promise<void> {
   }
   if (payloads.length === 0) {
     pendingClearFingerprint = null;
+    return;
+  }
+
+  try {
+    await waitForComposerDraftsLoaded();
+  } catch {
+    // The platform keeps the share until its text can go after the saved draft.
+    whenComposerDraftsLoaded(triggerIngest);
     return;
   }
 

@@ -285,6 +285,7 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
+vi.mock("../features/thread/Composer.tsx", () => ({ queueComposerDraft: vi.fn() }));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
