@@ -117,7 +117,15 @@ function EnvironmentSecretProviders({
           ) : null
         }
       >
-        {projectScoped ? (
+        {access.kind === "read-only" || access.kind === "loading" ? (
+          <p className="px-4 pt-3 text-xs text-muted-foreground">
+            {access.kind === "read-only"
+              ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
+              : access.reason === "permissions"
+                ? gt`Checking what this session is allowed to change.`
+                : gt`Waiting for ${{ environment: environment.label }}'s configuration.`}
+          </p>
+        ) : projectScoped ? (
           <p className="px-4 pt-3 text-xs text-muted-foreground">
             <T>Environment-wide setting. Select All projects to change it.</T>
           </p>
