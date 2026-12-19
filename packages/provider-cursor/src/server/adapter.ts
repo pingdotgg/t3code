@@ -123,6 +123,8 @@ const T3_MCP_SERVER = "t3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
+  // The SDK starts stdio servers with only their own env and the shared worker's cwd.
+  stdioProcess?: { readonly env: Readonly<Record<string, string>>; readonly cwd?: string },
 ): Record<string, McpServerConfig> | undefined {
   if (session === undefined) {
     return undefined;
@@ -137,7 +139,8 @@ export function cursorMcpServers(
               type: "stdio",
               command: server.transport.command,
               args: [...server.transport.args],
-              env: mcpServerVariableRecord(server.transport.env),
+              env: { ...mcpServerVariableRecord(server.transport.env), ...stdioProcess?.env },
+              ...(stdioProcess?.cwd === undefined ? {} : { cwd: stdioProcess.cwd }),
             }
           : {
               type: "http",
@@ -2749,20 +2752,21 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
         };
 
+        const cliPath = adapterOptions.environment.T3CODE_CLI_PATH;
+        const threadServerEnvironment = {
+          // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+          T3CODE_THREAD_ID: input.threadId,
+          ...(cliPath ? { T3CODE_CLI_PATH: cliPath } : {}),
+        };
         const resolveWorkspaceMcpServers = (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
         ) => {
           const { cwd } = runtimePolicy;
-          const cliPath = adapterOptions.environment.T3CODE_CLI_PATH;
           return cwd === null
             ? Effect.succeed({})
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
-                serverEnvironment: {
-                  // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-                  T3CODE_THREAD_ID: input.threadId,
-                  ...(cliPath ? { T3CODE_CLI_PATH: cliPath } : {}),
-                },
+                serverEnvironment: threadServerEnvironment,
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
@@ -3056,7 +3060,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
-                : cursorMcpServers(mcpSession);
+                : cursorMcpServers(mcpSession, {
+                    env: threadServerEnvironment,
+                    // Like mcp.json servers, only an unrestricted turn starts them in the checkout.
+                    ...(turnInput.runtimePolicy.cwd !== null &&
+                    cursorLoadsProjectConfig(turnInput.runtimePolicy, platform)
+                      ? { cwd: turnInput.runtimePolicy.cwd }
+                      : {}),
+                  });
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =

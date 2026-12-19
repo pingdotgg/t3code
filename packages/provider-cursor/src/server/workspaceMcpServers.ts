@@ -13,6 +13,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // The SDK's own placeholder grammar: `${env:NAME}`, `${NAME}` and `${NAME:-default}`.
 const PLACEHOLDER_PATTERN = /\$\{(?:env:([A-Za-z_][A-Za-z0-9_]*)|([^:}]+)(?::-([^}]*))?)\}/g;
+const WORKSPACE_VARIABLE_PATTERN =
+  /\$\{(?:workspaceFolder|workspaceFolderBasename|userHome|pathSeparator|\/)\}/;
+const WORKSPACE_PATH_PATTERN = /^\$\{(?:workspaceFolder|userHome)\}[\\/]/;
+// These exit when their script argument is missing; other arguments may be labels a server ignores.
+const SCRIPT_INTERPRETERS = new Set(["node", "bun", "tsx", "python", "python3"]);
 
 const StringRecord = Schema.Record(Schema.String, Schema.String);
 const CursorMcpFile = Schema.Struct({
@@ -58,6 +63,21 @@ function canInline(server: unknown): boolean {
     server !== null &&
     !("envFile" in server) &&
     !("enabledTools" in server)
+  );
+}
+
+// Servers whose literal copy cannot start, which have always run in the project root.
+function needsWorkspaceExpansion(server: Record<string, unknown>): boolean {
+  const { command, cwd, args } = server;
+  return (
+    [command, cwd].some(
+      (text) => typeof text === "string" && WORKSPACE_VARIABLE_PATTERN.test(text),
+    ) ||
+    (typeof command === "string" &&
+      SCRIPT_INTERPRETERS.has(command.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")) &&
+      Array.isArray(args) &&
+      typeof args[0] === "string" &&
+      WORKSPACE_PATH_PATTERN.test(args[0]))
   );
 }
 
@@ -162,8 +182,11 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
         servers[name] = {
           ...server,
           env: { ...server.env, ...options.serverEnvironment },
-          // A restricted turn keeps the worker's cwd, so a relative command cannot run checkout code.
-          ...(server.cwd !== undefined || options.includeProject
+          // A restricted turn keeps the worker's cwd for other servers, so a relative command
+          // cannot run checkout code.
+          ...(server.cwd !== undefined ||
+          options.includeProject ||
+          needsWorkspaceExpansion(rawServers[name] as Record<string, unknown>)
             ? { cwd: server.cwd ?? projectRoot }
             : {}),
         } as McpServerConfig;

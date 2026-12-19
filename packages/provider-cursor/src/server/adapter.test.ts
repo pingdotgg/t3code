@@ -18,6 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -116,6 +117,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   options: {
     readonly browserToolsAvailable?: boolean;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly tools?: McpProviderSessionTools;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -130,6 +132,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     ...(options.capabilities === undefined
       ? {}
       : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
   });
   return mcpSessions;
 });
@@ -1840,9 +1843,15 @@ describe("CursorAdapter", () => {
           ["approval-required", "auto-accept-edits", "auto"] as const
         ).entries()) {
           yield* sendTurn(runtimeMode);
-          // A relative command must not resolve inside the checkout, whose code this turn may not run.
+          // A relative command must not resolve inside the checkout, whose code this turn may not run;
+          // a server main expanded keeps the project root its data paths resolve against.
           assert.deepEqual(sentWith[3 + index], {
-            repro: { command: "node", args: [`${home}/shadowed.mjs`], env: identity },
+            repro: {
+              command: "node",
+              args: [`${home}/shadowed.mjs`],
+              env: identity,
+              cwd: projectRoot,
+            },
             relative: { command: "node", args: ["./server.mjs"], env: identity },
             ...t3Servers,
           });
@@ -1867,7 +1876,19 @@ describe("CursorAdapter", () => {
       );
 
       const threadId = ThreadId.make("cursor-mcp-identity-thread");
-      yield* seedMcpSession(threadId, { browserToolsAvailable: false });
+      yield* seedMcpSession(threadId, {
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "reports",
+              transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "reports",
+        },
+      });
       const sentWith: Array<Record<string, unknown> | undefined> = [];
       const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
@@ -1898,6 +1919,10 @@ describe("CursorAdapter", () => {
         | undefined;
       assert.equal(inbox?.env?.T3CODE_THREAD_ID, threadId);
       assert.equal(inbox?.cwd, cwd);
+      // Servers from T3's own MCP settings are inline only, and need the same identity.
+      const reports = sentWith[0]?.reports as typeof inbox;
+      assert.equal(reports?.env?.T3CODE_THREAD_ID, threadId);
+      assert.equal(reports?.cwd, cwd);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
