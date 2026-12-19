@@ -2775,6 +2775,22 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               );
         };
 
+        const buildAgentOptions = (args: {
+          readonly modelSelection: ModelSelection;
+          readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+          readonly threadId: ThreadId;
+          readonly sdkModels: ReadonlyArray<SDKModel>;
+        }) =>
+          makeCursorAgentOptions({
+            ...(apiKey === undefined ? {} : { apiKey }),
+            modelSelection: args.modelSelection,
+            models: adapterOptions.getModels?.() ?? [],
+            sdkModels: args.sdkModels,
+            runtimePolicy: args.runtimePolicy,
+            platform,
+            threadId: args.threadId,
+          });
+
         const openAgent = Effect.fnUntraced(function* (openInput: {
           readonly operation: "create" | "resume";
           readonly threadId: ThreadId;
@@ -2806,14 +2822,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             yield* existing.session.close.pipe(Effect.ignore);
             yield* Ref.set(liveAgent, null);
           }
-          const options = makeCursorAgentOptions({
-            ...(apiKey === undefined ? {} : { apiKey }),
+          const sdkModels = adapterOptions.getSdkModels?.() ?? [];
+          const options = buildAgentOptions({
             modelSelection: openInput.modelSelection,
-            models: adapterOptions.getModels?.() ?? [],
-            sdkModels: adapterOptions.getSdkModels?.() ?? [],
             runtimePolicy: openInput.runtimePolicy,
-            platform,
             threadId: openInput.threadId,
+            sdkModels,
           });
           if (
             platform === "win32" &&
@@ -2835,6 +2849,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
               storeCwd,
               options,
+              ...(sdkModels.length === 0 ? {} : { localModelCatalog: sdkModels }),
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -3836,6 +3851,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               }),
             ),
         };
+        if (runner.prewarmWorkspace !== undefined && input.runtimePolicy.cwd !== null) {
+          const prewarmOptions = buildAgentOptions({
+            modelSelection: input.modelSelection,
+            runtimePolicy: input.runtimePolicy,
+            threadId: input.threadId,
+            sdkModels: adapterOptions.getSdkModels?.() ?? [],
+          });
+          yield* runner
+            .prewarmWorkspace({ options: prewarmOptions })
+            .pipe(Effect.ignore, Effect.forkIn(sessionScope));
+        }
+
         return runtime;
       },
       (effect, input) =>

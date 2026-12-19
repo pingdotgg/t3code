@@ -3,6 +3,7 @@ import type {
   AgentOptions,
   InteractionUpdate,
   RunResult,
+  SDKModel,
   SDKUserMessage,
   SendOptions,
   SteerAckOutcome,
@@ -73,6 +74,7 @@ export type CursorWorkerRequest =
       readonly agentId?: string;
       readonly storeCwd?: string;
       readonly options: AgentOptions;
+      readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly threadId: ThreadId;
       readonly providerSessionId: OrchestrationV2ProviderSession["id"];
     }
@@ -124,6 +126,16 @@ export type CursorWorkerRequest =
       readonly type: "rewindAfterRun";
       readonly sessionId: number;
       readonly runId: string;
+    }
+  | {
+      readonly id: number;
+      readonly type: "prewarmWorkspace";
+      readonly options: AgentOptions;
+    }
+  | {
+      readonly id: number;
+      readonly type: "releasePrewarmWorkspace";
+      readonly prewarmId: number;
     }
   | {
       readonly id: number;
