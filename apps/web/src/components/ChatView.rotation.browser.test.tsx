@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  DEFAULT_ACCOUNT_ROTATION_CONFIG,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -375,8 +376,6 @@ describe("ChatView account rotation integration", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      accountRotationEnabled: true,
-      accountRotationInstances: { [ENVIRONMENT_ID]: [CODEX_A, CODEX_B] },
     });
 
     const { router, rendered } = await mountWithSyncedEnvironment({
@@ -386,6 +385,11 @@ describe("ChatView account rotation integration", () => {
         defaultThreadEnvMode: "local",
         defaultModelSelection: { instanceId: CODEX_A, model: "gpt-5.4" },
         fallbackModelSelection: { instanceId: CLAUDE_A, model: "claude-opus-4-6" },
+        accountRotation: {
+          ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+          enabled: true,
+          instanceIds: [CODEX_A, CODEX_B],
+        },
       },
     });
     await using _app = rendered;
@@ -438,8 +442,6 @@ describe("ChatView account rotation integration", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      accountRotationEnabled: true,
-      accountRotationInstances: { [ENVIRONMENT_ID]: [CODEX_A, CODEX_B] },
     });
 
     const { router, rendered } = await mountWithSyncedEnvironment({
@@ -449,6 +451,11 @@ describe("ChatView account rotation integration", () => {
         defaultThreadEnvMode: "local",
         defaultModelSelection: null,
         fallbackModelSelection: { instanceId: CLAUDE_A, model: "claude-opus-4-6" },
+        accountRotation: {
+          ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+          enabled: true,
+          instanceIds: [CODEX_A, CODEX_B],
+        },
       },
     });
     await using _app = rendered;
@@ -491,8 +498,6 @@ describe("ChatView account rotation integration", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      accountRotationEnabled: true,
-      accountRotationInstances: { [ENVIRONMENT_ID]: [CLAUDE_A, CODEX_A, CODEX_B] },
     });
 
     const { router, rendered } = await mountWithSyncedEnvironment({
@@ -501,6 +506,11 @@ describe("ChatView account rotation integration", () => {
         providerInstances: CUSTOM_INSTANCES,
         defaultModelSelection: null,
         fallbackModelSelection: { instanceId: CODEX_A, model: "gpt-5.4" },
+        accountRotation: {
+          ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+          enabled: true,
+          instanceIds: [CLAUDE_A, CODEX_A, CODEX_B],
+        },
         projectSettingsOverrides: {
           [PROJECT_ID]: {
             defaultModelSelection: { instanceId: CLAUDE_A, model: "claude-opus-4-6" },
@@ -544,8 +554,6 @@ describe("ChatView account rotation integration", () => {
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      accountRotationEnabled: true,
-      accountRotationInstances: { [ENVIRONMENT_ID]: [CODEX_A, CODEX_B] },
     });
 
     const { router, rendered } = await mountWithSyncedEnvironment({
@@ -554,6 +562,11 @@ describe("ChatView account rotation integration", () => {
         providerInstances: CUSTOM_INSTANCES,
         defaultModelSelection: null,
         fallbackModelSelection: null,
+        accountRotation: {
+          ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+          enabled: true,
+          instanceIds: [CODEX_A, CODEX_B],
+        },
         projectSettingsOverrides: {},
       },
     });

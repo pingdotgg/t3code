@@ -205,7 +205,7 @@ export function createNewThreadHandler(router: AnyRouter) {
                 projectRef.projectId,
               ))),
       fallbackModelSelection: targetServerSettings.fallbackModelSelection ?? null,
-      rotation: getClientSettings(),
+      rotation: targetServerSettings.accountRotation,
       projectDefaultSource: projectSettings.sources.defaultModelSelection,
       environmentId: projectRef.environmentId,
       providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],

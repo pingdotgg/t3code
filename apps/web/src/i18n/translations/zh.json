@@ -15574,10 +15574,21 @@
   "18040c4f55f3b533": "版本",
   "fd1d2853467e6195": "复制版本",
   "7ffd6018aaeee806": "Account rotation",
-  "cac60f7af0d7b9bd": "Start each new thread on the marked account with the most usage left.",
-  "f3e246a4c4663eda": "Rotate accounts for new threads",
+  "40f9b34ca4d6de68": "Rotate accounts & auto-switch on usage limits",
+  "7ec48c7ce10fde5d": "Start new threads on the marked account with the most usage left, and automatically switch active or delegated threads when a provider reaches its limit.",
+  "f8b2f896208bed71": "Auto-switch active & delegated threads on usage limit",
+  "cb3ee7e7dee99960": "When a running turn hits a quota limit, continue it on the next healthy account via context handoff.",
   "e42fd25c651cf773": "已停用",
+  "c4ca5ba3bd6676de": "Exhausted",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
+  "6e2b96a944c247d0": "Cross-provider fallback chain",
+  "aa257073451f4bca": "Used in order after all marked accounts in the current group run out of quota.",
+  "b6227f644e068b65": "Fallback chain model",
+  "580dc8f1811ed61c": "Move fallback up",
+  "9168a51043385702": "Move fallback down",
+  "51241d6cb3fef6d3": "Remove fallback",
+  "605cb0cd20a396f5": "Add fallback",
   "9b43664a04147b5d": "无法准备 ACP。",
   "c1700d02d01e7577": "搜索 ACP Registry",
   "63d9d513f86087ec": "搜索智能体…",
@@ -19789,6 +19800,26 @@
   "487cb8e319034ca3": "稍后处理",
   "537b13fd9a0e132a": "用量限制重置后自动继续会话。你可以在每个会话中取消自动继续。",
   "a2311e0445c5d648": "将会话推迟到用量限制重置后处理。开启自动继续后，智能体会在重置后接着工作。",
+  "47f21cd09a1b9fbd": [
+    [
+      "accounts",
+      "plural",
+      {
+        "one": [["accounts"], " account in rotation"],
+        "other": [["accounts"], " accounts in rotation"]
+      }
+    ],
+    " · ",
+    [
+      "fallbacks",
+      "plural",
+      {
+        "one": [["fallbacks"], " fallback model"],
+        "other": [["fallbacks"], " fallback models"]
+      }
+    ]
+  ],
+  "4a7d17ee67c634a9": "Switch to another account in the same group (or your fallback chain) when quota runs out.",
   "da5c84a711045474": "Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.",
   "91a893fb51d7e41a": "Shadow mode is active by default (predictions only, zero automatic dispatches).",
   "5467f8aa23a612bf": "Continuity board",
@@ -22531,7 +22562,9 @@
   "f1057208d1899124": "稍后处理 预设 时间 稍后 今晚 明天 下周 提醒",
   "79cc709a153be9b7": "用量 配额 速率限制 重置 唤醒 恢复 继续",
   "97159b8f9c3349a4": "用量 配额 速率限制 重置 恢复 继续",
-  "0474283cdd087704": "usage quota rate limit balance multiple subscriptions provider instances",
+  "9fd39ae823bf4c8a": "usage quota rate limit failover switch account fallback chain",
+  "a8398a3395d5a2dd": "Account rotation & fallback chain",
+  "3bee65c6657e6892": "usage quota rate limit balance multiple subscriptions failover fallback",
   "cac7d70a0cd22347": "隐藏 折叠 收起 工作中 运行中 监控中 会话 收件箱 侧边栏 分组",
   "743dda5e37bdd614": "测试版 文件夹 项目 树 经典 侧边栏",
   "5e44213d3518a6cd": "测试版 分组 相关 会话 侧边栏 机器 添加到分组 移至分组 整理 按主题 项目 分叉 子智能体",

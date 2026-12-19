@@ -567,10 +567,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "auto-switch-limited-threads",
+    title: msg("Rotate accounts & auto-switch on usage limits"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit failover switch account fallback chain")],
+  },
+  {
     id: "rotate-provider-accounts",
-    title: msg("Rotate accounts for new threads"),
+    title: msg("Account rotation & fallback chain"),
     to: "/settings/providers",
-    searchTerms: [msg("usage quota rate limit balance multiple subscriptions provider instances")],
+    searchTerms: [msg("usage quota rate limit balance multiple subscriptions failover fallback")],
     providerSettingsOnly: true,
   },
   {

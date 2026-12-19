@@ -3147,6 +3147,8 @@
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
   "f969738f6417c716": "Snooza tills gränserna återställs",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
+  "c949f9b43337a859": "Rotate accounts on usage limits",
+  "4a7d17ee67c634a9": "Switch to another account in the same group (or your fallback chain) when quota runs out.",
   "07dc86e4e3ce8130": "Thread continuity",
   "b611cb54b18dbe12": "Pause automatic continuity",
   "da5c84a711045474": "Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.",

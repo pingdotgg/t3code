@@ -1165,6 +1165,10 @@ export function EnvironmentProviderSettings({
 
       <AccountRotationSettings
         environmentId={environmentId}
+        settings={settings}
+        serverProviders={serverProviders}
+        readOnly={readOnly}
+        updateSettings={updateSettings}
         instances={rows.map((row) => {
           const instance = row.explicitInstance ?? { driver: row.driver };
           const status = serverProviders.find((provider) => provider.instanceId === row.instanceId);

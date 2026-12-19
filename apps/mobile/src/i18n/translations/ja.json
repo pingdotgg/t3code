@@ -3039,6 +3039,8 @@
   "537b13fd9a0e132a": "使用量の上限がリセットされたら、スレッドを自動的に再開します。自動再開は各スレッドでキャンセルできます。",
   "f969738f6417c716": "上限がリセットされるまでスヌーズ",
   "a2311e0445c5d648": "使用量の上限がリセットされるまでスレッドをスヌーズします。リセット後にエージェントを続行するには、自動再開を有効にしてください。",
+  "c949f9b43337a859": "Rotate accounts on usage limits",
+  "4a7d17ee67c634a9": "Switch to another account in the same group (or your fallback chain) when quota runs out.",
   "07dc86e4e3ce8130": "Thread continuity",
   "b611cb54b18dbe12": "Pause automatic continuity",
   "da5c84a711045474": "Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.",

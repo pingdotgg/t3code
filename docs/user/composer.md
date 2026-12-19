@@ -72,41 +72,32 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 }
 ```
 
-## Rotate accounts for new threads
+## Rotate accounts and auto-switch on usage limits
 
-With several accounts for one provider, mark the ones to rotate: on web or desktop, open
-**Settings → Providers**; in **Account rotation**, turn on **Rotate accounts for new threads**
-and mark the accounts. Both are off by default and saved in the
-browser or desktop app where you set them, with marked accounts kept separately for each
-environment. They do not sync to your other devices, and the mobile app does not rotate
-accounts.
+With several accounts for one provider (or a cross-provider fallback), turn on
+**Rotate accounts & auto-switch on usage limits** in **Settings → Threads → Usage limits**
+or **Settings → Providers → Account rotation** (off by default). Settings are stored on the
+server per environment, so web, desktop, and mobile all share the same rotation state.
 
-A new thread then starts on whichever marked account of that provider has the most applicable
-usage left for the selected model, keeping your model and model options. Accounts with the same
-remaining usage take turns starting threads. Accounts that report available usage rank ahead of
-accounts that report no usage (such as an API key or a failed usage probe), while unexpired 100%
-windows from a newer failed usage probe still apply to matching models under the provider's window
-rules (and propagate across duplicate logins without overriding a newer complete report); accounts
-without reported usage take turns when none report usage or once every reporting account is
-exhausted.
-Multiple provider instances signed into the same underlying login share turn recency and their
-freshest usage report, and **Account rotation** in Settings highlights duplicate logins as well
-as disabled marked accounts so you can switch off stale entries. When no marked account has room,
-the **Fallback model** from Settings starts the thread if its provider account is available and not
-exhausted — rotating across marked accounts of the fallback provider too. The model picker shows
-the account before you send, and it stops changing once you start writing.
+Enabling rotation with no accounts selected automatically includes every enabled account in
+groups with two or more accounts. You can also add an ordered **Cross-provider fallback chain**
+(for example `codex-personal` → `pi` / DeepSeek) in **Settings → Providers → Account rotation**.
 
-Pick an account in the model picker to use it for that thread instead. A project with its
-own configured model keeps that model's account. A marked account must be signed in and offer
-the selected model to take a turn.
+- **New threads**: Start on whichever marked account of the selected driver has the most
+  applicable usage left, keeping your model and model options. Tied accounts take turns, and
+  duplicate logins share recency and their freshest usage report. When every marked account in
+  the group is exhausted, the ordered fallback chain runs next (rotating marked accounts inside
+  each chain entry's group too).
+- **Active and delegated threads**: When a running turn hits a usage limit (even without a
+  reported reset time), the server automatically continues the thread via context handoff on
+  the next healthy marked account in the same group, then walks the cross-provider fallback
+  chain if the whole group is exhausted. If tools ran before the limit hit, the continuation
+  prompt asks the next account to check workspace and git state before repeating actions.
+  Explicitly stopped threads and threads manually snoozed by you are never auto-switched, and
+  each failure chain stops after `maxAutoSwitchesPerChain` switches (default `5`).
 
-An account that is not marked is never chosen by rotation (though a configured **Fallback model**
-still applies when no marked account has room). Picking an unmarked account by hand also makes it
-the account new threads start on, like any other model pick, so rotation pauses until you pick a
-marked account again.
-
-Rotation never moves a thread that has started, including one stopped by a usage limit.
-Scheduled tasks and threads started by an agent keep the account they were given.
+Pick an account manually in the model picker to override a new draft. An unmarked account inside
+a group that rotates other accounts is never rotated onto or away from.
 
 ## Quote an assistant response
 

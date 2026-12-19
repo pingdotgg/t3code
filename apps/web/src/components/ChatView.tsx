@@ -1049,7 +1049,7 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const draftModelNowMs = useNowAfterDeadlines(draftFallbackResetDeadlines);
   const draftRotationThreads = useThreadShells(
-    draftThread !== null && settings.accountRotationEnabled,
+    draftThread !== null && settings.accountRotation.enabled,
   );
   const stickyModelSelection = useComposerDraftStore((store) =>
     store.stickyActiveProvider !== null
@@ -1069,7 +1069,7 @@ export default function ChatView(props: ChatViewProps) {
                 draftThread.projectId,
               )),
           fallbackModelSelection: settings.fallbackModelSelection,
-          rotation: settings,
+          rotation: settings.accountRotation,
           projectDefaultSource: draftProjectSettings.sources.defaultModelSelection,
           environmentId: draftThread.environmentId,
           providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
@@ -1513,7 +1513,7 @@ export default function ChatView(props: ChatViewProps) {
   const rotateDraftAccount =
     isLocalDraftThread &&
     !draftThread?.promotedTo &&
-    settings.accountRotationEnabled &&
+    settings.accountRotation.enabled &&
     (activeProjectSettings.sources.defaultModelSelection !== "project" || draftFallback !== null);
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(activeProjectRef, handleNewThread);

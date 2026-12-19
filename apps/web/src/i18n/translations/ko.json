@@ -15841,10 +15841,21 @@
   "18040c4f55f3b533": "버전",
   "fd1d2853467e6195": "버전 복사",
   "7ffd6018aaeee806": "Account rotation",
-  "cac60f7af0d7b9bd": "Start each new thread on the marked account with the most usage left.",
-  "f3e246a4c4663eda": "Rotate accounts for new threads",
+  "40f9b34ca4d6de68": "Rotate accounts & auto-switch on usage limits",
+  "7ec48c7ce10fde5d": "Start new threads on the marked account with the most usage left, and automatically switch active or delegated threads when a provider reaches its limit.",
+  "f8b2f896208bed71": "Auto-switch active & delegated threads on usage limit",
+  "cb3ee7e7dee99960": "When a running turn hits a quota limit, continue it on the next healthy account via context handoff.",
   "e42fd25c651cf773": "사용 안 함",
+  "c4ca5ba3bd6676de": "Exhausted",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
+  "6e2b96a944c247d0": "Cross-provider fallback chain",
+  "aa257073451f4bca": "Used in order after all marked accounts in the current group run out of quota.",
+  "b6227f644e068b65": "Fallback chain model",
+  "580dc8f1811ed61c": "Move fallback up",
+  "9168a51043385702": "Move fallback down",
+  "51241d6cb3fef6d3": "Remove fallback",
+  "605cb0cd20a396f5": "Add fallback",
   "9b43664a04147b5d": "ACP를 준비할 수 없습니다.",
   "c1700d02d01e7577": "ACP Registry 검색",
   "63d9d513f86087ec": "에이전트 검색…",
@@ -20100,6 +20111,26 @@
   "487cb8e319034ca3": "다시 알림",
   "537b13fd9a0e132a": "사용량 한도가 초기화되면 스레드를 자동으로 재개합니다. 각 스레드에서 자동 재개를 취소할 수 있습니다.",
   "a2311e0445c5d648": "사용량 한도가 초기화될 때까지 스레드를 미룹니다. 초기화 후 에이전트를 계속하려면 자동 재개를 사용하세요.",
+  "47f21cd09a1b9fbd": [
+    [
+      "accounts",
+      "plural",
+      {
+        "one": [["accounts"], " account in rotation"],
+        "other": [["accounts"], " accounts in rotation"]
+      }
+    ],
+    " · ",
+    [
+      "fallbacks",
+      "plural",
+      {
+        "one": [["fallbacks"], " fallback model"],
+        "other": [["fallbacks"], " fallback models"]
+      }
+    ]
+  ],
+  "4a7d17ee67c634a9": "Switch to another account in the same group (or your fallback chain) when quota runs out.",
   "da5c84a711045474": "Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.",
   "91a893fb51d7e41a": "Shadow mode is active by default (predictions only, zero automatic dispatches).",
   "5467f8aa23a612bf": "Continuity board",
@@ -22879,7 +22910,9 @@
   "f1057208d1899124": "다시 알림 프리셋 시간 나중에 오늘 밤 내일 다음 주 알림",
   "79cc709a153be9b7": "사용량 할당량 속도 제한 초기화 깨우기 복구 계속",
   "97159b8f9c3349a4": "사용량 할당량 속도 제한 초기화 복구 계속",
-  "0474283cdd087704": "usage quota rate limit balance multiple subscriptions provider instances",
+  "9fd39ae823bf4c8a": "usage quota rate limit failover switch account fallback chain",
+  "a8398a3395d5a2dd": "Account rotation & fallback chain",
+  "3bee65c6657e6892": "usage quota rate limit balance multiple subscriptions failover fallback",
   "cac7d70a0cd22347": "숨기기 접기 실행 중 모니터링 스레드 인박스 사이드바 선반 작업 중",
   "743dda5e37bdd614": "베타 폴더 프로젝트 트리 클래식 사이드바",
   "5e44213d3518a6cd": "베타 그룹 관련 스레드 사이드바 머신 그룹에 추가 그룹으로 이동 분류 그룹 및 프로젝트 주제별 프로젝트 포크 서브에이전트",

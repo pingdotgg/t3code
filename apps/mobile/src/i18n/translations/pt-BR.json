@@ -3181,6 +3181,8 @@
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
   "f969738f6417c716": "Adiar até os limites serem redefinidos",
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
+  "c949f9b43337a859": "Rotacionar contas nos limites de uso",
+  "4a7d17ee67c634a9": "Troca para outra conta do mesmo grupo (ou da cadeia de fallback) quando a cota acabar.",
   "07dc86e4e3ce8130": "Retomadas de threads",
   "b611cb54b18dbe12": "Pausar retomadas automáticas",
   "da5c84a711045474": "Modo piloto selecionado. Pausar interrompe novas admissões automáticas preservando as worktrees.",
