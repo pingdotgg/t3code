@@ -62,22 +62,15 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
-function collectBlockedPrefix(
-  blockedPrefixes: Set<string> | undefined,
-  refName: string,
-  base: string,
-): Set<string> | undefined {
-  if (!refName.startsWith(base)) return blockedPrefixes;
-  const nextChar = refName.charCodeAt(base.length);
-  if (nextChar === 47) {
-    (blockedPrefixes ??= new Set()).add(base);
-  } else if (nextChar === 45) {
-    const slash = refName.indexOf("/", base.length + 1);
-    if (slash !== -1) {
-      (blockedPrefixes ??= new Set()).add(refName.slice(0, slash));
-    }
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
   }
-  return blockedPrefixes;
+  return parents;
 }
 
 export function resolveAutoFeatureBranchName(
@@ -88,29 +81,17 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingRefs = new Set<string>();
-  let blockedPrefixes: Set<string> | undefined;
-  for (const rawRefName of existingBranchNames) {
-    const refName = rawRefName.toLowerCase();
-    existingRefs.add(refName);
-    blockedPrefixes = collectBlockedPrefix(blockedPrefixes, refName, resolvedBase);
-  }
-
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
-    const isLastPart = index === parts.length - 1;
-    if (isLastPart && base !== resolvedBase) {
-      blockedPrefixes = undefined;
-      for (const refName of existingRefs) {
-        blockedPrefixes = collectBlockedPrefix(blockedPrefixes, refName, base);
-      }
-    }
+    const nestedParents =
+      index === parts.length - 1 ? nestedRefParentsUnder(existingRefs, base) : undefined;
     let candidate = base;
     let suffix = 2;
-    while (existingRefs.has(candidate) || (isLastPart && blockedPrefixes?.has(candidate))) {
+    while (existingRefs.has(candidate) || nestedParents?.has(candidate)) {
       candidate = `${base}-${suffix}`;
       suffix += 1;
     }
