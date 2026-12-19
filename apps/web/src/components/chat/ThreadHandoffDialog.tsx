@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -12,9 +11,8 @@ import { useState } from "react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
+import { threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -31,18 +29,7 @@ import { Spinner } from "../ui/spinner";
 import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
-export function ThreadHandoffDialogHost() {
-  const request = useAtomValue(threadHandoffDialog.atom);
-  if (request === null) return null;
-  const close = () => threadHandoffDialog.close(request);
-  return (
-    <DialogWindow key={request.id} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
-    </DialogWindow>
-  );
-}
-
-function ThreadHandoffDialog({
+export function ThreadHandoffDialog({
   threadRef,
   onClose,
 }: {
