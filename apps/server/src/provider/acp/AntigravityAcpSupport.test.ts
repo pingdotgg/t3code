@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -361,6 +362,14 @@ const pdfAttachment = {
   sizeBytes: 1,
 } satisfies ChatAttachment;
 
+const voiceAttachment = {
+  type: "file",
+  id: "thread-00000000-0000-4000-8000-000000000004-wav",
+  name: "recording-1700000000000.wav",
+  mimeType: "audio/wav",
+  sizeBytes: 32_044,
+} satisfies ChatAttachment;
+
 const makeAttachmentFixture = Effect.fn("AntigravityAcpSupportTest.makeAttachmentFixture")(
   function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -403,6 +412,58 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       expect(prompt).toEqual([
         { type: "text", text: "Explain this image." },
         { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
+      ]);
+    }),
+  );
+
+  it.effect("sends a smaller MP3 for composer voice recordings and preserves the WAV on disk", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const samples = Float32Array.from({ length: 16_000 }, (_, i) =>
+        Math.sin((2 * Math.PI * 440 * i) / 16_000),
+      );
+      const wav = Buffer.from(encodeSpeechWav(samples));
+      const upload = yield* fixture.write(voiceAttachment, wav);
+      const prompt = yield* buildAntigravityPrompt({
+        input: "",
+        attachments: [voiceAttachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { audio: true },
+      });
+
+      expect(prompt).toHaveLength(1);
+      const audio = prompt[0];
+      if (audio?.type !== "audio") throw new Error("Expected an audio block.");
+      expect(audio.mimeType).toBe("audio/mpeg");
+      const mp3 = Buffer.from(audio.data, "base64");
+      expect(mp3.length).toBeGreaterThan(0);
+      expect(mp3[0]).toBe(0xff);
+      expect(mp3[1]! & 0xe0).toBe(0xe0);
+      expect(mp3.length).toBeLessThan(wav.length / 2);
+      expect(Buffer.from(yield* fixture.fs.readFile(upload.filePath))).toEqual(wav);
+    }),
+  );
+
+  it.effect("preserves non-voice WAVs and voice-named WAVs with a different sample rate", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const sample = { ...voiceAttachment, id: "sample-wav", name: "sample.wav" };
+      const wav = Buffer.from(encodeSpeechWav(new Float32Array(16_000)));
+      const otherRate = Buffer.from(wav);
+      otherRate.writeUInt32LE(24_000, 24);
+      otherRate.writeUInt32LE(48_000, 28);
+      yield* fixture.write(sample, wav);
+      yield* fixture.write(voiceAttachment, otherRate);
+      const prompt = yield* buildAntigravityPrompt({
+        input: "",
+        attachments: [sample, voiceAttachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { audio: true },
+      });
+
+      expect(prompt).toEqual([
+        { type: "audio", data: wav.toString("base64"), mimeType: "audio/wav" },
+        { type: "audio", data: otherRate.toString("base64"), mimeType: "audio/wav" },
       ]);
     }),
   );
