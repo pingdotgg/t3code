@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render, type Screen } from "../../../test/render";
+import stylesheet from "~/index.css?inline";
+import { act, render, type Screen, stubGlobal } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
 
 function Workspace(props: { open: boolean; present?: boolean; children?: ReactNode }) {
@@ -164,5 +165,40 @@ describe("PreviewPanelShell focus", () => {
     await screen.rerender(<Workspace open={false} />);
 
     await expect.element(screen.getByRole("button", { name: "Toggle right panel" })).toHaveFocus();
+  });
+
+  it("clamps panel width to the row container without a synchronous clientWidth read on mount", async () => {
+    const storageKey = "test:preview-panel-clamp-width";
+    const styles = document.createElement("style");
+    styles.textContent = stylesheet;
+    document.head.append(styles);
+    const clientWidthSpy = vi.spyOn(Element.prototype, "clientWidth", "get");
+    const panel = (rowWidth: number) => (
+      <div style={{ width: rowWidth }}>
+        <PreviewPanelShell mode="inline" defaultWidth={600} widthStorageKey={storageKey} open>
+          <div role="region" aria-label="Clamped panel" />
+        </PreviewPanelShell>
+      </div>
+    );
+    try {
+      using _width = stubGlobal("innerWidth", 1280);
+      await using screen = await render(panel(800));
+      const host = screen.getByRole("separator").element().parentElement!;
+
+      // 800 - 360 (sibling column min width) = 440px cap delivered by ResizeObserver.
+      await vi.waitFor(() => {
+        expect(host.getBoundingClientRect().width).toBe(440);
+      });
+      expect(clientWidthSpy).not.toHaveBeenCalled();
+
+      await screen.rerender(panel(760));
+      await vi.waitFor(() => {
+        expect(host.getBoundingClientRect().width).toBe(400);
+      });
+    } finally {
+      clientWidthSpy.mockRestore();
+      styles.remove();
+      localStorage.removeItem(storageKey);
+    }
   });
 });
