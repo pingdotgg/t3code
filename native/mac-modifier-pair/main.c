@@ -62,13 +62,22 @@ static bool modifier_pair_update_polled(
 ) {
     const uint64_t masked = flags & state->both;
     const bool pressed = masked == state->both;
-    const bool triggered = pressed && !state->active && key_downs == state->idle_key_downs;
+    const bool triggered = pressed && !state->active && !state->key_typed &&
+        key_downs == state->idle_key_downs;
     state->active = pressed;
     state->any_down = masked != 0;
     if (masked == 0) {
         state->idle_key_downs = key_downs;
+        state->key_typed = false;
     }
     return triggered;
+}
+
+/* Events may have been missed (tap disabled, or switching between tap and polling): while
+ * either modifier is still held, suppress until both are released, as a typed key would. */
+static void modifier_pair_resync(ModifierPairState *state, uint64_t flags, uint32_t key_downs) {
+    modifier_pair_init(state, state->both, flags, key_downs);
+    state->key_typed = state->any_down;
 }
 
 #ifndef T3_MODIFIER_PAIR_TEST
@@ -130,18 +139,14 @@ static CGEventRef event_tap_callback(
     (void)user_info;
 
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        modifier_pair_resync(&g_state, current_flags(), current_key_downs());
         if (g_tap != NULL) {
             CGEventTapEnable(g_tap, true);
             if (!CGEventTapIsEnabled(g_tap)) {
                 teardown_event_tap();
-                modifier_pair_init(&g_state, g_state.both, current_flags(), current_key_downs());
                 start_fallback_polling();
-                return event;
             }
         }
-        modifier_pair_init(&g_state, g_state.both, current_flags(), current_key_downs());
-        /* Conservative across a disabled tap: require release before next trigger if held. */
-        g_state.key_typed = g_state.any_down;
         return event;
     }
 
@@ -221,7 +226,7 @@ static void start_fallback_polling(void) {
         if (g_poll_ticks >= FALLBACK_TAP_RETRY_TICKS) {
             g_poll_ticks = 0;
             if (install_event_tap()) {
-                g_state.key_typed = g_state.any_down && (key_downs != g_state.idle_key_downs);
+                modifier_pair_resync(&g_state, current_flags(), current_key_downs());
                 stop_fallback_polling();
             }
         }

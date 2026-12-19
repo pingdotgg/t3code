@@ -2622,7 +2622,7 @@ const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input:
     ChildProcess.make(
       "node",
       [
-        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-modifier-pair.mjs"),
+        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-modifier-pair.ts"),
         "--arch",
         input.arch,
         "--output",

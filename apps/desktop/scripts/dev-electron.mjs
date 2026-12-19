@@ -78,7 +78,7 @@ NodeChildProcess.execFileSync(
 );
 NodeChildProcess.execFileSync(
   process.execPath,
-  [NodePath.join(desktopDir, "scripts/build-mac-modifier-pair.mjs")],
+  [NodePath.join(desktopDir, "scripts/build-mac-modifier-pair.ts")],
   { stdio: "inherit" },
 );
 
