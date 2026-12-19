@@ -14,6 +14,13 @@ export function assertOpenCodePlanQuestionsOutput(
   const requestItem = projection.turnItems.find((item) => item.type === "user_input_request");
   assert.equal(requestItem?.questions[0]?.id, "question-0-schema-vs-flexibility");
   assert.equal(requestItem?.status, "completed");
+  assert.deepEqual(projection.runtimeRequests[0]?.answers, {
+    "question-0-schema-vs-flexibility": "Strict schemas",
+  });
+  assert.equal(
+    projection.nodes.find((node) => node.id === requestItem?.nodeId)?.status,
+    "completed",
+  );
   assert.lengthOf(
     projection.turnItems.filter(
       (item) => item.type === "dynamic_tool" && item.toolName === "question",

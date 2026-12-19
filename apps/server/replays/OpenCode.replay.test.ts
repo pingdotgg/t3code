@@ -32,6 +32,7 @@ import {
   type ReplayFixtureCase,
 } from "../testkit/ProviderReplayFixtures.ts";
 import { runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
+import { projectionFor } from "../testkit/fixtures/shared.ts";
 
 // OpenCode fixtures are recorded against either the v1 or the v2 HTTP protocol.
 function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
@@ -156,6 +157,68 @@ describe("OpenCode replay fixtures", () => {
         }),
       }),
   );
+
+  it.effect("keeps an OpenCode decline when the turn ends without acknowledgement", () => {
+    const fixture = findReplayFixture("opencode_child_approval");
+    const provider = fixture?.providers.find((candidate) => candidate.driver === "opencode");
+    assert.isDefined(fixture);
+    assert.isDefined(provider);
+    return runOpenCodeReplayFixture({
+      fixtureName: fixture.name,
+      buildInput: () => ({
+        ...fixture.buildInput(),
+        steps: fixture
+          .buildInput()
+          .steps.map((step) =>
+            step.type === "approve_next_runtime_request" ? { ...step, decision: "decline" } : step,
+          ),
+      }),
+      driver: {
+        ...provider,
+        assertOutput: (result) => {
+          const projection = projectionFor(result, fixture.name);
+          assert.lengthOf(projection.runtimeRequests, 1);
+          const request = projection.runtimeRequests[0]!;
+          assert.deepInclude(request, { status: "resolved", decision: "decline" });
+          assert.equal(
+            projection.nodes.find((node) => node.id === request.nodeId)?.status,
+            "cancelled",
+          );
+          assert.equal(
+            projection.turnItems.find((item) => item.nodeId === request.nodeId)?.status,
+            "cancelled",
+          );
+          assert.equal(projection.runs.at(-1)?.status, "completed");
+        },
+      },
+      transformTranscript: (transcript) => {
+        assert.isTrue(
+          transcript.entries.some(
+            (entry) => entry.type === "expect_outbound" && entry.label === "permission.reply",
+          ),
+        );
+        assert.isTrue(
+          transcript.entries.some(
+            (entry) => entry.type === "emit_inbound" && entry.label === "child.permission.replied",
+          ),
+        );
+        return {
+          ...transcript,
+          entries: transcript.entries
+            .filter(
+              (entry) =>
+                entry.type !== "emit_inbound" || entry.label !== "child.permission.replied",
+            )
+            .map((entry) => {
+              if (entry.type !== "expect_outbound" || entry.label !== "permission.reply")
+                return entry;
+              const frame = entry.frame as { readonly input: object };
+              return { ...entry, frame: { ...frame, input: { ...frame.input, reply: "reject" } } };
+            }),
+        };
+      },
+    });
+  });
 
   it.effect("forks before the next prompt using OpenCode 2 native fork", () =>
     Effect.gen(function* () {
