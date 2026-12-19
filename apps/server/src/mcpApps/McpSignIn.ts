@@ -450,6 +450,7 @@ const make = Effect.gen(function* () {
    */
   const configuredServers = Effect.fn("McpSignIn.configuredServers")(function* (
     projectId: ProjectId | undefined,
+    switchedFor?: ProjectId,
   ) {
     const none = {
       enabled: false,
@@ -461,9 +462,21 @@ const make = Effect.gen(function* () {
     // A failed read is reported: an empty list would look like no servers at all.
     const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
-    const switchedOn = new Set(
-      resolveAgentTools(current, projectId ?? null).servers.map((server) => server.name),
-    );
+    const onFor = (id: ProjectId | null) =>
+      new Set(resolveAgentTools(current, id).servers.map((server) => server.name));
+    const switchedOn = onFor(projectId ?? null);
+    if (projectId === undefined && switchedFor !== undefined) {
+      // The project's switch only reaches a server it inherits: one with its own address replaces
+      // the environment's, which keeps the environment's switch.
+      const projectOn = onFor(switchedFor);
+      for (const [name, entry] of Object.entries(
+        current.projectSettingsOverrides[switchedFor]?.mcpServers ?? {},
+      )) {
+        if (entry.transport !== undefined) continue;
+        if (projectOn.has(name)) switchedOn.add(name);
+        else switchedOn.delete(name);
+      }
+    }
     const own =
       projectId === undefined
         ? current.mcpServers
@@ -478,8 +491,8 @@ const make = Effect.gen(function* () {
     );
     return { enabled: current.mcpGatewayEnabled, servers, switchedOn, summaries };
   });
-  const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
-    configuredServers(projectId).pipe(
+  const serversFor = ({ server, projectId, switchedFor }: McpGatewayServerInput) =>
+    configuredServers(projectId, switchedFor).pipe(
       Effect.mapError(() => fail(server, "Couldn't read this environment's settings.")),
     );
   const notConfigured = ({ server, projectId }: McpGatewayServerInput) =>
@@ -550,8 +563,12 @@ const make = Effect.gen(function* () {
 
   const gatewayServers = Effect.fn("McpSignIn.gatewayServers")(function* ({
     projectId,
+    switchedFor,
   }: McpGatewayServersInput) {
-    const { enabled, servers, switchedOn, summaries } = yield* configuredServers(projectId);
+    const { enabled, servers, switchedOn, summaries } = yield* configuredServers(
+      projectId,
+      switchedFor,
+    );
     const listed = yield* Effect.forEach(
       servers,
       (server) =>

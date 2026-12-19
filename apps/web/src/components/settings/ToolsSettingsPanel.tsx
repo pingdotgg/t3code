@@ -308,6 +308,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       })}
       <McpServerRows
         environmentId={environmentId}
+        switchedFor={projects.length === 1 ? projects[0]!.id : undefined}
         configs={configs}
         canManage={canManage}
         canEdit={canEdit}
@@ -403,6 +404,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 function McpServerRows({
   environmentId,
   project,
+  switchedFor,
   configs,
   canManage,
   canEdit,
@@ -419,6 +421,8 @@ function McpServerRows({
   readonly environmentId: EnvironmentId;
   /** Set for one project's own servers; the environment's otherwise. */
   readonly project?: { id: ProjectId; workspaceRoot: string };
+  /** The environment's servers shown on or off as this project's threads run them. */
+  readonly switchedFor?: ProjectId | undefined;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -438,7 +442,8 @@ function McpServerRows({
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({
       environmentId,
-      input: projectId === undefined ? {} : { projectId },
+      input:
+        projectId !== undefined ? { projectId } : switchedFor !== undefined ? { switchedFor } : {},
     }),
     useMessages(),
   );
@@ -559,6 +564,7 @@ function McpServerRows({
                 key={`server:${server.name}`}
                 environmentId={environmentId}
                 project={project}
+                switchedFor={switchedFor}
                 server={server}
                 config={configOf(configs, server.name)}
                 canManage={canManage}
@@ -745,6 +751,7 @@ function RemoveMcpServer({
 function McpGatewayServerRow({
   environmentId,
   project,
+  switchedFor,
   server,
   config,
   canManage,
@@ -762,6 +769,7 @@ function McpGatewayServerRow({
   readonly environmentId: EnvironmentId;
   /** The project whose own server this is; one of the environment's otherwise. */
   readonly project: { id: ProjectId; workspaceRoot: string } | undefined;
+  readonly switchedFor: ProjectId | undefined;
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
@@ -788,7 +796,11 @@ function McpGatewayServerRow({
   const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
   const projectId = project?.id;
-  const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
+  const input = {
+    server: server.name,
+    ...(projectId === undefined ? {} : { projectId }),
+    ...(switchedFor === undefined ? {} : { switchedFor }),
+  };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
     start: async () => {

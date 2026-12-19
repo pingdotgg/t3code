@@ -870,6 +870,58 @@ it.effect("lists a project's own servers and signs one in and out from Settings"
   }),
 );
 
+it.effect("lists the environment's servers on or off as a project's threads run them", () => {
+  const projectId = ProjectId.make("project-a");
+  return withToolsHarness(
+    true,
+    {
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            old: { enabled: true },
+            docs: { enabled: false },
+            // Its own server under the environment's name, switched the other way.
+            logs: {
+              enabled: false,
+              transport: { type: "http", url: "https://project.example/mcp", headers: [] },
+            },
+          },
+        },
+      },
+    },
+    ({ service }) =>
+      Effect.gen(function* () {
+        const unavailable = (scope: { readonly switchedFor?: ProjectId }) =>
+          service
+            .gatewayServers(scope)
+            .pipe(
+              Effect.map(({ servers }) =>
+                Object.fromEntries(servers.map((s) => [s.name, s.unavailable])),
+              ),
+            );
+        assert.deepInclude(yield* unavailable({}), {
+          old: "turned-off",
+          docs: undefined,
+          logs: undefined,
+        });
+        assert.deepInclude(yield* unavailable({ switchedFor: projectId }), {
+          old: undefined,
+          docs: "turned-off",
+          logs: undefined,
+        });
+        // The environment's logs keeps its own switch, so it can still sign in.
+        yield* service.gatewaySignInStart({
+          server: McpServerName.make("logs"),
+          switchedFor: projectId,
+        });
+
+        const old = { server: McpServerName.make("old") };
+        assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
+        yield* service.gatewaySignInStart({ ...old, switchedFor: projectId });
+      }),
+  );
+});
+
 it.effect("removing a project server signs out only its unshared address", () => {
   const project = ProjectId.make("project-a");
   const shared = {
