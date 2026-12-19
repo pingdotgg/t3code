@@ -213,8 +213,8 @@ function siblings(nodes: ReadonlyArray<AdfNode>): string[] {
     const kind = node.type === "taskList" ? "bulletList" : node.type;
     const alternate = kind === previous && !alternated;
     const text = block(node, alternate);
-    // An empty block is dropped, which leaves the lists around it neighbours.
-    if (text.length > 0) {
+    // A blank block is no content to markdown, which leaves the lists around it neighbours.
+    if (text.trim().length > 0) {
       previous = kind;
       alternated = alternate;
     }
