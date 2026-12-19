@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -87,11 +88,18 @@ const make = Effect.gen(function* () {
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ${input.driver}
         AND provider.provider_instance_id = ${input.instanceId}
-        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${input.sessionId}
+        -- Must match Migration 149's index expression or SQLite scans every provider thread.
+        AND (
+          CASE
+            WHEN json_valid(provider.payload_json)
+              THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
+          END
+        ) = ${input.sessionId}
         AND thread.deleted_at IS NULL
       ORDER BY thread.updated_at DESC
       LIMIT 1
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({
