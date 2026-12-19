@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  ProviderThreadId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -46,6 +47,8 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -461,8 +464,12 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     readonly scopeCloseGate?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
+    readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
+    readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
+    readonly instanceId?: ProviderInstanceId;
   } = {},
 ) {
+  const instanceId = options.instanceId ?? ProviderInstanceId.make("codex");
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const countClose = Effect.addFinalizer(() =>
     Ref.update(state, (current) => ({
@@ -491,7 +498,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     ),
   );
   return ProviderAdapter.ProviderAdapter.of({
-    instanceId: ProviderInstanceId.make("codex"),
+    instanceId,
     driver: CODEX_DRIVER,
     viewedIdlePolicy: codexViewedIdlePolicy,
     requiresInstallationWhileRunning: true,
@@ -543,7 +550,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         const archivedNativeThreadIds = new Set<string | null | undefined>();
         return {
-          instanceId: ProviderInstanceId.make("codex"),
+          instanceId,
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
@@ -663,6 +670,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 nativeThreadRef: null,
               };
             }),
+          ...(options.mcpSignIn === undefined ? {} : { mcpSignIn: options.mcpSignIn }),
+          ...(options.mcpApps === undefined ? {} : { mcpApps: options.mcpApps }),
         } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   });
@@ -721,6 +730,10 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly mcpGatewayLayer?: Layer.Layer<McpGateway.McpGateway>;
+  readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
+  readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
+  readonly secondInstanceId?: ProviderInstanceId;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -786,14 +799,27 @@ function layerTest(input: {
       ...(input.eventStreamsEnded === undefined
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
+      ...(input.mcpSignIn === undefined ? {} : { mcpSignIn: input.mcpSignIn }),
+      ...(input.mcpApps === undefined ? {} : { mcpApps: input.mcpApps }),
     }).pipe(
-      Effect.map((adapter) =>
-        ProviderAdapterRegistry.layerSingle({
+      Effect.flatMap((adapter) => {
+        const primary = {
           ...adapter,
           ...(input.retired && { retired: Deferred.await(input.retired) }),
           ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
-        }),
-      ),
+        };
+        if (input.secondInstanceId === undefined) {
+          return Effect.succeed(ProviderAdapterRegistry.layerSingle(primary));
+        }
+        return makeProviderAdapter(input.state, {
+          instanceId: input.secondInstanceId,
+          ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+          ...(input.mcpSignIn === undefined ? {} : { mcpSignIn: input.mcpSignIn }),
+          ...(input.mcpApps === undefined ? {} : { mcpApps: input.mcpApps }),
+        }).pipe(
+          Effect.map((second) => ProviderAdapterRegistry.layerFromAdapters([primary, second])),
+        );
+      }),
     ),
   );
   const layerConfiguredMcpRegistry =
@@ -853,6 +879,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.mcpGatewayLayer === undefined ? [] : [input.mcpGatewayLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.toolCallSweepGate === undefined
@@ -3084,5 +3111,249 @@ it.effect(
           [],
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+    }),
+);
+
+it.effect("restores revoked MCP gateway routes before mcpSignIn resumes a detached thread", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const observedSignInRoutes = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const unloads = yield* Queue.unbounded<string>();
+    const layerOAuth = Layer.succeed(
+      McpClientOAuth.McpClientOAuth,
+      McpClientOAuth.McpClientOAuth.of({
+        start: () => Effect.succeed({ authorizationUrl: "https://executor.example/authorize" }),
+        complete: () => Effect.void,
+        status: () => Effect.succeed("signedIn"),
+        accessToken: () => Effect.succeed("executor-token"),
+        holdsToken: (server) => Effect.succeed(server.name === "executor"),
+        signOut: () => Effect.void,
+      }),
+    );
+    const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
+    const serverSettingsLayer = ServerSettings.layerTest({
+      mcpGatewayEnabled: true,
+      mcpServers: {
+        executor: {
+          enabled: true,
+          transport: { type: "http", url: "https://executor.example/mcp", headers: [] },
+        },
+      },
+    });
+    const mcpGatewayRef = yield* Ref.make<McpGateway.McpGateway["Service"] | null>(null);
+    const recordRoute = (target: Ref.Ref<ReadonlyArray<boolean>>, threadId: ThreadId) =>
+      Ref.get(mcpGatewayRef).pipe(
+        Effect.flatMap((gateway) =>
+          gateway === null ? Effect.succeed(false) : gateway.routes(threadId, "executor"),
+        ),
+        Effect.flatMap((routed) => Ref.update(target, (values) => [...values, routed])),
+      );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const viewers = yield* ThreadViewers.ThreadViewers;
+      const gateway = yield* McpGateway.McpGateway;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Ref.set(mcpGatewayRef, gateway);
+
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-detached-mcp-signin",
+      });
+      const threadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-detached-mcp-signin",
+        projectId,
+      });
+      const siblingThreadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-detached-mcp-signin-sibling",
+        projectId,
+      });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: siblingThreadId, now }),
+        ],
+      });
+
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* manager.open({
+        threadId: siblingThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.resumeThread({
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: siblingThreadId,
+          providerSessionId,
+          now,
+        }),
+      });
+      yield* viewers.view(siblingThreadId);
+      assert.isTrue(yield* gateway.routes(threadId, "executor"));
+
+      // Plain detach (e.g. thread settle) revokes gateway routes while keeping the shared process live.
+      yield* manager.detach({ providerSessionId, threadId });
+      assert.isFalse(yield* gateway.routes(threadId, "executor"));
+      assert.isDefined(yield* mcpSessions.read(threadId));
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: ProviderThreadId.make("provider-thread-settled"),
+        driver: CODEX_DRIVER,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: { driver: CODEX_DRIVER, nativeId: "native-settled", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Signing in to another server on the shared process restores the thread's gateway route
+      // before the adapter can resume the unloaded thread.
+      yield* runtime.mcpSignIn!.start({ providerThread, server: "other" });
+      assert.deepEqual(yield* Ref.get(observedSignInRoutes), [true]);
+      assert.isTrue(yield* gateway.routes(threadId, "executor"));
+
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* Queue.take(unloads), "unload:native-settled");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerGateway,
+          layerTest({
+            state,
+            capabilities: CodexCapabilities,
+            serverSettingsLayer,
+            mcpGatewayLayer: layerGateway,
+            unloads,
+            mcpSignIn: {
+              start: ({ providerThread }) =>
+                recordRoute(observedSignInRoutes, providerThread.appThreadId!).pipe(
+                  Effect.as({ authorizationUrl: "https://other.example/oauth" }),
+                ),
+              complete: () => Effect.void,
+            },
+          }),
+        ),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
+it.effect(
+  "keeps a thread's live credential when a historical MCP app targets another instance",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const duringCurrentOpen = yield* Ref.make<Effect.Effect<void> | undefined>(undefined);
+      const historicalInstanceId = ProviderInstanceId.make("codex-historical");
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const owner = ThreadId.make("thread-provider-session-manager-mcp-apps-history-owner");
+        const appThread = ThreadId.make("thread-provider-session-manager-mcp-apps-history");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: owner, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: appThread, now }),
+          ],
+        });
+        const historicalSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: historicalInstanceId,
+          threadId: owner,
+        });
+        yield* manager.open({
+          threadId: owner,
+          providerSessionId: historicalSessionId,
+          modelSelection: { ...modelSelection, instanceId: historicalInstanceId },
+          runtimePolicy,
+        });
+        const historicalRuntime = Option.getOrUndefined(yield* manager.get(historicalSessionId));
+        const openHistoricalApp = historicalRuntime!.mcpApps!.listTools({
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: appThread,
+            providerSessionId: historicalSessionId,
+            now,
+            nativeThreadId: "native-mcp-apps-history",
+          }),
+          server: "datadog",
+        });
+
+        // First while the thread's current open is in flight, then once it is live.
+        yield* Ref.set(duringCurrentOpen, openHistoricalApp.pipe(Effect.asVoid, Effect.orDie));
+        const currentSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: appThread,
+        });
+        yield* manager.open({
+          threadId: appThread,
+          providerSessionId: currentSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* openHistoricalApp;
+
+        const liveConfig = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.deepEqual(yield* mcpSessions.read(appThread), liveConfig);
+        const token = liveConfig!.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.equal(
+          (yield* registry.resolve(token))?.thread.providerInstanceId,
+          modelSelection.instanceId,
+        );
+
+        // The historical session must not keep the thread attached, or it would keep the credential alive.
+        yield* manager.release({ providerSessionId: currentSessionId, reason: "manual_shutdown" });
+        assert.isUndefined(yield* registry.resolve(token));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            secondInstanceId: historicalInstanceId,
+            mcpApps: {
+              listTools: () => Effect.succeed([]),
+              callTool: () => Effect.succeed({ content: [] }),
+              readResource: () => Effect.succeed({ contents: [] }),
+            },
+            beforeOpen: () =>
+              Ref.getAndSet(duringCurrentOpen, undefined).pipe(
+                Effect.flatMap((effect) => effect ?? Effect.void),
+              ),
+          }),
+        ),
+        Effect.scoped,
+      );
     }),
 );
