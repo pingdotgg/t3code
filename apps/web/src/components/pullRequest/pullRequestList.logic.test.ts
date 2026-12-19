@@ -171,6 +171,58 @@ describe("ranking what a search found", () => {
     expect(entries.map((entry) => entry.number)).toEqual([1, 2, 3]);
   });
 
+  it("does not duplicate a searched pull request held under another environment in the baseline", () => {
+    const hosted = entry({
+      environmentId: ENV_1,
+      number: 2,
+      title: "Threads show a completed toast",
+    });
+    const otherEnvironmentCopy = entry({
+      environmentId: ENV_2,
+      number: 2,
+      title: "Threads show a completed toast",
+    });
+    const otherRepoSameNumber = entry({
+      environmentId: ENV_2,
+      repository: "pingdotgg/docs",
+      url: "https://github.com/pingdotgg/docs/pull/2",
+      number: 2,
+      title: "Document toast notifications",
+    });
+
+    const { entries, groups } = pullRequestGroups({
+      known: [hosted],
+      baseline: [otherEnvironmentCopy, otherRepoSameNumber],
+      providers: [
+        {
+          host: "github.com",
+          kind: SourceControlProviderKind.make("github"),
+          searchesOnHost: true,
+          projectCount: 1,
+          configured: true,
+          detail: null,
+        },
+      ],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "toa",
+      answeredLocally: true,
+      baselineEmpty: false,
+      held: undefined,
+      authored: undefined,
+      reviewing: undefined,
+      partitionsWanted: false,
+    });
+
+    expect(entries.map((item) => [item.environmentId, item.repository, item.number])).toEqual([
+      [ENV_1, "pingdotgg/t3code", 2],
+      [ENV_2, "pingdotgg/docs", 2],
+    ]);
+    expect(groups.flatMap((group) => group.entries)).toEqual(entries);
+  });
+
   it("matches whitespace-separated terms anywhere in a pull request", () => {
     const pr = row({ number: 42, title: "Fix bitbucket pull request commit links" });
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);

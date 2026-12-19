@@ -84,9 +84,9 @@ export function pullRequestGroups({
     );
     // Host search matches whole words, so it can miss loaded rows a partial word matches here.
     // Those follow the host's ranked answer rather than reshuffling it.
-    const listed = new Set(matched.map(pullRequestEntryKey));
+    const listed = new Set(matched.map((entry) => entry.url));
     const missed = narrowRows(baseline ?? []).filter(
-      (entry) => !listed.has(pullRequestEntryKey(entry)) && matchesPullRequestQuery(entry, text),
+      (entry) => !listed.has(entry.url) && matchesPullRequestQuery(entry, text),
     );
     return missed.length === 0 ? matched : [...matched, ...rankPullRequestMatches(missed, text)];
   })();
