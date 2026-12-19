@@ -43,11 +43,8 @@ function sendingBubbles(
           {
             id: message.id,
             text: message.text,
-            attachments: (message.attachments ?? []).map((attachment) => ({
-              id: attachment.id,
-              name: attachment.name,
-              kind: attachment.type === "image" ? ("image" as const) : ("file" as const),
-            })),
+            attachments: message.attachments ?? [],
+            ...(message.context !== undefined ? { context: message.context } : {}),
             createdAt: message.createdAt,
           },
         ],
@@ -75,6 +72,8 @@ export function BotCleanFeed({
   contentInsetEndAdjustment,
   footer,
   footerStatus,
+  onImageExpand,
+  onFileOpen,
 }: ComponentProps<typeof ThreadTimeline>) {
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -115,6 +114,8 @@ export function BotCleanFeed({
           // the end when it shrinks in one render and its viewport in the next.
           working={isWorking && awaitingRequestId === null && !awaitsAnswerOnCard}
           onPruneOptimisticMessages={ignore}
+          onExpandImage={onImageExpand}
+          onOpenFile={onFileOpen ?? ignore}
           fadeRef={fadeRef}
           onGeometryChange={ignore}
           onGeometryFrame={ignore}
