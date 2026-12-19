@@ -11855,6 +11855,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
+            if (status === "completed" && context.turnOutcomeCheck && !context.interrupted) {
+              const outcome = yield* context.turnOutcomeCheck({ stopReason: "end_turn" }).pipe(
+                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                Effect.catchCause(() => Effect.undefined),
+              );
+              if (!stillCurrent()) return;
+              if (outcome && outcome !== "completed" && outcome.failure.class === "usage_limit") {
+                yield* requireRuntimeRestart;
+                yield* terminalizeOpenForegroundTools(context, "failed");
+                if (!context.promptSettled || context.finalized || context.interrupted) return;
+                yield* finalizeTurn(context, "failed", outcome.failure, {
+                  childTurnsContinue: hasSurvivingBackgroundWork(context),
+                  threadDisposition: outcome.threadDisposition,
+                });
+                return;
+              }
+            }
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
@@ -13198,6 +13215,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 discard: true,
               });
             }
+            const previousTurn = yield* Ref.get(lastPromptedTurn);
+            const previousTurnOutcomeCheck =
+              previousTurn?.nativeThreadId === requestedSessionId
+                ? previousTurn.turnOutcomeCheck
+                : undefined;
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
@@ -13286,6 +13308,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
               yield* Ref.set(continuationRequested, false);
+              if (previousTurnOutcomeCheck !== undefined) {
+                context.turnOutcomeCheck = previousTurnOutcomeCheck;
+              }
               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
                 offered: noWakeReports.offered,
