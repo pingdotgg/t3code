@@ -140,7 +140,16 @@ function normalizeModels(
       models[MAX_MODELS - 1] = normalizedModel(currentModelId, current);
     }
   }
-  return models;
+  const byName = Map.groupBy(models, (model) => model.name);
+  if (byName.size === models.length) return models;
+  return models.map((model) => {
+    if (byName.get(model.name)!.length === 1 || model.name === model.id) return model;
+    const suffix = ` (${model.id})`;
+    const prefix = model.name
+      .slice(0, MAX_NAME_LENGTH - suffix.length)
+      .replace(/[\uD800-\uDBFF]$/u, "");
+    return { ...model, name: prefix.trimEnd() + suffix };
+  });
 }
 
 export interface AcpRegistryAuthSpawnContext {
