@@ -315,7 +315,8 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
-  isRead: () => boolean,
+  /** False once a reader opened the thread or the environment was removed. */
+  mayWrite: Effect.Effect<boolean>,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -334,12 +335,16 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
-  // A reader that opened meanwhile owns the saved copy.
-  if (result._tag !== "present" || result.history === undefined || isRead()) return;
+  if (result._tag !== "present" || result.history === undefined || !(yield* mayWrite)) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  const environmentId = supervisor.target.environmentId;
+  // A reader that opened and closed during the fetch may have saved a newer copy.
+  const saved = yield* services.cache.loadThread(environmentId, threadId);
+  if (Option.exists(saved, (value) => value.snapshotSequence >= result.snapshot.snapshotSequence))
+    return;
   yield* services.cache.saveThread(
-    supervisor.target.environmentId,
+    environmentId,
     snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
   );
 });
@@ -2083,13 +2088,15 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
-      const isRead = () => activeStateKeys.has(key);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || isRead()) return;
+      if (Option.isNone(historyController) || activeStateKeys.has(key)) return;
+      const mayWrite = SubscriptionRef.get(registry.entries).pipe(
+        Effect.map((entries) => entries.has(ref.environmentId) && !activeStateKeys.has(key)),
+      );
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, isRead, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, mayWrite, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
           Effect.catch((error) =>

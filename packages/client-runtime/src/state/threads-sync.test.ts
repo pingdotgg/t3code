@@ -317,10 +317,12 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         range,
       ),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
-    saveLatestPage: (isRead: () => boolean) =>
-      saveLatestThreadPage(THREAD_ID, isRead, { cache, snapshotLoader, historyGap: false }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      ),
+    saveLatestPage: (mayWrite = true) =>
+      saveLatestThreadPage(THREAD_ID, Effect.succeed(mayWrite), {
+        cache,
+        snapshotLoader,
+        historyGap: false,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
     inputs,
     observed,
     latest,
@@ -2208,7 +2210,7 @@ describe("EnvironmentThreads", () => {
       const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
       yield* awaitSubscriptionCount(harness, 1);
 
-      yield* harness.saveLatestPage(() => false);
+      yield* harness.saveLatestPage();
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
       const saved = yield* Ref.get(harness.savedThreads);
       expect(saved.at(-1)).toMatchObject({
@@ -2218,15 +2220,29 @@ describe("EnvironmentThreads", () => {
         projection: { thread: { title: "Latest page" } },
       });
 
-      // A reader that opened during the fetch owns the saved copy.
-      yield* harness.saveLatestPage(() => true);
+      // A reader that opened during the fetch, or a removed environment, writes nothing.
+      yield* harness.saveLatestPage(false);
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(saved.length);
+
+      // A newer copy saved by a reader that came and went during the fetch stays.
+      const newer = yield* makeHarness({
+        httpSnapshot: { ...latestPage, snapshot: { ...latestPage.snapshot, snapshotSequence: 1 } },
+        socketSnapshots: true,
+        cached: BASE_PROJECTION,
+      });
+      yield* awaitSubscriptionCount(newer, 1);
+      const loadsBefore = yield* Ref.get(newer.loaderCalls);
+      yield* newer.saveLatestPage();
+      expect(yield* Ref.get(newer.loaderCalls)).toBe(loadsBefore + 1);
+      expect(
+        (yield* Ref.get(newer.savedThreads)).some((thread) => thread.snapshotSequence === 1),
+      ).toBe(false);
 
       // A server that does not page snapshots would answer with the whole thread.
       const unpaged = yield* makeHarness({ httpSnapshot: latestPage, completionMarker: true });
       yield* awaitSubscriptionCount(unpaged, 1);
       const loads = yield* Ref.get(unpaged.loaderCalls);
-      yield* unpaged.saveLatestPage(() => false);
+      yield* unpaged.saveLatestPage();
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(loads);
     }),
   );
