@@ -218,11 +218,11 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {variant === "summary" &&
-        checksState === "pending" &&
+        {checksState === "pending" &&
         !stale &&
         checks !== undefined &&
-        !checks.some((check) => check.status === "action-required") ? (
+        !checks.some((check) => check.status === "action-required") &&
+        (variant === "summary" || areChecksOnlyWaiting(checks)) ? (
           <PullRequestCheckStatusIcon status="pending" waiting={areChecksOnlyWaiting(checks)} />
         ) : (
           <presentation.Icon
