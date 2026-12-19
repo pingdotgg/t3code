@@ -307,9 +307,11 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
+    /** `markdownHtmlTags(content)`, when the caller already has it. */
+    readonly tags?: readonly RegExpExecArray[];
   } = {},
 ): string {
-  const tags = markdownHtmlTags(content);
+  const tags = options.tags ?? markdownHtmlTags(content);
   const anchors =
     options.anchors ??
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
@@ -410,10 +412,14 @@ export function markdownWithHtml(markdown: string): string {
       node.type === "blockquote" ||
       node.type === "listItem"
     );
+    const childTags = new Map<MarkdownNode, RegExpExecArray[]>();
     const siblingTags = phrasing
-      ? children.flatMap((child) =>
-          child.type === "html" ? markdownHtmlTags(child.value).map((tag) => tag[0]) : [],
-        )
+      ? children.flatMap((child) => {
+          if (child.type !== "html") return [];
+          const tags = markdownHtmlTags(child.value);
+          childTags.set(child, tags);
+          return tags.map((tag) => tag[0]);
+        })
       : [];
     const anchors = phrasing
       ? anchorMarkdown(siblingTags.filter((tag) => ANCHOR_TAG.test(tag)))
@@ -439,7 +445,13 @@ export function markdownWithHtml(markdown: string): string {
         continue;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
-      const content = markdownHtmlContent(child.value, { anchors, ruby, inTableCell, following });
+      const content = markdownHtmlContent(child.value, {
+        anchors,
+        ruby,
+        inTableCell,
+        following,
+        tags: childTags.get(child),
+      });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
