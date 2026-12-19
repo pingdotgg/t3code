@@ -616,6 +616,8 @@ describe("DocumentText", () => {
         [square("[a+b]"), "[a+b]^2"],
         [square("(a)+(b)"), "((a)+(b))^2"],
         [square("[0,1)"), "([0,1))^2"],
+        [square("(x∈[0,1))"), "(x∈[0,1))^2"],
+        [derivative(mathRun("[0,1)∪(2,3]")), "([0,1)∪(2,3])′"],
         [derivative(mathRun("{x|x∈[0,1)}")), "{x|x∈[0,1)}′"],
         [
           `<eq:sSub><eq:e><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:endChr eq:val="]"/></eq:dPr><eq:e>${mathRun("a+b")}</eq:e></eq:d></eq:e><eq:sub>${mathRun("i")}</eq:sub></eq:sSub>`,
@@ -1023,6 +1025,7 @@ describe("DocumentText", () => {
               '<msub><mrow><mo stretchy="true" form="prefix">[</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">]</mo></mrow><mi>i</mi></msub><mo>,</mo>' +
               "<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
               "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>∪</mo><mo>(</mo><mn>2</mn><mo>,</mo><mn>3</mn><mo>]</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
               "<msup><mrow><mo>{</mo><mi>x</mi><mo>|</mo><mi>x</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>}</mo></mrow><mo>′</mo></msup></math>.</p>" +
               "</body></html>",
             "OEBPS/a.xhtml":
@@ -1061,7 +1064,7 @@ describe("DocumentText", () => {
             "Terms: x_i^2+x_(i^2).",
             "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
             "Fenced: 2(3+4),[0;1),(x+1)^2 vs 23+4.",
-            "Stretchy: (a+b)^2,[a+b]_i,((a)+(b))^2,([0,1))^2,{x|x∈[0,1)}′.",
+            "Stretchy: (a+b)^2,[a+b]_i,((a)+(b))^2,([0,1))^2,([0,1)∪(2,3])^2,{x|x∈[0,1)}′.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
             '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
