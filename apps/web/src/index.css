@@ -2978,6 +2978,35 @@ html[data-floating-bot-window="true"] body {
   padding-block: 0.25rem 0.625rem;
 }
 
+/* The floating feed's scrollbar is the app's 6px one, shown on hover. Its track runs from below
+   the box outline's 30px corner to the top of the dock the bubbles scroll behind. Unlayered like
+   the app's scrollbar rules. Firefox has no ::-webkit-scrollbar, so it gets the thin standard
+   one, also shown on hover. */
+.floating-bot-feed:not([data-pane])::-webkit-scrollbar-track {
+  margin-top: 30px;
+  margin-bottom: calc(var(--floating-bot-feed-overscan) + var(--floating-bot-feed-dock-inset));
+}
+
+.floating-bot-feed:not([data-pane])::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+.floating-bot-feed:not([data-pane], :hover)::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+@supports (-moz-appearance: none) {
+  .floating-bot-feed:not([data-pane]) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .floating-bot-feed:not([data-pane]):hover {
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
+  }
+}
+
 @layer components {
   /* Individual Air-Float Liquid Glass islands (bubbles, pending card, dock). */
   .floating-bot-glass-island {
@@ -3178,16 +3207,17 @@ html[data-floating-bot-window="true"] body {
 
   /*
    * The feed's box overscans its visible edges, so a bubble's shadow fades out there instead of
-   * being cut. FloatingBotFeed moves the four stops as it scrolls; the native glass gets the same.
+   * being cut, except where the scrollbar fills the right overscan. FloatingBotFeed moves the four
+   * stops as it scrolls; the native glass gets the same.
    */
   .floating-bot-feed {
     --floating-bot-feed-overscan: 6px;
     margin: calc(var(--floating-bot-feed-overscan) * -1) -16px;
     padding: var(--floating-bot-feed-overscan) 16px;
-    /* The scrollbar takes its width from the right overscan, never from the bubbles' column. */
-    padding-right: max(0px, calc(16px - var(--floating-bot-feed-scrollbar, 0px)));
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
+    /* The right overscan ends at the box outline, 6px out. The scrollbar takes its width from it,
+       never from the bubbles' column. */
+    margin-right: -6px;
+    padding-right: max(0px, calc(6px - var(--floating-bot-feed-scrollbar, 0px)));
     --floating-bot-feed-mask: linear-gradient(
       to bottom,
       transparent
@@ -3202,10 +3232,6 @@ html[data-floating-bot-window="true"] body {
     );
     -webkit-mask-image: var(--floating-bot-feed-mask);
     mask-image: var(--floating-bot-feed-mask);
-  }
-
-  .floating-bot-feed:hover {
-    scrollbar-color: var(--app-scrollbar-thumb) transparent;
   }
 
   /*
@@ -3239,8 +3265,6 @@ html[data-floating-bot-window="true"] body {
     margin: 0;
     padding: 0;
     scrollbar-gutter: stable both-edges;
-    scrollbar-width: auto;
-    scrollbar-color: auto;
   }
 
   /*
