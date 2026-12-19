@@ -203,6 +203,7 @@ import {
   findNewTaskDraftKeys,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  mergeComposerDraftContent,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
@@ -1671,6 +1672,47 @@ describe("mobile composer drafts", () => {
       [draftKey]: { ...merged[draftKey]!, text: "User edited the imported context" },
     };
     expect(mergeComposerDraftContentState(edited, draftKey, content)).toBe(edited);
+  });
+
+  it("keeps one copy of an image shared twice under new ids and file names", async () => {
+    const draftKey = "new-task:environment-1:project-1";
+    const sharedImage = (shareId: string) => ({
+      id: `${shareId}-image-0`,
+      type: "image" as const,
+      name: "IMG_4477.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${shareId}-IMG_4477.jpg`,
+      previewUri: `file:///documents/t3-composer-attachments/${shareId}-IMG_4477.jpg`,
+      contentDigest: "sha256:abc",
+    });
+
+    const first = mergeComposerDraftContentState({}, draftKey, {
+      text: "",
+      attachments: [sharedImage("share-1")],
+      sourceShareId: "share-1",
+    });
+    const second = mergeComposerDraftContentState(first, draftKey, {
+      text: "",
+      attachments: [sharedImage("share-2")],
+      sourceShareId: "share-2",
+    });
+
+    expect(second[draftKey]?.attachments).toEqual([sharedImage("share-1")]);
+    expect(second[draftKey]?.importedShareIds).toEqual(["share-1", "share-2"]);
+
+    await mergeComposerDraftContent(draftKey, {
+      text: "",
+      attachments: [sharedImage("share-1")],
+      sourceShareId: "share-1",
+    });
+    const { skippedAttachmentCount } = await mergeComposerDraftContent(draftKey, {
+      text: "",
+      attachments: [sharedImage("share-2")],
+      sourceShareId: "share-2",
+    });
+    expect(skippedAttachmentCount).toBe(0);
+    expect(getComposerDraftSnapshot(draftKey).attachments).toHaveLength(1);
   });
 
   it("lets a shared file through the send check", async () => {

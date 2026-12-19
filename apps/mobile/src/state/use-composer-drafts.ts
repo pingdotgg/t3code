@@ -1933,11 +1933,17 @@ export function mergeComposerDraftContentState(
     return current;
   }
   const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
+  const seen = [...existing.attachments];
   const incomingAttachments = content.attachments.filter((attachment) => {
     if (attachmentIds.has(attachment.id)) {
       return false;
     }
+    // Each share gets a new id, so a repeated share is recognised by its content.
+    if (content.sourceShareId && seen.some((other) => isSameAttachment(other, attachment))) {
+      return false;
+    }
     attachmentIds.add(attachment.id);
+    seen.push(attachment);
     return true;
   });
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
@@ -1994,12 +2000,16 @@ export async function mergeComposerDraftContent(
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
-  const nextAttachmentIds = new Set(
-    normalizeDraft(next[draftKey]).attachments.map((attachment) => attachment.id),
-  );
+  const nextAttachments = normalizeDraft(next[draftKey]).attachments;
+  const nextAttachmentIds = new Set(nextAttachments.map((attachment) => attachment.id));
   const skippedAttachmentCount = content.attachments.filter(
     (attachment) =>
-      !currentAttachmentIds.has(attachment.id) && !nextAttachmentIds.has(attachment.id),
+      !currentAttachmentIds.has(attachment.id) &&
+      !nextAttachmentIds.has(attachment.id) &&
+      !(
+        content.sourceShareId &&
+        nextAttachments.some((other) => isSameAttachment(other, attachment))
+      ),
   ).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
