@@ -3967,6 +3967,10 @@ const layerWsRpc = (
             ),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+          [WS_METHODS.workflowsStart]: (input) =>
+            workflows
+              .start(input.workflow, input.input ?? {}, { idempotencyKey: input.idempotencyKey })
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>
             workflows
               .cancel(input.runId, input.reason)

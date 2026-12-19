@@ -37,6 +37,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { BotsProjectLinks } from "../bots/BotsProjectLinks";
 import { WorkflowsLabsSection } from "../../fork/WorkflowsLabsSection";
+import { WorkflowStartSection } from "../../fork/WorkflowStartSection";
 import { useProjects } from "../../state/entities";
 
 const TABS = [
@@ -355,6 +356,12 @@ export function WorkflowsScreen() {
           ))}
         </>
       )}
+      <WorkflowStartSection
+        targets={sections.flatMap(({ environment, snapshot }) =>
+          snapshot === null ? [] : [{ ...environment, workflows: snapshot.workflows }],
+        )}
+        showServerNames={environments.length > 1}
+      />
       <WorkflowsLabsSection onlyWhenOff />
       <BotsProjectLinks projects={projects} />
     </ScreenScrollView>

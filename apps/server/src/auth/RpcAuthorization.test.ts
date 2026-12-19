@@ -113,6 +113,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.workflowsAnswer,
       WS_METHODS.workflowsResume,
       WS_METHODS.workflowsCancel,
+      WS_METHODS.workflowsStart,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }

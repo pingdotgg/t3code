@@ -72,6 +72,7 @@ import {
 } from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
+import { StartWorkflowRun } from "./StartWorkflowRun";
 import {
   workflowInboxLinks,
   workflowInboxNext,
@@ -1235,6 +1236,13 @@ export function WorkflowInbox({
                 </Select>
               </>
             )}
+            {allRuns && snapshot !== undefined ? (
+              <StartWorkflowRun
+                environmentId={environmentId}
+                workflows={snapshot.workflows}
+                onStarted={onOpenRun}
+              />
+            ) : null}
           </div>
           {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
               the whole pane, clipped at its edges. */}
