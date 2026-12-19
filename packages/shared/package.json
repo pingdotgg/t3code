@@ -654,6 +654,10 @@
       "types": "./src/markdownListIndentation.ts",
       "import": "./src/markdownListIndentation.ts"
     },
+    "./markdownHtmlComments": {
+      "types": "./src/markdownHtmlComments.ts",
+      "import": "./src/markdownHtmlComments.ts"
+    },
     "./proposedPlanText": {
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"

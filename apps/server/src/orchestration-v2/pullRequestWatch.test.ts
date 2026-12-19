@@ -772,6 +772,21 @@ describe("evaluatePullRequestWatch", () => {
       "Use \\` here. <!-- internal:\n`draft`\n-->",
       "Use \\` here.",
     ],
+    [
+      "a hidden comment indented under a list item",
+      "1. Review this.\n\n    <!-- internal: draft -->",
+      "1. Review this.",
+    ],
+    [
+      "a stray backtick in one list item before a comment in the next",
+      "- keep the `--force flag\n- drop it <!-- internal: `y` -->",
+      "- keep the `--force flag - drop it",
+    ],
+    [
+      "a long hidden comment that outruns the part of the body that is read",
+      `Shown. <!-- ${"internal ".repeat(1000)} -->`,
+      "Shown.",
+    ],
   ])("quotes a remark's prose without its HTML tags and comments: %s", (_name, body, quoted) => {
     const report = evaluatePullRequestWatch(watch(), detail(), [
       remark("reviewer", "2026-10-02T12:06:00Z", body),

@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { withoutHiddenHtmlComments } from "@t3tools/shared/markdownHtmlComments";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -13,6 +14,7 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
+const SNIPPET_SOURCE_LENGTH = 8000;
 
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
@@ -352,127 +354,66 @@ function withoutTags(prose: string): string {
   return text + prose.slice(from);
 }
 
-const INDENTED_CODE = /^(?: {4}| {0,3}\t)\s*\S/;
-
-function fenceOpener(line: string): string | undefined {
-  const opener = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
-  if (opener?.[1] === undefined) return undefined;
-  return opener[1].startsWith("`") && opener[2]?.includes("`") ? undefined : opener[1];
-}
-
-// Where the code span opened by `ticks` backticks ends in `text`, the paragraph after the opener.
-function codeSpanEnd(text: string, ticks: number): number | undefined {
-  for (const run of text.matchAll(/`+/g)) {
-    if (run[0].length === ticks) return run.index + ticks;
-  }
-  return undefined;
-}
-
-// The first backtick run or `<!--` in `line`. A backslash-escaped backtick opens no code span.
-function proseOpener(line: string): RegExpExecArray | undefined {
-  for (const match of line.matchAll(/\\[\\`]|`+|<!--/g)) {
-    if (!match[0].startsWith("\\")) return match;
-  }
-  return undefined;
-}
-
-// Drops HTML comments and tags from Markdown prose. Fenced and indented code blocks pass through
-// untouched, and a code span keeps the comment it quotes.
+// Drops HTML tags from Markdown prose. Fenced and indented code blocks pass through untouched.
 function withoutMarkup(body: string): string {
-  const lastCommentCloser = body.lastIndexOf("-->");
-  const lineEnd = (from: number) => {
-    const newline = body.indexOf("\n", from);
-    return newline === -1 ? body.length : newline;
-  };
-  // A code span stops at a blank line or a block that interrupts the paragraph.
-  const paragraphEnd = (from: number) => {
-    let end = from;
-    while (end < body.length) {
-      const next = lineEnd(end + 1);
-      const line = body.slice(end + 1, next);
-      if (line.trim() === "" || fenceOpener(line) !== undefined || /^ {0,3}<!--/.test(line)) break;
-      end = next;
-    }
-    return end;
-  };
   const parts: Array<string> = [];
-  let prose = "";
+  let prose: Array<string> = [];
   let fence: string | undefined;
   let afterText = false;
-  let lineHasText = false;
-  let paragraph = -1;
   const code = (line: string) => {
-    if (prose.length > 0) parts.push(withoutTags(prose));
-    prose = "";
+    if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
+    prose = [];
     parts.push(line);
     afterText = false;
   };
-  let at = 0;
-  while (at < body.length) {
-    const end = lineEnd(at);
-    const line = body.slice(at, end);
-    // A comment or code span that ends mid-line leaves `at` there: no block starts in the rest.
-    if (at === 0 || body.charAt(at - 1) === "\n") {
-      if (fence !== undefined) {
-        const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
-        if (
-          closer !== undefined &&
-          closer.charAt(0) === fence.charAt(0) &&
-          closer.length >= fence.length
-        ) {
-          fence = undefined;
-        }
-        code(line);
-        at = end + 1;
-        continue;
+  for (const line of body.split("\n")) {
+    if (fence !== undefined) {
+      const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
+      if (
+        closer !== undefined &&
+        closer.charAt(0) === fence.charAt(0) &&
+        closer.length >= fence.length
+      ) {
+        fence = undefined;
       }
-      fence = fenceOpener(line);
+      code(line);
+      continue;
+    }
+    const opener = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
+    if (opener?.[1] !== undefined && !(opener[1].startsWith("`") && opener[2]?.includes("`"))) {
+      fence = opener[1];
+      code(line);
+    } else if (!afterText && /^(?: {4}| {0,3}\t)\s*\S/.test(line)) {
       // Indented code needs a blank line before it; after text the indent is a continuation.
-      if (fence !== undefined || (!afterText && INDENTED_CODE.test(line))) {
-        code(line);
-        at = end + 1;
-        continue;
-      }
+      code(line);
+    } else {
+      prose.push(line);
+      afterText = line.trim() !== "";
     }
-    // Whichever opens first owns the text up to its closer: a comment hides a backtick, and a
-    // code span keeps a comment literal.
-    const opener = proseOpener(line);
-    let text = `${line}\n`;
-    let next = end + 1;
-    if (opener !== undefined) {
-      const start = at + opener.index;
-      next = start + opener[0].length;
-      text = body.slice(at, next);
-      if (opener[0] !== "<!--") {
-        if (paragraph < end) paragraph = paragraphEnd(end);
-        const length = codeSpanEnd(body.slice(next, paragraph), opener[0].length);
-        if (length !== undefined) {
-          next += length;
-          text = body.slice(at, next);
-        }
-      } else if (next <= lastCommentCloser) {
-        next = body.indexOf("-->", next) + 3;
-        text = `${body.slice(at, start)} `;
-      }
-    }
-    prose += text;
-    lineHasText ||= text.trim() !== "";
-    if (opener === undefined) {
-      afterText = lineHasText;
-      lineHasText = false;
-    }
-    at = next;
   }
-  if (prose.length > 0) parts.push(withoutTags(prose));
+  if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
   return parts.join("\n");
 }
 
+// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+const endsMidEmoji = (text: string, length: number) => {
+  const last = text.charCodeAt(length - 1);
+  return last >= 0xd800 && last <= 0xdbff;
+};
+
+// The quote needs only the start of a body, and parsing Markdown costs about 4ms per kilobyte.
+// The closer ends a hidden comment the cut fell inside; unused, it is still the last thing there.
+function snippetSource(body: string): string {
+  if (body.length <= SNIPPET_SOURCE_LENGTH) return withoutHiddenHtmlComments(body);
+  const length = SNIPPET_SOURCE_LENGTH - (endsMidEmoji(body, SNIPPET_SOURCE_LENGTH) ? 1 : 0);
+  const shown = withoutHiddenHtmlComments(`${body.slice(0, length)}-->`);
+  return shown.endsWith("-->") ? shown.slice(0, -3) : shown;
+}
+
 function snippet(body: string): string {
-  const text = withoutMarkup(body).replaceAll(/\s+/g, " ").trim();
+  const text = withoutMarkup(snippetSource(body)).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
+  const end = SNIPPET_LENGTH - (endsMidEmoji(text, SNIPPET_LENGTH - 3) ? 4 : 3);
   return `${text.slice(0, end)}...`;
 }
 
