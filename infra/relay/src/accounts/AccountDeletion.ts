@@ -18,6 +18,9 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as RelayConfiguration from "../Config.ts";
 import { RELAY_DPOP_ACCESS_TOKEN_TTL } from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
+import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
+import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
@@ -105,9 +108,15 @@ const make = Effect.gen(function* () {
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
-  // unlinkEnvironmentRecord reads these from context; capture them once for the service.
-  const unlinkContext =
-    yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
+  // unlinkEnvironmentRecord reads these from context. Pick only the domain services so
+  // re-providing them keeps the calling event's Scope instead of the construction scope.
+  const unlinkContext = Context.pick(
+    EnvironmentLinks.EnvironmentLinks,
+    ManagedEndpointProvider.ManagedEndpointProvider,
+    RelayDb.RelayTransactions,
+    EnvironmentCredentials.EnvironmentCredentials,
+    HookInbox.HookInbox,
+  )(yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>());
 
   const deleteAccount = Effect.fn("relay.account_deletion.delete_account")(function* (input: {
     readonly userId: string;
