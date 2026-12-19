@@ -10,6 +10,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import packageJson from "../../package.json" with { type: "json" };
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
@@ -189,6 +191,32 @@ const updateRemaining = Command.make("update-remaining", {
   Command.provide(DesktopUpdateMarker.layer),
 );
 
+const decodeRecordedHostname = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ hostname: Schema.String })),
+);
+
+/** Prints the other machine whose server wrote this runtime record, or nothing. */
+const ownerHost = Command.make("owner-host", {
+  runtimeFile: Argument.String("runtime-file"),
+}).pipe(
+  Command.withHandler(({ runtimeFile }) =>
+    Effect.gen(function* () {
+      const runtimeJson = NodeFS.existsSync(runtimeFile)
+        ? NodeFS.readFileSync(runtimeFile, "utf8")
+        : "";
+      const localHostname = yield* HostProcess.Hostname;
+      const recorded = decodeRecordedHostname(runtimeJson);
+      if (
+        Option.isSome(recorded) &&
+        recorded.value.hostname &&
+        recorded.value.hostname !== localHostname
+      ) {
+        process.stdout.write(recorded.value.hostname);
+      }
+    }),
+  ),
+);
+
 /** Exits 0 while a server holds this home or a boot service is about to start one. */
 const homeOwned = Command.make("home-owned", {
   baseDir: Argument.String("base-dir"),
@@ -211,5 +239,6 @@ export const sshHelperCommand = Command.make("__ssh-helper").pipe(
     updateRemaining,
     homeOwned,
     keepServer,
+    ownerHost,
   ]),
 );

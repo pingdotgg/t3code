@@ -914,6 +914,23 @@ try {
 }
 NODE
 }
+# On a shared $HOME the runtime record can name a server on another machine.
+other_owner_host() {
+  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper owner-host "$DEFAULT_RUNTIME_FILE"
+    return
+  fi
+  node - "$DEFAULT_RUNTIME_FILE" <<'NODE'
+const fs = require("node:fs");
+const os = require("node:os");
+try {
+  const { hostname } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  if (typeof hostname === "string" && hostname && hostname !== os.hostname()) {
+    process.stdout.write(hostname);
+  }
+} catch {}
+NODE
+}
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
@@ -1124,6 +1141,11 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
+  OTHER_OWNER_HOST="$(other_owner_host 2>/dev/null || true)"
+  if [ -n "$OTHER_OWNER_HOST" ]; then
+    printf 'The T3 server holding %s runs on %s, which shares this home directory, so no server was started here. Connect to %s instead, or make %s a symlink to a directory that is not shared so each machine has its own T3 home.\n' "$DEFAULT_SERVER_HOME" "$OTHER_OWNER_HOST" "$OTHER_OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
+    exit 1
+  fi
   if [ "$OWNER_WAITED" -ge @@T3_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
     printf 'A T3 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1

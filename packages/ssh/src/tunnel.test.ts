@@ -1555,6 +1555,21 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  // regression: #60344 a shared $HOME's owner on another machine never answers here.
+  it.effect("fails at once naming the other machine whose server holds a shared home", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        otherMachineServer: "host-a",
+        allowFailure: true,
+      });
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, "runs on host-a");
+      assert.equal(result.now, 0);
+      assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
   it.effect("reuses a recorded managed server without runtime metadata or an update wait", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {

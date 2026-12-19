@@ -86,6 +86,8 @@ export function runLauncher(
     readonly psWithoutPid?: boolean;
     // A boot service between two servers holds the home with no runtime record yet.
     readonly serviceServing?: boolean;
+    // A server on another machine sharing $HOME holds the home and wrote its runtime record.
+    readonly otherMachineServer?: string;
     readonly allowFailure?: boolean;
     // The desktop publishes runtime and removes the marker right after the first runtime read.
     readonly publishAfterFirstRuntimeRead?: boolean;
@@ -130,6 +132,8 @@ Date.now = () => Number(fs.readFileSync(process.env.HOME + '/clock', 'utf8'));
       `
 case "\${2:-}" in
   */server-runtime.json)
+    # The other machine's PID is not alive here.
+    [ -z "$TEST_OTHER_MACHINE" ] || exit 1
     # A started server publishes its runtime record, which the launch waits for.
     # The fake nohup runs in the background, so wait for it instead of racing it.
     if [ -e "$HOME/picked-port" ]; then
@@ -245,7 +249,7 @@ if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
-  home-owned) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
+  home-owned | owner-host) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
   runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
   *) exit 1 ;;
 esac
@@ -255,6 +259,23 @@ esac
     }
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
+      : undefined;
+    if (options.otherMachineServer) {
+      const userdata = NodePath.join(home, ".t3/userdata");
+      NodeFS.mkdirSync(userdata, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(userdata, "server-runtime.json"),
+        JSON.stringify({
+          version: 1,
+          pid: 4_194_305,
+          hostname: options.otherMachineServer,
+          port: 4888,
+          origin: "http://127.0.0.1:4888",
+        }),
+      );
+    }
+    using _owner = options.otherMachineServer
+      ? holdLock(NodePath.join(home, ".t3/userdata/server-owner.sqlite"))
       : undefined;
     const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
       input: `kill() {
@@ -280,6 +301,7 @@ ${script}`,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
+        TEST_OTHER_MACHINE: options.otherMachineServer ?? "",
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
