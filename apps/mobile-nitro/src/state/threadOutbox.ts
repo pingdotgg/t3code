@@ -514,7 +514,15 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   const chat = readOutbox().find((entry) => entry.messageId === messageId);
   if (chat === undefined) return true;
   attempts.delete(messageId);
-  await replaceChat(messageId, () => null);
+  try {
+    await replaceChat(messageId, () => null);
+  } catch (error) {
+    // The saved file still holds the chat and would send it on the next start, so keep it listed.
+    if (!readOutbox().some((entry) => entry.messageId === messageId)) {
+      publishOutbox([...readOutbox(), chat]);
+    }
+    throw error;
+  }
   discardAttachmentFiles(chat.attachments);
   return true;
 }

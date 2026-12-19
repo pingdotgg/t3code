@@ -41,7 +41,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments } from "./reviewComments.ts";
+import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
@@ -168,6 +168,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
       () => true,
       () => false,
     ),
+    waitForReviewCommentsLoaded(),
   ]);
   if (!draftsReady && !appAtomRegistry.get(composerDraftsReadyAtom)) {
     if (!waitingForDrafts) {
