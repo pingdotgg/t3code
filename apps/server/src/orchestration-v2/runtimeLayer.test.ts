@@ -15473,6 +15473,19 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         commandId: CommandId.make("promotion-moves-sibling-archive"),
         threadId: siblingId,
       });
+      const sideId = ThreadId.make("promotion-moves-side");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("promotion-moves-side"),
+        sourceThreadId: threadId,
+        targetThreadId: sideId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const refused = yield* promotion.promote({ threadId: sideId }).pipe(Effect.flip);
+      assert.equal(refused.message, "Side chats cannot change projects.");
 
       const { projectId } = yield* promotion.promote({ threadId });
 
@@ -15485,6 +15498,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.isNull(shell?.worktreePath);
       }
       assert.equal((yield* shellOf(otherId))?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.projectId, projectId);
       assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
