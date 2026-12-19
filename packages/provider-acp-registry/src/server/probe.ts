@@ -1,7 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
-  ACP_REGISTRY_PROBE_MAX_MODELS,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -122,27 +121,14 @@ function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegis
 
 function normalizeModels(
   candidates: ReadonlyArray<AcpRegistryProbeModel>,
-  currentModelId: string | null,
 ): ReadonlyArray<AcpRegistryProbeModel> {
   const seen = new Set<string>();
   const models: Array<AcpRegistryProbeModel> = [];
   for (const candidate of candidates) {
-    if (models.length === ACP_REGISTRY_PROBE_MAX_MODELS) break;
     const id = boundedOpaqueValue(candidate.id, MAX_ID_LENGTH);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
     models.push(normalizedModel(id, candidate));
-  }
-  // Keep the running model visible even when its advertised position exceeds the cap.
-  if (
-    currentModelId !== null &&
-    models.length === ACP_REGISTRY_PROBE_MAX_MODELS &&
-    !seen.has(currentModelId)
-  ) {
-    const current = candidates.find((candidate) => candidate.id === currentModelId);
-    if (current !== undefined) {
-      models[ACP_REGISTRY_PROBE_MAX_MODELS - 1] = normalizedModel(currentModelId, current);
-    }
   }
   return models;
 }
@@ -265,7 +251,7 @@ export function normalizeAcpRegistryLiveConfiguration(
   const effortOption =
     configOptions.find((option) => option.category === "thought_level") ??
     configOptions.find(isAcpThoughtLevelOption);
-  const models = normalizeModels(candidates, boundedCurrentModelId).map((model) => {
+  const models = normalizeModels(candidates).map((model) => {
     const reasoningEffort = advertisedReasoningEffort(
       effortOption,
       modelState?.availableModels.find((info) => info.modelId === model.id)?._meta,

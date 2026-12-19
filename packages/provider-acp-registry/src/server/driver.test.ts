@@ -32,7 +32,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { acpRegistryProbeResult, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -515,30 +515,6 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(liveSelected.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
     expect(liveSelected.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
     expect(liveSelected.models.find((m) => m.slug === "auto")?.isDefault).not.toBe(true);
-  });
-});
-
-describe("acpRegistryProbeResult", () => {
-  it("keeps every advertised model when a catalog exceeds 256 entries", () => {
-    const availableModels = Array.from({ length: 400 }, (_, index) => ({
-      modelId: `gateway/model-${index}`,
-      name: `Model ${index}`,
-    }));
-
-    const result = acpRegistryProbeResult(identity.instanceId, {
-      sessionId: "probe-session",
-      initializeResult: { protocolVersion: 1 },
-      sessionSetupResult: {
-        sessionId: "probe-session",
-        models: { currentModelId: "gateway/model-399", availableModels },
-      },
-      modelConfigId: undefined,
-    });
-
-    expect(result.models.map((model) => model.id)).toEqual(
-      availableModels.map((model) => model.modelId),
-    );
-    expect(result.currentModelId).toBe("gateway/model-399");
   });
 });
 

@@ -112,8 +112,6 @@ export const AcpRegistryManagedBinaryUninstallResult = Schema.Struct({
 export type AcpRegistryManagedBinaryUninstallResult =
   typeof AcpRegistryManagedBinaryUninstallResult.Type;
 
-// Some agents resell gateway catalogs of several hundred models.
-export const ACP_REGISTRY_PROBE_MAX_MODELS = 1_024;
 const AcpRegistryProbeText = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 const AcpRegistryProbeDescription = Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_024)));
 
@@ -299,9 +297,7 @@ export const AcpRegistryProbeResult = Schema.Struct({
   icon: Schema.NullOr(AcpRegistryUrl),
   agentVersion: Schema.optionalKey(AcpRegistryProbeText),
   authMethods: Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
-  models: Schema.Array(AcpRegistryProbeModel).check(
-    Schema.isMaxLength(ACP_REGISTRY_PROBE_MAX_MODELS),
-  ),
+  models: Schema.Array(AcpRegistryProbeModel),
   currentModelId: Schema.NullOr(AcpRegistryProbeText),
   configOptions: Schema.Array(ProviderOptionDescriptor).check(Schema.isMaxLength(16)),
   // configOptions ids that describe only the current model (ACP thought_level / model_config).
