@@ -39,7 +39,7 @@ export function isDesktopAssetDownloadUrl(url: string): boolean {
   );
 }
 
-export function desktopAssetDownloadFileName(fileName: string): string {
+function desktopAssetDownloadFileName(fileName: string): string {
   const base = fileName.split(/[\\/]/).at(-1)?.trim() ?? "";
   return base === "" || base === "." || base === ".." ? "download" : base;
 }

@@ -365,14 +365,13 @@ export function AttachmentFilePreview(props: {
     void settlePromise(async () => {
       if (!props.file && props.asset && window.desktopBridge?.downloadAsset) {
         const target = await prepareDownload();
-        if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
+        if (!target || !downloadResource) {
+          throw new Error(gt`Reconnect to the environment and try again.`);
+        }
         await window.desktopBridge.downloadAsset({
           url: target,
           fileName: props.name,
-          dedupeKey: desktopAssetDownloadDedupeKey(
-            props.asset.environmentId,
-            downloadResource ?? { attachmentId: attachmentId ?? props.name },
-          ),
+          dedupeKey: desktopAssetDownloadDedupeKey(props.asset.environmentId, downloadResource),
         });
         return;
       }

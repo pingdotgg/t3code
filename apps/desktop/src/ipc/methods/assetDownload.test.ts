@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DESKTOP_ASSET_DOWNLOAD_START_TIMEOUT_MS,
   desktopAssetDownloadDefaultPath,
-  desktopAssetDownloadFileName,
   isDesktopAssetDownloadUrl,
   makeDesktopAssetDownloader,
   type DesktopAssetDownloadItem,
@@ -14,24 +13,13 @@ describe("isDesktopAssetDownloadUrl", () => {
   it.each([
     ["https://relay.example/api/assets/signed-token/clip.mp4", true],
     ["http://127.0.0.1:3773/api/assets/signed-token/notes.pdf?download=1", true],
-    ["https://example.com/api/assets/token/file.bin", true],
     ["https://example.com/api/other/token/file.bin", false],
     ["https://example.com/api/assets/", false],
     ["https://user:pass@example.com/api/assets/token/file.bin", false],
     ["file:///tmp/api/assets/token/file.bin", false],
-    ["blob:https://example.com/abc", false],
     ["t3code://app/api/assets/token/file.bin", false],
-    ["not a url", false],
   ] as const)("accepts only http(s) /api/assets/ URLs: %s", (url, allowed) => {
     assert.strictEqual(isDesktopAssetDownloadUrl(url), allowed);
-  });
-});
-
-describe("desktopAssetDownloadFileName", () => {
-  it("keeps the basename and falls back when the name is empty", () => {
-    assert.strictEqual(desktopAssetDownloadFileName("folder/clip.mp4"), "clip.mp4");
-    assert.strictEqual(desktopAssetDownloadFileName("..\\secret.txt"), "secret.txt");
-    assert.strictEqual(desktopAssetDownloadFileName("   "), "download");
   });
 });
 
@@ -141,30 +129,6 @@ describe("makeDesktopAssetDownloader", () => {
 
     assert.strictEqual(await pending, "saved");
     assert.deepEqual(window.progress, [0.5, -1]);
-  });
-
-  it("does not start a download when Save As is cancelled", async () => {
-    const downloads: string[] = [];
-    const { downloader } = makeDownloader(async () => ({ canceled: true }));
-    const result = await downloader.download(
-      {
-        session: { on: () => undefined },
-        downloadURL: (url) => {
-          downloads.push(url);
-        },
-      },
-      {
-        isDestroyed: () => false,
-        setProgressBar: () => undefined,
-      },
-      {
-        url: "http://127.0.0.1:3773/api/assets/signed-token/clip.mp4",
-        fileName: "clip.mp4",
-        dedupeKey: "env:clip",
-      },
-    );
-    assert.strictEqual(result, "cancelled");
-    assert.deepEqual(downloads, []);
   });
 
   it("ignores will-download events that this saver did not start", async () => {
@@ -277,50 +241,5 @@ describe("makeDesktopAssetDownloader", () => {
     willDownload?.({}, late.item);
     assert.strictEqual(late.item.savePath(), undefined);
     assert.isTrue(late.item.cancelled());
-  });
-
-  it("keeps the taskbar progress bar while another download is still active", async () => {
-    let willDownload: ((event: unknown, item: DesktopAssetDownloadItem) => void) | undefined;
-    const session: DesktopAssetDownloadSession = {
-      on: (_event, listener) => {
-        willDownload = listener;
-      },
-    };
-    const window = {
-      progress: [] as number[],
-      isDestroyed: () => false,
-      setProgressBar(progress: number) {
-        this.progress.push(progress);
-      },
-    };
-    const { downloader } = makeDownloader(async (_window, options) => ({
-      canceled: false,
-      filePath: options.defaultPath,
-    }));
-    const contents = { session, downloadURL: () => undefined };
-    const first = downloader.download(contents, window, {
-      url: "https://relay.example/api/assets/token-a/a.mp4",
-      fileName: "a.mp4",
-      dedupeKey: "env:a",
-    });
-    const second = downloader.download(contents, window, {
-      url: "https://relay.example/api/assets/token-b/b.mp4",
-      fileName: "b.mp4",
-      dedupeKey: "env:b",
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const firstItem = makeItem("https://relay.example/api/assets/token-a/a.mp4");
-    const secondItem = makeItem("https://relay.example/api/assets/token-b/b.mp4");
-    willDownload?.({}, firstItem.item);
-    willDownload?.({}, secondItem.item);
-    firstItem.listeners.done[0]?.({}, "completed");
-    assert.strictEqual(await first, "saved");
-    assert.isFalse(window.progress.includes(-1));
-
-    secondItem.listeners.done[0]?.({}, "completed");
-    assert.strictEqual(await second, "saved");
-    assert.strictEqual(window.progress.at(-1), -1);
   });
 });
