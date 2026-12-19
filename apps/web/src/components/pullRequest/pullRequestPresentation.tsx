@@ -14,6 +14,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleDotDashedIcon,
   CircleDotIcon,
   CircleSlashIcon,
   CircleXIcon,
@@ -33,6 +34,7 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isRunningCheck, isWaitingCheck } from "./pullRequestDetail.logic";
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
@@ -268,6 +270,19 @@ const CHECK_STATUS_PRESENTATION = {
   { label: string | Msg; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
 >;
 
+// The word, icon and tone a waiting thread has in the sidebar.
+const WAITING_CHECK_PRESENTATION = {
+  label: msg("Waiting"),
+  Icon: CircleDotDashedIcon,
+  toneClassName: "text-muted-foreground",
+};
+
+function checkStatusPresentation(check: Pick<PullRequestCheck, "status" | "waiting">) {
+  return isWaitingCheck(check)
+    ? WAITING_CHECK_PRESENTATION
+    : CHECK_STATUS_PRESENTATION[check.status];
+}
+
 function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">): boolean {
   return (
     check.status === "action-required" &&
@@ -277,16 +292,16 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 }
 
 export function pullRequestCheckStatusLabel(
-  check: Pick<PullRequestCheck, "status" | "url">,
+  check: Pick<PullRequestCheck, "status" | "url" | "waiting">,
   resolve: MessageResolver = mSource,
 ): string {
   return isWorkflowApprovalCheck(check)
     ? resolve(msg("Awaiting approval"))
-    : resolve(CHECK_STATUS_PRESENTATION[check.status].label);
+    : resolve(checkStatusPresentation(check).label);
 }
 
-export function PullRequestCheckStatusIcon({ status }: { status: PullRequestCheckStatus }) {
-  const presentation = CHECK_STATUS_PRESENTATION[status];
+export function PullRequestCheckStatusIcon(check: Pick<PullRequestCheck, "status" | "waiting">) {
+  const presentation = checkStatusPresentation(check);
   return (
     <presentation.Icon
       aria-hidden
@@ -661,7 +676,7 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  const running = count(["pending"]);
+  const running = checks.filter(isRunningCheck).length;
   if (running > 0) {
     return resolve(
       msg`${plural(
@@ -673,7 +688,8 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  return null;
+  const waiting = checks.filter(isWaitingCheck).length;
+  return waiting > 0 ? resolve(msg`${{ count: waiting }} waiting`) : null;
 }
 
 export function summarizePullRequestChecks(
@@ -687,7 +703,8 @@ export function summarizePullRequestChecks(
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
-  const pending = checks.filter((check) => check.status === "pending").length;
+  const pending = checks.filter(isRunningCheck).length;
+  const waiting = checks.filter(isWaitingCheck).length;
   const passed = checks.filter((check) => check.status === "success").length;
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
@@ -730,6 +747,7 @@ export function summarizePullRequestChecks(
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
+  if (waiting > 0) return resolve(msg`${{ waiting }} of ${{ total: checks.length }} waiting`);
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

@@ -35,6 +35,7 @@ import {
 } from "~/state/query";
 
 import {
+  areChecksOnlyWaiting,
   buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
   classifyPullRequestChecks,
@@ -380,6 +381,7 @@ export function ThreadDetailsPrRow({
                             ? "pending"
                             : "success"
                       }
+                      waiting={areChecksOnlyWaiting(detail.checks)}
                     />
                     <div className="min-w-0 truncate text-foreground/75">
                       {describePullRequestChecks(detail.checks, m)}

@@ -226,6 +226,7 @@ function withUnfinishedWorkflowRuns(
         status: "pending",
         description: "This workflow run has not finished.",
         url: run.url,
+        ...(run.waiting === true ? { waiting: true } : {}),
       })),
   ];
 }

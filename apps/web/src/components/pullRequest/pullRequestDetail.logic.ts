@@ -338,6 +338,23 @@ export function classifyPullRequestChecks(
   return "passing";
 }
 
+/** A pending check that has not started: queued for a runner or held for approval. */
+export function isWaitingCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting === true;
+}
+
+export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting !== true;
+}
+
+/** Some checks wait to start; none is running or needs action. */
+export function areChecksOnlyWaiting(checks: ReadonlyArray<PullRequestCheck>): boolean {
+  return (
+    checks.some(isWaitingCheck) &&
+    !checks.some((check) => isRunningCheck(check) || check.status === "action-required")
+  );
+}
+
 export function describePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
@@ -346,12 +363,14 @@ export function describePullRequestChecks(
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
-  const pending = checks.filter((check) => check.status === "pending").length;
+  const pending = checks.filter(isRunningCheck).length;
+  const waiting = checks.filter(isWaitingCheck).length;
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
   if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
+  if (waiting > 0) parts.push(resolve(msg`${{ waiting }} of ${{ total }} waiting`));
   if (actionRequired > 0) {
     parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
