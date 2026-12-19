@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1349,7 +1350,7 @@ export const layer: Layer.Layer<
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
-        let providerSubmittedAt: number | undefined;
+        let submittedAt: number | undefined;
         const analyticsContext = {
           runId: input.run.id,
           modelSelection: input.modelSelection,
@@ -2297,29 +2298,21 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            const latestRootTurn = yield* Ref.get(latestRootProviderTurn);
-            const localCommand =
-              (event.status === "completed" && event.localCommand === true) ||
-              latestRootTurn?.turnTokenUsage?.localCommand === true;
-            const modelSucceeded = event.status === "completed" && !localCommand;
-            const attemptStartedAt = input.attempt.startedAt ?? input.run.startedAt;
-            const startedAt =
-              latestRootTurn?.startedAt != null
-                ? DateTime.toEpochMillis(latestRootTurn.startedAt)
-                : (providerSubmittedAt ??
-                  (attemptStartedAt === null
-                    ? undefined
-                    : DateTime.toEpochMillis(attemptStartedAt)));
+            // A local command completes without reaching the model.
+            const servedByModel =
+              event.status === "completed" &&
+              event.localCommand !== true &&
+              (yield* Ref.get(latestRootProviderTurn))?.turnTokenUsage?.localCommand !== true;
             yield* launches.finish(
               input.attempt.id,
-              modelSucceeded,
-              localCommand
-                ? undefined
-                : {
+              event.status === "completed",
+              servedByModel && submittedAt !== undefined
+                ? {
                     instanceId: input.run.providerInstanceId,
                     model: input.run.modelSelection.model,
-                    ...(startedAt === undefined ? {} : { startedAt }),
-                  },
+                    startedAt: submittedAt,
+                  }
+                : undefined,
             );
             yield* finalizeRootRun(event);
           }
@@ -2661,7 +2654,7 @@ export const layer: Layer.Layer<
         );
         if (prepared === null) return;
         const { providerEventFiber, appContext, shouldStart } = prepared;
-        providerSubmittedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        submittedAt = yield* Clock.currentTimeMillis;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

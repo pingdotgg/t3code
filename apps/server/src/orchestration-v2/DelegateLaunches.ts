@@ -1,13 +1,10 @@
 import type {
   OrchestrationV2TurnItem,
-  ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
   ServerProvider,
   ServerProviderUsageWindow,
   ThreadId,
-  UsageLimitSourceAccount,
-  UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
@@ -16,12 +13,7 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import {
-  exhaustedUsageWindow,
-  hubRoutes,
-  planUsageWindows,
-  windowLimitsModel,
-} from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,7 +26,6 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -170,8 +161,6 @@ interface Job {
 }
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
-  readonly hubModel?: string;
-  readonly confirmedAt?: number;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -274,8 +263,6 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
-      ...(hold.hubModel !== undefined && { hubModel: hold.hubModel }),
-      ...(hold.confirmedAt !== undefined && { confirmedAt: hold.confirmedAt }),
     };
   }
   return next;
@@ -325,240 +312,39 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function holdMatchesModel(id: string, hold: QuotaHold, model: string | undefined): boolean {
-  if (!model) return false;
-  if (id === model) return true;
-  if (typeof hold.model === "string") return hold.model === model;
-  if (typeof hold.model === "object") {
-    return hold.model.modelIds?.includes(model) ?? windowLimitsModel(hold.model, model);
-  }
-  return false;
-}
-
-function quotaMatchesModel(hold: QuotaHold, model: string | undefined): boolean {
-  const scope = hold.model ?? hold.hubModel;
-  if (scope === undefined) return true;
-  if (!model) return false;
-  if (typeof scope === "string") return scope === model;
-  return scope.modelIds?.includes(model) ?? windowLimitsModel(scope, model);
+function holdLimitsModel(id: string, { model: window }: QuotaHold, model: string) {
+  return (
+    id === model ||
+    (typeof window === "object" &&
+      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
+  );
 }
 
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  if (!model || !modelResets.size) return false;
-  for (const [id, hold] of modelResets) {
-    if (holdMatchesModel(id, hold, model)) return true;
-  }
-  return false;
+  return !!model && modelResets.entries().some(([id, hold]) => holdLimitsModel(id, hold, model));
 }
 
-function hubAccountWindows(
-  account: UsageLimitSourceAccount,
-): ReadonlyArray<ServerProviderUsageWindow> {
-  const windows = planUsageWindows(account.driver, account.usageLimits.windows);
-  const hasClaudePlanWindows =
-    account.driver === "claudeAgent" &&
-    windows.some(
-      (window) =>
-        window.id === "five_hour" ||
-        window.id === "seven_day" ||
-        window.id.startsWith("seven_day_"),
-    );
-  return hasClaudePlanWindows ? windows.filter((window) => window.id !== "monthly_spend") : windows;
-}
-
-function windowMatchesHoldObject(
-  window: ServerProviderUsageWindow,
-  target: Pick<ServerProviderUsageWindow, "id" | "modelIds">,
-): boolean {
-  if (window.id === target.id) return true;
-  if (!target.modelIds?.length) return false;
-  if (window.modelIds !== undefined) {
-    return target.modelIds.some((modelId) => window.modelIds!.includes(modelId));
-  }
-  return (
-    !windowLimitsModel(window, null) &&
-    target.modelIds.some((modelId) => windowLimitsModel(window, modelId))
-  );
-}
-
-function reconcileHubRoute(
-  hold: QuotaHold,
-  routed: ReadonlyArray<UsageLimitSourceAccount>,
-  target: string | Pick<ServerProviderUsageWindow, "id" | "modelIds"> | null,
+// Foreground turns skip admission, but one that reached the model after a hold
+// was recorded proves it stale, e.g. when a pooled endpoint routes around the
+// login that ran out.
+function clearHoldsBefore(
+  account: Account,
+  served: { readonly model: string; readonly startedAt: number },
   now: number,
-):
-  | { readonly status: "open" }
-  | { readonly status: "blocked"; readonly earliestReset: number; readonly checkedAt: number }
-  | { readonly status: "unknown" } {
-  if (routed.length === 0) return { status: "unknown" };
-  let allFresh = true;
-  let earliestReset: number | undefined;
-  let latestCheckedAt = hold.at;
-  for (const account of routed) {
-    if (account.usageLimits.unavailable || account.usageLimits.windows.length === 0) {
-      allFresh = false;
-      continue;
-    }
-    const checked = Date.parse(account.usageLimits.checkedAt);
-    if (!Number.isFinite(checked) || checked <= hold.at) {
-      allFresh = false;
-      continue;
-    }
-    const windows = hubAccountWindows(account);
-    if (windows.length === 0) {
-      allFresh = false;
-      continue;
-    }
-    let relevant: ReadonlyArray<ServerProviderUsageWindow>;
-    if (target !== null && typeof target === "object") {
-      const matched = windows.filter((window) => windowMatchesHoldObject(window, target));
-      if (matched.length === 0) {
-        allFresh = false;
-        continue;
-      }
-      relevant = windows.filter(
-        (window) =>
-          windowMatchesHoldObject(window, target) ||
-          (!window.modelIds && !window.providerIds && windowLimitsModel(window, null)),
-      );
-    } else {
-      const model = target;
-      relevant = windows.filter(
-        (window) =>
-          windowLimitsModel(window, model) &&
-          (model === null
-            ? !window.modelIds && !window.providerIds
-            : (window.modelIds === undefined || window.modelIds.includes(model)) &&
-              (window.providerIds === undefined ||
-                window.providerIds.includes(model.split("/")[0] ?? ""))),
-      );
-      if (relevant.length === 0) {
-        allFresh = false;
-        continue;
-      }
-    }
-    const spent = relevant.filter(
-      (window) =>
-        window.usedPercent >= 100 &&
-        (!window.resetsAt ||
-          !Number.isFinite(Date.parse(window.resetsAt)) ||
-          Date.parse(window.resetsAt) > now),
-    );
-    if (spent.length === 0) return { status: "open" };
-    const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
-    if (!resets.every(Number.isFinite)) {
-      allFresh = false;
-      continue;
-    }
-    const recoversAt = Math.max(...resets);
-    if (recoversAt <= now) return { status: "open" };
-    if (checked > latestCheckedAt) latestCheckedAt = checked;
-    earliestReset = earliestReset === undefined ? recoversAt : Math.min(earliestReset, recoversAt);
+) {
+  let cleared = false;
+  if (account.quota && served.startedAt > account.quota.at) {
+    delete account.quota;
+    account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+    cleared = true;
   }
-  return allFresh && earliestReset !== undefined && earliestReset > now
-    ? { status: "blocked", earliestReset, checkedAt: latestCheckedAt }
-    : { status: "unknown" };
-}
-
-function reconcileHubHold(
-  hold: QuotaHold,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  driver: ProviderDriverKind,
-  endpoint: string,
-  now: number,
-): QuotaHold | undefined {
-  const matching = sources.filter(
-    (source) =>
-      source.kind === "cliproxy" && (source.endpoint === endpoint || source.origin === endpoint),
-  );
-  if (matching.length === 0) return hold;
-  const distinctEndpoints = new Set(matching.map((source) => source.endpoint ?? source.origin));
-  if (distinctEndpoints.size > 1) return hold;
-  const accounts = matching.flatMap((source) => source.accounts);
-  const outcomes: Array<ReturnType<typeof reconcileHubRoute>> = [];
-  if (typeof hold.model === "object") {
-    const target = hold.model;
-    if (target.modelIds?.length) {
-      for (const modelId of target.modelIds) {
-        outcomes.push(
-          reconcileHubRoute(
-            hold,
-            accounts.filter(hubRoutes(matching, driver, modelId)),
-            target,
-            now,
-          ),
-        );
-      }
-    } else {
-      const affectedModels = new Set<string>();
-      const servingDrivers = new Set<ProviderDriverKind>();
-      for (const account of accounts) {
-        if (!account.models) continue;
-        for (const candidate of account.models) {
-          if (windowLimitsModel(target, candidate)) {
-            affectedModels.add(candidate);
-            servingDrivers.add(account.driver);
-          }
-        }
-      }
-      if (affectedModels.size === 0) {
-        outcomes.push(
-          reconcileHubRoute(hold, accounts.filter(hubRoutes(matching, driver, null)), target, now),
-        );
-      } else {
-        for (const modelId of affectedModels) {
-          outcomes.push(
-            reconcileHubRoute(
-              hold,
-              accounts.filter(hubRoutes(matching, driver, modelId)),
-              target,
-              now,
-            ),
-          );
-        }
-        const unlisted = accounts.filter(
-          (account) =>
-            !account.models && (servingDrivers.has(account.driver) || account.driver === driver),
-        );
-        if (unlisted.length > 0) {
-          outcomes.push(reconcileHubRoute(hold, unlisted, target, now));
-        }
-      }
-    }
-  } else {
-    const model = hold.model ?? hold.hubModel ?? null;
-    outcomes.push(
-      reconcileHubRoute(hold, accounts.filter(hubRoutes(matching, driver, model)), model, now),
-    );
+  for (const [id, hold] of account.modelResets) {
+    if (served.startedAt <= hold.at || !holdLimitsModel(id, hold, served.model)) continue;
+    account.modelResets.delete(id);
+    limit(account, now);
+    cleared = true;
   }
-  if (outcomes.length === 0) return hold;
-  if (outcomes.every((outcome) => outcome.status === "open")) return undefined;
-  const pending = outcomes.filter((outcome) => outcome.status !== "open");
-  if (pending.every((outcome) => outcome.status === "blocked")) {
-    const nextReset = Math.max(...pending.map((outcome) => outcome.earliestReset));
-    if (nextReset > now) {
-      if (
-        nextReset === hold.reset &&
-        hold.candidateUntil === undefined &&
-        hold.probeUntil === undefined
-      ) {
-        return hold;
-      }
-      const confirmedAt =
-        nextReset > hold.reset
-          ? Math.max(hold.confirmedAt ?? hold.at, ...pending.map((outcome) => outcome.checkedAt))
-          : hold.confirmedAt;
-      return {
-        at: hold.at,
-        auth: hold.auth,
-        reset: nextReset,
-        ...(hold.model !== undefined ? { model: hold.model } : {}),
-        ...(hold.hubModel !== undefined ? { hubModel: hold.hubModel } : {}),
-        ...(confirmedAt !== undefined ? { confirmedAt } : {}),
-      };
-    }
-  }
-  return hold;
+  return cleared;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -620,13 +406,14 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
+    /** `served` names a model turn that succeeded, so holds older than it are stale. */
     readonly finish: (
       attemptId: RunAttemptId,
       succeeded: boolean,
-      target?: {
+      served?: {
         readonly instanceId: ProviderInstanceId;
-        readonly model?: string | undefined;
-        readonly startedAt?: number | undefined;
+        readonly model: string;
+        readonly startedAt: number;
       },
     ) => Effect.Effect<void>;
   }
@@ -636,9 +423,6 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
-  );
-  const usageLimitSources = Option.getOrUndefined(
-    yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
@@ -884,67 +668,6 @@ const make = Effect.gen(function* () {
           yield* signal;
         }),
       ),
-      Effect.forkScoped,
-    );
-
-  const reconcileAccountWithHub = (
-    account: Account,
-    sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-    driver: ProviderDriverKind,
-    endpoint: string,
-    now: number,
-  ) => {
-    let changed = false;
-    for (const [id, hold] of account.modelResets) {
-      const next = reconcileHubHold(hold, sources, driver, endpoint, now);
-      if (next === hold) continue;
-      changed = true;
-      if (next) account.modelResets.set(id, next);
-      else {
-        account.modelResets.delete(id);
-        if (account.pending.size) limit(account, now);
-      }
-    }
-    if (account.quota) {
-      const next = reconcileHubHold(account.quota, sources, driver, endpoint, now);
-      if (next !== account.quota) {
-        changed = true;
-        if (next) {
-          account.quota = next;
-          if (next.reset && account.pressure.phase !== "recovering") limit(account, now);
-        } else {
-          delete account.quota;
-          account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-        }
-      }
-    }
-    return changed;
-  };
-
-  const reconcileHubSnapshots = Effect.fn("DelegateLaunches.reconcileHubSnapshots")(function* (
-    sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  ) {
-    if (!accounts.size || sources.length === 0) return;
-    const now = yield* Clock.currentTimeMillis;
-    let changed = false;
-    for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
-      const provider = yield* snapshot.getSnapshot;
-      const endpoint = provider.auth.endpoint;
-      if (!endpoint) continue;
-      const { key: baseKey } = yield* accountKey(instanceId, provider);
-      for (const [accountMapKey, account] of accounts) {
-        if (accountMapKey !== baseKey && !accountMapKey.startsWith(`${baseKey}\0`)) continue;
-        if (reconcileAccountWithHub(account, sources, driverKind, endpoint, now)) {
-          changed = true;
-        }
-      }
-    }
-    if (changed) yield* signal;
-  });
-
-  if (usageLimitSources)
-    yield* usageLimitSources.streamChanges.pipe(
-      Stream.runForEach(reconcileHubSnapshots),
       Effect.forkScoped,
     );
 
@@ -1201,8 +924,7 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const observedModel = restoring ? item.model : context?.model;
-      const key = launchKey(source.key, observedModel);
+      const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
@@ -1223,14 +945,6 @@ const make = Effect.gen(function* () {
         limit(account, now, until);
         return yield* signal;
       }
-      const hubProvider =
-        source.provider ??
-        (usageLimitSources || restoring
-          ? yield* (instance ? Effect.succeed(instance) : instances.getInstance(instanceId)).pipe(
-              Effect.flatMap((entry) => (entry ? entry.snapshot.getSnapshot : Effect.undefined)),
-            )
-          : undefined);
-      const endpoint = hubProvider?.auth.endpoint;
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -1238,7 +952,6 @@ const make = Effect.gen(function* () {
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
-        ...(endpoint && !modelCooldown && observedModel ? { hubModel: observedModel } : {}),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -1248,106 +961,53 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         const existing = account.modelResets.get(id);
-        if (end > Math.max(now, existing?.reset ?? 0)) {
-          account.modelResets.set(id, {
-            model: windowId ? { id } : model,
-            ...(endpoint && windowId && model ? { hubModel: model } : {}),
-            reset: end,
-            at,
-            auth,
-          });
-        } else if (existing && end > now && at > existing.at) {
-          account.modelResets.set(id, { ...existing, at });
-        }
+        if (end > Math.max(now, existing?.reset ?? 0))
+          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        // A later failure keeps the hold newer than turns that started before it.
+        else if (existing && at > existing.at) account.modelResets.set(id, { ...existing, at });
       }
       if (current) reconcileModels(account, current, now, at);
-      if (checkQuota) {
-        const quota = current ? reconcileQuota(hold, current, now) : hold;
-        if (quota) {
-          const previous = account.quota;
-          if (!previous || quota.reset > previous.reset) account.quota = quota;
-          else if (previous.reset && quota.reset && quota.at > previous.at) {
-            account.quota = { ...previous, at: quota.at };
-          } else if (!previous.reset && !quota.reset) {
-            account.quota = {
-              ...(previous.at > quota.at ? previous : quota),
-              ...(restoring &&
-                previous.candidateUntil !== undefined && {
-                  candidateUntil: Math.max(previous.candidateUntil, reset),
-                }),
-              probeUntil: Math.max(previous.probeUntil ?? 0, quota.probeUntil ?? 0),
-            };
-          }
-        }
-      }
-      if (
-        usageLimitSources &&
-        endpoint &&
-        hubProvider &&
-        (account.quota || account.modelResets.size > 0)
-      ) {
-        const hubSources = yield* usageLimitSources.current;
-        if (hubSources.length > 0) {
-          reconcileAccountWithHub(account, hubSources, hubProvider.driver, endpoint, now);
-        }
-      }
       if (!checkQuota) return yield* signal;
-      if (!restoring || account.quota?.reset) limit(account, now, until);
-      else if (account.quota)
-        account.pressure = transition(account.pressure, now, { type: "probe" });
+      const quota = current ? reconcileQuota(hold, current, now) : hold;
+      if (quota) {
+        const previous = account.quota;
+        if (!previous || quota.reset > previous.reset) account.quota = quota;
+        else if (previous.reset && quota.at > previous.at)
+          account.quota = { ...previous, at: quota.at };
+        else if (!previous.reset && !quota.reset) {
+          account.quota = {
+            ...(previous.at > quota.at ? previous : quota),
+            ...(restoring &&
+              previous.candidateUntil !== undefined && {
+                candidateUntil: Math.max(previous.candidateUntil, reset),
+              }),
+            probeUntil: Math.max(previous.probeUntil ?? 0, quota.probeUntil ?? 0),
+          };
+        }
+      }
+      if (!restoring || quota?.reset) limit(account, now, until);
+      else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, target) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, served) {
+      const now = yield* Clock.currentTimeMillis;
       let changed = false;
-      let now: number | undefined;
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
-        if (succeeded && launch.phase !== "stale") {
-          now ??= yield* Clock.currentTimeMillis;
+        if (succeeded && launch.phase !== "stale")
           account.pressure = transition(account.pressure, now, {
             type: "success",
             launchedAt: launch.launchedAt,
           });
-        }
         changed = true;
         break;
       }
-      if (!succeeded || !target || accounts.size === 0) {
-        if (changed) yield* signal;
-        return;
-      }
-      const { key } = yield* accountKey(target.instanceId);
-      const account = accounts.get(launchKey(key, target.model));
-      if (account) {
-        if (
-          account.quota &&
-          quotaMatchesModel(account.quota, target.model) &&
-          (target.startedAt === undefined ||
-            target.startedAt > Math.max(account.quota.at, account.quota.confirmedAt ?? 0))
-        ) {
-          now ??= yield* Clock.currentTimeMillis;
-          delete account.quota;
-          account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-          changed = true;
-        }
-        if (target.model) {
-          for (const [id, hold] of account.modelResets) {
-            if (
-              holdMatchesModel(id, hold, target.model) &&
-              (target.startedAt === undefined ||
-                target.startedAt > Math.max(hold.at, hold.confirmedAt ?? 0))
-            ) {
-              account.modelResets.delete(id);
-              if (account.pending.size) {
-                now ??= yield* Clock.currentTimeMillis;
-                limit(account, now);
-              }
-              changed = true;
-            }
-          }
-        }
+      if (succeeded && served && accounts.size) {
+        const { key } = yield* accountKey(served.instanceId);
+        const account = accounts.get(launchKey(key, served.model));
+        if (account && clearHoldsBefore(account, served, now)) changed = true;
       }
       if (changed) yield* signal;
     }),
