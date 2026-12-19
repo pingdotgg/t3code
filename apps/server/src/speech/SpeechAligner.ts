@@ -69,8 +69,8 @@ export function alignerSpelling(word: string) {
 }
 
 /**
- * The words of `text` in `span`, timed from `aligned`: the aligner's times for the words it
- * spelled, given in order, and the rest spread between their timed neighbors.
+ * A stretch's `words`, timed from `aligned`: the aligner's times for the words it spelled, given
+ * in order, and the rest spread between their timed neighbors.
  */
 function timeSpanWords(
   text: string,
@@ -129,7 +129,7 @@ const make = Effect.gen(function* () {
       }
       const startSeconds = first.startSeconds + MP3_ENCODER_DELAY_SAMPLES / rate;
       const bounds = { startSeconds, endSeconds: startSeconds + length / rate };
-      // Find the complete words in this stretch without re-tokenizing the entire reply.
+      // Words are sorted and disjoint: the stretch's words are the run from its first word.
       let low = 0;
       let high = allWords.length;
       while (low < high) {
