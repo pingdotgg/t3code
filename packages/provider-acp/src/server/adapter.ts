@@ -148,7 +148,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  startsWithT3PromptInstructions,
+  mayContainT3PromptInstructions,
   stripT3PromptInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -2704,14 +2704,14 @@ interface SnapshotMessageState {
   readonly messages: Map<string, OrchestrationV2ConversationMessage>;
   /** Messages loaded from thought chunks; `messages` stores them as assistant text. */
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
-  /** Uncut text of user messages whose display cut may have broken T3's prompt envelope. */
+  /** Uncut text of user messages whose display cut may have split T3's instructions. */
   readonly uncutUserText: Map<string, string>;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
 }
 
-/** Keeps the display text's own unwrap; the uncut text only recovers an envelope the cut broke. */
+/** Keep the display text's own unwrap when the cut left the instructions intact. */
 const unwrapLoadedUserText = (text: string, uncut: string | undefined): string => {
   const shown = stripT3PromptInstructions(text);
   if (shown !== text || uncut === undefined) return shown;
@@ -7732,7 +7732,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   uncutBefore !== undefined || uncutText.length > text.length
                     ? `${uncutBefore ?? (replace ? "" : (previous?.text ?? ""))}${uncutText}`
                     : undefined;
-                if (uncut !== undefined && startsWithT3PromptInstructions(uncut)) {
+                if (uncut !== undefined && mayContainT3PromptInstructions(uncut)) {
                   current.uncutUserText.set(key, uncut);
                 } else {
                   current.uncutUserText.delete(key);

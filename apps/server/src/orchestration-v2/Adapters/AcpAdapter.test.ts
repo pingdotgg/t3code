@@ -3080,6 +3080,11 @@ describe("AcpAdapter", () => {
           return loaded.messages.map((m) => m.text);
         });
 
+      // A model change can resend just the runtime block after a plain follow-up.
+      const followUp = prompt.slice(0, 65_000);
+      assert.deepEqual(yield* replayed([`${followUp}${runtimeBlock}`]), [followUp]);
+      assert.deepEqual(yield* replayed(["Continue.", runtimeBlock.trimStart()]), ["Continue."]);
+
       // The cut only removes trailing runtime instructions: the whole request stays.
       const tailSplit = envelope.length - 65_000;
       assert.deepEqual(
@@ -3090,6 +3095,7 @@ describe("AcpAdapter", () => {
         [prompt],
       );
       // The cut removes the closing tag: the uncut text recovers the request.
+      assert.deepEqual(yield* replayed([envelope, runtimeBlock]), [prompt.slice(0, 65_536)]);
       assert.deepEqual(yield* replayed([envelope.slice(0, 10), envelope.slice(10)]), [
         prompt.slice(0, 65_536),
       ]);
