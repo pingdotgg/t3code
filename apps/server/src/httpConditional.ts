@@ -35,14 +35,14 @@ export function weakFileEtag(size: bigint, mtimeMs: bigint | number, prefix = ""
   return `W/"${prefix}${size.toString(16)}-${mtimeHex}"`;
 }
 
-// The coarsest timestamp step a filesystem keeps (FAT: two seconds).
-const SETTLED_FILE_NS = 2_000_000_000n;
+// The coarsest timestamp step a filesystem keeps (FAT: two seconds), plus slack for the gap
+// between the clock that stamps files and the one read here.
+const SETTLED_FILE_NS = 3_000_000_000n;
 
 /**
- * The validator of a download: its size and both times, since a tool can put the modified time back
- * but never the changed time. It is strong, so an interrupted download can resume against it, only
- * once the file has gone unwritten for a whole timestamp step; before that a second write could
- * still land on the same times, and a resumed download starts again.
+ * Strong, so an interrupted download can resume against it, only once the file has gone unwritten
+ * for a whole timestamp step: until then a second write can land on the same times. The changed
+ * time is in it because a tool can put the modified time back; without both times it stays weak.
  */
 export function downloadFileEtag(
   info: { readonly size: bigint; readonly mtimeNs: bigint; readonly ctimeNs: bigint },
@@ -50,7 +50,11 @@ export function downloadFileEtag(
 ): string {
   const tag = `"${info.size.toString(16)}-${info.mtimeNs.toString(16)}-${info.ctimeNs.toString(16)}"`;
   const writtenNs = info.mtimeNs > info.ctimeNs ? info.mtimeNs : info.ctimeNs;
-  return BigInt(Math.trunc(nowMs)) * 1_000_000n - writtenNs >= SETTLED_FILE_NS ? tag : `W/${tag}`;
+  const settled =
+    info.mtimeNs > 0n &&
+    info.ctimeNs > 0n &&
+    BigInt(Math.trunc(nowMs)) * 1_000_000n - writtenNs >= SETTLED_FILE_NS;
+  return settled ? tag : `W/${tag}`;
 }
 
 /** RFC 9110 §13.1.5: If-Range compares strongly, so a weak tag on either side never matches. */
