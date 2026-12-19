@@ -2,13 +2,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -76,6 +79,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         xai: provider !== "elevenlabs",
         openrouter: false,
         elevenlabs: provider === "elevenlabs",
+        gemini: false,
       });
       yield* Effect.flip(transcribe(new Uint8Array(3)));
       expect(upstream).not.toHaveBeenCalled();
@@ -297,6 +301,397 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("transcribes with Gemini Transcribe 1 using an API key and joins multi-part output", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: "Kubernetes", audioTranscription: { text: "Kubernetes" } },
+                { text: "T3 Code", audioTranscription: { text: "T3 Code" } },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    const transcribe = (
+      options: Partial<typeof DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS> = {},
+      pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer),
+    ) =>
+      service
+        .transcribe("gemini", pcm, {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+          ...options,
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+    expect(yield* Effect.flip(transcribe())).toMatchObject({
+      _tag: "CloudSpeechError",
+      provider: "gemini",
+      reason: "missing-key",
+    });
+    expect(upstream).not.toHaveBeenCalled();
+
+    yield* service.setKey("gemini", Redacted.make("gemini-test-key"));
+    expect(
+      yield* transcribe({
+        speechCustomWords: [{ term: "Kubernetes", aliases: [] }],
+        speechHints: ["T3 Code"],
+        speechRemoveFillerWords: true,
+      }),
+    ).toBe("Kubernetes T3 Code");
+
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent",
+    );
+    expect(init?.redirect).toBe("error");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("x-goog-api-key")).toBe("gemini-test-key");
+    expect(headers.has("authorization")).toBe(false);
+    const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+    expect(body.generationConfig.audioTranscriptionConfig).toEqual({
+      mode: "SMART",
+      languageCodes: ["en"],
+      customVocabulary: ["T3 Code", "Kubernetes"],
+    });
+    expect(body.contents[0].parts[0].inlineData.mimeType).toBe("audio/wav");
+    const wav = Buffer.from(body.contents[0].parts[0].inlineData.data, "base64");
+    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(wav.readInt16LE(46)).toBe(16384);
+
+    // Auto language omits languageCodes, and keeping fillers or a correction cue uses VERBATIM.
+    yield* transcribe({ speechLanguage: "auto", speechRemoveFillerWords: false });
+    const autoBody = JSON.parse(
+      new TextDecoder().decode(upstream.mock.calls[1]![1]?.body as Uint8Array),
+    );
+    expect(autoBody.generationConfig.audioTranscriptionConfig).toEqual({ mode: "VERBATIM" });
+
+    upstream.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    expect(yield* Effect.flip(transcribe())).toMatchObject({
+      _tag: "CloudSpeechError",
+      provider: "gemini",
+      reason: "rejected-key",
+    });
+  }),
+);
+
+it.effect(
+  "transcribes with Gemini Transcribe 1 on Vertex AI via gcloud ADC with token caching and 401 refresh",
+  () =>
+    Effect.gen(function* () {
+      let tokenCount = 0;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const mockSpawner = ChildProcessSpawner.make((command) => {
+        if (command._tag === "StandardCommand") {
+          spawnedArgs.push([
+            command.command,
+            ...command.args.map((arg) => (typeof arg === "string" ? arg : Redacted.value(arg))),
+          ]);
+        }
+        tokenCount += 1;
+        const token = `adc-token-${tokenCount}\n`;
+        return Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(tokenCount),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(0),
+            }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.make(new TextEncoder().encode(token)),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        );
+      });
+      const upstream = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          candidates: [{ content: { parts: [{ audioTranscription: { text: "Vertex hello" } }] } }],
+        }),
+      );
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, mockSpawner)),
+            Layer.provide(SecretResolverLayer.layer),
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          ),
+        ),
+      );
+      const transcribe = () =>
+        service
+          .transcribe("gemini", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "auto",
+          })
+          .pipe(
+            Effect.provideService(FetchHttpClient.Fetch, upstream),
+            Effect.provideService(SpawnExecutableResolution, (command) => command),
+          );
+
+      // Invalid vertex project/location fails without spawning gcloud or sending audio.
+      yield* service.setKey("gemini", Redacted.make("vertex:../evil:us"));
+      expect(yield* Effect.flip(transcribe())).toMatchObject({
+        _tag: "CloudSpeechError",
+        provider: "gemini",
+        reason: "unreadable-key",
+      });
+      expect(tokenCount).toBe(0);
+      expect(upstream).not.toHaveBeenCalled();
+
+      // Valid US Vertex credential calls the US REP endpoint and caches the ADC bearer token.
+      yield* service.setKey("gemini", Redacted.make("vertex:acme-voice-123456:us"));
+      expect(yield* transcribe()).toBe("Vertex hello");
+      expect(yield* transcribe()).toBe("Vertex hello");
+      expect(tokenCount).toBe(1);
+      expect(spawnedArgs).toEqual([
+        ["gcloud", "auth", "application-default", "print-access-token"],
+      ]);
+      expect(String(upstream.mock.calls[0]![0])).toBe(
+        "https://aiplatform.us.rep.googleapis.com/v1/projects/acme-voice-123456/locations/us/publishers/google/models/gemini-transcribe-1:generateContent",
+      );
+      expect(new Headers(upstream.mock.calls[0]![1]?.headers).get("authorization")).toBe(
+        "Bearer adc-token-1",
+      );
+
+      // A 401 on a cached token triggers one fresh token fetch and retry.
+      upstream.mockResolvedValueOnce(new Response("expired", { status: 401 }));
+      upstream.mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            { content: { parts: [{ audioTranscription: { text: "Refreshed hello" } }] } },
+          ],
+        }),
+      );
+      expect(yield* transcribe()).toBe("Refreshed hello");
+      expect(tokenCount).toBe(2);
+      expect(new Headers(upstream.mock.calls[3]![1]?.headers).get("authorization")).toBe(
+        "Bearer adc-token-2",
+      );
+
+      // EU multi-region uses the EU REP endpoint and clears the cached token on key change.
+      yield* service.setKey("gemini", Redacted.make("vertex:acme-voice-123456:eu"));
+      expect(yield* transcribe()).toBe("Vertex hello");
+      expect(tokenCount).toBe(3);
+      expect(String(upstream.mock.calls[4]![0])).toBe(
+        "https://aiplatform.eu.rep.googleapis.com/v1/projects/acme-voice-123456/locations/eu/publishers/google/models/gemini-transcribe-1:generateContent",
+      );
+    }),
+);
+
+it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes", () =>
+  Effect.gen(function* () {
+    const opened: Array<{
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly sent: Array<Record<string, unknown>>;
+    }> = [];
+    let dropOnFinish = false;
+    const makeFakeSocket = (url: string, headers: Readonly<Record<string, string>>) => {
+      const target = new EventTarget();
+      const sent: Array<Record<string, unknown>> = [];
+      let setupMode = "SMART";
+      opened.push({ url, headers, sent });
+      const socket = {
+        readyState: WebSocket.CONNECTING as number,
+        addEventListener: target.addEventListener.bind(target),
+        removeEventListener: target.removeEventListener.bind(target),
+        dispatchEvent: target.dispatchEvent.bind(target),
+        send: (raw: string) => {
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          sent.push(msg);
+          if ("setup" in msg) {
+            const setup = msg.setup as { inputAudioTranscription?: { mode?: string } };
+            setupMode = setup.inputAudioTranscription?.mode ?? "SMART";
+            queueMicrotask(() => {
+              target.dispatchEvent(
+                new MessageEvent("message", { data: JSON.stringify({ setupComplete: {} }) }),
+              );
+            });
+          } else if (
+            typeof msg.realtimeInput === "object" &&
+            msg.realtimeInput !== null &&
+            "audio" in msg.realtimeInput
+          ) {
+            queueMicrotask(() => {
+              target.dispatchEvent(
+                new MessageEvent("message", {
+                  data: JSON.stringify({
+                    serverContent: { interimInputTranscription: { text: "hello live" } },
+                  }),
+                }),
+              );
+            });
+          } else if (
+            typeof msg.realtimeInput === "object" &&
+            msg.realtimeInput !== null &&
+            "activityEnd" in msg.realtimeInput
+          ) {
+            queueMicrotask(() => {
+              if (dropOnFinish) {
+                socket.readyState = WebSocket.CLOSED;
+                target.dispatchEvent(new CloseEvent("close", { code: 1011, reason: "dropped" }));
+                return;
+              }
+              target.dispatchEvent(
+                new MessageEvent("message", {
+                  data: JSON.stringify({
+                    serverContent: {
+                      inputTranscription: {
+                        text:
+                          setupMode === "SMART"
+                            ? "Hello from Gemini Live."
+                            : "Um hello from Gemini Live.",
+                      },
+                    },
+                  }),
+                }),
+              );
+              target.dispatchEvent(
+                new MessageEvent("message", {
+                  data: JSON.stringify({ serverContent: { generationComplete: true } }),
+                }),
+              );
+            });
+          }
+        },
+        close: () => {
+          socket.readyState = WebSocket.CLOSED;
+        },
+      };
+      queueMicrotask(() => {
+        socket.readyState = WebSocket.OPEN;
+        target.dispatchEvent(new Event("open"));
+      });
+      return socket as unknown as WebSocket;
+    };
+
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+
+    yield* service.setKey("gemini", Redacted.make("gemini-live-key"));
+    const pcm16 = new Uint8Array(new Int16Array([0, 16384]).buffer);
+
+    // SMART mode (filler removal on, no correction cue) uses manual VAD activityStart/activityEnd.
+    const smartText = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* service.startStream(
+          "gemini",
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "en",
+            speechCustomWords: [{ term: "Kubernetes", aliases: [] }],
+            speechRemoveFillerWords: true,
+          },
+          { audioEncoding: "pcm16", partialText: true },
+        );
+        const first = yield* stream.feed(pcm16);
+        expect(first.revision).toBe(1);
+        return yield* stream.finish;
+      }),
+    ).pipe(Effect.provideService(CloudSpeech.CloudSpeechLiveSocket, makeFakeSocket));
+
+    expect(smartText).toBe("Hello from Gemini Live.");
+    expect(opened[0]?.url).toBe(
+      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+    );
+    expect(opened[0]?.headers).toEqual({ "x-goog-api-key": "gemini-live-key" });
+    expect(opened[0]?.sent[0]).toEqual({
+      setup: {
+        model: "models/gemini-transcribe-live-1",
+        generationConfig: { responseModalities: ["TEXT"] },
+        realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+        inputAudioTranscription: {
+          mode: "SMART",
+          languageCodes: ["en"],
+          customVocabulary: ["Kubernetes"],
+        },
+      },
+    });
+    expect(opened[0]?.sent[1]).toEqual({ realtimeInput: { activityStart: {} } });
+    expect(opened[0]?.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
+
+    // VERBATIM mode also uses manual VAD activityStart/activityEnd so pauses never truncate speech.
+    const verbatimText = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* service.startStream(
+          "gemini",
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "auto",
+            speechRemoveFillerWords: false,
+          },
+          { audioEncoding: "pcm16", partialText: true },
+        );
+        yield* stream.feed(pcm16);
+        return yield* stream.finish;
+      }),
+    ).pipe(Effect.provideService(CloudSpeech.CloudSpeechLiveSocket, makeFakeSocket));
+
+    expect(verbatimText).toBe("Um hello from Gemini Live.");
+    expect(opened[1]?.sent[1]).toEqual({ realtimeInput: { activityStart: {} } });
+    expect(opened[1]?.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
+
+    // Dropping the socket before finalization completes fails instead of returning truncated text.
+    dropOnFinish = true;
+    const dropped = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* service.startStream(
+          "gemini",
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "auto",
+            speechRemoveFillerWords: true,
+          },
+          { audioEncoding: "pcm16", partialText: true },
+        );
+        yield* stream.feed(pcm16);
+        return yield* Effect.flip(stream.finish);
+      }),
+    ).pipe(Effect.provideService(CloudSpeech.CloudSpeechLiveSocket, makeFakeSocket));
+
+    expect(dropped).toMatchObject({
+      _tag: "CloudSpeechError",
+      provider: "gemini",
+      reason: "unavailable",
+    });
   }),
 );
 

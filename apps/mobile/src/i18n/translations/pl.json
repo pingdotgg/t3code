@@ -3374,6 +3374,12 @@
   "dd2d80a21f7be086": ["Używać ", ["provider"], " do dyktowania?"],
   "e5f06e14a8030fcd": [["disclosure"], " Wybierz To urządzenie, aby zakończyć udostępnianie."],
   "357ace21164fa023": ["Użyj ", ["provider"]],
+  "b062eff52359b00f": "Wprowadź identyfikator projektu Google Cloud (6–30 znaków: małe litery, cyfry lub myślniki; musi zaczynać się literą i kończyć literą lub cyfrą).",
+  "8ee3bf4fdc26f0cd": [
+    "Używa domyślnych poświadczeń Application Default Credentials gcloud w ",
+    ["environment"],
+    "."
+  ],
   "a23cffd25d5f1c06": "Wprowadź prawidłowy klucz API.",
   "e1c627a9c7f04ca6": "Używa klucza API zapisanego na tym środowisku. Wybór modelu dotyczy tylko tego urządzenia.",
   "5b2c6347bde9c5e5": [
@@ -3390,6 +3396,7 @@
   ],
   "5928d1f8829c3c4f": "Nie udało się wczytać modeli · Ponów",
   "34cee2928e7ad757": "Wczytywanie modeli transkrypcji…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "Klucz API",
   "4e4c434d64935a3a": "Wartość",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -13118,6 +13125,7 @@
   "9c239cd8bbce4799": "Nazwa konta",
   "58e26374ba52ebca": ["Folder konfiguracji ", ["provider"]],
   "2ba0f280f63fb82d": ["Szukaj modeli ", ["provider"]],
+  "f61f0546cbaf51dc": "ID projektu Google Cloud",
   "37f9b68c26ad0411": ["Nazwa klucza API ", ["provider"]],
   "3f8f50ccfe32de0f": "Zapisany klucz · wprowadź nowy, aby zastąpić",
   "b42f1e77c4462130": "Wszyscy, którzy używają go do dyktowania, stracą dostęp.",

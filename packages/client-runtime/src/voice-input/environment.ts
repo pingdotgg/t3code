@@ -115,7 +115,10 @@ export const requireCloudSpeechKey = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
 ) =>
-  readCloudSpeechKeys(prepared, provider === "openrouter" ? "openrouter" : undefined).pipe(
+  readCloudSpeechKeys(
+    prepared,
+    provider === "openrouter" || provider === "gemini" ? provider : undefined,
+  ).pipe(
     Effect.flatMap((keys) =>
       keys[provider]
         ? Effect.void

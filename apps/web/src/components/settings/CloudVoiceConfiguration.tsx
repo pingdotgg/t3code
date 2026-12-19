@@ -19,11 +19,15 @@ import {
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
+  formatVertexSpeechCredential,
   isSecretReference,
+  isValidVertexProjectId,
+  VERTEX_SPEECH_LOCATIONS,
   type CloudSpeechModel,
   type CloudSpeechProvider,
   type SecretProviderId,
   type SettingsSecretValue,
+  type VertexSpeechLocation,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -57,6 +61,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceSelect } from "./SecretSourceInput";
@@ -210,9 +215,16 @@ export function CloudVoiceConfiguration({
       : null;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(reference?.provider ?? null);
   const [draft, setDraft] = useState(reference?.reference ?? "");
+  const [geminiAuth, setGeminiAuth] = useState<"api-key" | "vertex">("api-key");
+  const [vertexProject, setVertexProject] = useState("");
+  const [vertexLocation, setVertexLocation] = useState<VertexSpeechLocation>("us");
+  const vertexMode = provider === "gemini" && geminiAuth === "vertex";
   const source = sources.find((s) => s.id === sourceId);
-  const credential =
-    sourceId !== null
+  const credential = vertexMode
+    ? isValidVertexProjectId(vertexProject.trim())
+      ? formatVertexSpeechCredential(vertexProject.trim(), vertexLocation)
+      : undefined
+    : sourceId !== null
       ? source && secretRequestReference(source, draft)
       : isApiKey(draft.trim())
         ? draft.trim()
@@ -237,7 +249,11 @@ export function CloudVoiceConfiguration({
           environmentId: id,
           model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
         }
-      : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+      : {
+          kind: "cloud",
+          provider: provider as Exclude<CloudSpeechProvider, "openrouter">,
+          environmentId: id,
+        };
   const enable = () => chooseAudioDestination(destination());
   const canSubmit = routed ? keyReady && (!active || keyChanged) : credential !== undefined;
 
@@ -266,64 +282,131 @@ export function CloudVoiceConfiguration({
 
   const keyField = (
     <>
-      {/* OpenRouter's sign-in divider names the key field instead. */}
-      {!routed && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
-      <div className="flex min-w-0 items-start gap-2">
-        {sources.length > 0 && (
-          <SecretSourceSelect
-            value={sourceId}
-            sources={sources}
-            label={gt`${{ company }} API key`}
-            disabled={busy}
-            onValueChange={(next) => {
-              setSourceId(next);
-              setDraft("");
+      {provider === "gemini" && (
+        <ToggleGroup
+          value={[geminiAuth]}
+          disabled={busy}
+          aria-label={gt`Google Gemini authentication`}
+          onValueChange={(next) => {
+            const picked = next[0];
+            if (picked === "api-key" || picked === "vertex") {
+              setGeminiAuth(picked);
               setError("");
-            }}
+            }
+          }}
+        >
+          <ToggleGroupItem value="api-key">{gt`API key`}</ToggleGroupItem>
+          <ToggleGroupItem value="vertex">{gt`Vertex AI`}</ToggleGroupItem>
+        </ToggleGroup>
+      )}
+      {vertexMode ? (
+        <>
+          <Label htmlFor="voice-vertex-project">{gt`Google Cloud project ID`}</Label>
+          <Input
+            id="voice-vertex-project"
+            name="project"
+            aria-label={gt`Google Cloud project ID`}
+            autoFocus
+            placeholder="my-gcp-project"
+            value={vertexProject}
+            disabled={busy}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setVertexProject(event.target.value)}
           />
-        )}
-        <div className="min-w-0 flex-1">
-          {sourceId !== null ? (
-            <Input
-              key={sourceId}
-              id="voice-cloud-key"
-              name="reference"
-              aria-label={gt`${{ company }} API key reference`}
-              autoFocus={!routed}
-              placeholder={source?.referencePlaceholder}
-              value={draft}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <Label>{gt`Multi-region`}</Label>
+            <ToggleGroup
+              value={[vertexLocation]}
               disabled={busy}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setDraft(event.target.value)}
-            />
+              aria-label={gt`Vertex AI multi-region`}
+              onValueChange={(next) => {
+                const picked = next[0];
+                if (picked === "us" || picked === "eu") setVertexLocation(picked);
+              }}
+            >
+              {VERTEX_SPEECH_LOCATIONS.map((loc) => (
+                <ToggleGroupItem key={loc} value={loc}>
+                  {loc.toUpperCase()}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </div>
+          {vertexProject.trim() && !credential ? (
+            <p className="text-sm text-muted-foreground">
+              {gt`Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).`}
+            </p>
           ) : (
-            <SecretInput
-              id="voice-cloud-key"
-              name="key"
-              aria-label={gt`${{ company }} API key`}
-              autoFocus={!routed}
-              placeholder={gt`Enter API key`}
-              value={draft}
-              configured={saved === true}
-              disabled={busy}
-              maxLength={4096}
-              onChange={(event) => setDraft(event.target.value)}
-            />
+            <p className="text-sm text-muted-foreground">
+              {gt`Uses gcloud Application Default Credentials on ${{ environment: environment.label }}.`}
+            </p>
           )}
-        </div>
-      </div>
-      {draft.trim() && !credential ? (
-        <p className="text-sm text-muted-foreground">
-          {source?.invalidReferenceMessage ?? gt`Enter an API key, not a URL or secret reference.`}
-        </p>
-      ) : active && !routed ? (
-        <p className="text-sm text-muted-foreground">
-          {gt`Updating the key keeps dictation enabled.`}
-        </p>
-      ) : routed && saved ? (
-        <p className="text-sm text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
-      ) : null}
+        </>
+      ) : (
+        <>
+          {/* OpenRouter's sign-in divider names the key field instead. */}
+          {!routed && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
+          <div className="flex min-w-0 items-start gap-2">
+            {sources.length > 0 && (
+              <SecretSourceSelect
+                value={sourceId}
+                sources={sources}
+                label={gt`${{ company }} API key`}
+                disabled={busy}
+                onValueChange={(next) => {
+                  setSourceId(next);
+                  setDraft("");
+                  setError("");
+                }}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              {sourceId !== null ? (
+                <Input
+                  key={sourceId}
+                  id="voice-cloud-key"
+                  name="reference"
+                  aria-label={gt`${{ company }} API key reference`}
+                  autoFocus={!routed}
+                  placeholder={source?.referencePlaceholder}
+                  value={draft}
+                  disabled={busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              ) : (
+                <SecretInput
+                  id="voice-cloud-key"
+                  name="key"
+                  aria-label={gt`${{ company }} API key`}
+                  autoFocus={!routed}
+                  placeholder={gt`Enter API key`}
+                  value={draft}
+                  configured={saved === true}
+                  disabled={busy}
+                  maxLength={4096}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              )}
+            </div>
+          </div>
+          {draft.trim() && !credential ? (
+            <p className="text-sm text-muted-foreground">
+              {source?.invalidReferenceMessage ??
+                gt`Enter an API key, not a URL or secret reference.`}
+            </p>
+          ) : active && !routed ? (
+            <p className="text-sm text-muted-foreground">
+              {gt`Updating the key keeps dictation enabled.`}
+            </p>
+          ) : routed && saved ? (
+            <p className="text-sm text-muted-foreground">
+              {gt`Leave blank to keep the saved key.`}
+            </p>
+          ) : null}
+        </>
+      )}
     </>
   );
 

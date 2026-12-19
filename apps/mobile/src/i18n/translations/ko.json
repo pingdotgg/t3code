@@ -3172,6 +3172,12 @@
   "dd2d80a21f7be086": ["받아쓰기에 ", ["provider"], "을(를) 사용할까요?"],
   "e5f06e14a8030fcd": [["disclosure"], " 공유를 중지하려면 이 기기를 선택하세요."],
   "357ace21164fa023": [["provider"], " 사용"],
+  "b062eff52359b00f": "Google Cloud 프로젝트 ID를 입력하세요(6–30자: 소문자, 숫자 또는 하이픈; 문자로 시작하고 문자 또는 숫자로 끝나야 합니다).",
+  "8ee3bf4fdc26f0cd": [
+    "gcloud Application Default Credentials를 ",
+    ["environment"],
+    "에서 사용합니다."
+  ],
   "a23cffd25d5f1c06": "올바른 API 키를 입력하세요.",
   "e1c627a9c7f04ca6": "이 환경에 저장된 API 키를 사용합니다. 모델 선택은 이 기기에만 적용됩니다.",
   "5b2c6347bde9c5e5": [
@@ -3186,6 +3192,7 @@
   ],
   "5928d1f8829c3c4f": "모델을 불러올 수 없음 · 다시 시도",
   "34cee2928e7ad757": "받아쓰기 모델을 불러오는 중…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "API 키",
   "4e4c434d64935a3a": "값",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -11365,6 +11372,7 @@
   "9c239cd8bbce4799": "계정 이름",
   "58e26374ba52ebca": [["provider"], " 구성 폴더"],
   "2ba0f280f63fb82d": [["provider"], " 모델 검색"],
+  "f61f0546cbaf51dc": "Google Cloud 프로젝트 ID",
   "37f9b68c26ad0411": [["provider"], " API 키 참조"],
   "3f8f50ccfe32de0f": "저장된 키 · 바꾸려면 새 키를 입력하세요",
   "b42f1e77c4462130": "받아쓰기에 이 키를 사용하는 모든 사람이 액세스 권한을 잃습니다.",

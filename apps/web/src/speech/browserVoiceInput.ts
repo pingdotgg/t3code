@@ -21,7 +21,11 @@ import type {
   SpeechStreamText,
   EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
-import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
+import {
+  cloudSpeechSupportsStreaming,
+  type CloudSpeechModelId,
+  type CloudSpeechProvider,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
@@ -106,9 +110,33 @@ export function createBrowserVoiceInputPlatform(input: {
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
-      return {
+      const batch = {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
         transcribe: transcribeRecording,
+      };
+      if (!cloudSpeechSupportsStreaming(input.cloudProvider) || !streamingEnabled || !canStream()) {
+        return batch;
+      }
+      await recording;
+      if (!canStream()) return batch;
+      const url = await runEnvironmentSpeech(
+        getEnvironmentSpeechStreamUrl(input.prepared),
+        options,
+      );
+      if (!canStream()) return batch;
+      return {
+        ...batch,
+        streaming: openSpeechStream({
+          url,
+          cloudProvider: input.cloudProvider,
+          canSend: input.hasAudioConsent,
+          options: recordingOptions,
+          audioEncoding: "pcm16",
+          partialText: input.getPartialText?.() ?? true,
+          signal: options.signal,
+          onText: input.onText,
+          onError: (error) => input.onError(messageFromError(error)),
+        }),
       };
     }
     const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);

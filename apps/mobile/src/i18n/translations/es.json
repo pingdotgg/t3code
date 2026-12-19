@@ -3269,6 +3269,12 @@
   "dd2d80a21f7be086": ["¿Usar ", ["provider"], " para el dictado?"],
   "e5f06e14a8030fcd": [["disclosure"], " Selecciona Este dispositivo para dejar de compartir."],
   "357ace21164fa023": ["Usar ", ["provider"]],
+  "b062eff52359b00f": "Introduce un ID de proyecto de Google Cloud (de 6–30 caracteres: letras minúsculas, dígitos o guiones; debe empezar por una letra y terminar por una letra o un dígito).",
+  "8ee3bf4fdc26f0cd": [
+    "Utiliza las credenciales predeterminadas de la aplicación gcloud en ",
+    ["environment"],
+    "."
+  ],
   "a23cffd25d5f1c06": "Introduce una clave de API válida.",
   "e1c627a9c7f04ca6": "Usa la clave de API guardada en este entorno. La elección de modelo solo se aplica a este dispositivo.",
   "5b2c6347bde9c5e5": [
@@ -3285,6 +3291,7 @@
   ],
   "5928d1f8829c3c4f": "No se pudieron cargar los modelos · Reintentar",
   "34cee2928e7ad757": "Cargando modelos de transcripción…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "Clave de API",
   "4e4c434d64935a3a": "Valor",
   "428d92940f992eef": "Clave de API introducida · Toca para editar",
@@ -12106,6 +12113,7 @@
   "9c239cd8bbce4799": "Nombre de la cuenta",
   "58e26374ba52ebca": ["Carpeta de configuración de ", ["provider"]],
   "2ba0f280f63fb82d": ["Buscar modelos de ", ["provider"]],
+  "f61f0546cbaf51dc": "ID de proyecto de Google Cloud",
   "37f9b68c26ad0411": ["Referencia de la clave de API de ", ["provider"]],
   "3f8f50ccfe32de0f": "Clave guardada · introduce una nueva para reemplazarla",
   "b42f1e77c4462130": "Todos los que la usen para el dictado perderán el acceso.",

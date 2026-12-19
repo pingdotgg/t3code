@@ -9,28 +9,71 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isPattern(/^(?![a-z][a-z\d+.-]*:\/\/)[!-~]+$/i),
 );
 
-export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter", "elevenlabs"]);
+export const CloudSpeechProvider = Schema.Literals([
+  "openai",
+  "xai",
+  "openrouter",
+  "elevenlabs",
+  "gemini",
+]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
 export const CLOUD_SPEECH_LABELS = {
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  gemini: "Gemini Transcribe",
 } as const;
 export const CLOUD_SPEECH_PROVIDER_NAMES = {
   openai: "OpenAI",
   xai: "xAI",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  gemini: "Google Gemini",
 } as const;
-/** Servers that predate OpenRouter report only the first two providers. */
+const STREAMING_CLOUD_SPEECH_PROVIDERS = ["gemini"] as const;
+export function cloudSpeechSupportsStreaming(provider: CloudSpeechProvider): boolean {
+  return (STREAMING_CLOUD_SPEECH_PROVIDERS as readonly CloudSpeechProvider[]).includes(provider);
+}
+/** Servers that predate a provider omit it; only the first two are always reported. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,
   xai: Schema.Boolean,
   openrouter: Schema.optionalKey(Schema.Boolean),
   elevenlabs: Schema.optionalKey(Schema.Boolean),
+  gemini: Schema.optionalKey(Schema.Boolean),
 });
 export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
+
+export const VERTEX_SPEECH_LOCATIONS = ["us", "eu"] as const;
+export type VertexSpeechLocation = (typeof VERTEX_SPEECH_LOCATIONS)[number];
+
+const VERTEX_PROJECT_ID_PATTERN = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+const VERTEX_CREDENTIAL_PREFIX = "vertex:";
+
+export function isValidVertexProjectId(project: string): boolean {
+  return VERTEX_PROJECT_ID_PATTERN.test(project);
+}
+
+export function formatVertexSpeechCredential(
+  project: string,
+  location: VertexSpeechLocation = "us",
+): string {
+  return `${VERTEX_CREDENTIAL_PREFIX}${project.trim()}:${location}`;
+}
+
+export function parseVertexSpeechCredential(
+  value: string,
+): { readonly project: string; readonly location: VertexSpeechLocation } | null {
+  if (!value.startsWith(VERTEX_CREDENTIAL_PREFIX)) return null;
+  const parts = value.slice(VERTEX_CREDENTIAL_PREFIX.length).split(":");
+  if (parts.length !== 1 && parts.length !== 2) return null;
+  const project = parts[0] ?? "";
+  const location = parts[1] ?? "us";
+  if (!isValidVertexProjectId(project)) return null;
+  if (location !== "us" && location !== "eu") return null;
+  return { project, location };
+}
 
 /**
  * Starts signing in with OpenRouter, which creates a key for this environment. With a callback
@@ -418,6 +461,8 @@ export const SpeechStreamCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("start"),
     options: SpeechTranscriptionOptions,
+    /** When present, streams through that cloud provider on the environment instead of a local model. */
+    cloudProvider: Schema.optionalKey(CloudSpeechProvider),
     audioEncoding: SpeechAudioEncoding.pipe(
       Schema.withDecodingDefault(Effect.succeed("float32" as const)),
     ),

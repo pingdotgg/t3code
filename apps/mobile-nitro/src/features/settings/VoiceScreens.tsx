@@ -20,13 +20,17 @@ import {
   CloudSpeechApiKey,
   CloudSpeechModelId,
   CloudSpeechProvider,
+  formatVertexSpeechCredential,
   isSecretReference,
+  isValidVertexProjectId,
+  VERTEX_SPEECH_LOCATIONS,
   type CloudSpeechModel,
   type EnvironmentId,
   type EnvironmentSpeechModel,
   type SecretProviderId,
   type SettingsSecretValue,
   type SpeechBenchmarkTier,
+  type VertexSpeechLocation,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
@@ -1051,9 +1055,16 @@ export function CloudVoiceScreen() {
     serverConfig?.secretReferences
       ? configuredSecretSources(serverConfig.settings.secretProviders, m)
       : [];
+  const [geminiAuth, setGeminiAuth] = useState<"api-key" | "vertex">("api-key");
+  const [vertexProject, setVertexProject] = useState("");
+  const [vertexLocation, setVertexLocation] = useState<VertexSpeechLocation>("us");
+  const vertexMode = editing?.provider === "gemini" && geminiAuth === "vertex";
   const source = sources.find((candidate) => candidate.id === sourceId);
-  const credential =
-    sourceId !== null
+  const credential = vertexMode
+    ? isValidVertexProjectId(vertexProject.trim())
+      ? formatVertexSpeechCredential(vertexProject.trim(), vertexLocation)
+      : undefined
+    : sourceId !== null
       ? source && secretRequestReference(source, draft)
       : isApiKey(draft.trim())
         ? draft.trim()
@@ -1080,6 +1091,9 @@ export function CloudVoiceScreen() {
     setSourceId(ref?.provider ?? null);
     setDraft(ref?.reference ?? "");
     setModel(provider === "openrouter" ? (activeModel ?? "") : "");
+    setGeminiAuth("api-key");
+    setVertexProject("");
+    setVertexLocation("us");
     setEditing({ provider, enable });
   };
 
@@ -1247,8 +1261,15 @@ export function CloudVoiceScreen() {
     if (credential) void changeKey(provider, credential);
   };
 
-  const keyFooter =
-    draft && !credential
+  const keyFooter = vertexMode
+    ? vertexProject.trim() && !credential
+      ? m(
+          msg(
+            "Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).",
+          ),
+        )
+      : m(msg`Uses gcloud Application Default Credentials on ${{ environment: envLabel }}.`)
+    : draft && !credential
       ? (source?.invalidReferenceMessage ?? m(msg("Enter a valid API key.")))
       : routed
         ? key && !credential
@@ -1293,8 +1314,11 @@ export function CloudVoiceScreen() {
       ) : null}
 
       {canManage ? (
-        <GroupedSection title={m(msg("API key"))} footer={keyFooter}>
-          {sources.length > 0 ? (
+        <GroupedSection
+          title={vertexMode ? m(msg("Vertex AI")) : m(msg("API key"))}
+          footer={keyFooter}
+        >
+          {provider === "gemini" ? (
             <View
               layout={{
                 flexDirection: "row",
@@ -1306,79 +1330,164 @@ export function CloudVoiceScreen() {
                 paddingBottom: 4,
               }}
             >
-              <Pressable
-                onPress={() => {
-                  setDraft("");
-                  setSourceId(null);
-                }}
-                layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
-                style={{
-                  background: sourceId === null ? theme.primary : theme.screen,
-                  cornerRadius: 12,
-                }}
-              >
-                <Text
-                  fontSize={13}
-                  color={sourceId === null ? theme.primaryForeground : theme.muted}
-                >
-                  {m(msg({ context: "enter the secret value directly" })`Value`)}
-                </Text>
-              </Pressable>
-              {sources.map((candidate) => (
+              {(["api-key", "vertex"] as const).map((mode) => (
                 <Pressable
-                  key={candidate.id}
-                  onPress={() => {
-                    setDraft("");
-                    setSourceId(candidate.id);
-                  }}
+                  key={mode}
+                  onPress={() => setGeminiAuth(mode)}
                   layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
                   style={{
-                    background: sourceId === candidate.id ? theme.primary : theme.screen,
+                    background: geminiAuth === mode ? theme.primary : theme.screen,
                     cornerRadius: 12,
                   }}
                 >
                   <Text
                     fontSize={13}
-                    color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
+                    color={geminiAuth === mode ? theme.primaryForeground : theme.muted}
                   >
-                    {candidate.label}
+                    {mode === "api-key" ? m(msg("API key")) : m(msg("Vertex AI"))}
                   </Text>
                 </Pressable>
               ))}
             </View>
           ) : null}
-          {sourceId === null ? (
-            <ActionRow
-              icon="key"
-              title={
-                draft.trim().length > 0
-                  ? m(msg("API key entered · Tap to edit"))
-                  : key
-                    ? m(msg("Replace saved API key"))
-                    : m(msg("Enter API key"))
-              }
-              disabled={saving}
-              onPress={() =>
-                void promptSecret({
-                  title: m(msg`${{ provider: label }} API key`),
-                  message: keyFooter,
-                  placeholder: m(msg("API key")),
-                  confirmText: m(msg("Use key")),
-                }).then((entered) => {
-                  if (entered !== undefined) setDraft(entered);
-                })
-              }
-            />
+          {vertexMode ? (
+            <>
+              <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
+                <TextInput
+                  key="vertex-project"
+                  defaultValue={vertexProject}
+                  placeholder="my-gcp-project"
+                  onTextChanged={(change) => setVertexProject(change.text)}
+                  layout={{ height: 42 }}
+                />
+              </View>
+              <View
+                layout={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  paddingTop: 4,
+                  paddingBottom: 10,
+                }}
+              >
+                {VERTEX_SPEECH_LOCATIONS.map((loc) => (
+                  <Pressable
+                    key={loc}
+                    onPress={() => setVertexLocation(loc)}
+                    layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
+                    style={{
+                      background: vertexLocation === loc ? theme.primary : theme.screen,
+                      cornerRadius: 12,
+                    }}
+                  >
+                    <Text
+                      fontSize={13}
+                      color={vertexLocation === loc ? theme.primaryForeground : theme.muted}
+                    >
+                      {loc.toUpperCase()}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
           ) : (
-            <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
-              <TextInput
-                key={sourceId}
-                defaultValue={draft}
-                placeholder={source?.referencePlaceholder ?? m(msg("Secret reference"))}
-                onTextChanged={(change) => setDraft(change.text)}
-                layout={{ height: 42 }}
-              />
-            </View>
+            <>
+              {sources.length > 0 ? (
+                <View
+                  layout={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    paddingLeft: 16,
+                    paddingRight: 16,
+                    paddingTop: 10,
+                    paddingBottom: 4,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => {
+                      setDraft("");
+                      setSourceId(null);
+                    }}
+                    layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
+                    style={{
+                      background: sourceId === null ? theme.primary : theme.screen,
+                      cornerRadius: 12,
+                    }}
+                  >
+                    <Text
+                      fontSize={13}
+                      color={sourceId === null ? theme.primaryForeground : theme.muted}
+                    >
+                      {m(msg({ context: "enter the secret value directly" })`Value`)}
+                    </Text>
+                  </Pressable>
+                  {sources.map((candidate) => (
+                    <Pressable
+                      key={candidate.id}
+                      onPress={() => {
+                        setDraft("");
+                        setSourceId(candidate.id);
+                      }}
+                      layout={{
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        paddingTop: 5,
+                        paddingBottom: 5,
+                      }}
+                      style={{
+                        background: sourceId === candidate.id ? theme.primary : theme.screen,
+                        cornerRadius: 12,
+                      }}
+                    >
+                      <Text
+                        fontSize={13}
+                        color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
+                      >
+                        {candidate.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {sourceId === null ? (
+                <ActionRow
+                  icon="key"
+                  title={
+                    draft.trim().length > 0
+                      ? m(msg("API key entered · Tap to edit"))
+                      : key
+                        ? m(msg("Replace saved API key"))
+                        : m(msg("Enter API key"))
+                  }
+                  disabled={saving}
+                  onPress={() =>
+                    void promptSecret({
+                      title: m(msg`${{ provider: label }} API key`),
+                      message: keyFooter,
+                      placeholder: m(msg("API key")),
+                      confirmText: m(msg("Use key")),
+                    }).then((entered) => {
+                      if (entered !== undefined) setDraft(entered);
+                    })
+                  }
+                />
+              ) : (
+                <View
+                  layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}
+                >
+                  <TextInput
+                    key={sourceId}
+                    defaultValue={draft}
+                    placeholder={source?.referencePlaceholder ?? m(msg("Secret reference"))}
+                    onTextChanged={(change) => setDraft(change.text)}
+                    layout={{ height: 42 }}
+                  />
+                </View>
+              )}
+            </>
           )}
         </GroupedSection>
       ) : null}

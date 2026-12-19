@@ -354,3 +354,50 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
     await updateClientSettings({ readAloud: previous });
   }
 });
+
+it("configures Gemini Transcribe with Vertex AI and exposes the streaming toggle", async () => {
+  chooseAudioDestination({ kind: "environment", environmentId: id });
+  const writes: unknown[] = [];
+  await withVoicePanel(
+    (url, request, init) => {
+      if (url.pathname === "/api/voice/cloud/keys")
+        return Promise.resolve(
+          Response.json({
+            openai: false,
+            xai: false,
+            openrouter: false,
+            elevenlabs: false,
+            gemini: writes.length > 0,
+          }),
+        );
+      if (url.pathname !== "/api/voice/cloud/gemini/key") return null;
+      return new Request(request, init).json().then((body) => {
+        writes.push(body);
+        return new Response(null, { status: 204 });
+      });
+    },
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "Gemini Transcribe via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+
+      await dialog.getByRole("button", { name: "Vertex AI" }).click();
+      const projectInput = dialog.getByLabelText("Google Cloud project ID");
+      await projectInput.fill("BAD_PROJECT");
+      await expect.element(dialog.getByRole("button", { name: "Save and enable" })).toBeDisabled();
+      await projectInput.fill("acme-voice-123456");
+      await dialog.getByRole("button", { name: "EU" }).click();
+      await dialog.getByRole("button", { name: "Save and enable" }).click();
+
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(writes).toEqual([{ key: "vertex:acme-voice-123456:eu" }]);
+      await expect.element(destination).toHaveTextContent("Gemini Transcribe via Laptop");
+
+      await screen.getByRole("button", { name: /Advanced/i }).click();
+      await expect
+        .element(screen.getByRole("switch", { name: "Streaming transcription" }))
+        .toBeVisible();
+    },
+  );
+});
