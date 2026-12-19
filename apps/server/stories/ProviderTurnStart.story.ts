@@ -374,13 +374,38 @@ describe("Regressions: Provider turn startup", () => {
       Story.runs(thread, ["completed", "failed"]),
 
       Story.when(Thread.send(thread, "Text only follow-up")),
+      Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.equal(
-          providerThreads[0]?.status,
-          "error",
+        assert.notEqual(
+          providerThreads[0]?.nativeThreadRef?.nativeId,
+          `native:codex:${thread}`,
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),
+    );
+  });
+
+  it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
+    const thread = Thread.ref("inter-thread-receiver");
+    const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
+    return Story.make({
+      name: "inter-thread-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, body, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("inter-thread-sender"),
+        }),
+      ),
+      // Codex keeps every user message verbatim across compactions, so the body must not be one.
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      ),
     );
   });
 });

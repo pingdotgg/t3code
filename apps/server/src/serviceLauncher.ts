@@ -10,7 +10,7 @@ import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
   PendingServiceUpdate,
@@ -53,8 +53,8 @@ const HANDOFF_DELAY_MS = 2_000;
 const UPDATE_REPLY_TIMEOUT_MS = 30_000;
 const UPDATE_SELECTION_BUDGET_MS = UPDATE_REPLY_TIMEOUT_MS - 5_000;
 /**
- * Migrations count toward it and can scale with the database: tens of GB on a cold page cache
- * take minutes. A missed window rolls back the database, so the next attempt pays the same cost.
+ * Restarts whenever the trial reports it is still migrating: migrations scale with the database,
+ * and a missed window rolls back the database, so the next attempt would pay the same cost.
  */
 const PREPARED_TIMEOUT_MS = 30 * 60_000;
 const TERMINATE_GRACE_MS = 5_000;
@@ -446,6 +446,8 @@ const GIB = 1024 ** 3;
 // Cloned backups still need headroom for trial writes and migrations to diverge.
 const CLONED_BACKUP_MIN_HEADROOM_BYTES = GIB;
 const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
+// A btrfs reflink was measured to add about 110 bytes of metadata per extent of the source file.
+const REFLINK_METADATA_BYTES_PER_EXTENT = 144;
 // While the online backup holds its snapshot, the live WAL and its copy can each reach the server's 128 MiB gate.
 const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
@@ -507,9 +509,103 @@ async function backupCanClone(dbPath: string, backupRoot: string): Promise<boole
   }
 }
 
+// Btrfs reports free data space through statfs, but a reflink copies one extent reference per
+// extent into metadata, which fills up first once every chunk is allocated. Read it from sysfs.
+async function readBtrfsMetadataFreeBytes(directory: string): Promise<number | undefined> {
+  if (!(await onBtrfs(directory))) return undefined;
+  const target = await NodeFSP.realpath(directory);
+  let source: string | undefined;
+  let mountPointLength = -1;
+  for (const line of (await NodeFSP.readFile("/proc/self/mountinfo", "utf8")).split("\n")) {
+    const [fields, tail] = line.split(" - ");
+    const [fsType, device] = tail?.split(" ") ?? [];
+    const mountPoint = fields
+      ?.split(" ")[4]
+      ?.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+        String.fromCharCode(Number.parseInt(octal, 8)),
+      );
+    if (fsType !== "btrfs" || device === undefined || mountPoint === undefined) continue;
+    const inside =
+      target === mountPoint ||
+      target.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`);
+    // Later entries mount over earlier ones at the same point.
+    if (inside && mountPoint.length >= mountPointLength) {
+      source = device;
+      mountPointLength = mountPoint.length;
+    }
+  }
+  if (source === undefined) return undefined;
+  const deviceName = NodePath.basename(await NodeFSP.realpath(source));
+  const sysfs = "/sys/fs/btrfs";
+  const readNumber = async (...segments: ReadonlyArray<string>) =>
+    Number((await NodeFSP.readFile(NodePath.join(sysfs, ...segments), "utf8")).trim());
+  for (const fsid of await NodeFSP.readdir(sysfs)) {
+    if (!(await pathExists(NodePath.join(sysfs, fsid, "devices", deviceName)))) continue;
+    let unallocated = 0;
+    for (const device of await NodeFSP.readdir(NodePath.join(sysfs, fsid, "devices"))) {
+      unallocated += (await readNumber(fsid, "devices", device, "size")) * 512;
+    }
+    for (const kind of ["data", "metadata", "system"]) {
+      unallocated -= await readNumber(fsid, "allocation", kind, "disk_total");
+    }
+    const metadata = (name: string) => readNumber(fsid, "allocation", "metadata", name);
+    const [total, diskTotal, used, reserved, pinned, mayUse] = await Promise.all([
+      metadata("total_bytes"),
+      metadata("disk_total"),
+      metadata("bytes_used"),
+      metadata("bytes_reserved"),
+      metadata("bytes_pinned"),
+      metadata("bytes_may_use"),
+    ]);
+    if (![total, diskTotal, used, reserved, pinned, mayUse, unallocated].every(Number.isFinite))
+      return undefined;
+    // Unallocated space can become new metadata chunks, at the metadata profile's ratio.
+    const growable = diskTotal > 0 ? (Math.max(0, unallocated) * total) / diskTotal : 0;
+    return total - used - reserved - pinned - mayUse + growable;
+  }
+  return undefined;
+}
+
+/** Undefined when filefrag is missing or fails: a size-based guess would refuse updates that fit. */
+export async function countExtents(
+  file: string,
+  command = "filefrag",
+): Promise<number | undefined> {
+  const output = await new Promise<string | undefined>((resolve) => {
+    NodeChildProcess.execFile(command, [file], (error, stdout) =>
+      resolve(error === null ? stdout : undefined),
+    );
+  });
+  const found = output?.match(/: (\d+) extents? found\s*$/)?.[1];
+  return found === undefined ? undefined : Number(found);
+}
+
+async function readCloneMetadataSpace(
+  dbPath: string,
+  backupRoot: string,
+): Promise<{ readonly free: number; readonly needed: number } | undefined> {
+  const free = await readBtrfsMetadataFreeBytes(backupRoot);
+  if (free === undefined) return undefined;
+  const resolved = await NodeFSP.realpath(dbPath);
+  let extents = 0;
+  for (const suffix of DB_FILE_SUFFIXES) {
+    const file = `${resolved}${suffix}`;
+    if (suffix !== "" && !(await pathExists(file))) continue;
+    const count = await countExtents(file);
+    if (count === undefined) return undefined;
+    extents += count;
+  }
+  return { free, needed: extents * REFLINK_METADATA_BYTES_PER_EXTENT };
+}
+
 export interface BackupSpaceProbe {
   readonly readFreeBytes: (directory: string) => Promise<number>;
   readonly canClone: (dbPath: string, backupRoot: string) => Promise<boolean>;
+  /** Undefined when the filesystem keeps no separate metadata space the check can read. */
+  readonly readCloneMetadataSpace: (
+    dbPath: string,
+    backupRoot: string,
+  ) => Promise<{ readonly free: number; readonly needed: number } | undefined>;
 }
 
 const filesystemBackupSpaceProbe: BackupSpaceProbe = {
@@ -518,6 +614,8 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
     return stats.bavail * stats.bsize;
   },
   canClone: backupCanClone,
+  readCloneMetadataSpace: (dbPath, backupRoot) =>
+    readCloneMetadataSpace(dbPath, backupRoot).catch(() => undefined),
 };
 
 // A new update request means the previous server got through startup. A local install can
@@ -537,13 +635,30 @@ export async function databaseBackupBlocker(
   dbPath: string,
   probe: Partial<BackupSpaceProbe> = {},
 ): Promise<string | undefined> {
-  const { readFreeBytes, canClone } = { ...filesystemBackupSpaceProbe, ...probe };
+  const { readFreeBytes, canClone, readCloneMetadataSpace } = {
+    ...filesystemBackupSpaceProbe,
+    ...probe,
+  };
   const backupRoot = NodePath.join(baseDir, "runtime", "db-backup");
   await NodeFSP.mkdir(backupRoot, { recursive: true, mode: 0o700 });
   if (await isNoCopyOnWrite(dbPath)) await markNoCopyOnWrite(backupRoot);
   await removeAbandonedBackupCopies(backupRoot);
-  const [files, free] = await Promise.all([statDatabaseFiles(dbPath), readFreeBytes(backupRoot)]);
+  const [files, free, metadata] = await Promise.all([
+    statDatabaseFiles(dbPath),
+    readFreeBytes(backupRoot),
+    readCloneMetadataSpace(dbPath, backupRoot),
+  ]);
   const size = files.reduce((total, file) => total + file.size, 0);
+  const gb = (bytes: number) => (bytes / GIB).toFixed(1);
+  // Only a reflink copies every extent reference; a full copy writes few, large extents.
+  if (
+    metadata !== undefined &&
+    metadata.free < metadata.needed &&
+    (await canClone(dbPath, backupRoot))
+  ) {
+    const mb = (bytes: number) => Math.ceil(bytes / 1024 ** 2);
+    return `Not enough free filesystem metadata space to back up the database before updating: ${mb(metadata.needed)} MB needed, ${mb(metadata.free)} MB free. Free up disk space and try again. The server was not stopped.`;
+  }
   const fullCopyBytes = size * 1.05 + ONLINE_BACKUP_WAL_HEADROOM_BYTES;
   if (free >= fullCopyBytes) return undefined;
   const clonedBytes = Math.max(
@@ -552,7 +667,6 @@ export async function databaseBackupBlocker(
   );
   const needed = (await canClone(dbPath, backupRoot)) ? clonedBytes : fullCopyBytes;
   if (free >= needed) return undefined;
-  const gb = (bytes: number) => (bytes / GIB).toFixed(1);
   return `Not enough free disk space to back up the database before updating: ${gb(needed)} GB needed, ${gb(free)} GB free. Free up disk space and try again. The server was not stopped.`;
 }
 
@@ -730,7 +844,7 @@ async function backupDatabaseOnce(
   }
 }
 
-const restoreMarkerPath = (baseDir: string, updateId: string) =>
+export const restoreMarkerPath = (baseDir: string, updateId: string) =>
   NodePath.join(databaseBackupDir(baseDir, updateId), RESTORE_MARKER);
 
 const databaseRestorePending = (baseDir: string, pending: PendingServiceUpdate) =>
@@ -1687,12 +1801,15 @@ export class Launcher {
       this.#enqueue(() => this.#handleExit(managed, code, signal)),
     );
 
-    if (role === "trial") {
-      this.#timer = setTimeout(
-        () => this.#enqueue(() => this.#handlePreparedTimeout(managed)),
-        PREPARED_TIMEOUT_MS,
-      );
-    }
+    if (role === "trial") this.#armPreparedTimeout(managed);
+  }
+
+  #armPreparedTimeout(child: ManagedChild): void {
+    this.#clearTimer();
+    this.#timer = setTimeout(
+      () => this.#enqueue(() => this.#handlePreparedTimeout(child)),
+      PREPARED_TIMEOUT_MS,
+    );
   }
 
   async #handleMessage(
@@ -1703,6 +1820,17 @@ export class Launcher {
     if (this.#child !== child || this.#stopping) return;
     if (message.type === "request-update") {
       await this.#handleUpdateRequest(child, message, receivedAt);
+      return;
+    }
+    if (message.type === "migrating") {
+      const pending = this.#state.update;
+      if (
+        child.role === "trial" &&
+        pending?.status === "pending" &&
+        pending.id === message.updateId
+      ) {
+        this.#armPreparedTimeout(child);
+      }
       return;
     }
     await this.#handlePrepared(child, message.updateId);
