@@ -72,7 +72,7 @@ export function PullRequestDiffScreen() {
   if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
   const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
-  const parsed = withoutTestFiles(diff.parsed, hideTests);
+  const parsed = useMemo(() => withoutTestFiles(diff.parsed, hideTests), [diff.parsed, hideTests]);
   const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
   const reviewThreads = activity?.reviewThreads;
   const data = useMemo(
