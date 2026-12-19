@@ -20,7 +20,7 @@ import { toastManager } from "./components/ui/toast";
 type Messages = ReturnType<typeof useMessages>;
 type DraggedLink = { url: string; name: string; m: Messages };
 
-// The server signs a link for an hour; one this old is minted again before it is dragged.
+// The server signs a link for an hour; one this old is not dragged.
 const LINK_FRESH_MS = 30 * 60_000;
 
 /**
@@ -140,10 +140,14 @@ export function useNativeFileDrag(
     null,
   );
   const mint = () => {
+    if (!remote) return;
+    // A link is signed for the file as it is on disk, and an agent may write the file again, so
+    // every hover mints one. The last link covers a quick grab until then, unless it is a failure
+    // or too old to.
     const link = download.current;
-    if (!remote || (link !== null && "url" in link && Date.now() - link.at < LINK_FRESH_MS)) return;
-    // An old link or an old failure must not answer for the link being minted.
-    download.current = null;
+    if (link !== null && ("error" in link || Date.now() - link.at >= LINK_FRESH_MS)) {
+      download.current = null;
+    }
     void (async () => {
       const { path } = splitFilePathPosition(await resolvePath());
       // The format is `type:name:url`, so a colon would end the name early.
