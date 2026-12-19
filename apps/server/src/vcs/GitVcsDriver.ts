@@ -2696,6 +2696,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+        // Convert line endings with the checkpoint's .gitattributes, not ones a turn left on disk.
+        // Git before 2.41 ignores this and reads them from the index and worktree.
+        const attributeSource = { GIT_ATTR_SOURCE: commitOid };
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreAll = execute({
@@ -2707,6 +2710,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--",
             ...scope,
           ],
+          env: attributeSource,
           onSpawn,
         });
         yield* restoreAll;
@@ -2790,6 +2794,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--pathspec-file-nul",
               ],
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              env: attributeSource,
             });
           }
         }
