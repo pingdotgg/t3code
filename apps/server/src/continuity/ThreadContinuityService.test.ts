@@ -1406,7 +1406,7 @@ describe("ThreadContinuityService", () => {
         const baseDigest = base!.statusDigest!;
 
         // 1. Gitignored .env changes digest and same-size/same-ms overwrites are detected by content hash.
-        const fixedTime = new Date("2026-01-01T00:00:00.000Z");
+        const fixedTime = 1_767_225_600;
         NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=1\n");
         NodeFS.utimesSync(NodePath.join(dir, ".env"), fixedTime, fixedTime);
         const withEnv = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
@@ -1513,7 +1513,7 @@ describe("ThreadContinuityService", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, Path.layer))),
   );
 
-  it.scoped(
+  it.effect(
     "pauses contract when a pilot run deletes a gitignored file outside allowedPaths",
     () => {
       const harness = makeHarness({
