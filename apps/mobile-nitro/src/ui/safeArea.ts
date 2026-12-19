@@ -11,17 +11,12 @@ const NOOP_STORE = {
   subscribe: () => () => {},
 };
 
-// Newly pushed Android screens report all-zero insets until Fragment attach; per-scope caching
-// lets repeated opens of the same screen kind (e.g. pushed thread vs tab-bar root) start at the
-// real bottom inset and skip a mid-transition re-layout once WindowInsets arrive.
-const cachedAndroidBottomByScope = new Map<string, number>();
-
-// Newly pushed iOS screens also report all-zero insets before UIKit attaches them; on folded Duo
+// Newly pushed iOS screens report all-zero insets before UIKit attaches them; on folded Duo
 // devices the side rail gives a non-zero horizontal safe area, so seeding left/right avoids a
 // full synchronous re-render mid-transition once the view controller attaches.
 let cachedIosHorizontal: { readonly left: number; readonly right: number } = { left: 0, right: 0 };
 
-function readInsets(viewController: ViewController, bottomCacheScope?: string): EdgeInsets {
+function readInsets(viewController: ViewController): EdgeInsets {
   const raw = viewController.view.safeAreaInsets;
   if (Platform.OS === "ios") {
     const frameWidth = viewController.view.getFrame().width;
@@ -47,40 +42,19 @@ function readInsets(viewController: ViewController, bottomCacheScope?: string): 
     }
     return raw;
   }
-  if (Platform.OS !== "android" || bottomCacheScope === undefined) return raw;
-  if (raw.bottom > 0) {
-    cachedAndroidBottomByScope.set(bottomCacheScope, raw.bottom);
-    return raw;
-  }
-  // Only before the screen has a frame: once laid out, all-zero insets are real (e.g. a column).
-  if (
-    raw.top === 0 &&
-    raw.left === 0 &&
-    raw.right === 0 &&
-    viewController.view.getFrame().width === 0
-  ) {
-    const cached = cachedAndroidBottomByScope.get(bottomCacheScope);
-    if (cached !== undefined && cached > 0) {
-      return { top: 0, right: 0, bottom: cached, left: 0 };
-    }
-  }
   return raw;
 }
 
-function createSafeAreaStore(
-  viewController: ViewController,
-  edges: ReadonlyArray<Edge>,
-  bottomCacheScope?: string,
-) {
+function createSafeAreaStore(viewController: ViewController, edges: ReadonlyArray<Edge>) {
   if (edges.length === 0) return NOOP_STORE;
   const pick = (insets: EdgeInsets): EdgeInsets => {
     const next = { ...ZERO };
     for (const edge of edges) next[edge] = insets[edge];
     return next;
   };
-  let snapshot = pick(readInsets(viewController, bottomCacheScope));
+  let snapshot = pick(readInsets(viewController));
   const getSnapshot = (): EdgeInsets => {
-    const insets = readInsets(viewController, bottomCacheScope);
+    const insets = readInsets(viewController);
     if (edges.some((edge) => insets[edge] !== snapshot[edge])) snapshot = pick(insets);
     return snapshot;
   };
@@ -107,12 +81,12 @@ function createSafeAreaStore(
 }
 
 /**
- * The screen's safe area, re-rendering only when one of `edges` changes. The screen controller's
- * top inset includes its navigation bar, which animates every frame while the bar minimizes on
- * scroll; a screen that reads all edges would re-render for each of those frames. Unread edges
- * are 0.
+ * The screen's top and side safe area, re-rendering only when one of `edges` changes. The screen
+ * controller's top inset includes its navigation bar, which animates every frame while the bar
+ * minimizes on scroll; a screen that reads all edges would re-render for each of those frames.
+ * Unread edges are 0. The bottom comes from ./bottomInsets.ts, which knows the app's bottom chrome.
  */
-export function useSafeArea(...edges: ReadonlyArray<Edge>): EdgeInsets {
+export function useSafeArea(...edges: ReadonlyArray<Exclude<Edge, "bottom">>): EdgeInsets {
   return useSafeAreaEdges(edges);
 }
 
@@ -123,23 +97,6 @@ export function useSafeAreaEdges(edges: ReadonlyArray<Edge>): EdgeInsets {
   const store = useMemo(
     () => createSafeAreaStore(viewController, key === "" ? [] : (key.split(",") as Edge[])),
     [viewController, key],
-  );
-  return useSyncExternalStore(store.subscribe, store.getSnapshot);
-}
-
-const BOTTOM_EDGE: ReadonlyArray<Edge> = ["bottom"];
-
-/** Bottom safe area seeded from the last attached screen in `scope` on Android. */
-export function useCachedBottomSafeArea(scope: string): EdgeInsets {
-  const viewController = useRootContext();
-  const store = useMemo(
-    () =>
-      createSafeAreaStore(
-        viewController,
-        BOTTOM_EDGE,
-        Platform.OS === "android" ? scope : undefined,
-      ),
-    [viewController, scope],
   );
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
