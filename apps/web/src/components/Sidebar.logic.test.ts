@@ -24,6 +24,7 @@ import {
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
+  resolveForwardNavigationKeys,
   applySidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
@@ -1154,5 +1155,18 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("resolveForwardNavigationKeys", () => {
+  const ordered = ["t1", "t2", "t3", "t4"];
+
+  it("prefers threads below, then falls back to the nearest thread above", () => {
+    expect(resolveForwardNavigationKeys(ordered, "t2")).toEqual(["t3", "t4", "t1"]);
+    expect(resolveForwardNavigationKeys(ordered, "t4")).toEqual(["t3", "t2", "t1"]);
+  });
+
+  it("never looks above when wrapping is off", () => {
+    expect(resolveForwardNavigationKeys(ordered, "t4", false)).toEqual([]);
   });
 });
