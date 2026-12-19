@@ -183,6 +183,9 @@ function cloneSelection(selection: ProviderOptionSelection): ProviderOptionSelec
   return { ...selection };
 }
 
+/** Encodes a valid empty ACP choice as a non-empty T3 ID; map back before applying. */
+export const ACP_EMPTY_OPTION_VALUE = "_t3/empty";
+
 function withDescriptorCurrentValue(
   descriptor: ProviderOptionDescriptor,
   rawCurrentValue: string | boolean | undefined,
@@ -195,6 +198,21 @@ function withDescriptorCurrentValue(
       };
     }
     return descriptor;
+  }
+  // The instance catalog may list a different workspace's agents. The live ACP session
+  // validates the saved choice before applying it.
+  if (
+    descriptor.id === "agent" &&
+    typeof rawCurrentValue === "string" &&
+    rawCurrentValue.length > 0 &&
+    descriptor.options.some((choice) => choice.id === ACP_EMPTY_OPTION_VALUE) &&
+    !descriptor.options.some((choice) => choice.id === rawCurrentValue)
+  ) {
+    return {
+      ...descriptor,
+      currentValue: rawCurrentValue,
+      options: [...descriptor.options, { id: rawCurrentValue, label: rawCurrentValue }],
+    };
   }
   const currentValue =
     typeof rawCurrentValue === "string"

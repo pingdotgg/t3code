@@ -34,6 +34,32 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("keeps a workspace agent selected when another ACP session reports its choices", () => {
+    const selections = [{ id: "agent", value: "architect" }];
+    const caps = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "agent",
+          label: "Agent",
+          type: "select",
+          options: [{ id: "_t3/empty", label: "Default" }],
+          currentValue: "_t3/empty",
+        },
+      ],
+    });
+    const descriptors = getProviderOptionDescriptors({ caps, selections });
+    expect(buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, selections)).toEqual(
+      selections,
+    );
+    expect(descriptors[0]).toMatchObject({
+      currentValue: "architect",
+      options: [
+        { id: "_t3/empty", label: "Default" },
+        { id: "architect", label: "architect" },
+      ],
+    });
+  });
+
   it("builds dispatch options only from explicit selections", () => {
     const descriptors = getProviderOptionDescriptors({
       caps: codexCaps,
