@@ -1700,6 +1700,7 @@ function FilePreviewPanelContent({
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
+    file.isFile &&
     renderedMode !== null &&
     // HTML keeps it: it swaps in the browser preview, which the document preview cannot.
     (isHtml || !rendersDocumentPreview) &&
@@ -1815,6 +1816,7 @@ function FilePreviewPanelContent({
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
+    file.isFile &&
     attachment === undefined &&
     !isVideo &&
     previewAvailable &&
@@ -1837,7 +1839,7 @@ function FilePreviewPanelContent({
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
   const handleSave =
-    downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
+    downloadFile && file.isFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
