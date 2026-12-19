@@ -8,6 +8,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import { ChildProcessSpawner } from "effect/process";
+import * as ProcessRunner from "../processRunner.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -204,6 +208,124 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
     body = "New description";
     yield* TestClock.adjust("61 seconds");
     assert.strictEqual((yield* service.detail(ref)).body, "New description");
+  }),
+);
+
+it.effect("keeps cold foreground detail reads separate from a reserved background read", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<string>();
+    const releaseBackground = yield* Deferred.make<void>();
+    const releaseForeground = yield* Deferred.make<void>();
+    const backgroundActivity = yield* Deferred.make<void>();
+    let providerCalls = 0;
+    let viewerCalls = 0;
+    let activityCalls = 0;
+    const vcs = yield* VcsProcess.make.pipe(
+      Effect.provideService(
+        ProcessRunner.ProcessRunner,
+        ProcessRunner.ProcessRunner.of({
+          run: (input) =>
+            Effect.gen(function* () {
+              const kind = input.args[0]!;
+              yield* Queue.offer(started, kind);
+              yield* Deferred.await(kind === "foreground" ? releaseForeground : releaseBackground);
+              return {
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+    const run = (name: string) =>
+      vcs.run({ operation: name, command: "offline-host-cli", args: [name], cwd: process.cwd() });
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.gen(function* () {
+              providerCalls++;
+              const background = yield* VcsProcess.Background;
+              if (!background) yield* run("foreground").pipe(Effect.orDie);
+              return hostedChangeRequest(background ? "background" : "foreground");
+            }),
+          getChangeRequestActivity: () =>
+            Effect.gen(function* () {
+              activityCalls++;
+              if (yield* VcsProcess.Background) {
+                yield* Deferred.succeed(backgroundActivity, undefined);
+                yield* Deferred.await(releaseBackground);
+              }
+              return {
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              };
+            }),
+          getViewer: () =>
+            Effect.gen(function* () {
+              viewerCalls++;
+              if (yield* VcsProcess.Background) yield* run("background-viewer").pipe(Effect.orDie);
+              return "octocat";
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const burst = yield* Effect.forEach(
+      [0, 1],
+      () => run("hold").pipe(Effect.provideService(VcsProcess.Background, true)),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    for (let i = 0; i < 2; i++) assert.equal(yield* Queue.take(started), "hold");
+    const background = yield* vcs.withBackgroundSlot!(
+      Effect.all(
+        [
+          service
+            .detail({ ...ref, allowStale: false })
+            .pipe(
+              Effect.tap((detail) => Effect.sync(() => assert.equal(detail.body, "background"))),
+            ),
+          service.activity(ref, "conversation"),
+        ],
+        { concurrency: 2, discard: true },
+      ),
+    ).pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(started), "background-viewer");
+    yield* Deferred.await(backgroundActivity);
+    assert.deepEqual((yield* service.activity(ref, "conversation")).comments, []);
+    assert.equal(activityCalls, 2);
+    const first = yield* service.detail(ref).pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(started), "foreground");
+    const second = yield* service.detail(ref).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    assert.equal(providerCalls, 2);
+    assert.equal(viewerCalls, 2);
+    yield* Deferred.succeed(releaseForeground, undefined);
+    assert.equal((yield* Fiber.join(first)).body, "foreground");
+    assert.equal((yield* Fiber.join(second)).body, "foreground");
+    yield* Deferred.succeed(releaseBackground, undefined);
+    yield* Fiber.join(background);
+    yield* Fiber.join(burst);
+    assert.equal((yield* service.detail(ref)).body, "foreground");
+    assert.equal(providerCalls, 2);
   }),
 );
 

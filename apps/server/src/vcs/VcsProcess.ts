@@ -21,7 +21,10 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
+import {
+  ReservedBackgroundRead,
+  type SourceControlProcessInput,
+} from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ServerConfig from "../config.ts";
@@ -62,6 +65,9 @@ export class VcsProcess extends Context.Service<
   VcsProcess,
   {
     readonly run: (input: VcsProcessInput) => Effect.Effect<VcsProcessOutput, VcsError>;
+    readonly withBackgroundSlot?: <E, R>(
+      effect: Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, E, R>;
   }
 >()("t3/vcs/VcsProcess") {}
 
@@ -79,6 +85,12 @@ const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
 export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
   defaultValue: () => false,
 });
+
+const BackgroundSlot = Context.Reference<{
+  readonly pool: Semaphore.Semaphore;
+  readonly serial: Semaphore.Semaphore;
+  active: boolean;
+} | null>("t3/vcs/VcsProcess/BackgroundSlot", { defaultValue: () => null });
 
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
 export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
@@ -511,11 +523,43 @@ export const make = Effect.gen(function* () {
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
     if (input.command === "git" && (yield* BackgroundGitWork))
       return yield* backgroundGitProcesses.withPermit(keyed);
+    if (!background) return yield* keyed;
+    const slot = yield* BackgroundSlot;
+    if (slot?.pool === backgroundProcesses && slot.active) {
+      // A sweep reserves one slot up front. Its calls can share that slot, not multiply it.
+      return yield* slot.serial.withPermit(
+        Effect.suspend(() => (slot.active ? keyed : backgroundProcesses.withPermit(keyed))),
+      );
+    }
     // Taken first, so a background call still waiting holds no keyed permit another call needs.
-    return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
+    return yield* backgroundProcesses.withPermit(keyed);
   });
 
-  return VcsProcess.of({ run });
+  const withBackgroundSlot = Effect.fn("VcsProcess.withBackgroundSlot")(function* <E, R>(
+    effect: Effect.Effect<void, E, R>,
+  ) {
+    const current = yield* BackgroundSlot;
+    if (current?.pool === backgroundProcesses && current.active) return yield* effect;
+    yield* backgroundProcesses.withPermit(
+      Effect.suspend(() => {
+        const slot = { pool: backgroundProcesses, serial: Semaphore.makeUnsafe(1), active: true };
+        return effect.pipe(
+          Effect.provideService(Background, true),
+          Effect.provideService(BackgroundSlot, slot),
+          Effect.provideService(ReservedBackgroundRead, true),
+          Effect.ensuring(
+            slot.serial.withPermit(
+              Effect.sync(() => {
+                slot.active = false;
+              }),
+            ),
+          ),
+        );
+      }),
+    );
+  });
+
+  return VcsProcess.of({ run, withBackgroundSlot });
 });
 
 export const layer = Layer.effect(VcsProcess, make).pipe(Layer.provide(ProcessRunner.layer));

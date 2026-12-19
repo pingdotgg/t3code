@@ -21,6 +21,9 @@ import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSou
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { ChildProcessSpawner } from "effect/process";
+import * as ProcessRunner from "../processRunner.ts";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -35,6 +38,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
@@ -497,16 +501,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               detail: () =>
-                Effect.succeed({
-                  ...watchedPullRequestDetail({
-                    projectId,
-                    number: 15,
-                    at: "2026-10-02T12:00:00.000Z",
-                  }),
-                  state: "merged" as const,
-                  mergedAt: "2026-10-02T12:00:00.000Z",
-                  mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
-                  mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                Effect.gen(function* () {
+                  assert.isTrue(yield* VcsProcess.Background);
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 15,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    state: "merged" as const,
+                    mergedAt: "2026-10-02T12:00:00.000Z",
+                    mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
+                    mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+                  };
                 }),
               activity: () =>
                 Effect.succeed({
@@ -925,6 +932,160 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
+  it.effect("leaves host events unblocked when all background slots are busy", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-host-event");
+      const projectId = ProjectId.make("pr-watch-host-event-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch host events",
+        workspaceRoot: "/workspace/watch-host-event",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-host-event-create"),
+        threadId,
+        projectId,
+        title: "Watch host events",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 15 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-host-event-start"),
+        threadId,
+        ...key,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+      });
+
+      let fingerprints = 0;
+      const events = yield* Queue.unbounded<void>();
+      const following = yield* Deferred.make<void>();
+      const detailReads = yield* Queue.unbounded<void>();
+      const holders = yield* Queue.unbounded<void>();
+      const release = yield* Deferred.make<void>();
+      const delivered = yield* Deferred.make<void>();
+      let exercising = false;
+      let eventReads = 0;
+      let backgroundReads = 0;
+      const vcs = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) =>
+              Effect.gen(function* () {
+                if (input.args[0] === "hold") {
+                  yield* Queue.offer(holders, undefined);
+                  yield* Deferred.await(release);
+                }
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+        Effect.provide(NodeServices.layer),
+      );
+      const run = (name: string) =>
+        vcs.run({
+          operation: name,
+          command: "offline-host-cli",
+          args: [name],
+          cwd: process.cwd(),
+        });
+      const host = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        layerWatchSource({
+          detail: () =>
+            Queue.offer(detailReads, undefined).pipe(
+              Effect.as({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: 15,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+              }),
+            ),
+          activity: () =>
+            Effect.succeed({
+              comments: [],
+              commentCount: 0,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            }),
+          // A fresh fingerprint every time, so every pass reads the detail.
+          watchFingerprint: () =>
+            Effect.gen(function* () {
+              if (exercising) {
+                if (yield* VcsProcess.Background) backgroundReads++;
+                yield* run("poll").pipe(Effect.orDie);
+              }
+              return { status: String(++fingerprints), remarks: "" };
+            }),
+          invalidate: () =>
+            Effect.sync(() => {
+              if (exercising) eventReads++;
+            }),
+          changes: () =>
+            Effect.sync(() => {
+              return Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                Stream.concat(
+                  Stream.fromQueue(events).pipe(
+                    Stream.tap(() => Deferred.succeed(delivered, undefined)),
+                  ),
+                ),
+              );
+            }),
+        }),
+      );
+      const reactor = yield* Effect.flatMap(
+        PullRequestWatchReactor.PullRequestWatchSource,
+        (source) => PullRequestWatchReactor.makeWithSource(source, vcs),
+      ).pipe(Effect.provide(host));
+      yield* reactor.start();
+      // The feed starts after the first sweep has read the pull request.
+      yield* Deferred.await(following);
+      yield* Queue.take(detailReads);
+
+      const burst = yield* Effect.forEach(
+        [0, 1, 2],
+        () => run("hold").pipe(Effect.provideService(VcsProcess.Background, true)),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      for (let i = 0; i < 3; i++) yield* Queue.take(holders);
+      exercising = true;
+      const sweep = yield* reactor.sweep.pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      assert.equal(backgroundReads, 0);
+      yield* Queue.offer(events, undefined);
+      yield* Deferred.await(delivered);
+      yield* Queue.take(detailReads);
+      assert.isAbove(eventReads, 0);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(burst);
+      yield* Fiber.join(sweep);
+      assert.equal(backgroundReads, 1);
+    }),
+  );
   // regression: #23701 a head no check runs on never woke the watch
   it.effect(
     "reads a watched pull request when the host reports a change or the agent pushes, and wakes once per change",

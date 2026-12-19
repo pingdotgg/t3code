@@ -46,6 +46,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -311,6 +312,7 @@ export class PullRequestWatchSource extends Context.Service<
 /** @public */
 export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
   pullRequests: PullRequestWatchSource["Service"],
+  vcs?: VcsProcess.VcsProcess["Service"],
 ) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1061,9 +1063,34 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       { concurrency: "unbounded", discard: true },
     );
     yield* sendHeld;
-  }, passes.withPermit);
+  });
 
-  const sweepPass = pass("sweep").pipe(
+  let foregroundPasses = 0;
+  const withForegroundPass = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        foregroundPasses++;
+      }),
+      () => passes.withPermit(effect),
+      () =>
+        Effect.sync(() => {
+          foregroundPasses--;
+        }),
+    );
+
+  const sweepPass = (
+    vcs?.withBackgroundSlot === undefined
+      ? passes.withPermit(pass("sweep")).pipe(Effect.provideService(VcsProcess.Background, true))
+      : // A periodic sweep is optional: never queue for capacity while holding the state lock,
+        // or reserve a background slot while an event or another pass is already using the lock.
+        vcs.withBackgroundSlot(
+          passes
+            .withPermitsIfAvailable(1)(
+              Effect.suspend(() => (foregroundPasses === 0 ? pass("sweep") : Effect.void)),
+            )
+            .pipe(Effect.asVoid),
+        )
+  ).pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
   );
@@ -1072,8 +1099,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
 
-  const readOnChange = (pullRequest: string) =>
-    pass({ pullRequest }).pipe(
+  const readOnChange = (pullRequest: string, prepare = Effect.void) =>
+    withForegroundPass(prepare.pipe(Effect.andThen(pass({ pullRequest })))).pipe(
       Effect.catchCause(logFailure("pull request watch change read failed", { pullRequest })),
       Effect.withSpan("PullRequestWatchReactor.readOnChange"),
     );
@@ -1090,9 +1117,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ),
           ([projectId, pullRequest]) =>
             // After any pass in flight, which could record a read from before the merge.
-            passes
-              .withPermit(Effect.sync(() => lastReads.delete(`${projectId} ${pullRequest}`)))
-              .pipe(Effect.andThen(readOnChange(pullRequest))),
+            readOnChange(
+              pullRequest,
+              Effect.sync(() => {
+                lastReads.delete(`${projectId} ${pullRequest}`);
+              }),
+            ),
           { discard: true },
         ),
       ),
@@ -1202,12 +1232,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             ? []
             : [threadPullRequestKeyOf(link)],
         );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
+        return Effect.forEach(new Set(unread), (pullRequest) => readOnChange(pullRequest), {
+          discard: true,
+        });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
       pullRequests
-        .withSharedProjectReads(pass("checks"))
+        .withSharedProjectReads(withForegroundPass(pass("checks")))
         .pipe(
           Effect.catchCause(logFailure("pull request watch checks pass failed", {})),
           Effect.withSpan("PullRequestWatchReactor.checks"),
@@ -1230,6 +1262,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 export const makeFromSource = Effect.flatMap(PullRequestWatchSource, makeWithSource);
 
 /** @public */
-export const make = Effect.flatMap(PullRequestService.PullRequestService, makeWithSource);
+export const make = Effect.gen(function* () {
+  const source = yield* PullRequestService.PullRequestService;
+  const vcs = yield* VcsProcess.VcsProcess;
+  return yield* makeWithSource(source, vcs);
+});
 
 export const layer = Layer.effect(PullRequestWatchReactor, make);

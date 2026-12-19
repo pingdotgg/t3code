@@ -89,6 +89,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import { ReservedBackgroundRead } from "@t3tools/source-control-core/server/SourceControlHost";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -1595,12 +1596,15 @@ const make = Effect.gen(function* () {
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, scope, repository, roots, allowPaused] = JSON.parse(key) as [
+      const [host, kind, scope, repository, roots, allowPaused, reservedBackground] = JSON.parse(
+        key,
+      ) as [
         string,
         SourceControlProviderKind,
         string,
         string | null,
         ReadonlyArray<string>,
+        boolean,
         boolean,
       ];
       return registry.get(kind).pipe(
@@ -1624,9 +1628,11 @@ const make = Effect.gen(function* () {
               error: null as PullRequestProviderError | null,
             })),
             Effect.tap((result) =>
-              Effect.map(Clock.currentTimeMillis, (at) =>
-                viewersByHost.set(credentialKey(host, scope), { at, result }),
-              ),
+              reservedBackground
+                ? Effect.void
+                : Effect.map(Clock.currentTimeMillis, (at) =>
+                    viewersByHost.set(credentialKey(host, scope), { at, result }),
+                  ),
             ),
             Effect.catch((error) =>
               Effect.succeed({
@@ -1652,7 +1658,7 @@ const make = Effect.gen(function* () {
   const resolveViewers = (
     projects: ReadonlyArray<SupportedProject>,
     viewerRoots: WorkspaceProjects["viewerRoots"],
-    options?: { readonly allowPaused: boolean },
+    options?: { readonly allowPaused?: boolean; readonly reservedBackground?: boolean },
   ) =>
     Effect.forEach(
       [...new Set(projects.map((project) => credentialKey(project.host, project.credentialScope)))],
@@ -1680,6 +1686,7 @@ const make = Effect.gen(function* () {
             repository,
             [...new Set(roots)].sort(),
             allowPaused,
+            options?.reservedBackground === true,
           ]);
           if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
@@ -2160,11 +2167,11 @@ const make = Effect.gen(function* () {
   });
 
   const viewerOf = (project: SupportedProject): Effect.Effect<string | null> =>
-    routingCredential.pipe(
-      Effect.flatMap((credential) =>
+    Effect.all([routingCredential, ReservedBackgroundRead]).pipe(
+      Effect.flatMap(([credential, reservedBackground]) =>
         credential !== null
           ? Effect.succeed(credential.viewer)
-          : resolveViewers([project], new Map()).pipe(
+          : resolveViewers([project], new Map(), { reservedBackground }).pipe(
               Effect.map(([resolved]) => resolved?.viewer ?? null),
             ),
       ),
@@ -4145,7 +4152,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  const detail: PullRequestService["Service"]["detail"] = (input) => {
+  const foregroundDetail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
@@ -4165,6 +4172,20 @@ const make = Effect.gen(function* () {
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
       : lastGoodDetail.serveHeld(key, read);
   };
+
+  const detail: PullRequestService["Service"]["detail"] = (input) =>
+    Effect.flatMap(ReservedBackgroundRead, (reservedBackground) => {
+      if (!reservedBackground) return foregroundDetail(input);
+      // Do not share an in-flight background read or replace the foreground UI's held
+      // value. Keep publishing monotonic host observations to existing subscribers.
+      const key = refCacheKey(input);
+      return detailUncached(input).pipe(
+        Effect.tap((value) => {
+          if (value.state === "merged") noteMerged(input);
+          return noteDetailReading(input, summaryFromDetail(value, lastGoodSummary.peek(key)));
+        }),
+      );
+    });
 
   const makeActivityCache = (mode?: "conversation") =>
     Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
@@ -4253,11 +4274,14 @@ const make = Effect.gen(function* () {
       ),
     );
   };
-  const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
-    if (typeof mode === "object") return activityUncached(input, mode);
-    const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
-  };
+  const activity: PullRequestService["Service"]["activity"] = (input, mode) =>
+    Effect.flatMap(ReservedBackgroundRead, (reservedBackground) => {
+      if (reservedBackground || typeof mode === "object") return activityUncached(input, mode);
+      return Cache.get(
+        mode === "conversation" ? conversationCache : activityCache,
+        refCacheKey(input),
+      );
+    });
 
   const diffCache = yield* Cache.makeWith(
     (key: string) => {

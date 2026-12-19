@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { ReservedBackgroundRead } from "@t3tools/source-control-core/server/SourceControlHost";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
@@ -227,13 +228,14 @@ export const make = Effect.gen(function* () {
   >();
 
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
+    Effect.flatMap(ReservedBackgroundRead, (background) => {
       const key = `${input.cwd} ${input.number}`;
       const pending = Deferred.makeUnsafe<
         AzureDevOpsRepositoryLocation | null,
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
       >();
-      pendingLocations.set(key, pending);
+      const flight = background ? `background ${key}` : key;
+      pendingLocations.set(flight, pending);
       return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
           if (pullRequest.location !== null) {
@@ -243,7 +245,7 @@ export const make = Effect.gen(function* () {
         }),
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (pendingLocations.get(key) === pending) pendingLocations.delete(key);
+            if (pendingLocations.get(flight) === pending) pendingLocations.delete(flight);
             Deferred.doneUnsafe(
               pending,
               Exit.map(exit, (pullRequest) => pullRequest.location),
@@ -254,14 +256,14 @@ export const make = Effect.gen(function* () {
     });
 
   const locationOf = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
+    Effect.flatMap(ReservedBackgroundRead, (background) => {
       const key = `${input.cwd} ${input.number}`;
       const held = recall(locations, key);
       if (held !== undefined) return Effect.succeed(held);
       const ownRead = readPullRequest(input).pipe(
         Effect.map((pullRequest) => pullRequest.location),
       );
-      const pending = pendingLocations.get(key);
+      const pending = pendingLocations.get(background ? `background ${key}` : key);
       // A read that failed or was interrupted under another request is retried here.
       return pending === undefined
         ? ownRead
