@@ -698,9 +698,20 @@ function environmentConnectionAtoms<R, ER>(
 ) {
   const existing = connectionAtomsByRuntime.get(runtime);
   if (existing !== undefined) return existing;
-  const family = Atom.family((environmentId: EnvironmentIdType) =>
-    runtime.atom(connectionChanges(environmentId), { initialValue: null }),
-  ) as (
+  const family = Atom.family((environmentId: EnvironmentIdType) => {
+    // A seamless replacement publishes the new session, then its generation. Refresh queries
+    // once for that session, while still refreshing on a confirmed resume of the same socket.
+    const changes = connectionChanges(environmentId).pipe(
+      Stream.changesWith(
+        ([before, previous], [after, current]) =>
+          before.phase === "connected" &&
+          after.phase === "connected" &&
+          previous === current &&
+          before.confirmedResumes === after.confirmedResumes,
+      ),
+    );
+    return runtime.atom(changes, { initialValue: null });
+  }) as (
     environmentId: EnvironmentIdType,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>;
   connectionAtomsByRuntime.set(runtime, family);
