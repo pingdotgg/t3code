@@ -2849,6 +2849,17 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
+      name: "id3.mp3",
+      bytes: Buffer.concat([
+        Buffer.from([0x49, 0x44, 0x33, 4, 0, 0x10, 0, 4, 0, 0]),
+        Buffer.alloc(65_536 + 10),
+        mp3,
+      ]),
+      wavSize: 46,
+      native: 2,
+      noAudio: false,
+    },
+    {
       name: "video.m4a",
       bytes: m4a(track("soun") + track("vide")),
       wavSize: 46,
@@ -2915,17 +2926,21 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
-  it.effect("keeps a batch over Codex's decoded audio budget out of native audio", () =>
+  it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fs.makeTempDirectoryScoped();
       const dataBytes = 288 * 16_000 * 2;
+      // 12,000 silent MPEG-1 Layer III frames at 48 kHz, 128 kbps, 1,152 samples each.
+      const frame = Buffer.alloc(384);
+      frame.writeUInt32BE(0xfffb94c0);
+      const mp3 = Buffer.alloc(12_000 * frame.length, frame);
       const clips = Array.from({ length: 5 }, (_, index) => ({
         type: "file" as const,
         id: `voice-${index}`,
-        name: `voice-${index}.wav`,
-        mimeType: "audio/wav",
-        sizeBytes: dataBytes + 44,
+        name: `voice-${index}.${format}`,
+        mimeType: format === "wav" ? "audio/wav" : "audio/mpeg",
+        sizeBytes: format === "wav" ? dataBytes + 44 : mp3.length,
       }));
       const header = Buffer.from(
         "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
@@ -2935,11 +2950,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       header.writeUInt32LE(dataBytes, 40);
       for (const clip of clips) {
         const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
-        yield* fs.writeFile(path, header);
-        yield* fs.truncate(path, dataBytes + 44);
+        if (format === "mp3") {
+          yield* fs.writeFile(path, mp3);
+        } else {
+          yield* fs.writeFile(path, header);
+          yield* fs.truncate(path, dataBytes + 44);
+        }
       }
       const { thread, controller } = yield* openCodexHarness({
-        scenario: "codex-wav-decoded-budget",
+        scenario: `codex-${format}-decoded-budget`,
         attachmentsDir,
         models: Effect.succeed([
           {
@@ -2954,10 +2973,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       yield* thread.turn("", { attachments: clips });
       const turnStart = controller.requests().find((request) => request.method === "turn/start")
         ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
-      assert.deepEqual(
-        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
-        [],
-      );
+      assert.equal(turnStart!.input!.filter((item) => item.type === "localAudio").length, 0);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
