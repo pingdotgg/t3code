@@ -258,7 +258,7 @@ interface XmlNode {
   pptxScript?: "superscript" | "subscript" | undefined;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
-  hasHiddenWordRun?: boolean;
+  hasOmittedDescendant?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
   spaceCount?: number;
@@ -717,7 +717,7 @@ function formatOfficeMathScript(node: XmlNode) {
   const emptyBase = !hasVisibleText(base);
   if (emptyBase) {
     if (!["sSub", "sSup", "sSubSup"].includes(node.name)) return;
-    if (base.officeHiddenContent || base.hasHiddenWordRun) return;
+    if (base.officeHiddenContent || base.hasOmittedDescendant) return;
     if (!text(base).every((part) => typeof part === "string" && /^[\s\u200b]*$/u.test(part)))
       return;
   }
@@ -951,7 +951,8 @@ function formatMathmlExpression(
   const emptyBase = !hasVisibleText(left);
   if (emptyBase) {
     if (!["msub", "msup", "msubsup"].includes(node.name)) return;
-    if (!["mi", "mrow"].includes(left.name) || left.hasText || children(left).length) return;
+    if (!["mi", "mrow"].includes(left.name)) return;
+    if (left.hasText || left.hasOmittedDescendant || children(left).length) return;
   }
   let limitOperator: string | undefined;
   let rightAccent = false;
@@ -1743,10 +1744,10 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
-      if (wordRunHidden) {
-        if (node.hasText) parent.hasHiddenWordRun = true;
+      if (extension === ".epub" || (wordRunHidden && node.hasText))
+        parent.hasOmittedDescendant = true;
+      if (wordRunHidden)
         parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
-      }
       return;
     }
     if (
@@ -1953,8 +1954,8 @@ function xml(
       }
     }
     if (HIDDEN.has(node.name)) return;
-    // A hidden run rules out an empty script base but cannot select an mc:Choice.
-    if (node.hasHiddenWordRun) parent.hasHiddenWordRun = true;
+    // Omitted content rules out an empty script base but cannot select an mc:Choice.
+    if (node.hasOmittedDescendant) parent.hasOmittedDescendant = true;
     const hasContent = node.hasText || node.name === "noBreakHyphen";
     if (!hasContent && !node.officeHiddenContent) return;
     if (hasContent) parent.hasText = true;
