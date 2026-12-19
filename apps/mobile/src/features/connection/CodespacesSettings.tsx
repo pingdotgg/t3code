@@ -35,7 +35,6 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { uuidv4 } from "../../lib/uuid";
-import { m } from "../../i18n/messages";
 import { connectProjectHost } from "../../connection/onboarding";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
@@ -52,6 +51,7 @@ export function ProjectCodespacesControl({
   const selectDetail = useSelectWorkspaceDetail();
   const [preparing, setPreparing] = useState(false);
   const gt = useGT();
+  const m = useMessages();
   const supported = environments.find((entry) => entry.environmentId === environmentId)
     ?.serverConfig?.environment.capabilities.codespaces;
   return supported ? (
@@ -492,6 +492,7 @@ function ComputerSettings({
 }) {
   const canManage = useAtomValue(codespacesEnvironment.run.permissionAtom(environmentId));
   const gt = useGT();
+  const m = useMessages();
   const messages = useMessages();
   const state = useEnvironmentQuery(
     codespacesEnvironment.state({ environmentId, input: undefined }),
@@ -915,6 +916,7 @@ function ComputerSettings({
 
 function CodespacesLogHelp({ url }: { url: string | null }) {
   const gt = useGT();
+  const m = useMessages();
   return url ? (
     <Button
       label={gt`How to view creation logs`}

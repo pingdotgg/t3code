@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -16,6 +16,7 @@ import { cn } from "../../lib/cn";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
 import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
+import { loadResizeImageAttachments } from "../../state/preferences";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
@@ -43,6 +44,7 @@ type ReviewCommentComposerSheetProps = StaticScreenProps<{
 }>;
 
 export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProps) {
+  const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const { width } = useWindowDimensions();
@@ -126,6 +128,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       const result = await convertPastedImagesToAttachments({
         uris,
         existingCount: attachmentsRef.current.length,
+        resizeImages: await loadResizeImageAttachments(),
       }).catch((error: unknown) => {
         console.error("[review comment] error converting pasted images", error);
         return null;
@@ -140,10 +143,14 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
 
   function handlePickImages(source: ComposerMediaSource): Promise<void> {
     setPickingImages(true);
-    return pickComposerImages({
-      source,
-      existingCount: attachmentsRef.current.length,
-    })
+    return loadResizeImageAttachments()
+      .then((resizeImages) =>
+        pickComposerImages({
+          source,
+          existingCount: attachmentsRef.current.length,
+          resizeImages,
+        }),
+      )
       .then((result) => {
         appendImages(result.images);
         if (result.error && isMountedRef.current) {
@@ -159,12 +166,15 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
 
     if (
-      !appendReviewCommentToDraft({
-        environmentId,
-        threadId,
-        draft: reviewCommentComposerDraft(target, text),
-        attachments: attachmentsRef.current,
-      })
+      !appendReviewCommentToDraft(
+        {
+          environmentId,
+          threadId,
+          draft: reviewCommentComposerDraft(target, text),
+          attachments: attachmentsRef.current,
+        },
+        m,
+      )
     ) {
       return;
     }

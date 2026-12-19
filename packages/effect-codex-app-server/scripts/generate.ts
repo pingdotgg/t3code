@@ -295,6 +295,9 @@ const fetchDirectoryEntries = Effect.fn("fetchDirectoryEntries")(function* (path
   return yield* decodeGithubContentEntries(raw);
 });
 
+// Protocol composition reads `.fields` synchronously; suspend hides them.
+const EAGER_STRUCT_SCHEMAS = new Set(["V2TurnStartParams"]);
+
 function collectSchemaEntries(
   chunk: string,
 ): ReadonlyArray<{ readonly name: string; readonly code: string }> {
@@ -322,12 +325,23 @@ function collectSchemaEntries(
 
     entries.push({
       name: match[1],
-      code: `${typeLine}\n${constLine}`,
+      code: schemaEntryCode(typeLine, constLine, match[1]),
     });
     index += 1;
   }
 
   return entries;
+}
+
+function schemaEntryCode(typeLine: string, constLine: string, name: string): string {
+  const prefix = `export const ${name} = `;
+  if (!constLine.startsWith(prefix)) {
+    throw new Error(`Malformed generated schema constant for ${name}: ${constLine.slice(0, 160)}`);
+  }
+  if (EAGER_STRUCT_SCHEMAS.has(name)) {
+    return `${typeLine}\n${constLine}`;
+  }
+  return `${typeLine}\n${prefix}Schema.suspend(() => ${constLine.slice(prefix.length)});`;
 }
 
 function normalizeNullableTypes(value: Schema.Json): Schema.Json {

@@ -197,6 +197,7 @@ const LOCAL_FAILURE_CODES = {
   host_key_unverified: "PullRequestGitHostKeyUnverified",
   not_a_repository: "PullRequestGitNotARepository",
   path_already_exists: "PullRequestGitPathAlreadyExists",
+  push_hook_failed: "PullRequestGitPushHookFailed",
   push_rejected_by_remote: "PullRequestGitPushRejectedByRemote",
   push_rejected_non_fast_forward: "PullRequestGitPushRejectedNonFastForward",
   ref_name_conflict: "PullRequestGitRefNameConflict",
@@ -486,7 +487,7 @@ const WatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch open PR: wakes on failed/required passing checks, review/comments, conflicts, merge/close. Read old comments first. End turn; no rewatch. Check readiness.",
+    "Watch PR checks, reviews, comments, conflicts and merge/close. Read prior comments and end turn. On wake, check readiness without rewatching.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -579,7 +580,7 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
+  number: Schema.optional(PositiveInt.annotate({ description: "Default: branch PR." })),
   repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
@@ -590,13 +591,17 @@ export const PullRequestReadSection = Schema.Literals([
   "threads",
   "comments",
   "diff",
+  "artifacts",
 ]);
 export type PullRequestReadSection = typeof PullRequestReadSection.Type;
+
+export const PullRequestArtifactSelector = Schema.Union([PositiveInt, TrimmedNonEmptyString]);
 
 const ReadComment = Schema.Struct({
   author: Schema.NullOr(Schema.String),
   body: Schema.String,
   createdAt: Schema.String,
+  editedAt: Schema.optional(Schema.String),
 });
 
 export const ReadPullRequestResult = Schema.Struct({
@@ -628,6 +633,22 @@ export const ReadPullRequestResult = Schema.Struct({
   }),
   body: Schema.optional(Schema.String),
   checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  artifacts: Schema.optional(
+    Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          number: PositiveInt,
+          name: Schema.String,
+          type: Schema.String,
+          commitSha: Schema.NullOr(Schema.String),
+          updatedAt: Schema.String,
+          body: Schema.optional(Schema.String),
+          truncated: Schema.optional(Schema.Literal(true)),
+        }),
+      ),
+      nextCursor: Schema.NullOr(Schema.String),
+    }),
+  ),
   conversation: Schema.optional(
     Schema.Struct({
       reviewThreads: Schema.optional(
@@ -695,6 +716,14 @@ export const CreatePullRequestResult = Schema.Struct({
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
+  stack: Schema.optional(
+    Schema.Struct({
+      number: Schema.Int,
+      url: Schema.String,
+      /** Bottom to top. */
+      numbers: Schema.Array(Schema.Int),
+    }),
+  ),
   note: Schema.optional(Schema.String),
   next: Schema.optional(Schema.String),
 });
@@ -723,10 +752,15 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved review threads.",
+        description: "threads: unresolved. artifacts: GitHub metadata.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
+    artifact: Schema.optional(
+      PullRequestArtifactSelector.annotate({
+        description: "Body by number or first exact name. Follow artifacts.nextCursor.",
+      }),
+    ),
     cursor: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ReadPullRequestResult,
@@ -781,6 +815,9 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
         "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
     }),
     labels: Schema.optional(UpdateNames),
+    stack: Schema.optional(Schema.Boolean).annotate({
+      description: "false: don't join the base PR's stack.",
+    }),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,

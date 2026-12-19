@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
@@ -36,6 +37,7 @@ export interface UpdatesHarnessOptions {
   readonly setUpdateChannelError?: DesktopAppSettings.DesktopSettingsWriteError;
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
+  readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
@@ -44,6 +46,7 @@ export interface UpdatesHarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
+  readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -101,20 +104,22 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         fullChangelog = value;
       }),
     setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
-    checkForUpdates: Effect.sync(() => {
-      checkCount += 1;
-      checkAllowedDowngrade.push(allowDowngrade);
-    }).pipe(
-      Effect.andThen(options.checkForUpdates ?? Effect.void),
-      Effect.as(
-        options.updateAvailable === undefined
-          ? null
-          : { available: options.updateAvailable, version: options.offeredVersion ?? "1.2.4" },
+    checkForUpdates: () =>
+      Effect.sync(() => {
+        checkCount += 1;
+        checkAllowedDowngrade.push(allowDowngrade);
+      }).pipe(
+        Effect.andThen(options.checkForUpdates ?? Effect.void),
+        Effect.as(
+          options.updateAvailable === undefined
+            ? null
+            : { available: options.updateAvailable, version: options.offeredVersion ?? "1.2.4" },
+        ),
       ),
-    ),
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
+    prepareInstall: options.prepareInstall ?? Effect.void,
     quitAndInstall: () =>
       Effect.sync(() => {
         quitAndInstallCount += 1;
@@ -274,26 +279,44 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
-    readFileString: (path) => {
-      if (path.endsWith("app-update.yml") && options.updateRepository) {
-        const [owner, repo] = options.updateRepository.split("/");
-        return Effect.succeed(`provider: github\nowner: ${owner}\nrepo: ${repo}\n`);
-      }
-      const installRecord = isInstallRecord(path)
-        ? (installRecords.get(path) ?? previousInstallRecord)
-        : undefined;
-      if (installRecord !== undefined) return Effect.succeed(installRecord);
-      return path === "/missing/resources/package-type" && options.packageType !== undefined
-        ? Effect.succeed(options.packageType)
+    stat: (path) =>
+      path === "/missing/AppRun"
+        ? Effect.succeed({
+            type: "File",
+            uid: Option.some(options.extractedAppImage ? 1000 : 0),
+          } as FileSystem.File.Info)
         : Effect.fail(
             PlatformError.systemError({
               module: "FileSystem",
-              method: "readFileString",
+              method: "stat",
               _tag: "NotFound",
               pathOrDescriptor: path,
             }),
-          );
-    },
+          ),
+    readFileString: Effect.fn("readFileString")(
+      (path: string): Effect.Effect<string, PlatformError.PlatformError> => {
+        if (path.endsWith("app-update.yml") && options.updateRepository) {
+          const [owner, repo] = options.updateRepository.split("/");
+          return Effect.succeed(`provider: github\nowner: ${owner}\nrepo: ${repo}\n`);
+        }
+        const marker = updateMarkerContents.get(path);
+        if (marker !== undefined) return Effect.succeed(marker);
+        const installRecord = isInstallRecord(path)
+          ? (installRecords.get(path) ?? previousInstallRecord)
+          : undefined;
+        if (installRecord !== undefined) return Effect.succeed(installRecord);
+        return path === "/missing/resources/package-type" && options.packageType !== undefined
+          ? Effect.succeed(options.packageType)
+          : Effect.fail(
+              PlatformError.systemError({
+                module: "FileSystem",
+                method: "readFileString",
+                _tag: "NotFound",
+                pathOrDescriptor: path,
+              }),
+            );
+      },
+    ),
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
@@ -320,6 +343,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   });
 
   const layer = DesktopUpdates.layer.pipe(
+    Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(
       Layer.succeed(

@@ -11,12 +11,12 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const active = members.some(
     ({ status }) => status === "pending" || status === "running" || status === "waiting",
@@ -56,7 +56,7 @@ const SUBAGENT_STATUS_COUNTS = {
 
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
   for (const status of statuses) {
@@ -100,7 +100,7 @@ export function resolveSubagentMetadata(
       | null
       | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
   const slug = input.provider
@@ -209,6 +209,7 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
+  if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")

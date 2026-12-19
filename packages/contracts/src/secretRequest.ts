@@ -20,7 +20,7 @@ export const SecretRequestAnswerInput = Schema.Struct({
   turnItemId: TurnItemId,
   answer: Schema.Union([
     Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
-    /** A request with `fields`: one value per field name. */
+    /** A request with `fields`: one value per field name; an optional field left empty is omitted. */
     Schema.Struct({
       type: Schema.Literal("save"),
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
@@ -31,6 +31,16 @@ export const SecretRequestAnswerInput = Schema.Struct({
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+/** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
+export const SecretStorePastedInput = Schema.Struct({
+  threadId: ThreadId,
+  value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+});
+export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
+
+export const SecretStorePastedResult = Schema.Struct({ file: Schema.String });
+export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
 
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {

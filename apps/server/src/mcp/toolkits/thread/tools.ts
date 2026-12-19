@@ -20,6 +20,7 @@ import {
   ThreadId,
   RunId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
@@ -82,7 +83,7 @@ const commandTool = {
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:
-    "Group/ungroup threadId (default here). group={id,name}; reuse ID or make UUID and short name. IDs span projects/hosts. Use allProjects for loose threads; group only ungrouped. Ungroup before moving.",
+    "Group/ungroup threadId (default here). Reuse {id,name,icon?} or a new UUID/name. IDs span projects and hosts. Find loose threads via allProjects. Ungroup before moving.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -142,6 +143,7 @@ const question = Schema.Struct({
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),
+  minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -175,7 +177,7 @@ const threadConfiguration = Schema.Struct({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read/set thread provider/model/modes (default here). Set with modelSelection. Permissions stay. Values: orchestrator_capabilities.",
+    "Read/set provider, model and modes (default this thread). Use modelSelection. Permissions stay. See orchestrator_capabilities.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -188,7 +190,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Fork thread (default here) at sourcePoint (default last stable run), same setup, idle. merge_back to related thread in same project. status lists transfers.",
+    "Fork at sourcePoint or last stable run. Default this thread. merge_back targets a related thread in this project. status lists transfers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -215,7 +217,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search active thread title/branch/PR/project then messages. Skip subagents. Use projectId; default own project, all outside thread.",
+    "Search title, branch, PR, project and messages. Skips subagents. Defaults to own project or all outside a thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -253,6 +255,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
     threadId: ScheduledTask.fields.threadId,
     link: Schema.optional(Schema.String),
     lastRunStatus: ScheduledTask.fields.lastRunStatus,
+    lastRunQueued: ScheduledTask.fields.lastRunQueued,
     lastRunError: ScheduledTask.fields.lastRunError,
     runCount: NonNegativeInt,
     nextRunAt: ScheduledTask.fields.nextRunAt,

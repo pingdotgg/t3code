@@ -1,6 +1,7 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   type AgentFeedbackMode,
   AuthSettingsWriteScope,
@@ -13,7 +14,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -44,6 +45,55 @@ export function SettingsLabsRouteScreen() {
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
 
+  // Preference load errors resolve to empty preferences, so this only waits out the first read.
+  if (!AsyncResult.isSuccess(preferences))
+    return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
+  if (preferences.value.labsWarningAccepted !== true) {
+    return (
+      <SettingsScreen title={gt`Labs`}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          className="flex-1"
+          contentContainerClassName="gap-9 px-8 pt-8 pb-6"
+        >
+          <View className="items-center gap-5">
+            <SymbolView name="flask" size={44} tintColorClassName="accent-warning-foreground" />
+            <Text className="text-center text-2xl font-t3-bold text-foreground">
+              {gt`Labs features are not stable`}
+            </Text>
+          </View>
+          <View className="gap-6">
+            <LabsWarningPoint
+              icon="hammer"
+              title={gt`Still being built`}
+              body={gt`Features here can change or go away in any update.`}
+            />
+            <LabsWarningPoint
+              icon="exclamationmark.triangle"
+              title={gt`Things can break`}
+              body={gt`Some act on your threads and machines, so expect rough edges.`}
+            />
+            <LabsWarningPoint
+              icon="slider.horizontal.3"
+              title={gt`You stay in control`}
+              body={gt`Turn on only what you want to try. You can turn any of them off here later.`}
+            />
+          </View>
+        </ScrollView>
+        <View className="px-6 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 18) + 6 }}>
+          <Button
+            tone="primary"
+            fullWidth
+            label={gt`I understand`}
+            onPress={() => {
+              void savePreferences({ labsWarningAccepted: true });
+            }}
+          />
+        </View>
+      </SettingsScreen>
+    );
+  }
+
   return (
     <SettingsScreen title={gt`Labs`}>
       <ScrollView
@@ -63,6 +113,12 @@ export function SettingsLabsRouteScreen() {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
             />
+            <SettingsSwitchRow
+              icon="paintbrush"
+              label={gt`Group color background`}
+              value={preferences.value.sidebarThreadGroupTint === true}
+              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+            />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
@@ -73,7 +129,11 @@ export function SettingsLabsRouteScreen() {
           icon="square.grid.2x2"
           capability="threadGroups"
           setting="threadGroupsEnabled"
-          description={gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.`}
+          description={
+            Platform.OS === "ios"
+              ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
+              : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
+          }
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}
@@ -94,6 +154,22 @@ export function SettingsLabsRouteScreen() {
   );
 }
 
+function LabsWarningPoint(props: {
+  readonly icon: ComponentProps<typeof SymbolView>["name"];
+  readonly title: string;
+  readonly body: string;
+}) {
+  return (
+    <View className="flex-row gap-4">
+      <SymbolView name={props.icon} size={26} tintColorClassName="accent-primary-text" />
+      <View className="flex-1 gap-0.5">
+        <Text className="text-base font-t3-medium text-foreground">{props.title}</Text>
+        <Text className="text-base text-foreground-muted">{props.body}</Text>
+      </View>
+    </View>
+  );
+}
+
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 /**
@@ -104,6 +180,7 @@ export function AutoSettleSettingsRows(props: {
   readonly write: (patch: ServerSettingsPatch) => void;
   readonly pending: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -153,7 +230,7 @@ export function AutoSettleSettingsRows(props: {
 
   const disabled = !canWriteSettings || props.pending;
   const disabledFor = (...keys: string[]) =>
-    disabled || managedSettingReason(displayTargets, keys) !== undefined;
+    disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
 
   return (

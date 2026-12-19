@@ -79,6 +79,8 @@ function Harness({ surface }: { surface?: "drawer" | "panel" }) {
           active
           composerHeight={0}
           launchContext={null}
+          onTerminalOpenChange={() => undefined}
+          toggleShortcutLabel={undefined}
           splitShortcutLabel={undefined}
           splitVerticalShortcutLabel={undefined}
           newShortcutLabel={undefined}

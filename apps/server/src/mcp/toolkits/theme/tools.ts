@@ -12,6 +12,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const Appearance = Schema.Literals(["light", "dark", "system"]);
+const SidebarRowLayout = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -26,7 +27,7 @@ const shared = {
 
 const ThemeReadTool = Tool.make("t3_theme_read", {
   ...shared,
-  description: "Read built-in themes, color roles and CSS selectors before t3_theme_set.",
+  description: "Read themes, CSS/color roles and sidebar row layout before t3_theme_set.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(
       EnvironmentThemeId.annotate({ description: "Also return this published theme's file." }),
@@ -34,6 +35,7 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
   }),
   success: Schema.Struct({
     current: DefaultThemePreference,
+    sidebarRowLayout: SidebarRowLayout,
     builtIn: Schema.Array(Schema.String),
     published: Schema.Array(
       Schema.Struct({
@@ -54,11 +56,12 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
 const ThemeSetTool = Tool.make("t3_theme_set", {
   ...shared,
   description:
-    "Restyle on request. theme publishes/updates web and desktop; omit to select built-in/published themeId. light/dark/system. Live full-access/default.",
+    "Restyle on request. Publish theme to this web and desktop, or select themeId. Set appearance or sidebarRowLayout. Live full-access/default.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
     theme: Schema.optionalKey(EnvironmentThemeFile),
     appearance: Schema.optionalKey(Appearance),
+    sidebarRowLayout: Schema.optionalKey(SidebarRowLayout),
   }),
   success: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),

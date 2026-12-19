@@ -112,7 +112,7 @@ const CodespacesListTool = Tool.make("codespaces_list", {
 const CodespacesRunTool = Tool.make("codespaces_run", {
   ...shared,
   description:
-    "Codespaces: create from github/codespaces-blank, projectId copies committed branch (no origin/devcontainer). Setup needs memory caps; failure keeps files. Full-access + opt-in, idle even with force. Start/create bills, delete loses unpushed work. Retry clientRequestId; codespaces_status.",
+    "Create from github/codespaces-blank. projectId copies commits without origin/devcontainer. Setup needs memory caps. Full-access, opt-in and idle. Starts bill, deletions lose unpushed work. Retry clientRequestId.",
   parameters: Schema.Struct({
     input: CodespacesRunInput.mapMembers(([create, ...actions]) => [
       create.mapFields(Struct.omit(["projectHost"])),
@@ -171,7 +171,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Set agent MCP (null deletes). Live full-access/default. command+args/env or registered OAuth url+headers/oauth. Secrets: ${ENV_VAR}, {secretRef,prefix?} or {stored:true}. projectId scopes; {enabled} toggles inherited server.",
+    "Set MCP or delete with null. Live full-access/default. Use command and args/env, or OAuth URL and headers. Secrets use ${ENV_VAR}, {secretRef,prefix?} or {stored:true}. projectId scopes. enabled toggles inheritance.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

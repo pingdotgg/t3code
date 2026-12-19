@@ -59,7 +59,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Tab state, thread tabs, login profiles. tabId:null → preview_open. Read any; act on yours/unclaimed outside human control.",
+    "Tab state and login profiles. No tab means preview_open. Read any. Act on yours or unclaimed outside human control.",
   parameters: PreviewAutomationTabTargetInput,
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
@@ -77,7 +77,7 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open dev server or URL. open=false keeps background. Reuse unless tabId or reuseExistingTab=false. Parallel children set false and use returned tabId.",
+      "Open a URL or dev server. open=false keeps it hidden. Reuse by default. Parallel children set reuseExistingTab=false and use returned tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
@@ -103,7 +103,7 @@ const PreviewDialogTool = browserTool(
 
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
-    description: "Navigate tab: website url or dev server target={kind:'environment-port',port}.",
+    description: "Navigate to URL or an environment-port target.",
     parameters: PreviewAutomationNavigateInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
@@ -113,7 +113,7 @@ const PreviewNavigateTool = safeBrowserTool(
 
 const PreviewResizeTool = safeBrowserTool(
   Tool.make("preview_resize", {
-    description: "Set tab CSS size. fill, freeform(width,height), preset(preset,orientation).",
+    description: "Set tab size using fill, freeform or preset.",
     parameters: PreviewAutomationResizeInput,
     success: Schema.Struct({ ...PreviewAutomationResizeResult.fields, ...presentationFields }),
     failure: PreviewToolFailure,
@@ -142,7 +142,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Requested browser work. aria-ref (incl. frames) expires on navigation/snapshot. ~20 KB. save=true PNG; embed ![alt](screenshotPath).",
+      "Snapshot requested browser work. aria-ref expires after navigation or snapshot. Up to 20 KB. save=true returns PNG for embedding.",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -164,8 +164,7 @@ export const PreviewSnapshotTool = safeBrowserTool(
 
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
-    description:
-      "Act via locator='aria-ref=<ref>' or x AND y. Click/type/clear/hover/select/drag/upload/press/scroll. timeoutMs default 15000.",
+    description: "Use aria-ref locator or x and y. Default timeoutMs is 15000.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
@@ -187,7 +186,7 @@ export const PreviewEvaluateResult = Schema.Struct({
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
     description:
-      "Page JS may mutate, result ≤64 KB. Own/unclaimed tab; human tabs use preview_snapshot. Writes need authorization; show via html_render.",
+      "JS may mutate. Writes need permission. Own/unclaimed tabs only. Human tabs use preview_snapshot. Up to 64 KB. Show with html_render.",
     parameters: PreviewAutomationEvaluateInput,
     success: PreviewEvaluateResult,
     failure: PreviewToolFailure,
@@ -197,7 +196,7 @@ const PreviewEvaluateTool = browserTool(
 
 const PreviewWaitForTool = readonlyBrowserTool(
   Tool.make("preview_wait_for", {
-    description: "Wait for all given tab locator/selector/text/URL conditions.",
+    description: "Wait for all tab conditions.",
     parameters: PreviewAutomationWaitForInput,
     success: PreviewActionResult,
     failure: PreviewToolFailure,

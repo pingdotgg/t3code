@@ -81,17 +81,20 @@ vi.mock("expo-file-system", () => {
     upload(url: string, options: UploadOptions) {
       return native.transfer(this.uri, url, options);
     }
+    open() {
+      return { close() {} };
+    }
   }
   return {
     Directory,
     File,
+    FileMode: { ReadOnly: "r" },
     Paths: { document: new Directory("file:///documents"), cache: new Directory("file:///cache") },
     UploadType: { BINARY_CONTENT: 0 },
   };
 });
 vi.mock("../lib/uuid", () => ({
   uuidv4: () => `upload-${++native.nextUuid}`,
-  randomHex: () => "abcd",
 }));
 vi.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: async () => [],

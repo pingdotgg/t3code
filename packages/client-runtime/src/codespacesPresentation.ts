@@ -4,7 +4,7 @@ import type {
   CodespacesSnapshot,
   ProjectId,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 export function projectCodespaceNames(
   snapshot: CodespacesSnapshot | null,
@@ -37,7 +37,7 @@ export function projectCodespaceHosts(
 export function projectCodespaceLabel(
   host: CodespacesManagedEnvironment,
   peers: readonly CodespacesManagedEnvironment[],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return peers.length > 1 && host.hostNumber
     ? resolve(msg`GitHub Codespace ${{ number: host.hostNumber }}`)
@@ -48,7 +48,7 @@ export function projectCodespaceLabel(
 export function codespacesProjectSendBlockReason(
   capabilities: { readonly codespaces?: boolean } | null | undefined,
   query: { data: unknown | null; error: string | null; isPending: boolean },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const checking = () => resolve(msg("Checking execution location"));
   if (capabilities == null) return checking();
@@ -109,7 +109,7 @@ const codespacesStages: Record<string, { label: string; description: string }> =
 /** Copy follows persisted lifecycle stages; it never estimates progress. */
 export function codespacesOperationPresentation(
   operation: CodespacesOperation,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (operation.status === "failed")
     return {
@@ -163,7 +163,7 @@ export function codespacesOperationPresentation(
   };
 }
 
-export function codespaceStateLabel(state: string | undefined, resolve: M = mFallback) {
+export function codespaceStateLabel(state: string | undefined, resolve: M = mSource) {
   switch (state) {
     case "Available":
       return resolve(msg({ context: "GitHub Codespace state" })`Running`);
