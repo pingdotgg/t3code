@@ -52,6 +52,7 @@ export interface FakeMuseOptions {
     readonly fake: FakeMuse;
   }) => void;
   readonly onTurnInterrupt?: (ctx: { readonly turnId: string; readonly fake: FakeMuse }) => void;
+  readonly onTaskStopAll?: (ctx: { readonly fake: FakeMuse }) => void;
   readonly onTurnSteer?: (ctx: {
     readonly turnId: string;
     readonly text: string;
@@ -138,6 +139,11 @@ export const makeFakeMuse = Effect.fn("FakeMuse.make")(function* (options: FakeM
         }
         return { turnId };
       }
+      case "task/stopAll":
+        if (options.onTaskStopAll !== undefined) {
+          queueMicrotask(() => options.onTaskStopAll!({ fake }));
+        }
+        return {};
       case "approval/decide":
         if (options.onApprovalDecide !== undefined) {
           queueMicrotask(() => options.onApprovalDecide!({ params: call.params, fake }));

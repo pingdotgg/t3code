@@ -330,7 +330,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         | { type: "notification"; method: string; params: unknown; epoch: number }
         | { type: "failure"; cause: unknown; epoch: number }
         | { type: "flush"; turn: ActiveTurn }
-        | { type: "refreshBackgroundTasks" };
+        | { type: "refreshBackgroundTasks" }
+        | {
+            type: "applyBackgroundTasks";
+            generation: number;
+            epoch: number;
+            listed: Option.Option<Option.Option<typeof MuseTaskList.Type>>;
+          };
       const inbox = yield* Queue.unbounded<Inbox>();
       const commands = yield* Semaphore.make(1);
       const eventPermit = yield* Semaphore.make(1);
@@ -370,6 +376,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       // Stop invalidates an in-flight `task/list` read so stale rows cannot reappear.
       let taskListGeneration = 0;
       let taskListRefreshScheduled = false;
+      let taskListReadInFlight = false;
+      let taskListRefreshPending = false;
+      // Consecutive failed reconciliations; a fresh trigger or a good listing resets the budget.
+      let taskListRetryCount = 0;
+      const MAX_TASK_LIST_RETRIES = 5;
       // Muse starts a wake turn to report work ended by Stop; mute those wakes until the next user turn.
       let muteWakes = false;
       // A Stop whose `task/stopAll` failed; the cancelled turn no longer lists the work it left running.
@@ -384,6 +395,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         [...observedChildren].some(
           ([itemId, owner]) => owner.items.get(itemId)?.kind === "toolCall",
         );
+      // Only unresolved work justifies a (re)conciliation read; an empty session must not probe forever.
+      const hasUnresolvedBackgroundWork = () =>
+        liveTasks.size > 0 ||
+        hasObservedBackgroundTools() ||
+        owedWakes.size > 0 ||
+        (thread?.pendingBackgroundTasks?.length ?? 0) > 0;
       const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
       const decode = <A, I>(schema: Schema.Codec<A, I>, data: unknown) =>
@@ -845,9 +862,23 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           // An unreadable listing cannot confirm a live row finished. Keep the hold so idle
           // cleanup cannot drop a running monitor. A stored roster with nothing live is stale.
           if (liveTasks.size === 0 && storedPending) yield* syncBackground();
+          if (!hasUnresolvedBackgroundWork()) {
+            taskListRetryCount = 0;
+            return;
+          }
+          taskListRetryCount++;
+          if (taskListRetryCount > MAX_TASK_LIST_RETRIES) {
+            // Terminal for this trigger: keep the last known roster and let the next fresh
+            // trigger (turn completion, resume) earn a new retry budget.
+            yield* Effect.logWarning(
+              `Muse task/list reconciliation failed ${MAX_TASK_LIST_RETRIES} times; keeping the last known background roster`,
+            );
+            return;
+          }
           yield* scheduleTaskListRefresh;
           return;
         }
+        taskListRetryCount = 0;
         const previousSize = liveTasks.size;
         const previousLabels = new Map(liveTasks);
         liveTasks.clear();
@@ -882,8 +913,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       });
       const scheduleTaskListRefresh = Effect.gen(function* () {
         if (taskListRefreshScheduled || closed || broken) return;
+        if (!hasUnresolvedBackgroundWork()) return;
+        if (taskListRetryCount > MAX_TASK_LIST_RETRIES) return;
         taskListRefreshScheduled = true;
-        yield* Effect.sleep(500).pipe(
+        const delayMs = Math.min(500 * 2 ** Math.max(0, taskListRetryCount - 1), 8_000);
+        yield* Effect.sleep(delayMs).pipe(
           Effect.andThen(
             Effect.sync(() => {
               taskListRefreshScheduled = false;
@@ -893,9 +927,42 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           Effect.forkIn(scope),
         );
       });
+      // Scheduled retries run their `task/list` read off the inbox: the sequential consumer
+      // only applies the result (generation- and epoch-checked), so a stalled read cannot
+      // block native events or Stop acquiring `eventPermit`.
+      const forkTaskListRefresh: Effect.Effect<void> = Effect.gen(function* () {
+        if (closed || broken) return;
+        if (taskListReadInFlight) {
+          taskListRefreshPending = true;
+          return;
+        }
+        if (!hasUnresolvedBackgroundWork()) return;
+        taskListReadInFlight = true;
+        const generation = taskListGeneration;
+        const epoch = hostEpoch;
+        yield* Effect.gen(function* () {
+          const listed = yield* readTaskList;
+          yield* Queue.offer(inbox, { type: "applyBackgroundTasks", generation, epoch, listed });
+          taskListReadInFlight = false;
+          if (taskListRefreshPending && !closed && !broken) {
+            taskListRefreshPending = false;
+            yield* forkTaskListRefresh;
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              taskListReadInFlight = false;
+            }),
+          ),
+          Effect.forkIn(scope),
+        );
+      });
+      // Direct callers only (turn completion, resume): these must land before the caller
+      // proceeds. Scheduled retries go through forkTaskListRefresh instead.
       const refreshBackgroundTasks = Effect.fn("MuseAdapter.refreshBackgroundTasks")(function* (
         releasePermit = false,
       ) {
+        taskListRetryCount = 0;
         const generation = taskListGeneration;
         // Drop the event permit during the read so Stop can clear rows before a stale result lands.
         const listed = yield* Effect.uninterruptibleMask((restore) =>
@@ -1983,7 +2050,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               }
               turn.dirty.clear();
             } else if (entry.type === "refreshBackgroundTasks") {
-              yield* refreshBackgroundTasks();
+              // Fork the read off the inbox; only its generation-checked result re-enters here.
+              yield* forkTaskListRefresh;
+            } else if (entry.type === "applyBackgroundTasks") {
+              if (entry.epoch === hostEpoch) yield* applyTaskList(entry.generation, entry.listed);
             } else if (entry.epoch === hostEpoch) {
               if (entry.type === "failure") yield* failHost(entry.cause);
               else {
