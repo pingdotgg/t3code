@@ -49,6 +49,11 @@ const make = Effect.gen(function* () {
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
   } satisfies Record<OtlpSignal, unknown>;
+  const runningSource = {
+    traces: config.otlpTracesSource,
+    metrics: config.otlpMetricsSource,
+    logs: config.otlpLogsSource,
+  } satisfies Record<OtlpSignal, unknown>;
   const savedKey = {
     traces: "otlpTracesUrl",
     metrics: "otlpMetricsUrl",
@@ -67,14 +72,15 @@ const make = Effect.gen(function* () {
             Effect.map((settings) => settings.observability[savedKey[signal]]),
             Effect.orElseSucceed(() => undefined),
           );
-    // Clients see saved and running endpoints redacted. A saved endpoint whose credentials changed
-    // since startup can share the running one's redacted form; the saved one is what is shown, so
-    // it is checked, without running headers, as at startup.
+    // Clients see saved and running endpoints redacted. When credentials change and both redact
+    // alike, check the running endpoint if overridden by env/bootstrap, else the saved one.
+    const source = runningSource[signal];
+    const isOverride = source === "environment" || source === "bootstrap";
     const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
     const isRunning =
       runningUrl !== undefined &&
       (url === runningUrl ||
-        (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
+        (isSaved && !isOverride ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
     const target = isRunning ? runningUrl : isSaved ? saved : url;
     const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {

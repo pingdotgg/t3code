@@ -128,6 +128,87 @@ describe("OtlpEndpointCheck", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("checks the running endpoint when an override shares the saved redacted form", () => {
+    const envRunning = "https://collector.example.com/v1/logs?api_key=running-secret";
+    const envSaved = "https://collector.example.com/v1/logs?api_key=saved-secret";
+    const bootstrapRunning = "https://user:bootstrap-secret@collector.example.com/v1/traces";
+    const bootstrapSaved = "https://user:saved-secret@collector.example.com/v1/traces";
+    const settingsRunning = "https://collector.example.com/v1/metrics?api_key=running-secret";
+    const settingsSaved = "https://collector.example.com/v1/metrics?api_key=saved-secret";
+    const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } };
+    const { requests, layer } = checkWith(
+      200,
+      {
+        otlpLogsUrl: envRunning,
+        otlpLogsSource: "environment",
+        otlpLogsExport: signalExport,
+        otlpTracesUrl: bootstrapRunning,
+        otlpTracesSource: "bootstrap",
+        otlpTracesExport: signalExport,
+        otlpMetricsUrl: settingsRunning,
+        otlpMetricsSource: "settings",
+        otlpMetricsExport: signalExport,
+        otelEnvironment: OtelEnvironment.none,
+      },
+      undefined,
+      { otlpLogsUrl: envSaved, otlpTracesUrl: bootstrapSaved, otlpMetricsUrl: settingsSaved },
+    );
+    return Effect.gen(function* () {
+      yield* check({
+        signal: "logs",
+        url: "https://collector.example.com/v1/logs?api_key=REDACTED",
+      });
+      yield* check({
+        signal: "traces",
+        url: "https://REDACTED:REDACTED@collector.example.com/v1/traces",
+      });
+      yield* check({
+        signal: "metrics",
+        url: "https://collector.example.com/v1/metrics?api_key=REDACTED",
+      });
+      yield* check({
+        signal: "logs",
+        url: "https://elsewhere.example.com/v1/logs",
+      });
+
+      assert.strictEqual(requests[0]?.url, envRunning);
+      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[1]?.url, bootstrapRunning);
+      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[2]?.url, settingsSaved);
+      assert.isUndefined(requests[2]?.headers.authorization);
+      assert.strictEqual(requests[3]?.url, "https://elsewhere.example.com/v1/logs");
+      assert.isUndefined(requests[3]?.headers.authorization);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "checks a different saved endpoint when its redacted form differs from override",
+    () => {
+      const runningUrl = "https://collector.example.com/v1/logs?api_key=running-secret";
+      const savedUrl = "https://saved.example.com/v1/logs?api_key=saved-secret";
+      const { requests, layer } = checkWith(
+        200,
+        {
+          otlpLogsUrl: runningUrl,
+          otlpLogsSource: "environment",
+          otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+          otelEnvironment: OtelEnvironment.none,
+        },
+        undefined,
+        { otlpLogsUrl: savedUrl },
+      );
+      return Effect.gen(function* () {
+        yield* check({
+          signal: "logs",
+          url: "https://saved.example.com/v1/logs?api_key=REDACTED",
+        });
+        assert.strictEqual(requests[0]?.url, savedUrl);
+        assert.isUndefined(requests[0]?.headers.authorization);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("checks the running endpoint when the saved endpoint is the running one", () => {
     const url = "https://collector.example.com/v1/logs?api_key=secret";
     const { requests, layer } = checkWith(
