@@ -314,6 +314,7 @@ interface ExecuteGitOptions {
   timeoutMs?: number | null | undefined;
   allowNonZeroExit?: boolean | undefined;
   fallbackErrorDetail?: string | undefined;
+  diagnoseUnclassifiedFailure?: ((stderr: string) => string | undefined) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   maxOutputBytes?: number | undefined;
   appendTruncationMarker?: boolean | undefined;
@@ -882,6 +883,24 @@ function checkoutFailureDetail(stderr: string): string {
   return CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)
     ? "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
     : "git checkout failed";
+}
+
+function worktreeAddFailureDetail(stderr: string): string | undefined {
+  // Hooks can emit Git-style prefixes and errno text even after checkout has succeeded.
+  const filesystemError =
+    /^(?:fatal|error): (?:cannot create directory at|could not create (?:leading directories (?:of|for)|directory of|work tree dir)|could not write to|unable to (?:create|write) file) .+: (No space left on device|Permission denied)$/m.exec(
+      stderr,
+    )?.[1];
+  switch (filesystemError) {
+    case "No space left on device":
+      return "Git ran out of disk space. Free space on the filesystem containing the worktree destination or the repository, then retry.";
+    case "Permission denied":
+      return "Git could not write the worktree. Check write permissions on the worktree destination and the repository, then retry.";
+  }
+  // Checkout reports a failed file write without errno, so the cause can be either.
+  if (/^error: unable to write file .+$/m.test(stderr)) {
+    return "Git could not write the worktree files. Check free space and write permissions on the worktree destination, then retry.";
+  }
 }
 
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
@@ -2019,11 +2038,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const detail = prePush?.failedDetail() ?? null;
         const reason = detail === null ? classifyGitFailure(result.stderr) : "push_hook_failed";
+        const diagnosis =
+          reason === null ? options.diagnoseUnclassifiedFailure?.(result.stderr) : undefined;
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason),
+            detail: diagnosis ?? options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -10240,6 +10261,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ],
           {
             fallbackErrorDetail: "git worktree add failed",
+            diagnoseUnclassifiedFailure: worktreeAddFailureDetail,
             // Large checkouts and post-checkout hooks can legitimately run for many
             // minutes; a fixed deadline kills them and leaves an orphaned worktree.
             timeoutMs: null,
