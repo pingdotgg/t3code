@@ -33,7 +33,6 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
 const CURSOR_RUNTIME_DEPENDENCIES = [
-  "@bufbuild/protobuf",
   "@connectrpc/connect",
   "@connectrpc/connect-node",
   "@connectrpc/connect-web",

@@ -62,7 +62,7 @@ function stripMarkup(input: string, keepBold = false): string {
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<[^>]*>/g, "")
+      .replace(/<(?=[a-z!/])[^>]*>/gi, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
   );
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
@@ -209,11 +209,13 @@ export function normalizeDesktopUpdateReleaseNotes(
     const note = extractReleaseNoteItems(entry.note);
     if (note.totalItems === 0 && !note.stats) return [];
     const releasedAt = resolveReleasedAt(entry.version, fallbackVersion, releaseDate);
+    const { url } = entry as { readonly url?: unknown };
     return [
       {
         version: entry.version,
         ...note,
         ...(releasedAt ? { releasedAt } : {}),
+        ...(typeof url === "string" ? { url } : {}),
       },
     ];
   });

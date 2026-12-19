@@ -62,6 +62,11 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     source: require("../../assets/context-chip-icons/provider-pi.png"),
     tintsIcon: true,
   },
+  trogonai: {
+    source: require("../../assets/context-chip-icons/provider-trogonai.png"),
+    tintsIcon: false,
+    accent: "#1E3A45",
+  },
   antigravity: {
     source: require("../../assets/antigravity.png"),
     tintsIcon: false,

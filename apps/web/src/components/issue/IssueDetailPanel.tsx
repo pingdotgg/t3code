@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -29,6 +30,7 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -43,7 +45,8 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
-import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -52,6 +55,8 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
+import { InboxActivityDot, newActivityFilter, useInboxNavigation } from "../inbox/InboxActivity";
+import { useInboxActivity } from "../inbox/useInbox";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
@@ -135,6 +140,7 @@ function IssueLabelPicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -246,6 +252,7 @@ function IssueAssigneePicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -351,8 +358,8 @@ function IssueAssigneePicker({
 }
 
 type TimelineItem =
-  | { kind: "comment"; at: string; comment: IssueComment }
-  | { kind: "event"; at: string; event: IssueEvent };
+  | { kind: "comment"; at: number; comment: IssueComment }
+  | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
   link,
@@ -440,6 +447,7 @@ const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 export function IssueDetailPanel({
   environmentId,
   reference,
+  url,
   threadRef = null,
   listEntry = null,
   onSelectPullRequest,
@@ -447,6 +455,8 @@ export function IssueDetailPanel({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
+  /** The link this issue was opened from, kept with any comment fragment for a failed load. */
+  url?: string | undefined;
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   threadRef?: ScopedThreadRef | null;
@@ -457,6 +467,7 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -491,6 +502,7 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  const stopRestoring = useRef<(() => void) | null>(null);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
@@ -501,28 +513,70 @@ export function IssueDetailPanel({
     const scrollTop = issueScrollPositions.get(scrollKey) ?? 0;
     if (scrollTop === 0) return;
     restoringScroll.current = true;
-    return holdScrollTop(scroller, scrollTop, () => {
+    stopRestoring.current = holdScrollTop(scroller, scrollTop, () => {
       restoringScroll.current = false;
+      stopRestoring.current = null;
     });
+    return stopRestoring.current;
   }, [scrollKey]);
 
+  const timeline: ReadonlyArray<TimelineItem> = [
+    ...comments.map((c): TimelineItem => ({
+      kind: "comment",
+      at: Date.parse(c.createdAt),
+      comment: c,
+    })),
+    ...(detail?.events ?? []).map((e): TimelineItem => ({
+      kind: "event",
+      at: Date.parse(e.createdAt),
+      event: e,
+    })),
+  ].sort((a, b) => a.at - b.at);
+
+  const activity = useInboxActivity(
+    environmentId,
+    detail?.tracker === "github" && detail.host === "github.com" ? detail.scope : null,
+    Number(reference.key),
+  );
+  const unread = new Map<string, number>();
+  if (activity) {
+    const isNew = newActivityFilter(activity);
+    timeline.forEach((item, index) => {
+      if (item.kind === "comment") {
+        if (isNew(item.comment.createdAt, item.comment.author?.login))
+          unread.set(`c:${item.comment.id}`, index);
+      } else if (isNew(item.event.createdAt, item.event.actor?.login))
+        unread.set(`e:${item.event.id}`, index);
+    });
+  }
+  const jump = useInboxNavigation(
+    unread,
+    () => scrollRef.current,
+    () => stopRestoring.current?.(),
+  );
+
   if (detail === null) {
+    const hostUrl = url ?? listEntry?.url;
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
           title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
+          {...(hostUrl
+            ? {
+                host: {
+                  url: hostUrl,
+                  threadRef,
+                  openLabel: gt`Open on ${{ provider: issueTrackerPresentation(reference.tracker).providerName }}`,
+                },
+              }
+            : {})}
         />
       );
     }
     return <IssueDetailGhost seed={listEntry} />;
   }
-
-  const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
-    ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
@@ -564,7 +618,7 @@ export function IssueDetailPanel({
       loadComments({ environmentId, input: { ...reference, cursor } }),
     );
     if (failure) {
-      toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
+      toastManager.add({ type: "error", title: messages(msg("Older comments could not be read")) });
     }
   };
 
@@ -584,10 +638,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The issue could not be updated")),
+        title: messages(msg("The issue could not be updated")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -611,10 +665,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The state could not be changed")),
+        title: messages(msg("The state could not be changed")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -821,13 +875,7 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
-          <WorkflowRunsAbout
-            environmentId={environmentId}
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
+          <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />
         </div>
 
         <PullRequestSection
@@ -966,9 +1014,10 @@ export function IssueDetailPanel({
         <PullRequestSection
           key={`activity:${detail.url}`}
           openKey={`${scrollKey}:activity`}
+          revealCount={jump?.count ?? 0}
           title={
             detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
+              ? gt`Activity (${{ count: formatCount(detail.commentCount, locale) }})`
               : gt`Activity`
           }
         >
@@ -1004,6 +1053,9 @@ export function IssueDetailPanel({
                 >
                   <h3>
                     <PullRequestMetaLine className="text-xs text-muted-foreground">
+                      {unread.has(`c:${item.comment.id}`) ? (
+                        <InboxActivityDot id={`c:${item.comment.id}`} />
+                      ) : null}
                       <PullRequestActorLabel actor={item.comment.author} />
                       {item.comment.internal ? (
                         <Badge size="sm" variant="warning">
@@ -1052,6 +1104,9 @@ export function IssueDetailPanel({
                   key={`e:${item.event.id}`}
                   className="px-1 text-xs text-muted-foreground"
                 >
+                  {unread.has(`e:${item.event.id}`) ? (
+                    <InboxActivityDot id={`e:${item.event.id}`} />
+                  ) : null}
                   <PullRequestActorLabel actor={item.event.actor} />
                   <IssueEventText
                     event={item.event}

@@ -14,11 +14,11 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { msg, part, plural, Select, T, useGT } from "gt-react";
+import { useMessages, msg, part, plural, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
-import { m } from "~/i18n/messages";
+
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -334,6 +334,7 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+  const autoMergeButtonLabel = gt`Auto-merge`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -405,14 +406,14 @@ export function PullRequestPrimaryAction({
                 <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
                   <span className="grid">
                     <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {pendingAutoMergeLabel}
+                      {autoMergeButtonLabel}
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "enable-auto-merge"
                         ? gt`Enabling...`
                         : inlineConfirm.isArmed("enable-auto-merge")
                           ? gt`Confirm auto-merge?`
-                          : pendingAutoMergeLabel}
+                          : autoMergeButtonLabel}
                     </span>
                   </span>
                 </AnimatedWidth>
@@ -585,6 +586,7 @@ export function PullRequestApproveAction({
   onFinishReview: () => void;
   onApproved: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const approvalNoteId = useId();

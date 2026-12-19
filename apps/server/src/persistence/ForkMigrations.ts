@@ -1,9 +1,17 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import trogonTaskAttempts from "./ForkMigrations/010_TrogonTaskAttempts.ts";
+import trogonTaskSchedules from "./ForkMigrations/009_TrogonTaskSchedules.ts";
 import projectCoordinatorWorkers from "./ForkMigrations/003_ProjectCoordinatorWorkers.ts";
-import { hasPendingMigrations, runMigrations, type RunMigrationsOptions } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations,
+  runMigrations,
+  type RunMigrationsOptions,
+} from "./Migrations.ts";
 
 // Fork-only schema lives in its own ledger so fork and upstream migration ids never collide.
 const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
@@ -115,6 +123,41 @@ const forkMigrationEntries = [
       yield* sql`CREATE INDEX broker_sandbox_conversations_resource_page ON broker_sandbox_conversations (resource_id,created_at_ms,thread_id)`;
     }),
   ],
+  [
+    7,
+    "GitHubInbox",
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE github_inbox_pages (
+        account_id TEXT NOT NULL, credential_scope TEXT NOT NULL, filters INTEGER NOT NULL, page INTEGER NOT NULL,
+        synced_at INTEGER NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY (account_id, filters, page)
+      ) STRICT`;
+      yield* sql`CREATE TABLE github_inbox_outbox (
+        account_id TEXT NOT NULL, thread_id TEXT NOT NULL, updated_at TEXT NOT NULL,
+        repository TEXT, number INTEGER, created_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, reason TEXT,
+        PRIMARY KEY (account_id, thread_id)
+      ) STRICT`;
+      yield* sql`CREATE INDEX github_inbox_outbox_due ON github_inbox_outbox(retry_at) WHERE retry_at IS NOT NULL`;
+      yield* sql`CREATE TABLE github_inbox_done (
+        account_id TEXT NOT NULL, thread_id TEXT NOT NULL, repository TEXT NOT NULL,
+        number INTEGER NOT NULL, updated_at TEXT NOT NULL, completed_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, thread_id)
+      ) STRICT`;
+    }),
+  ],
+  [
+    8,
+    "GitHubInboxIndexes",
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE INDEX github_inbox_pages_scope ON github_inbox_pages (credential_scope, synced_at DESC)`;
+      yield* sql`CREATE INDEX github_inbox_done_item ON github_inbox_done (account_id, repository, number)`;
+    }),
+  ],
+  [9, "TrogonTaskSchedules", trogonTaskSchedules],
+  [10, "TrogonTaskAttempts", trogonTaskAttempts],
 ] as const;
 
 interface ForkLedgerRow {
@@ -271,8 +314,42 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   });
 });
 
+/**
+ * Upstream's history check rejects legacy fork ids sitting in its ledger, so every check made
+ * before `repairStaleForkMigrations` goes through here. Stale rows report "nothing recorded",
+ * which makes callers migrate, and the repair runs first in `runAllMigrations`.
+ */
+export const checkForkAwareMigrations = Effect.fn("checkForkAwareMigrations")(function* (
+  throughId?: number,
+) {
+  if ((yield* findStaleRows()).length > 0) return { latest: 0, preview: false };
+  return yield* checkMigrations(throughId);
+});
+
+export const checkForkAwareDatabaseFile = Effect.fn("checkForkAwareDatabaseFile")(function* (
+  filename: string,
+  options?: {
+    readonly writerWorker?: boolean;
+    readonly sqliteClientLayer?: typeof NodeSqliteClient.layer;
+  },
+) {
+  const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
+  yield* checkForkAwareMigrations().pipe(
+    Effect.provide(
+      clientLayer({
+        ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),
+        filename,
+        readonly: true,
+      }),
+    ),
+  );
+});
+
 export const hasPendingAnyMigrations = Effect.fn("hasPendingAnyMigrations")(function* () {
-  return (yield* hasPendingMigrations()) || (yield* hasPendingForkMigrations());
+  return (
+    (yield* checkForkAwareMigrations()).latest < BUILD_MIGRATION_HEAD ||
+    (yield* hasPendingForkMigrations())
+  );
 });
 
 /** Every startup path calls this instead of upstream's `runMigrations`. */

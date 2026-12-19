@@ -24,31 +24,17 @@
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Baixando ",
-    ["version"],
-    ". O T3 Code reinicia quando o download terminar."
-  ],
-  "0bd4046617777107": [
-    "Baixando ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). O T3 Code reinicia quando o download terminar."
-  ],
-  "bf2b26aeee1552f1": [
-    "A versão ",
-    ["version"],
-    " iniciou corretamente neste computador. Baixe e instale-a para voltar."
-  ],
-  "518893f91e445430": ["Baixar ", ["version"]],
-  "60372d4553a730fd": "Obtenha outra versão na página de versões.",
+  "6c20f0e321c37953": ["Baixando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Baixando ", ["version"], " (", ["percent"], "%)."],
+  "542df728e6d87def": "Confira se há atualizações na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "d9798df2bfdb7606": "A política gerenciada da sua organização impediu o T3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
+  "1b72f23fba113a64": "Esta versão do T3 Code não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
   "c92718b6fe31d19d": "O T3 Code não pôde iniciar",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Versão ",
     ["version"],
@@ -60,21 +46,30 @@
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "c3833e8fb4e7d79b": "Usando o backend do Windows para que o T3 Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "f2fcf18e12c0e62e": "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "f8a451b31416092a": [
+  "f0c0472d40ded9c8": [
+    "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
+    ["flag"],
+    "` em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "da633553704329ef": [
     "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "d330689bf4d09b3c": [
+  "8d2a42527fff502b": [
     "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
   "57a607f86f2e172e": [
     "Outro servidor do T3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
@@ -92,11 +87,6 @@
     ["port"],
     "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "8d0e24a49eef1cd1": "Verifique o servidor de desenvolvimento e tente novamente.",
-  "84da4a267b180590": "Compile o app web nesta pasta. A janela recarrega quando o index.html aparecer.",
-  "248cca9d2ff58753": "Frontend personalizado indisponível",
-  "54aa046892677e0e": "Tentar novamente",
-  "986a47a9a75b3176": "Usar o frontend incluído",
   "90ccaf218f2b1927": "Configurar Gravação de Tela",
   "bec9cd92b8557fb9": "Configurar Acessibilidade",
   "b4083a48aa3b4572": "Configurar Acesso Total ao Disco",
@@ -141,16 +131,24 @@
   "5fc83e63e028cfed": "Pré-visualização do navegador",
   "9a977b37cce7d9ea": "Chave de acesso sem nome",
   "8cfcc2b2943aae3e": "Escolha uma chave de acesso",
+  "1cf3eda3c00343a1": "Se você extraiu um AppImage, altere o atalho para abrir o AppImage original ou instale o pacote .deb no Ubuntu ou Debian. Se usou um gerenciador de pacotes, atualize por ele.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estável",
+  "7899be6b2ab267c9": "Verificar atualizações...",
+  "b18b21d234ba4ed7": ["Check for ", ["label"], " Updates..."],
   "401d077e95c45668": "Você está atualizado!",
   "8fad8b3d58041567": ["O T3 Code ", ["version"], " é a versão mais recente disponível."],
   "bc180ba81f137d59": "Atualização disponível",
+  "af85beca2b69cc9c": [["label"], " update available"],
   "a26766a65f6111e3": "Há uma nova versão do T3 Code disponível.",
   "e63b9fa18a099b0c": ["O T3 Code ", ["version"], " está disponível."],
   "ea99dc48faea2f7d": ["Você está usando o T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Baixar",
+  "6c33c72c86c2086e": ["Update ", ["label"]],
   "e821adbeb7085e2f": "Depois",
+  "ced452a1ef2dabeb": [["label"], " update failed"],
+  "4f1a59d3f809844f": "The update stopped before anything was installed.",
+  "f8134a994f291d41": "Check the desktop log for details.",
   "6b1b0f96f8c91702": "Baixando atualização",
   "c9d7dc5db1cde9e3": "Uma nova versão do T3 Code já está sendo baixada.",
   "5145d26d268fab9c": ["O T3 Code ", ["version"], " já está sendo baixado."],
@@ -173,20 +171,9 @@
     "."
   ],
   "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
-  "647c5b9ba61988a5": ["Versão instalada: ", ["version"]],
-  "4d3a55cba6d64c35": [["appName"], " ", ["version"], " está disponível."],
-  "7dd16a7a51d1ffb7": "Abra a imagem de disco baixada, encerre o app e arraste a nova cópia para a pasta Aplicativos.",
-  "880a215a3b3bd42d": "Não foi possível abrir o link de download no navegador.",
-  "96005d116493eeb9": [
-    "A versão ",
-    ["version"],
-    " está sendo publicada. Verifique novamente em instantes."
-  ],
-  "f122307a82663b7b": "Nenhuma versão foi publicada ainda.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
   "461d2709ee66419a": ["Sobre o ", ["appName"]],
-  "7899be6b2ab267c9": "Verificar atualizações...",
   "87111169e6f002e4": "Configurações...",
   "4a68edd86ac8138e": "Serviços",
   "ea5807311cde5ccb": ["Ocultar ", ["appName"]],
@@ -237,14 +224,22 @@
   "5b9857a9cd0e7a6f": "Termos de Serviço",
   "da5fddb339325f89": "Guia de interfaces personalizadas",
   "cb27bf7770f47446": "Confiar e usar",
-  "0b5b18ce5695dd0c": "A identidade do servidor da interface mudou",
-  "15966797423d9820": "Confiar neste servidor de interface?",
+  "248cca9d2ff58753": "Frontend personalizado indisponível",
+  "8d0e24a49eef1cd1": "Verifique o servidor de desenvolvimento e tente novamente.",
+  "84da4a267b180590": "Compile o app web nesta pasta. A janela recarrega quando o index.html aparecer.",
+  "54aa046892677e0e": "Tentar novamente",
+  "986a47a9a75b3176": "Usar o frontend incluído",
   "b98a6454af6f04d4": "O HTTP sem criptografia pode expor seu código e o tráfego de recarregamento a quente. Use HTTPS ou Tailscale em redes compartilhadas.",
   "4a406815f8830c75": "Compare esta impressão digital com a exibida no terminal do servidor. Só continue se forem iguais e você confiar na rede.",
+  "0b5b18ce5695dd0c": "A identidade do servidor da interface mudou",
+  "15966797423d9820": "Confiar neste servidor de interface?",
   "45e4a6de6b15817b": "Nenhuma sugestão",
   "65f3b974446a77d7": "Copiar link",
   "699e785bd8e7ccee": "Copiar endereço de e-mail",
   "7b82ecc522028dbb": "Copiar imagem",
   "a99041bf11de0677": "Configuração do desktop",
-  "4188ef53a7b02ef1": "Imagens"
+  "4188ef53a7b02ef1": "Imagens",
+  "c38ec1ad5100c82e": "Atualização manual necessária",
+  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "9836bb67559ddebc": "Abrir página de downloads"
 }

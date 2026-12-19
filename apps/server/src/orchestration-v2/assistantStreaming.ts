@@ -79,7 +79,7 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
 }
 
 // Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
-function extendsPrefix(text: string, prefix: string): boolean {
+export function extendsPrefix(text: string, prefix: string): boolean {
   if (prefix.length === 0) return true;
   if (text.length < prefix.length) return false;
   return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;
@@ -185,12 +185,12 @@ interface StreamTrack {
   readonly text: string;
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
-  readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly held: ProviderAdapter.ProviderAdapterEvent | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
 
-function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
+function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedMessage | null {
   if (event.type === "message.updated" && event.message.role === "assistant") return event.message;
   if (
     event.type === "turn_item.updated" &&
@@ -200,10 +200,49 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): Streame
   return null;
 }
 
+// Only explicit file annotations and file-scoped review findings count. A code sample
+// or a user's own instructions may contain exactly the same text.
+export function hasAgentReviewComment(event: ProviderAdapter.ProviderAdapterEvent): boolean {
+  const message =
+    event.type === "message.updated" && event.message.role === "assistant"
+      ? event.message
+      : event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+        ? event.turnItem
+        : null;
+  if (!message || message.streaming) return false;
+  const text = message.text;
+  if (!text.includes("::code-comment{") && !text.includes("[P")) return false;
+  let fence: { marker: string; indent: number } | null = null;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (
+      fence &&
+      fence.indent > 0 &&
+      !BLANK_LINE_PATTERN.test(line) &&
+      leadingIndent(line) < fence.indent
+    ) {
+      fence = null;
+    }
+    const marker = MARKDOWN_FENCE_PATTERN.exec(line)?.[2];
+    if (fence) {
+      if (marker?.startsWith(fence.marker) && line.trim() === marker) fence = null;
+      continue;
+    }
+    fence = marker ? { marker, indent: 0 } : matchListItemFence(line);
+    if (fence) continue;
+    if (/^ {0,3}::code-comment\{.*\bfile="[^"]+".*\}/.test(line)) return true;
+    if (
+      /^\s*(?:[-*+]\s+)?(?:\*\*)?\[P[0-3]\](?:\*\*)?\s+/.test(line) &&
+      /\.\w+(?::\d+|#L\d+)/.test(line)
+    )
+      return true;
+  }
+  return false;
+}
+
 function withText(
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
-): ProviderAdapter.ProviderAdapterV2Event {
+): ProviderAdapter.ProviderAdapterEvent {
   if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
   if (
     event.type === "turn_item.updated" &&
@@ -233,10 +272,10 @@ export function makeAssistantStreamingFilter(
   };
   // What `filter` does with `event` at `now`: the event it delivers and the track it records.
   const plan = (
-    event: ProviderAdapter.ProviderAdapterV2Event,
+    event: ProviderAdapter.ProviderAdapterEvent,
     now: number,
   ): {
-    readonly delivered: ProviderAdapter.ProviderAdapterV2Event | null;
+    readonly delivered: ProviderAdapter.ProviderAdapterEvent | null;
     readonly key?: string;
     /** Recorded under `key`; null forgets the message. */
     readonly track?: StreamTrack | null;
@@ -286,9 +325,9 @@ export function makeAssistantStreamingFilter(
   };
   return {
     filter(
-      event: ProviderAdapter.ProviderAdapterV2Event,
+      event: ProviderAdapter.ProviderAdapterEvent,
       now: number,
-    ): ProviderAdapter.ProviderAdapterV2Event | null {
+    ): ProviderAdapter.ProviderAdapterEvent | null {
       const { delivered, key, track: next } = plan(event, now);
       if (key !== undefined && next !== undefined) {
         if (next === null) tracks.delete(key);
@@ -297,12 +336,12 @@ export function makeAssistantStreamingFilter(
       return delivered;
     },
     /** Whether `filter` would deliver nothing for `event` at `now`. Records nothing. */
-    holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number): boolean =>
+    holds: (event: ProviderAdapter.ProviderAdapterEvent, now: number): boolean =>
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
     /** Returns the held snapshots due by `now` and counts them as delivered. */
-    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
-      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
+      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       nextDueAt = null;
       for (const [key, current] of tracks) {
         const event = current.held;

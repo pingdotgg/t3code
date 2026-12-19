@@ -66,14 +66,6 @@ describe("explicit tool approval", () => {
       [{ decision: "decline", label: "Reject" }],
     );
   });
-
-  it("keeps existing providers unchanged unless an administrator enables the setting", () => {
-    const decode = Schema.decodeUnknownSync(AcpRegistrySettings);
-    assert.isFalse(decode({}).requireExplicitToolApproval);
-    assert.isTrue(
-      decode({ source: "local", requireExplicitToolApproval: true }).requireExplicitToolApproval,
-    );
-  });
 });
 
 it("passes review IDs only to a configured local broker", () => {

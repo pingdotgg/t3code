@@ -4,6 +4,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -28,6 +30,17 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("explains a restart refused because the downloaded version changed", () => {
+    const result = {
+      accepted: false,
+      completed: false,
+      state: { ...baseState, status: "downloaded" as const, downloadedVersion: "1.2.0" },
+    };
+    expect(getDesktopUpdateActionError(result, "1.1.0")).toContain("1.2.0");
+    expect(getDesktopUpdateActionError(result, "1.2.0")).toBeNull();
+    expect(getDesktopUpdateActionError(result)).toBeNull();
+  });
+
   it("keeps retry action available after a download error", () => {
     const state: DesktopUpdateState = {
       ...baseState,
@@ -88,5 +101,24 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("desktop update release links", () => {
+  const fork = {
+    releaseTagPrefix: "trogonai-code-desktop@v",
+    repositoryUrl: "https://github.com/TrogonStack/t3code",
+  };
+
+  it("links the upstream tag, or the fork's own tag in the fork's repository", () => {
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "owner/repo", null)).toBe(
+      "https://github.com/owner/repo/releases/tag/v1.2.3",
+    );
+    expect(getDesktopUpdateReleaseUrl("2026.1207.10", "owner/repo", fork)).toBe(
+      "https://github.com/TrogonStack/t3code/releases/tag/trogonai-code-desktop%40v2026.1207.10",
+    );
+    expect(getDesktopUpdateReleaseHistoryUrl("owner/repo", fork)).toBe(
+      "https://github.com/TrogonStack/t3code/releases",
+    );
   });
 });

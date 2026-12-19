@@ -82,8 +82,11 @@ describe("settings scope navigation", () => {
     ["/settings", "/settings/general"],
     ["/settings/", "/settings/general"],
     ["/settings/integrations/", "/settings/browser"],
-  ])("redirects %s to %s", (pathname, to) => {
-    const location = { pathname, hash: "" } as ParsedLocation;
+    ["/settings/general", "/settings/notifications", "notifications"],
+    ["/settings/general", "/settings/notifications", "thread-notifications"],
+    ["/settings/general", "/settings/notifications", "in-app-notifications"],
+  ])("redirects %s to %s", (pathname, to, hash = "") => {
+    const location = { pathname, hash } as ParsedLocation;
     expect(() => redirectSettingsEntry({ location })).toThrow(
       expect.objectContaining({ options: expect.objectContaining({ to }) }),
     );

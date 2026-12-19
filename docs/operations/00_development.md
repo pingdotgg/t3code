@@ -48,9 +48,22 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **Server only on a remote machine (fork):** `mise run dev:server --host <tailnet-ip>` runs only the server from source (needs `vp` and Rust on the remote). The printed `pairingUrl:` points at a web origin this mode does not serve, so mint a code with `mise run dev:server:pair` (pass the server's `--home-dir` as `--base-dir`), then in the desktop dev app use Add Environment, "Remote link", `http://<tailnet-ip>:<serverPort>`, and that token. `--share` does nothing here; do not bind a wildcard host on an untrusted network.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
+### Measure history reads locally
+
+Set `T3CODE_DEBUG_HISTORY_READS=1` in the **server process** environment and restart that server. For a managed service, put the line in `service.env` under its T3 home. Only the exact value `1` enables the probe. Unset it and restart to stop. Existing files remain on disk.
+
+Each minute and on clean shutdown, the server appends one aggregate to `debug/history-reads.ndjson` next to the database, with up to three numbered backups at 4 MiB per file. The probe has no upload path. It keeps source thread IDs in memory for a batched read-only lookup. It writes no IDs, titles, search terms, commands, tool names or content.
+
+- `requests` counts calls by route. `open` counts accepted client open signals and skips receipt replays and plain read marks. Windows, snapshots, history and work pages can load automatically.
+- `groups` counts rows by route, item kind, source thread (root, fork or subagent), item age and thread inactivity. Both ages use last update time. Inherited rows count against their source. Tasks delegated from a linked environment count as subagents. If the thread changed after the first read in a group, inactivity is unknown.
+- `outputs` counts command and tool rows with output present on detail requests, completed command subscriptions and exports. Completed command subscriptions include guest reads and count the text returned. Results can be clipped. Keep exports separate. Agent rows count after response limits, task result lookups count internal reads, and handoffs count selected rows before delivery.
+- Check `droppedRows`, `lostIntervals`, missing time ranges and unknown groups before using a low count. The probe limits each batch to 4,096 distinct counter keys. It cannot see local cache hits, prove a person read an output, or establish that deletion is safe.
+
 ### Replay provider
 
 `vp run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.
+
+Subagents and background shells only exist on ACP v2. To see them, add another local ACP agent in Settings → Providers with command `node` and arguments `apps/server/scripts/dev-replay-agent.ts --acp-v2` (absolute path), then pick its `Subagents` or `Background shell` model.
 
 ### TrogoN workspace slots (fork)
 
@@ -124,6 +137,73 @@ vp run dist:desktop:win
 ```
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
+
+### Build and install the macOS app
+
+`mise run dev:desktop` starts the app from source. To get an app bundle you can keep in
+`/Applications`, build the artifacts instead:
+
+```sh
+vp run dist:desktop:dmg --arch arm64 --output-dir release
+```
+
+The command writes `release/T3-Code-<version>-arm64.dmg` and a `.zip` with the same bundle. Open
+the `.dmg` and drag the app to `/Applications`, or extract the `.zip` there:
+
+```sh
+ditto -x -k release/T3-Code-<version>-arm64.zip /Applications
+```
+
+A local build carries an ad hoc signature, so it runs without a developer certificate. Pass
+`--arch x64` on an Intel Mac. The build pins the Node version in `engines.node`, so run it with that
+version.
+
+### Keep a local macOS build current from inside the app (fork)
+
+A build made with `T3CODE_DESKTOP_SOURCE_UPDATE_CONFIG` set checks its own git checkout for new
+commits instead of a release feed. The update pill then offers the commits merged to the
+configured branch, and Update rebases the checkout's branch onto them, rebuilds, stages the app,
+runs your checks and swaps the installed bundle on restart. The feature is macOS only.
+
+1. Write a `source-update.json` outside the repository. `checkout` is the repository, `outputDir`
+   is where builds land. Relative paths resolve against the file. The other keys are optional:
+   `remote` and `branch` (default `origin` and `main`), `build` (the build command, with
+   `{arch}`, `{outputDir}` and `{version}` filled in), `install` (runs when the incoming commits
+   change a manifest or the lockfile), `verify` (commands run on the staged app with `{app}` filled
+   in; a failure stops the update), `reviewPaths` (git pathspecs a person must read first; a change
+   under one stops the update), `shell` (the login shell that runs the commands) and `label` (names
+   the source in the update copy, as in "Check for Trogon fork Updates"). Each placeholder is
+   filled in as one shell-quoted word, so do not put quotes around it.
+
+   ```json
+   {
+     "checkout": "/Users/me/dev/t3code",
+     "outputDir": "/Users/me/dev/t3code-builds",
+     "build": "mise x node@26.13.1 -- pnpm exec vp run dist:desktop:dmg --arch {arch} --output-dir {outputDir}",
+     "verify": ["node /Users/me/dev/checks/verify-bundle.mjs {app}"],
+     "reviewPaths": ["pnpm-lock.yaml", "apps/server/src/telemetry/**", "scripts/**"]
+   }
+   ```
+
+2. Build and stage the app once by hand:
+
+   ```sh
+   vp run desktop:source-update build --config /Users/me/source-update.json
+   ```
+
+   The build gets a version such as `0.1.13-source.20261204.4821`: the manifest version, the UTC
+   day of the branch commit it was built from, and the number of commits in that commit's history.
+   The staged bundle lands in its own `<outputDir>/app-<id>` directory, so a later run never replaces one the app has yet to install. Move it to `/Applications` yourself the first
+   time.
+
+3. From then on, the app's update pill does the rest. The checkout must be on a branch with no
+   uncommitted changes. The previous bundle moves to `<outputDir>/backup-<time>` together with an
+   `install.log`.
+
+The app runs `scripts/source-update.ts` from the checkout through the login shell, so the
+`node` on your PATH must be able to run the build. The header of that script lists its commands.
+The build it starts gets `T3CODE_DESKTOP_SOURCE_UPDATE_CONFIG` from the configuration path, so the
+rebuilt app keeps updating the same way.
 
 ### Linux AppImage prerequisites
 

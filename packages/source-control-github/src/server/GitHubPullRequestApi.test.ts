@@ -13,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as GitHubInbox from "./GitHubInbox.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -48,6 +49,22 @@ const unresolvedPullRef = {
   path: ["repository", "pullRequest", "baseRef", "compare"],
 };
 const pullRequestInput = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+const mergeMethods = {
+  mergeCommitAllowed: true,
+  squashMergeAllowed: true,
+  rebaseMergeAllowed: true,
+};
+const pullRequestRule = (...allowedMergeMethods: string[]) => ({
+  type: "PULL_REQUEST",
+  parameters: { __typename: "PullRequestParameters", allowedMergeMethods },
+});
+const branchRules = (nodes: ReadonlyArray<unknown>) => ({
+  nodes,
+  pageInfo: { hasNextPage: false, endCursor: null },
+});
+const branchMergeRules = (rules: ReturnType<typeof branchRules>) => ({
+  data: { repository: { ...mergeMethods, ref: { rules, refUpdateRule: null } } },
+});
 const refusedReviewerResponse = () =>
   Effect.succeed(output(encodeJson({ ...coreResponse(), errors: [refusedReviewer] })));
 
@@ -121,12 +138,7 @@ type ApiAnswer = Effect.Effect<GitHubRest.GitHubRestResponse, GitHubRequestPolic
 const mockedExecute = vi.fn<(call: ApiCall) => ApiAnswer>();
 const defaultCredential = (host: string) =>
   Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` });
-const mockedCredential =
-  vi.fn<
-    (
-      host: string,
-    ) => Effect.Effect<GitHubRequestPolicy.GitHubHeldCredential, GitHubRequestPolicy.GitHubApiError>
-  >(defaultCredential);
+const mockedCredential = vi.fn<GitHubRest.GitHubRest["Service"]["credential"]>(defaultCredential);
 const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
@@ -135,8 +147,9 @@ const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
     rest: (input) => mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
+    credential: mockedCredential,
     appCredential: () => Effect.succeedNone,
+    withRepositoryAccount: (_input, effect) => effect,
   }),
 );
 
@@ -271,6 +284,7 @@ function rows(
     } & Record<string, unknown>;
     return {
       ...rowDefaults,
+      id: `PR_${number}`,
       number,
       title: `Pull request ${number}`,
       url: `https://github.com/acme/web/pull/${number}`,
@@ -464,6 +478,7 @@ function searchOfCall(index: number): string | undefined {
 function searchItem(number: number, repository: string, updatedAt: string) {
   return {
     ...rowDefaults,
+    id: `PR_${number}`,
     number,
     title: `Pull request ${number}`,
     url: `https://github.com/${repository}/pull/${number}`,
@@ -585,6 +600,14 @@ const checkContextsPage = (
 
 const pullRequestRefs = encodeJson({ base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } });
 const pullRequestMergeBase = encodeJson({ merge_base_commit: { sha: "c1d2e3f" } });
+
+const workflowApprovalInput = {
+  ...pullRequestInput,
+  headSha: "abc123",
+  headBranch: "feat/page",
+  headRepositoryOwner: "octocat",
+  isCrossRepository: true,
+};
 
 const workflowApprovalDetail = (headRefOid = "abc123", isCrossRepository = true) =>
   coreResponse({
@@ -745,6 +768,1061 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  const avatarUrl = "https://avatars.githubusercontent.com/u/42?v=4";
+  const firstPage = { startCursor: null, hasPreviousPage: false };
+  const description = { createdAt: "2026-07-01T00:00:00Z", viewerDidAuthor: false, bodyText: "" };
+  const comment = { ...description, __typename: "IssueComment" };
+  const noComments = { ...description, issueActivity: { pageInfo: firstPage, nodes: [] } };
+  const pull = {
+    ...description,
+    baseRefOid: "abc111",
+    headRefOid: "abc123",
+    pullActivity: { pageInfo: firstPage, nodes: [] },
+  };
+  const inboxThread = (number: number, type: string) => ({
+    id: String(100 + number),
+    unread: false,
+    reason: "mention",
+    updated_at: "2026-07-01T00:00:00Z",
+    repository: { full_name: "acme/web" },
+    subject: {
+      type,
+      title: "Title",
+      url: `https://api.github.com/repos/acme/web/${type === "PullRequest" ? "pulls" : "issues"}/${number}`,
+    },
+  });
+
+  it.effect(
+    "merges read GitHub inbox notifications with authored work and pins Done to the listed account",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "inbox-test" })),
+          ),
+        );
+        const work = {
+          repository_url: "https://api.github.com/repos/acme/web",
+          title: "Title",
+          user: { avatar_url: avatarUrl },
+          updated_at: "2026-07-02T00:00:00Z",
+        };
+        const author = { __typename: "Bot", login: "dependabot", avatarUrl };
+        const me = { __typename: "User", login: "me", avatarUrl };
+        const lastCommentAt = "2026-07-01T04:00:00Z";
+        const lastCommitAt = "2026-07-01T05:00:00Z";
+        const comments = {
+          pageInfo: firstPage,
+          nodes: [
+            null,
+            { ...comment, createdAt: lastCommentAt },
+            { ...comment, viewerDidAuthor: true, createdAt: work.updated_at },
+          ],
+        };
+        const commits = {
+          nodes: [
+            {
+              __typename: "PullRequestCommit",
+              commit: { author: { user: { login: "alice" } }, committedDate: lastCommitAt },
+            },
+            {
+              __typename: "PullRequestCommit",
+              commit: { author: { user: { login: "bob" } }, committedDate: lastCommentAt },
+            },
+            {
+              __typename: "PullRequestCommit",
+              commit: { author: { user: { login: "Me" } }, committedDate: work.updated_at },
+            },
+            {
+              __typename: "PullRequestCommit",
+              commit: { author: { user: null }, committedDate: work.updated_at },
+            },
+          ],
+        };
+        route(
+          [
+            "notifications?",
+            [
+              inboxThread(1, "Issue"),
+              inboxThread(2, "PullRequest"),
+              inboxThread(3, "Issue"),
+              inboxThread(4, "Release"),
+            ],
+          ],
+          [
+            "search/issues?",
+            {
+              total_count: 1001,
+              items: [
+                { ...work, number: 1 },
+                { ...work, number: 5, pull_request: {} },
+              ],
+            },
+          ],
+          [
+            "issueOrPullRequest",
+            {
+              data: {
+                _0_repository: {
+                  issueOrPullRequest: {
+                    __typename: "Issue",
+                    ...description,
+                    author: me,
+                    issueActivity: comments,
+                  },
+                },
+                _1_repository: {
+                  issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    author,
+                    ...pull,
+                    pullActivity: {
+                      pageInfo: firstPage,
+                      nodes: [...comments.nodes, ...commits.nodes],
+                    },
+                    headRefOid: "abcdef",
+                  },
+                },
+                _2_repository: {
+                  issueOrPullRequest: {
+                    __typename: "Issue",
+                    ...noComments,
+                    author: {
+                      ...author,
+                      login: "another[bot]",
+                      avatarUrl: "https://example.org/other.png",
+                    },
+                  },
+                },
+                _3_repository: {
+                  issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    author: me,
+                    ...pull,
+                    pullActivity: {
+                      pageInfo: firstPage,
+                      nodes: [
+                        { ...comment, viewerDidAuthor: true, createdAt: work.updated_at },
+                        ...commits.nodes,
+                      ],
+                    },
+                    headRefOid: "def456",
+                  },
+                },
+              },
+            },
+          ],
+          ["user", { id: 42, login: "me" }],
+        );
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: true, ownPullRequests: true, page: 2 });
+        const notification = mockedExecute.mock.calls.find(
+          ([call]) => call.operation === "inboxNotifications",
+        );
+        expect(notification?.[0]).toMatchObject({
+          path: "notifications?all=true&is_done=false&per_page=50&page=2",
+        });
+        const search = mockedExecute.mock.calls.find(
+          ([call]) => call.operation === "inboxAuthored",
+        )?.[0];
+        expect(search?.kind === "rest" && search.path).toContain("per_page=100&page=2");
+        expect(page).toMatchObject({
+          viewer: "me",
+          accountId: "42",
+          hasMore: false,
+          truncated: true,
+          entries: [
+            {
+              number: 1,
+              threadId: "101",
+              author: "me",
+              authorAvatarUrl: avatarUrl,
+              reason: "mention",
+              updatedAt: work.updated_at,
+              lastCommentAt,
+            },
+            {
+              number: 2,
+              threadId: "102",
+              author: "dependabot[bot]",
+              authorAvatarUrl: avatarUrl,
+              type: "pullRequest",
+              url: "https://github.com/acme/web/pull/2",
+              lastCommentAt,
+              lastCommitAt,
+              baseOid: "abc111",
+              headOid: "abcdef",
+            },
+            { number: 3, threadId: "103", author: "another[bot]", type: "issue" },
+            {
+              number: 0,
+              threadId: "104",
+              author: null,
+              type: "notification",
+              subjectType: "Release",
+            },
+            {
+              number: 5,
+              threadId: null,
+              author: "me",
+              authorAvatarUrl: avatarUrl,
+              type: "pullRequest",
+              lastCommitAt,
+              headOid: "def456",
+            },
+          ],
+        });
+        expect(page.entries[0]).not.toHaveProperty("headOid");
+        expect(page.entries[2]).not.toHaveProperty("authorAvatarUrl");
+        expect(page.entries[4]).not.toHaveProperty("lastCommentAt");
+        expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(
+          1,
+        );
+        const mismatch = yield* inbox
+          .done({ threadId: "101", expectedAccountId: "43" })
+          .pipe(Effect.flip);
+        expect(mismatch.reason).toBe("account-changed");
+        const invalid = yield* inbox
+          .done({ threadId: "../100", expectedAccountId: page.accountId })
+          .pipe(Effect.flip);
+        expect(invalid.reason).toBe("failed");
+        yield* inbox.done({ threadId: "101", expectedAccountId: page.accountId });
+        expect(
+          mockedExecute.mock.calls.filter(
+            ([call]) => call.kind === "rest" && call.method === "DELETE",
+          ),
+        ).toMatchObject([[{ host: "github.com", path: "notifications/threads/101" }]]);
+      }),
+  );
+
+  it.effect(
+    "pins the personal GitHub inbox account for both list and Done when an App is available",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host, options) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({
+              ...held,
+              source: options?.personal ? ("gh" as const) : ("app" as const),
+              fingerprint: options?.personal ? "personal-inbox" : "app-inbox",
+            })),
+          ),
+        );
+        const requests: string[] = [];
+        mockedExecute.mockImplementation((call) =>
+          Effect.gen(function* () {
+            const held = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+            requests.push(call.operation + ":" + held?.source);
+            if (call.operation === "getRoutingIdentity") {
+              return output(
+                encodeJson(
+                  held?.source === "gh" ? { id: 42, login: "me" } : { id: 99, login: "app" },
+                ),
+              );
+            }
+            return output("[]");
+          }),
+        );
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: false, ownPullRequests: false });
+        yield* inbox.done({ threadId: "123", expectedAccountId: page.accountId });
+        expect(requests).toEqual([
+          "getRoutingIdentity:gh",
+          "inboxNotifications:gh",
+          "inboxDone:gh",
+        ]);
+        expect(page.accountId).toBe("42");
+      }),
+  );
+
+  it.effect(
+    "keeps authored inbox work when notifications fail and distinguishes total failure",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "inbox-authored-only" })),
+          ),
+        );
+        let failSearch = false;
+        mockedExecute.mockImplementation((call) => {
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          if (call.operation === "inboxAuthored" && !failSearch)
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  items: [
+                    {
+                      repository_url: "https://api.github.com/repos/acme/web",
+                      title: "An issue",
+                      number: 5,
+                      updated_at: "2026-07-02T00:00:00Z",
+                    },
+                  ],
+                }),
+                false,
+                false,
+                { link: '<next>; rel="next"' },
+              ),
+            );
+          return Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: call.host,
+              operation: call.operation,
+              status: 403,
+            }),
+          );
+        });
+        const inbox = yield* GitHubInbox.make;
+        const input = { ownIssues: true, ownPullRequests: false };
+        expect(yield* inbox.list(input)).toMatchObject({
+          accountId: "42",
+          viewer: "me",
+          hasMore: true,
+          notificationsHaveMore: false,
+          partial: { notifications: "denied" },
+          entries: [{ number: 5, threadId: null, author: "me" }],
+        });
+        failSearch = true;
+        yield* TestClock.adjust("60 seconds");
+        expect((yield* Effect.flip(inbox.list(input))).reason).toBe("denied");
+        expect((yield* Effect.flip(inbox.list({ ...input, ownIssues: false }))).reason).toBe(
+          "denied",
+        );
+        expect((yield* Effect.flip(inbox.list({ ...input, page: 11 }))).reason).toBe("denied");
+      }),
+  );
+
+  it.effect("distinguishes later notification pages from later authored inbox pages", () =>
+    Effect.gen(function* () {
+      for (const next of ["inboxNotifications", "inboxAuthored"]) {
+        const inbox = yield* GitHubInbox.make;
+        mockedExecute.mockImplementation((call) => {
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          const body = call.operation === "inboxNotifications" ? "[]" : encodeJson({ items: [] });
+          const headers = call.operation === next ? { link: '<next>; rel="next"' } : {};
+          return Effect.succeed(output(body, false, false, headers));
+        });
+        const page = yield* inbox.list({ ownIssues: true, ownPullRequests: false });
+        expect(page).toMatchObject({
+          hasMore: true,
+          notificationsHaveMore: next === "inboxNotifications",
+        });
+        expect(page).not.toHaveProperty("partial");
+      }
+    }),
+  );
+
+  it.effect("honors the inbox poll interval and revalidates only this credential's page", () =>
+    Effect.gen(function* () {
+      let fingerprint = "first-inbox";
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(Effect.map((held) => ({ ...held, fingerprint }))),
+      );
+      const modified = "Thu, 25 Oct 2012 15:16:27 GMT";
+      const requests: GitHubRest.GitHubRestInput[] = [];
+      const seen: number[] = [];
+      let changed = false;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "graphql") {
+          const nodes = Object.fromEntries(
+            Object.entries(call.variables ?? {}).flatMap(([key, value]) => {
+              if (!key.includes("number") || typeof value !== "number") return [];
+              seen.push(value);
+              return [
+                [
+                  key.replace("number", "repository"),
+                  { issueOrPullRequest: { __typename: "Issue", author: null, ...noComments } },
+                ],
+              ];
+            }),
+          );
+          return Effect.succeed(output(encodeJson({ data: nodes })));
+        }
+        if (call.operation === "getRoutingIdentity")
+          return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+        if (call.operation === "inboxAuthored") {
+          return Effect.succeed(
+            call.ifNoneMatch
+              ? output("", false, false, {}, 304)
+              : output('{"items":[]}', false, false, { etag: 'W/"search"' }),
+          );
+        }
+        requests.push(call);
+        if (call.ifModifiedSince && !changed)
+          return Effect.succeed(output("", false, false, { "x-poll-interval": "90" }, 304));
+        const body = call.path.endsWith("&page=2")
+          ? [inboxThread(changed ? 2 : 4, "Issue")]
+          : [inboxThread(1, "Issue"), inboxThread(changed ? 3 : 2, "Issue")];
+        return Effect.succeed(
+          output(encodeJson(body), false, false, {
+            "x-poll-interval": "75",
+            "last-modified": modified,
+            link: '<next>; rel="next"',
+          }),
+        );
+      });
+      const inbox = yield* GitHubInbox.make;
+      const input = { ownIssues: true, ownPullRequests: false };
+      const [initial, other] = yield* Effect.all([inbox.list(input), inbox.list(input)], {
+        concurrency: 2,
+      });
+      expect(initial).toMatchObject({ pollAfterSeconds: 75, notificationsHaveMore: true });
+      expect(other.entries).toEqual(initial.entries);
+      expect(restCallsTo("user")[0]?.allowReserve).toBe(false);
+      expect(restCallsTo("search/issues?")).toHaveLength(1);
+      expect(requests).toHaveLength(1);
+      expect(seen).toEqual([1, 2]);
+      yield* TestClock.adjust("74 seconds");
+      expect((yield* inbox.list(input)).pollAfterSeconds).toBe(1);
+      expect(requests).toHaveLength(1);
+      yield* TestClock.adjust("1 second");
+      const unchanged = yield* inbox.list(input);
+      expect(restCallsTo("search/issues?")).toHaveLength(2);
+      expect(restCallsTo("search/issues?")[1]?.ifNoneMatch).toBe('W/"search"');
+      expect(requests[1]?.ifModifiedSince).toBe(modified);
+      expect(unchanged).toMatchObject({
+        entries: initial.entries,
+        pollAfterSeconds: 90,
+        notificationsHaveMore: true,
+      });
+      expect(seen).toEqual([1, 2]);
+      const more = { ...input, page: 2 };
+      yield* inbox.list(more);
+      expect(requests[2]?.ifModifiedSince).toBeUndefined();
+      changed = true;
+      yield* TestClock.adjust("90 seconds");
+      const update = yield* inbox.list(input);
+      expect(update.entries.map((item) => item.number)).toEqual([1, 3]);
+      expect(requests[3]?.ifModifiedSince).toBe(modified);
+      expect((yield* inbox.list(more)).entries.map((item) => item.number)).toEqual([2]);
+      expect(requests[4]?.ifModifiedSince).toBeUndefined();
+      expect(seen).toEqual([1, 2, 4, 3]);
+      fingerprint = "second-inbox";
+      yield* inbox.list(input);
+      expect(requests).toHaveLength(6);
+      expect(restCallsTo("search/issues?").at(-1)?.ifNoneMatch).toBeUndefined();
+      expect(requests[5]?.ifModifiedSince).toBeUndefined();
+      expect(seen).toEqual([1, 2, 4, 3, 1, 3]);
+    }),
+  );
+
+  it.effect(
+    "keeps versioned Done local even when the GitHub activity timestamp still matches",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "queue-test" })),
+          ),
+        );
+        const thread = inboxThread(7, "Issue");
+        const updated = "2026-07-01T02:00:00Z";
+        let missing = false;
+        let deletes = 0;
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "graphql")
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  data: {
+                    _0_repository: {
+                      issueOrPullRequest: { __typename: "Issue", author: null, ...noComments },
+                    },
+                  },
+                }),
+              ),
+            );
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          if (call.operation === "inboxNotifications")
+            return Effect.succeed(output(encodeJson([thread])));
+          if (call.method === "DELETE") {
+            deletes++;
+            return Effect.succeed(output(""));
+          }
+          if (missing)
+            return Effect.fail(
+              new GitHubRequestPolicy.GitHubApiNotFoundError({
+                host: call.host,
+                operation: call.operation,
+              }),
+            );
+          return Effect.succeed(output(encodeJson({ ...thread, updated_at: updated })));
+        });
+        const inbox = yield* GitHubInbox.make;
+        expect(yield* inbox.getCredentialFingerprint()).toBe("queue-test");
+        expect(mockedExecute).not.toHaveBeenCalled();
+        expect(yield* inbox.getIdentity()).toEqual({
+          accountId: "42",
+          viewer: "me",
+          credentialFingerprint: "queue-test",
+        });
+        const read = { ownIssues: false, ownPullRequests: false };
+        expect((yield* Effect.flip(inbox.list(read, "other"))).reason).toBe("account-changed");
+        expect((yield* inbox.list(read)).pollAfterSeconds).toBe(60);
+        const done = {
+          expectedAccountId: "42",
+          threadId: thread.id,
+          updatedAt: thread.updated_at,
+          repository: thread.repository.full_name,
+          number: 7,
+        };
+        expect((yield* Effect.flip(inbox.done({ ...done, updatedAt: "" }))).reason).toBe("failed");
+        expect(restCallsTo("notifications/threads/")).toHaveLength(0);
+        yield* inbox.done(done);
+        expect(restCallsTo("notifications/threads/")[0]?.allowReserve).toBe(false);
+        expect(deletes).toBe(0);
+        expect((yield* inbox.list(read)).entries[0]?.updatedAt).toBe(updated);
+        expect((yield* Effect.flip(inbox.done({ ...done, number: 99 }))).reason).toBe("failed");
+        yield* inbox.done({ ...done, updatedAt: updated });
+        yield* inbox.done({ ...done, updatedAt: updated });
+        expect(deletes).toBe(0);
+        expect((yield* inbox.list(read)).entries[0]?.updatedAt).toBe(updated);
+        missing = true;
+        yield* inbox.done(done);
+        expect(deletes).toBe(0);
+        expect((yield* inbox.list(read)).entries).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "keeps non-issue notifications without fetching details or trusting arbitrary URLs",
+    () =>
+      Effect.gen(function* () {
+        const generic = (id: number, type: string, url: string | null) => ({
+          ...inboxThread(id, type),
+          subject: { type, title: "Updates", url },
+        });
+        route(
+          ["user", { id: 42, login: "me" }],
+          [
+            "notifications?",
+            [
+              generic(1, "Discussion", "https://api.github.com/repos/acme/web/discussions/32"),
+              generic(
+                2,
+                "Commit",
+                "https://api.github.com/repos/acme/web/commits/" + "a".repeat(40),
+              ),
+              generic(3, "Issue", "https://example.org/repos/acme/web/issues/7"),
+              { ...generic(4, "RepositoryInvitation", null), repository: null },
+              generic(5, "Unknown", null),
+            ],
+          ],
+        );
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: false, ownPullRequests: false });
+        expect(page.entries.map((item) => item.url)).toEqual([
+          "https://github.com/acme/web/discussions/32",
+          "https://github.com/acme/web/commit/" + "a".repeat(40),
+          "https://github.com/notifications",
+          "https://github.com/notifications",
+          "https://github.com/notifications",
+        ]);
+        expect(
+          page.entries.every((item) => item.type === "notification" && item.number === 0),
+        ).toBe(true);
+        expect(page.entries[3]).toMatchObject({
+          repository: "GitHub",
+          threadId: "104",
+          subjectType: "RepositoryInvitation",
+        });
+        expect(variablesOf("issueOrPullRequest")).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "collects historical pings, review replies and commits across independent cursors",
+    () =>
+      Effect.gen(function* () {
+        const requested = "2026-07-01T01:00:00Z";
+        const committed = "2026-07-01T02:00:00Z";
+        const mentioned = "2026-07-01T03:00:00Z";
+        const reviewed = "2026-07-01T04:00:00Z";
+        const ignored = "2026-07-01T05:00:00Z";
+        const thread = {
+          __typename: "PullRequestReviewThread",
+          id: "thread",
+          comments: {
+            pageInfo: { startCursor: "comments", hasPreviousPage: true },
+            nodes: [{ ...description, viewerDidAuthor: true, bodyText: "@me", createdAt: ignored }],
+          },
+        };
+        const review = {
+          __typename: "PullRequestReview",
+          ...description,
+          submittedAt: reviewed,
+          bodyText: "reviewed by @me-other and @me/team",
+        };
+        const request = {
+          __typename: "ReviewRequestedEvent",
+          requestedReviewer: { __typename: "User", login: "ME" },
+          createdAt: requested,
+        };
+        const cursors: unknown[] = [];
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind !== "graphql") {
+            if (call.operation === "getRoutingIdentity")
+              return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+            return Effect.succeed(
+              output(encodeJson([{ ...inboxThread(1, "PullRequest"), reason: "comment" }])),
+            );
+          }
+          const cursor = Object.entries(call.variables ?? {}).find(([key]) =>
+            key.includes("before"),
+          )?.[1];
+          cursors.push(cursor);
+          if (cursor === null && call.query.includes("comments("))
+            return Effect.succeed(output(encodeJson({ data: { _0_node: thread } })));
+          if (cursor === "comments")
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  data: {
+                    _0_node: {
+                      __typename: "PullRequestReviewThread",
+                      comments: {
+                        pageInfo: firstPage,
+                        nodes: [
+                          { ...description, bodyText: "Please review @Me.", createdAt: mentioned },
+                        ],
+                      },
+                    },
+                  },
+                }),
+              ),
+            );
+          const pullActivity =
+            cursor === "events"
+              ? {
+                  pageInfo: firstPage,
+                  nodes: [
+                    request,
+                    {
+                      __typename: "PullRequestCommit",
+                      commit: { committedDate: committed, author: { user: { login: "other" } } },
+                    },
+                  ],
+                }
+              : {
+                  pageInfo: { startCursor: "events", hasPreviousPage: true },
+                  nodes: [
+                    { __typename: thread.__typename, id: thread.id },
+                    review,
+                    {
+                      ...request,
+                      createdAt: ignored,
+                      requestedReviewer: { __typename: "User", login: "other" },
+                    },
+                    ...Array.from({ length: 97 }, () => ({
+                      ...comment,
+                      viewerDidAuthor: true,
+                      createdAt: ignored,
+                      bodyText: "@me",
+                    })),
+                  ],
+                };
+          return Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  _0_repository: {
+                    issueOrPullRequest: {
+                      __typename: "PullRequest",
+                      ...pull,
+                      author: null,
+                      pullActivity,
+                    },
+                  },
+                },
+              }),
+            ),
+          );
+        });
+        const inbox = yield* GitHubInbox.make;
+        const input = { ownIssues: false, ownPullRequests: false };
+        const page = yield* inbox.list(input);
+        expect(page.entries[0]).toMatchObject({
+          mentionedAt: mentioned,
+          reviewRequestedAt: requested,
+          lastCommitAt: committed,
+          lastCommentAt: reviewed,
+        });
+        expect((yield* inbox.list(input)).entries).toEqual(page.entries);
+        expect(cursors).toEqual([null, null, "comments", "events"]);
+      }),
+  );
+
+  it.effect("compares inbox revisions under the expected personal account", () =>
+    Effect.gen(function* () {
+      const input = {
+        expectedAccountId: "42",
+        repository: "acme/web",
+        baseOid: "1".repeat(40),
+        headOid: "2".repeat(40),
+      };
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            call.operation === "getRoutingIdentity"
+              ? encodeJson({ id: 42, login: "me" })
+              : "diff --git a/a b/a",
+          ),
+        ),
+      );
+      const inbox = yield* GitHubInbox.make;
+      expect((yield* Effect.flip(inbox.patch({ ...input, expectedAccountId: "43" }))).reason).toBe(
+        "account-changed",
+      );
+      expect(restCallsTo("compare/")).toHaveLength(0);
+      expect(yield* inbox.patch(input)).toMatchObject({
+        patch: "diff --git a/a b/a",
+        truncated: false,
+      });
+      expect(restCallsTo("compare/")).toMatchObject([
+        {
+          path: "repos/acme/web/compare/" + input.baseOid + "..." + input.headOid,
+          accept: "application/vnd.github.diff",
+        },
+      ]);
+      mockedExecute.mockImplementation((call) =>
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiRateLimitError({
+            host: call.host,
+            operation: call.operation,
+            retryAt: 95000,
+          }),
+        ),
+      );
+      expect(yield* Effect.flip(inbox.patch(input))).toMatchObject({
+        reason: "rate-limited",
+        retryAt: 95000,
+      });
+    }),
+  );
+
+  it.effect("keeps pending inbox notifications when authored search fails", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-notifications-only" })),
+        ),
+      );
+      route(
+        ["notifications?", [inboxThread(7, "Issue")]],
+        ["search/issues?", { items: null }],
+        [
+          "issueOrPullRequest",
+          {
+            data: {
+              _0_repository: {
+                issueOrPullRequest: {
+                  __typename: "Issue",
+                  ...noComments,
+                  author: { __typename: "User", login: "alice", avatarUrl },
+                },
+              },
+            },
+          },
+        ],
+        ["user", { id: 42, login: "me" }],
+      );
+      const inbox = yield* GitHubInbox.make;
+      expect(yield* inbox.list({ ownIssues: false, ownPullRequests: true })).toMatchObject({
+        accountId: "42",
+        viewer: "me",
+        hasMore: false,
+        partial: { authored: "failed" },
+        entries: [{ number: 7, threadId: "107", author: "alice" }],
+      });
+    }),
+  );
+
+  it.effect("only skips inbox timelines for a credential-wide limit while searching", () =>
+    Effect.gen(function* () {
+      for (const global of [true, false]) {
+        mockedExecute.mockClear();
+        mockedExecute.mockImplementation((call) => {
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          if (call.operation === "inboxAuthored") {
+            return Effect.fail(
+              new GitHubRequestPolicy.GitHubApiRateLimitError({
+                host: call.host,
+                operation: call.operation,
+                retryAt: 85000,
+                ...(!global && { resource: "search" }),
+              }),
+            );
+          }
+          if (call.operation === "inboxNotifications")
+            return Effect.succeed(output(encodeJson([inboxThread(7, "Issue")])));
+          return Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  _0_repository: {
+                    issueOrPullRequest: {
+                      __typename: "Issue",
+                      ...noComments,
+                      author: null,
+                    },
+                  },
+                },
+              }),
+            ),
+          );
+        });
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: true, ownPullRequests: false });
+        expect(page.retryAt).toBe(85000);
+        expect(page.partial).toEqual({
+          authored: "rate-limited",
+          ...(global && { authors: "rate-limited" }),
+        });
+        expect(variablesOf("issueOrPullRequest")).toHaveLength(global ? 0 : 1);
+      }
+    }),
+  );
+
+  it.effect("flags transient GitHub inbox author failures and keeps inaccessible rows", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-authors" })),
+        ),
+      );
+      const input = { ownIssues: false, ownPullRequests: false };
+      for (const type of ["NOT_FOUND", "FORBIDDEN", "INTERNAL", "RATE_LIMITED"]) {
+        const inbox = yield* GitHubInbox.make;
+        route(
+          ["notifications?", [inboxThread(7, "Issue"), inboxThread(8, "PullRequest")]],
+          [
+            "issueOrPullRequest",
+            {
+              data: {
+                _0_repository: null,
+                _1_repository: {
+                  issueOrPullRequest: {
+                    __typename: "PullRequest",
+                    ...pull,
+                    author: { __typename: "User", login: "alice", avatarUrl },
+                  },
+                },
+              },
+              errors: [{ type, path: ["_0_repository"], message: "Lookup failed" }],
+            },
+          ],
+          ["user", { id: 42, login: "me" }],
+        );
+        const page = yield* inbox.list(input);
+        expect(page.entries).toMatchObject([
+          { number: 7, author: null, threadId: "107" },
+          { number: 8, author: type === "RATE_LIMITED" ? null : "alice", threadId: "108" },
+        ]);
+        if (type === "INTERNAL" || type === "RATE_LIMITED") {
+          expect(page).toMatchObject({
+            partial: { authors: type === "RATE_LIMITED" ? "rate-limited" : "failed" },
+          });
+        } else {
+          expect(page).not.toHaveProperty("partial");
+        }
+        const before = variablesOf("issueOrPullRequest").length;
+        const retry = yield* inbox.list(input);
+        if (type === "RATE_LIMITED") expect(retry.partial).toEqual(page.partial);
+        else
+          expect(variablesOf("issueOrPullRequest")).toHaveLength(
+            page.partial ? before + 1 : before,
+          );
+      }
+    }),
+  );
+
+  it.effect("stops inbox enrichment after one throttled batch and reports GitHub's reset", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-throttled" })),
+        ),
+      );
+      const rows = Array.from({ length: 50 }, (_, index) => ({
+        ...inboxThread(index + 1, "PullRequest"),
+        updated_at: "2026-07-02T00:00:00Z",
+      }));
+      const inbox = yield* GitHubInbox.make;
+      const input = { ownIssues: false, ownPullRequests: false };
+      route(
+        ["notifications?", [inboxThread(1, "PullRequest")]],
+        [
+          "issueOrPullRequest",
+          {
+            data: {
+              _0_repository: {
+                issueOrPullRequest: {
+                  ...pull,
+                  __typename: "PullRequest",
+                  author: { __typename: "User", login: "alice", avatarUrl },
+                  bodyText: "@me",
+                  pullActivity: {
+                    pageInfo: firstPage,
+                    nodes: [
+                      {
+                        __typename: "ReviewRequestedEvent",
+                        requestedReviewer: { __typename: "User", login: "me" },
+                        createdAt: description.createdAt,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+        ["user", { id: 42, login: "me" }],
+      );
+      expect((yield* inbox.list(input)).entries[0]).toMatchObject({
+        headOid: pull.headRefOid,
+        mentionedAt: description.createdAt,
+        reviewRequestedAt: description.createdAt,
+      });
+      yield* TestClock.adjust("60 seconds");
+      mockedExecute.mockClear();
+      const reset = "2099-08-13T14:00:00Z";
+      mockedExecute.mockImplementation((call) => {
+        if (call.operation === "getRoutingIdentity")
+          return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+        if (call.kind === "rest") return Effect.succeed(output(encodeJson(rows)));
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: null,
+              errors: [{ type: "RATE_LIMITED", message: "Rate limit exceeded" }],
+            }),
+            false,
+            false,
+            graphqlQuota(0, reset),
+          ),
+        );
+      });
+      for (let i = 0; i < 2; i++) {
+        const page = yield* inbox.list(input);
+        expect(page.entries).toHaveLength(50);
+        expect(page.entries[0]).toMatchObject({
+          author: "alice",
+          authorAvatarUrl: avatarUrl,
+          reason: "mention",
+          updatedAt: rows[0]?.updated_at,
+        });
+        expect(page.entries[0]).not.toHaveProperty("mentionedAt");
+        expect(page.entries[0]).not.toHaveProperty("reviewRequestedAt");
+        expect(page.entries[0]).not.toHaveProperty("headOid");
+        expect(page.entries[0]).not.toHaveProperty("baseOid");
+        expect(page).toMatchObject({
+          partial: { authors: "rate-limited" },
+          retryAt: Date.parse(reset),
+        });
+        expect(variablesOf("issueOrPullRequest")).toHaveLength(1);
+      }
+    }),
+  );
+
+  it.effect("batches inbox replies across pull requests and skips unchanged activity", () =>
+    Effect.gen(function* () {
+      const rows = Array.from({ length: 25 }, (_, index) => inboxThread(index + 1, "PullRequest"));
+      const timelines = rows.map((_, i) => [
+        `_${i}_repository`,
+        {
+          issueOrPullRequest: {
+            ...pull,
+            __typename: "PullRequest",
+            author: null,
+            pullActivity: {
+              pageInfo: firstPage,
+              nodes: Array.from({ length: 4 }, (_, j) => ({
+                __typename: "PullRequestReviewThread",
+                id: `${i}:${j}`,
+              })),
+            },
+          },
+        },
+      ]);
+      const replies = Array.from({ length: 100 }, (_, i) => [
+        `_${i}_node`,
+        {
+          __typename: "PullRequestReviewThread",
+          comments: { pageInfo: firstPage, nodes: [{ ...description, bodyText: "@me" }] },
+        },
+      ]);
+      route(
+        ["notifications?", rows],
+        ["issueOrPullRequest", { data: Object.fromEntries(timelines) }],
+        ["comments(", { data: Object.fromEntries(replies) }],
+        ["user", { id: 42, login: "me" }],
+      );
+      const inbox = yield* GitHubInbox.make;
+      const input = { ownIssues: false, ownPullRequests: false };
+      const page = yield* inbox.list(input);
+      expect(page.entries).toHaveLength(25);
+      expect(page.entries.every((entry) => entry.mentionedAt === description.createdAt)).toBe(true);
+      expect((yield* inbox.list(input)).entries).toEqual(page.entries);
+      expect(variablesOf("issueOrPullRequest")).toHaveLength(1);
+      expect(variablesOf("comments(")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("batches activity for a full page of notifications and distinct authored work", () =>
+    Effect.gen(function* () {
+      const threads = Array.from({ length: 100 }, (_, index) =>
+        inboxThread(index + 1, "PullRequest"),
+      );
+      const items = threads.map((thread, index) => ({
+        number: index + 101,
+        repository_url: "https://api.github.com/repos/acme/web",
+        title: thread.subject.title,
+        updated_at: thread.updated_at,
+        pull_request: {},
+      }));
+      const repository = {
+        issueOrPullRequest: {
+          __typename: "PullRequest",
+          author: null,
+          ...pull,
+          pullActivity: {
+            pageInfo: firstPage,
+            nodes: [
+              ...Array.from({ length: 50 }, () => comment),
+              ...Array.from({ length: 50 }, () => ({
+                __typename: "PullRequestCommit",
+                commit: {
+                  committedDate: "2026-07-01T00:00:00Z",
+                  author: { user: { login: "alice" } },
+                },
+              })),
+            ],
+          },
+        },
+      };
+      const data = Object.fromEntries(
+        Array.from({ length: 25 }, (_, index) => [`_${index}_repository`, repository]),
+      );
+      route(
+        ["notifications?", threads.slice(0, 50)],
+        ["search/issues?", { items }],
+        ["issueOrPullRequest", { data }],
+        ["user", { id: 42, login: "me" }],
+      );
+      const inbox = yield* GitHubInbox.make;
+      const page = yield* inbox.list({ ownIssues: false, ownPullRequests: true });
+      expect(page.entries).toHaveLength(150);
+      expect(page.entries.every((item) => item.lastCommitAt && item.lastCommentAt)).toBe(true);
+      expect(variablesOf("issueOrPullRequest")).toHaveLength(6);
+      expect(variablesOf("comments(")).toHaveLength(0);
+    }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {
@@ -1097,6 +2175,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps other merge verdicts when a node is inaccessible", () =>
+    Effect.gen(function* () {
+      const node = {
+        __typename: "PullRequest",
+        id: "PR_1",
+        state: "OPEN",
+        mergeable: "CONFLICTING",
+        updatedAt: "2026-07-02T00:00:00Z",
+        headRefName: "feature",
+        baseRefName: "main",
+      };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: { nodes: [node, null] },
+              errors: [{ type: "NOT_FOUND", message: "Missing pull request", path: ["nodes", 1] }],
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(
+        yield* cli.listMergeability({ cwd: "/w", host: "github.com", ids: ["PR_1", "PR_2"] }),
+      ).toEqual([node]);
+    }),
+  );
+
   // Enterprise Server validates a whole document before `@include` and has no stack fields.
   it.effect("sends Enterprise Server no pull request stack fields", () =>
     Effect.gen(function* () {
@@ -1214,6 +2320,51 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(mockedExecute).toHaveBeenCalledOnce();
         expect(callAt(0)).toMatchObject({ kind: "graphql", partial: true });
       }),
+  );
+
+  it.effect("keeps complete HTML previews separate from bounded agent output", () =>
+    Effect.gen(function* () {
+      const base = {
+        name: "Report",
+        updated_by_actor: { login: "octocat" },
+        commit_oid: null,
+        updated_at: "2026-12-15T12:00:00Z",
+      };
+      const html = "<canvas/>".padEnd(2 * 1024 * 1024, "\\");
+      const rows = [
+        { ...base, number: 1, type: "generic", body: "**Passed**" },
+        { ...base, number: 2, type: "embedded_html", body: html },
+        { ...base, number: 3, type: "generic", body: "x".repeat(100_000) },
+        { ...base, number: 4, type: "embedded_html", body: "é".repeat(1_048_576) + "x" },
+        { ...base, number: 5, type: "embedded_html", body: html },
+      ];
+      const rest = yield* GitHubRest.make;
+      mockedExecute.mockImplementationOnce((call) => {
+        assert(call.kind === "rest");
+        return rest.rest(call);
+      });
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(encodeJson(rows), false, false, { link: '<url>; rel="next"' })),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const headSha = "a".repeat(40);
+      const result = yield* cli.getPullRequestArtifacts({ ...pullRequestInput, headSha, page: 2 });
+      expect(pathAt(0)).toBe(
+        `repos/acme/web/pulls/7/artifacts?per_page=5&page=2&commit_oid=${headSha}`,
+      );
+      expect(result.hasNextPage).toBe(true);
+      expect(result.items.map((r) => r.markdown)).toEqual(["**Passed**", null, null, null, null]);
+      expect(result.items.filter((item) => item.html).map((item) => item.number)).toEqual([2, 5]);
+      expect(result.items[1]).toMatchObject({
+        type: "embedded_html",
+        updatedAt: base.updated_at,
+        html,
+        truncated: true,
+      });
+      expect(result.items[1]?.body).toHaveLength(32_000);
+      expect(result.items[2]?.truncated).toBe(true);
+      expect(result.items[2]?.body).toHaveLength(32_000);
+    }),
   );
 
   it.effect("reads the stack a pull request is in through the stacks preview, on its host", () =>
@@ -2185,12 +3336,63 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads each listing row once when the fallback finds no match", () =>
+    Effect.gen(function* () {
+      const total = 1_500;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind !== "graphql" || call.operationName !== "PullRequestList") {
+          return Effect.succeed(emptySearch());
+        }
+        const vars = call.variables ?? {};
+        const start = typeof vars["after"] === "string" ? Number(vars["after"]) : 0;
+        const count = Math.min(Number(vars["first"]), total - start);
+        const end = start + count;
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequests: {
+                    pageInfo:
+                      end < total ? { hasNextPage: true, endCursor: String(end) } : lastPage,
+                    nodes: rows(count, start + 1, () => ({ state: "CLOSED" })),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 50,
+      });
+
+      const listed = mockedExecute.mock.calls.flatMap(([call]) =>
+        call.kind === "graphql" && call.operationName === "PullRequestList"
+          ? [Number(call.variables?.["first"])]
+          : [],
+      );
+      expect(batch.items).toEqual([]);
+      assert.isTrue(batch.truncated);
+      expect(listed).toEqual([51, 100, 100, 100, 100, 100, 100, 100, 100, 100, 49]);
+    }),
+  );
+
   const actionState = (
     pullRequest: Readonly<Record<string, unknown>> = {},
     autoMergeAllowed = true,
   ) => ({
     data: {
       repository: {
+        ...mergeMethods,
         autoMergeAllowed,
         pullRequest: {
           id: "PR_7",
@@ -2199,6 +3401,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           isMergeQueueEnabled: false,
           isInMergeQueue: false,
           mergeStateStatus: "BLOCKED",
+          baseRefName: "main",
           baseRef: { compare: { behindBy: 2 } },
           ...pullRequest,
         },
@@ -2212,6 +3415,66 @@ layer("GitHubPullRequestApi.layer", (it) => {
       },
     },
   });
+
+  it.effect("omits cloud branch fields from GitHub Enterprise detail and write queries", () =>
+    Effect.gen(function* () {
+      route(
+        ["query PullRequestCoreEnterprise", coreResponse()],
+        ["query PullRequestActionStateEnterprise", actionState()],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const enterprise = { ...pullRequestInput, host: "ghe.example.com" };
+      yield* cli.getPullRequestDetail(enterprise);
+      yield* cli.runPullRequestAction({ ...enterprise, action: "merge", mergeMethod: "rebase" });
+      const queries = mockedExecute.mock.calls.flatMap(([call]) =>
+        call.kind === "graphql" ? [call.query] : [],
+      );
+      expect(queries.slice(0, 2)).toEqual([
+        expect.stringContaining("query PullRequestCoreEnterprise("),
+        expect.stringContaining("query PullRequestActionStateEnterprise("),
+      ]);
+      for (const query of queries.slice(0, 2)) {
+        expect(query).not.toMatch(/\b(?:stack|rules|refUpdateRule|RepositoryRuleConnection)\b/);
+      }
+      expect(variablesOf("mergePullRequest(")).toEqual([
+        { input: { pullRequestId: "PR_7", mergeMethod: "REBASE" } },
+      ]);
+    }),
+  );
+
+  it.effect.each(["merge", "enable-auto-merge"] as const)(
+    "uses the base branch's allowed method for %s",
+    (action) =>
+      Effect.gen(function* () {
+        route([
+          "query PullRequestActionState",
+          actionState({
+            baseRef: { compare: null, rules: branchRules([pullRequestRule("SQUASH")]) },
+          }),
+        ]);
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const refused = yield* Effect.flip(
+          cli.runPullRequestAction({ ...pullRequestInput, action, mergeMethod: "merge" }),
+        );
+        expect(refused).toMatchObject({
+          _tag: "GitHubMergeMethodUnavailableError",
+          branch: "main",
+          allowed: ["squash"],
+        });
+        expect(variablesOf("mergePullRequest(")).toEqual([]);
+        expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
+        yield* cli.runPullRequestAction({
+          ...pullRequestInput,
+          action,
+          expectedHeadSha: "reviewed",
+        });
+        expect(
+          variablesOf(action === "merge" ? "mergePullRequest(" : "enablePullRequestAutoMerge("),
+        ).toEqual([
+          { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH", expectedHeadOid: "reviewed" } },
+        ]);
+      }),
+  );
 
   it.effect.each([
     { queued: false, field: "mergePullRequest", state: "MERGED", autoMergeRequest: null },
@@ -2498,20 +3761,21 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           ],
         ],
+        ["PullRequestBaseMergeRules", branchMergeRules(branchRules([pullRequestRule("SQUASH")]))],
+        ["merge-async", { status: "merged", details: {} }],
         ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-      yield* cli.runPullRequestAction({
+      const stackTarget = {
         ...target,
-        action: "enable-auto-merge",
-        mergeMethod: "squash",
         stackNumber: 3,
         expectedStackHeads: [
           { number: 6, headSha: "aaa" },
           { number: 7, headSha: "bbb" },
         ],
-      });
+      };
+      yield* cli.runPullRequestAction({ ...stackTarget, action: "enable-auto-merge" });
       yield* cli.runPullRequestAction({ ...target, action: "disable-auto-merge", stackNumber: 3 });
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
         {
@@ -2525,6 +3789,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ]);
       expect(variablesOf("DisableStackAutoMerge")).toEqual([{ pullRequestId: "PR_7" }]);
       expect(restCallsTo("merge-async")).toEqual([]);
+      yield* cli.runPullRequestAction({ ...stackTarget, action: "merge" });
+      expect(restCallsTo("merge-async")[0]?.body).toMatchObject({
+        merge_method: "squash",
+        sha: "bbb",
+      });
+      expect(variablesOf("PullRequestBaseMergeRules").map((variables) => variables["ref"])).toEqual(
+        ["refs/heads/main", "refs/heads/main"],
+      );
     }),
   );
 
@@ -2685,7 +3957,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           action: "approve-workflows",
         });
 
-        expect(variablesOf("PullRequestHeads")[0]).toEqual({
+        const headReads = variablesOf("PullRequestHeads");
+        expect(headReads).toHaveLength(3);
+        expect(headReads[0]).toEqual({
           owner: "acme",
           name: "web",
           head: "feat/page",
@@ -2776,47 +4050,87 @@ layer("GitHubPullRequestApi.layer", (it) => {
     ),
   );
 
+  it.effect("skips head lookups when neither REST nor known runs need approval for this PR", () =>
+    Effect.gen(function* () {
+      workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([]));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+
+      expect(yield* read).toEqual([]);
+      expect(
+        yield* read.pipe(
+          Effect.provideService(KnownWorkflowRuns, {
+            headSha: "abc123",
+            runs: [
+              { id: 10, status: "completed", conclusion: "success", head_branch: "feat/page" },
+              {
+                id: 12,
+                status: "action_required",
+                head_branch: "feat/page",
+                pull_requests: [{ number: 8 }],
+              },
+            ],
+          }),
+        ),
+      ).toEqual([]);
+
+      expect(restCallsTo("actions/runs?")).toHaveLength(1);
+      expect(variablesOf("PullRequestHeads")).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "reserves workflow head lookups for interactive callers when GraphQL quota is low",
+    () =>
+      Effect.gen(function* () {
+        workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([10]));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const quota = yield* GitHubQuota.GitHubQuota;
+        yield* quota.observe(workflowApprovalInput.host, graphqlQuota(100));
+        const read = cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+
+        expect((yield* Effect.flip(read))._tag).toBe("SourceControlRateLimitPausedError");
+        expect(variablesOf("PullRequestHeads")).toEqual([]);
+
+        const runs = yield* read.pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, true),
+        );
+        expect(runs.map((run) => run.id)).toEqual([10]);
+        expect(variablesOf("PullRequestHeads")).toHaveLength(1);
+      }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "workflow-approval")),
+  );
+
   it.effect("counts revalidated runs that wait on a maintainer as GitHub reports them", () =>
     Effect.gen(function* () {
       workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([]));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const runs = yield* cli
-        .listWorkflowRunsRequiringApproval({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
+      const runs = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput).pipe(
+        Effect.provideService(KnownWorkflowRuns, {
           headSha: "abc123",
-          headBranch: "feat/page",
-          headRepositoryOwner: "octocat",
-          isCrossRepository: true,
-        })
-        .pipe(
-          Effect.provideService(KnownWorkflowRuns, {
-            headSha: "abc123",
-            runs: [
-              {
-                id: 10,
-                status: "completed",
-                conclusion: "action_required",
-                head_branch: "feat/page",
-                pull_requests: [{ number: 7 }],
-              },
-              {
-                id: 12,
-                status: "completed",
-                conclusion: "action_required",
-                head_branch: "feat/page",
-                pull_requests: [{ number: 8 }],
-              },
-              { id: 11, status: "completed", conclusion: "success", head_branch: "feat/page" },
-            ],
-          }),
-        );
+          runs: [
+            {
+              id: 10,
+              status: "completed",
+              conclusion: "action_required",
+              head_branch: "feat/page",
+              pull_requests: [{ number: 7 }],
+            },
+            {
+              id: 12,
+              status: "completed",
+              conclusion: "action_required",
+              head_branch: "feat/page",
+              pull_requests: [{ number: 8 }],
+            },
+            { id: 11, status: "completed", conclusion: "success", head_branch: "feat/page" },
+          ],
+        }),
+      );
 
       expect(runs.map((run) => run.id)).toEqual([10]);
       assert.strictEqual(restCallsTo("actions/runs?").length, 0);
+      expect(variablesOf("PullRequestHeads")).toHaveLength(1);
     }),
   );
 
@@ -2852,26 +4166,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect.each([true])("refuses ambiguous workflow approval (fork: %s)", (isCrossRepository) =>
+  it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
     Effect.gen(function* () {
-      workflowApprovalRoutes(
-        () => workflowApprovalDetail("abc123", isCrossRepository),
-        heads([7, 8], isCrossRepository),
-        workflowRuns([]),
-      );
+      workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7, 8]), workflowRuns([10]));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const error = yield* Effect.flip(
-        cli.listWorkflowRunsRequiringApproval({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
-          headSha: "abc123",
-          headBranch: "feat/page",
-          headRepositoryOwner: isCrossRepository ? "octocat" : "acme",
-          isCrossRepository,
-        }),
+        cli.listWorkflowRunsRequiringApproval(workflowApprovalInput),
       );
 
       expect(error).toMatchObject({
@@ -3356,6 +4657,67 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("intersects merge methods from all rules on the PR's base branch", () =>
+    Effect.gen(function* () {
+      const response = coreResponse({
+        baseRef: {
+          compare: null,
+          rules: {
+            nodes: [pullRequestRule("MERGE", "SQUASH")],
+            pageInfo: { hasNextPage: true, endCursor: "next" },
+          },
+        },
+      });
+      response.data.repository.squashMergeAllowed = true;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(response))));
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(encodeJson(branchMergeRules(branchRules([pullRequestRule("SQUASH", "REBASE")])))),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(variablesOf("PullRequestCore")[0]?.["branchRules"]).toBe(true);
+      expect(variablesOf("PullRequestBaseMergeRules")[0]).toMatchObject({
+        ref: `refs/heads/${detail.baseBranch}`,
+        after: "next",
+      });
+      expect(detail.viewerAccess.mergeCapabilities).toEqual({
+        merge: false,
+        squash: true,
+        rebase: false,
+      });
+    }),
+  );
+
+  it.effect("reads the stack trunk rules for an upper layer", () =>
+    Effect.gen(function* () {
+      route(
+        [
+          "PullRequestCore",
+          coreResponse({
+            baseRefName: "lower-layer",
+            stack: { baseRefName: "release" },
+            baseRef: { compare: null, rules: branchRules([pullRequestRule("MERGE")]) },
+          }),
+        ],
+        [
+          "PullRequestBaseMergeRules",
+          branchMergeRules(branchRules([{ type: "REQUIRED_LINEAR_HISTORY", parameters: null }])),
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.baseBranch).toBe("lower-layer");
+      expect(variablesOf("PullRequestBaseMergeRules")[0]?.["ref"]).toBe("refs/heads/release");
+      expect(detail.viewerAccess.mergeCapabilities).toEqual({
+        merge: false,
+        squash: true,
+        rebase: true,
+      });
+    }),
+  );
+
   const unresolvedCore = {
     ...coreResponse({ baseRef: { compare: null } }),
     errors: [unresolvedPullRef],
@@ -3460,6 +4822,64 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(slice.patch).not.toContain("diff --git a/a b/a");
       assert.isTrue(slice.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
+    }),
+  );
+
+  it.effect("pages conversation threads and reviews without restarting completed connections", () =>
+    Effect.gen(function* () {
+      const [issue, hidden] = threadComments(["issue", "hidden"], null).nodes;
+      const next = (endCursor: string) => ({ hasNextPage: true, endCursor });
+      const page = (date: string, pullRequest: Record<string, unknown>) =>
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest } } }), false, false, { date }),
+        );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:00 GMT", {
+          comments: { nodes: [issue, { ...hidden, isMinimized: true }], pageInfo: lastPage },
+          reviews: { nodes: [], pageInfo: next("reviews") },
+          reviewThreads: { nodes: [thread("t1", "first")], pageInfo: next("threads") },
+          reviewDismissals: { nodes: [], pageInfo: lastPage },
+        }),
+      );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:02 GMT", {
+          reviews: {
+            nodes: [
+              {
+                ...issue,
+                id: "approval",
+                body: "",
+                state: "APPROVED",
+                submittedAt: issue!.createdAt,
+              },
+            ],
+            pageInfo: lastPage,
+          },
+          reviewThreads: {
+            nodes: [{ ...thread("t2"), comments: threadComments(["second"], "replies", 2) }],
+            pageInfo: lastPage,
+          },
+        }),
+      );
+
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const conversation = yield* cli.getPullRequestConversation(pullRequestInput);
+      expect(conversation.remarksReadAt).toBe(Date.parse("2026-12-14T10:00:00Z"));
+      expect(varsAt(1)).toMatchObject({
+        withComments: false,
+        withDismissals: false,
+        reviewsAfter: "reviews",
+        threadsAfter: "threads",
+      });
+      expect(conversation.comments.map((comment) => comment.id)).toEqual([
+        "issue",
+        "approval",
+        "first",
+        "second",
+      ]);
+      expect(conversation.reviewThreads[1]?.nextCommentsCursor).toBe("replies");
+      assert.isTrue(conversation.commentsTruncated);
+      assert.isFalse(conversation.reviewThreadsTruncated);
     }),
   );
 
