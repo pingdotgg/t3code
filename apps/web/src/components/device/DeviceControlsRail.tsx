@@ -2,7 +2,6 @@ import type { DeviceHostSummary, DevicePlatform } from "@t3tools/contracts";
 import {
   Camera,
   ChevronLeft,
-  Frame,
   Home,
   Keyboard,
   Box,
@@ -257,26 +256,60 @@ export function DeviceControlsRail(props: {
         >
           <Box />
         </RailButton>
-        <RailButton
-          tooltipSide={popupSide}
-          label={gt`Flat view`}
-          pressed={!view.phone}
-          disabled={!view.streaming}
-          onClick={view.showFlat}
-        >
-          <Smartphone />
-        </RailButton>
         {view.bezel ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant={!view.phone ? "secondary" : "ghost"}
+                  aria-label={gt`Flat view`}
+                  title={gt`Flat view`}
+                  disabled={!view.streaming}
+                />
+              }
+            >
+              <Smartphone />
+            </MenuTrigger>
+            <MenuPopup side={popupSide} align="end" className="min-w-44">
+              <MenuRadioGroup
+                value={view.phone ? "" : view.bezel.visible ? "frame" : "screen"}
+                onValueChange={(value) => {
+                  view.showFlat();
+                  if (value === "frame") view.bezel?.setVisible(true);
+                  else if (value === "screen") view.bezel?.setVisible(false);
+                }}
+              >
+                <MenuRadioItem value="frame">
+                  <span className="flex items-center gap-2">
+                    <span className="flex-1">
+                      <T>With device frame</T>
+                    </span>
+                    <MenuRadioItemIndicator />
+                  </span>
+                </MenuRadioItem>
+                <MenuRadioItem value="screen">
+                  <span className="flex items-center gap-2">
+                    <span className="flex-1">
+                      <T>Screen only</T>
+                    </span>
+                    <MenuRadioItemIndicator />
+                  </span>
+                </MenuRadioItem>
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        ) : (
           <RailButton
             tooltipSide={popupSide}
-            label={view.bezel.visible ? gt`Hide device frame` : gt`Show device frame`}
-            pressed={view.bezel.visible}
+            label={gt`Flat view`}
+            pressed={!view.phone}
             disabled={!view.streaming}
-            onClick={view.bezel.toggle}
+            onClick={view.showFlat}
           >
-            <Frame />
+            <Smartphone />
           </RailButton>
-        ) : null}
+        )}
         {view.keyboard ? (
           <RailButton
             tooltipSide={popupSide}

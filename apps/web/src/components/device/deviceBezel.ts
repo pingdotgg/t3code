@@ -23,11 +23,15 @@ import iphone17Url from "./bezels/iphone-17.webp?url";
 import iphone18ProMaxUrl from "./bezels/iphone-18-pro-max.webp?url";
 import iphone18ProUrl from "./bezels/iphone-18-pro.webp?url";
 import iphoneAirUrl from "./bezels/iphone-air.webp?url";
+import iphoneDuoClosedUrl from "./bezels/iphone-duo-closed.webp?url";
 import iphoneDuoUrl from "./bezels/iphone-duo.webp?url";
 import iphoneSeUrl from "./bezels/iphone-se.webp?url";
+import pixel10ProFoldClosedUrl from "./bezels/pixel-10-pro-fold-closed.webp?url";
+import pixel10ProFoldUrl from "./bezels/pixel-10-pro-fold.webp?url";
 import pixel10ProUrl from "./bezels/pixel-10-pro.webp?url";
 import pixel10ProXlUrl from "./bezels/pixel-10-pro-xl.webp?url";
 import pixel8ProUrl from "./bezels/pixel-8-pro.webp?url";
+import pixel9ProFoldClosedUrl from "./bezels/pixel-9-pro-fold-closed.webp?url";
 import pixel9ProFoldUrl from "./bezels/pixel-9-pro-fold.webp?url";
 import pixel9ProUrl from "./bezels/pixel-9-pro.webp?url";
 import pixel9ProXlUrl from "./bezels/pixel-9-pro-xl.webp?url";
@@ -45,6 +49,7 @@ type DeviceBezelId =
   | "iphone-16"
   | "iphone-16-plus"
   | "iphone-duo"
+  | "iphone-duo-closed"
   | "iphone-14-pro"
   | "iphone-14"
   | "iphone-13"
@@ -59,9 +64,12 @@ type DeviceBezelId =
   | "ipad-classic"
   | "pixel-10-pro"
   | "pixel-10-pro-xl"
+  | "pixel-10-pro-fold"
+  | "pixel-10-pro-fold-closed"
   | "pixel-9-pro"
   | "pixel-9-pro-xl"
   | "pixel-9-pro-fold"
+  | "pixel-9-pro-fold-closed"
   | "pixel-8-pro"
   | "pixel-tablet"
   | "galaxy-ultra"
@@ -80,6 +88,8 @@ export interface DeviceBezelSpec {
   readonly top: number;
   readonly bottom: number;
   readonly screenRadius: number;
+  /** Optional larger corner radius on the non-hinge edge of folded cover screens. */
+  readonly screenRadiusRight?: number;
 }
 
 const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
@@ -181,6 +191,16 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
     top: 0.0245,
     bottom: 0.0217,
     screenRadius: 0.0673,
+  },
+  "iphone-duo-closed": {
+    id: "iphone-duo-closed",
+    imageUrl: iphoneDuoClosedUrl,
+    left: 0.05508,
+    right: 0.04006,
+    top: 0.02753,
+    bottom: 0.0236,
+    screenRadius: 0.01,
+    screenRadiusRight: 0.145,
   },
   "iphone-14-pro": {
     id: "iphone-14-pro",
@@ -308,6 +328,25 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
     bottom: 0.0214,
     screenRadius: 0.0683,
   },
+  "pixel-10-pro-fold": {
+    id: "pixel-10-pro-fold",
+    imageUrl: pixel10ProFoldUrl,
+    left: 0.02987,
+    right: 0.03035,
+    top: 0.02695,
+    bottom: 0.02695,
+    screenRadius: 0.035,
+  },
+  "pixel-10-pro-fold-closed": {
+    id: "pixel-10-pro-fold-closed",
+    imageUrl: pixel10ProFoldClosedUrl,
+    left: 0.07778,
+    right: 0.06667,
+    top: 0.02792,
+    bottom: 0.0275,
+    screenRadius: 0.059,
+    screenRadiusRight: 0.105,
+  },
   "pixel-9-pro": {
     id: "pixel-9-pro",
     imageUrl: pixel9ProUrl,
@@ -334,6 +373,16 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
     top: 0.0288,
     bottom: 0.0279,
     screenRadius: 0.035,
+  },
+  "pixel-9-pro-fold-closed": {
+    id: "pixel-9-pro-fold-closed",
+    imageUrl: pixel9ProFoldClosedUrl,
+    left: 0.08704,
+    right: 0.05741,
+    top: 0.02888,
+    bottom: 0.02475,
+    screenRadius: 0.059,
+    screenRadiusRight: 0.105,
   },
   "pixel-8-pro": {
     id: "pixel-8-pro",
@@ -373,7 +422,7 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
   },
 };
 
-function resolveIosBezel(name: string, portraitAspect: number): DeviceBezelSpec {
+function resolveIosBezel(name: string, portraitAspect: number, folded?: boolean): DeviceBezelSpec {
   if (/\bipad\b/i.test(name) || (!/\biphone\b/i.test(name) && portraitAspect >= 0.6)) {
     if (
       /\bipad\s*\((?:[5-9](?:th)?\s+generation)\)/i.test(name) ||
@@ -393,7 +442,9 @@ function resolveIosBezel(name: string, portraitAspect: number): DeviceBezelSpec 
     return SPECS["ipad-pro-13"];
   }
 
-  if (/\biphone\s+duo\b/i.test(name)) return SPECS["iphone-duo"];
+  if (/\biphone\s+duo\b/i.test(name)) {
+    return folded ? SPECS["iphone-duo-closed"] : SPECS["iphone-duo"];
+  }
   if (/\biphone\s+(?:se|6s?|7|8)\b/i.test(name)) return SPECS["iphone-se"];
   if (/\biphone\s+(?:1[89]|2\d)\s+pro\s+max\b/i.test(name)) return SPECS["iphone-18-pro-max"];
   if (/\biphone\s+(?:1[89]|2\d)\s+pro\b/i.test(name)) return SPECS["iphone-18-pro"];
@@ -416,9 +467,19 @@ function resolveIosBezel(name: string, portraitAspect: number): DeviceBezelSpec 
   return SPECS["iphone-17-pro"];
 }
 
-function resolveAndroidBezel(name: string, portraitAspect: number): DeviceBezelSpec {
+function resolveAndroidBezel(
+  name: string,
+  portraitAspect: number,
+  folded?: boolean,
+): DeviceBezelSpec {
   const isFold = /\b(fold|foldable|resizable)\b/i.test(name);
-  if (isFold) return SPECS["pixel-9-pro-fold"];
+  if (isFold) {
+    const isClosed = folded ?? portraitAspect < 0.65;
+    if (/\bpixel\s+1[0-9]\b/i.test(name)) {
+      return isClosed ? SPECS["pixel-10-pro-fold-closed"] : SPECS["pixel-10-pro-fold"];
+    }
+    return isClosed ? SPECS["pixel-9-pro-fold-closed"] : SPECS["pixel-9-pro-fold"];
+  }
 
   const isTablet =
     /\b(tablet|tab|nexus\s+(?:7|9|10))\b/i.test(name) ||
@@ -442,11 +503,46 @@ export function resolveDeviceBezel(options: {
   readonly platform: DevicePlatform;
   readonly name?: string;
   readonly portraitAspect: number;
+  readonly folded?: boolean;
 }): DeviceBezelSpec {
   const normalizedName = (options.name ?? "").replace(/[_-]+/g, " ").trim();
   return options.platform === "ios"
-    ? resolveIosBezel(normalizedName, options.portraitAspect)
-    : resolveAndroidBezel(normalizedName, options.portraitAspect);
+    ? resolveIosBezel(normalizedName, options.portraitAspect, options.folded)
+    : resolveAndroidBezel(normalizedName, options.portraitAspect, options.folded);
+}
+
+export function bezelScreenBorderRadius(
+  spec: DeviceBezelSpec,
+  screenWidth: number,
+  screenHeight: number,
+  orientation:
+    | "portrait"
+    | "landscape_left"
+    | "landscape_right"
+    | "portrait_upside_down"
+    | undefined,
+): string | undefined {
+  const shortEdge = Math.min(screenWidth, screenHeight);
+  if (shortEdge <= 0) return undefined;
+  const left = spec.screenRadius * shortEdge;
+  const right = (spec.screenRadiusRight ?? spec.screenRadius) * shortEdge;
+  if (left <= 0 && right <= 0) return undefined;
+  if (left === right) return `${left}px`;
+  // Corners in CSS order: top-left, top-right, bottom-right, bottom-left.
+  switch (orientation) {
+    case "landscape_left":
+      return `${left}px ${left}px ${right}px ${right}px`;
+    case "landscape_right":
+      return `${right}px ${right}px ${left}px ${left}px`;
+    case "portrait_upside_down":
+      return `${right}px ${left}px ${left}px ${right}px`;
+    case "portrait":
+      return `${left}px ${right}px ${right}px ${left}px`;
+    default:
+      return screenWidth > screenHeight
+        ? `${right}px ${right}px ${left}px ${left}px`
+        : `${left}px ${right}px ${right}px ${left}px`;
+  }
 }
 
 export function bezelLayoutPadding(spec: DeviceBezelSpec, landscape: boolean) {

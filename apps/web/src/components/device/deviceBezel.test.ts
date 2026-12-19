@@ -39,7 +39,14 @@ describe("resolveDeviceBezel", () => {
       aspect: 9 / 16,
       id: "iphone-se",
     },
-    { platform: "ios" as const, name: "iPhone Duo", aspect: 0.7, id: "iphone-duo" },
+    { platform: "ios" as const, name: "iPhone Duo", aspect: 0.7, folded: false, id: "iphone-duo" },
+    {
+      platform: "ios" as const,
+      name: "iPhone Duo",
+      aspect: 0.68,
+      folded: true,
+      id: "iphone-duo-closed",
+    },
     { platform: "ios" as const, name: "iPad Pro 13-inch (M5)", aspect: 0.75, id: "ipad-pro-13" },
     { platform: "ios" as const, name: "iPad Pro 11-inch (M5)", aspect: 0.69, id: "ipad-pro-11" },
     { platform: "ios" as const, name: "iPad Air 13-inch (M4)", aspect: 0.75, id: "ipad-air-13" },
@@ -63,9 +70,27 @@ describe("resolveDeviceBezel", () => {
     { platform: "android" as const, name: "Pixel 9 Pro XL", aspect: 9 / 20, id: "pixel-9-pro-xl" },
     {
       platform: "android" as const,
+      name: "Pixel 10 Pro Fold",
+      aspect: 0.96,
+      id: "pixel-10-pro-fold",
+    },
+    {
+      platform: "android" as const,
+      name: "Pixel 10 Pro Fold",
+      aspect: 0.45,
+      id: "pixel-10-pro-fold-closed",
+    },
+    {
+      platform: "android" as const,
       name: "Pixel 9 Pro Fold",
       aspect: 0.96,
       id: "pixel-9-pro-fold",
+    },
+    {
+      platform: "android" as const,
+      name: "Pixel 9 Pro Fold",
+      aspect: 0.45,
+      id: "pixel-9-pro-fold-closed",
     },
     { platform: "android" as const, name: "Pixel 8 Pro", aspect: 9 / 20, id: "pixel-8-pro" },
     { platform: "android" as const, name: "Pixel Tablet", aspect: 0.625, id: "pixel-tablet" },
@@ -76,8 +101,13 @@ describe("resolveDeviceBezel", () => {
       id: "galaxy-ultra",
     },
     { platform: "android" as const, name: "Galaxy S24", aspect: 9 / 19.5, id: "galaxy" },
-  ])("resolves $name ($platform) to $id", ({ platform, name, aspect, id }) => {
-    const spec = resolveDeviceBezel({ platform, name, portraitAspect: aspect });
+  ])("resolves $name ($platform) to $id", ({ platform, name, aspect, folded, id }) => {
+    const spec = resolveDeviceBezel({
+      platform,
+      name,
+      portraitAspect: aspect,
+      ...(folded !== undefined ? { folded } : {}),
+    });
     expect(spec.id).toBe(id);
     expect(spec.imageUrl).toBeTruthy();
   });

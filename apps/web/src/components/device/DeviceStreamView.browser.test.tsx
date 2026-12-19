@@ -187,7 +187,10 @@ it("renders the 2D device frame by default when allowPhoneView is enabled and le
           allowPhoneView
           renderControls={(controls) =>
             controls.bezel ? (
-              <button type="button" onClick={controls.bezel.toggle}>
+              <button
+                type="button"
+                onClick={() => controls.bezel?.setVisible(!controls.bezel.visible)}
+              >
                 {controls.bezel.visible ? "Hide frame" : "Show frame"}
               </button>
             ) : null

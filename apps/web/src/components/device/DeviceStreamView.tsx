@@ -8,11 +8,13 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
+import { duoFoldState } from "@t3tools/client-runtime/device/duo-control";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import {
   bezelLayoutPadding,
+  bezelScreenBorderRadius,
   readDeviceBezelEnabled,
   resolveDeviceBezel,
   writeDeviceBezelEnabled,
@@ -80,7 +82,10 @@ export interface DeviceViewControls {
   readonly showFlat: () => void;
   readonly resetView: () => void;
   readonly foldingControls?: ReactNode;
-  readonly bezel: { readonly visible: boolean; readonly toggle: () => void } | null;
+  readonly bezel: {
+    readonly visible: boolean;
+    readonly setVisible: (visible: boolean) => void;
+  } | null;
   readonly keyboard: { readonly attached: boolean; readonly toggle: () => void } | null;
   readonly handle: DeviceStreamHandle | null;
 }
@@ -114,8 +119,7 @@ export function DeviceStreamView(props: {
   const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
   const [bezelEnabled, setBezelEnabled] = useState(() => readDeviceBezelEnabled(true));
   const [keyboardAttached, setKeyboardAttached] = useState(false);
-  const toggleBezel = () => {
-    const next = !bezelEnabled;
+  const setBezelVisible = (next: boolean) => {
     setBezelEnabled(next);
     writeDeviceBezelEnabled(next);
   };
@@ -199,14 +203,23 @@ export function DeviceStreamView(props: {
     update();
     return observeResize(element, update);
   };
+  const isFolded =
+    isDuo && screen
+      ? duoFoldState(screen).fold === "closed"
+      : foldAngle !== null
+        ? foldAngle < 45
+        : undefined;
   const bezelSpec = resolveDeviceBezel({
     platform: props.platform,
     name: props.deviceName ?? "",
     portraitAspect: Math.min(aspect, 1 / aspect),
+    ...(isFolded !== undefined ? { folded: isFolded } : {}),
   });
   const bezelPadding = showBezel ? bezelLayoutPadding(bezelSpec, aspect > 1) : undefined;
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset, bezelPadding);
-  const screenRadius = showBezel ? bezelSpec.screenRadius * Math.min(frame.width, frame.height) : 0;
+  const screenBorderRadius = showBezel
+    ? bezelScreenBorderRadius(bezelSpec, frame.width, frame.height, screen?.orientation)
+    : undefined;
 
   const rotation = screenRotation(props.platform, screen);
 
@@ -323,13 +336,12 @@ export function DeviceStreamView(props: {
                   }}
                 />
               ) : null,
-            bezel:
-              props.allowPhoneView && !showPhone
-                ? {
-                    visible: bezelEnabled,
-                    toggle: toggleBezel,
-                  }
-                : null,
+            bezel: props.allowPhoneView
+              ? {
+                  visible: bezelEnabled,
+                  setVisible: setBezelVisible,
+                }
+              : null,
             keyboard:
               showPhone && keyboardSource
                 ? {
@@ -401,7 +413,7 @@ export function DeviceStreamView(props: {
         >
           <div
             className={cn("relative size-full select-none", showBezel && "overflow-hidden")}
-            style={screenRadius > 0 ? { borderRadius: screenRadius } : undefined}
+            style={screenBorderRadius ? { borderRadius: screenBorderRadius } : undefined}
             onPointerDown={(event) => {
               if (event.button !== 0 || !inputState.connected || activePointer.current !== null)
                 return;
@@ -521,8 +533,8 @@ export function DeviceStreamView(props: {
                 variant={bezelEnabled ? "secondary" : "ghost"}
                 size="xs"
                 aria-pressed={bezelEnabled}
-                title={bezelEnabled ? gt`Hide device frame` : gt`Show device frame`}
-                onClick={toggleBezel}
+                title={bezelEnabled ? gt`Screen only` : gt`With device frame`}
+                onClick={() => setBezelVisible(!bezelEnabled)}
               >
                 <T context="2D device bezel frame toggle">Frame</T>
               </Button>
