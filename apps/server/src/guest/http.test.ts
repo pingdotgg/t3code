@@ -316,7 +316,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       const streamResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
+            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
             {
               headers: { cookie },
             },
@@ -340,8 +340,22 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
         decodedEvent.item.projection.visibleTurnItems.some((row) => row.item.id === latestItemId),
       );
       assert.deepStrictEqual(seenStreamOptions, [
-        { compactTurnItems: false, dedupeBodies: false, compactIds: false },
-        { compactTurnItems: true, dedupeBodies: true, compactIds: true },
+        {
+          compactTurnItems: false,
+          dedupeBodies: false,
+          compactIds: false,
+          textDeltas: false,
+          compactItemBodies: false,
+          pruneOffWindowMessages: false,
+        },
+        {
+          compactTurnItems: true,
+          dedupeBodies: true,
+          compactIds: true,
+          textDeltas: true,
+          compactItemBodies: true,
+          pruneOffWindowMessages: true,
+        },
       ]);
 
       const defaultHistoryResponse = yield* Effect.promise(() =>
@@ -361,7 +375,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       const historyResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=${encodeURIComponent(historyCursor!)}&compactIds=1`,
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=${encodeURIComponent(historyCursor!)}&compactIds=1&compactItemBodies=1`,
             { headers: { cookie } },
           ),
         ),

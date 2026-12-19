@@ -85,6 +85,7 @@ describe("DocumentText", () => {
           "OEBPS/chart.xhtml":
             '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:s="http://www.w3.org/2000/svg"><head><title>Routes</title></head><body>' +
             "<p>Price: <s:svg><s:text>$</s:text></s:svg>5</p>" +
+            '<div><s:svg viewBox="0 0 200 40"><s:text x="12" y="25">34</s:text><s:text x="72" y="25">12</s:text></s:svg></div>' +
             '<figure><s:svg viewBox="0 0 200 70"><s:svg width="90" height="40"><s:text x="12" y="25">56</s:text><s:text x="72" y="25">78</s:text></s:svg><s:svg style="display:none!important"><s:text>hidden port</s:text></s:svg><s:g><s:text x="120" y="55">90</s:text></s:g></s:svg></figure></body></html>',
           "OEBPS/map.svg":
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70">' +
@@ -93,14 +94,15 @@ describe("DocumentText", () => {
             '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chart.xhtml">Routes</a></li><li><a href="map.svg">Piers</a></li></ol></nav></body></html>',
         });
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const expected = "## Chapter 1\nPrice: $5\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
+        const expected =
+          "## Chapter 1\nPrice: $5\n34\n12\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
         const extracted = yield* Effect.promise(() => extractDocumentText(path, ".epub"));
         expect(extracted).toBe(expected);
-        NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
+        NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v13.txt");
-        expect(NodeFS.readFileSync(path + "-v13.txt", "utf8")).toBe(expected);
-        expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
+        expect(yield* documents.ensure(path)).toBe(path + "-v19.txt");
+        expect(NodeFS.readFileSync(path + "-v19.txt", "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
 
@@ -284,13 +286,21 @@ describe("DocumentText", () => {
           "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
           "Ca²⁺ and H₂O, xn-1",
         ],
+        [
+          "word-unicode-minus",
+          // Word splits a raised −3 in two, prefixes East Asian fonts with a long run of controls, and
+          // can switch font or weight between the sign and the digit.
+          // With \uc0 nothing after \u8722 is fallback text, so a literal µ keeps the run unraised.
+          String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 10}{\super\uc0\u8722\f0 3}{, 10}{\sub\uc0\u8722\b 3}{, 5 \u8722\'2d 3\par}`,
+          "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 10⁻³, 10₋₃, 5 − 3",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
-        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v7.txt", "Area 106 m");
+        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -331,6 +341,65 @@ describe("DocumentText", () => {
       expect(yield* Effect.promise(() => extractDocumentText(truncatedPath, ".rtf"))).toContain(
         "[Extracted text truncated",
       );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "reads IPython JSON display values instead of the placeholder in cached notebook text",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const documents = yield* DocumentText.DocumentText;
+        const path = NodePath.join(config.attachmentsDir, "results.ipynb");
+        const plain = "<IPython.core.display.JSON object>";
+        const outputs = [
+          { "text/plain": plain, "application/json": { results: [1, 2] } },
+          { "text/plain": "Better summary", "application/json": { ignored: true } },
+          { "application/json": false },
+        ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+        NodeFS.writeFileSync(
+          path,
+          JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+        );
+        NodeFS.writeFileSync(path + "-v3.txt", plain);
+        expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+        const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
+        expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+        expect(extracted).not.toContain(plain);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps cursor-style codes out of saved notebook text and refreshes old extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "cursor-shape.ipynb");
+      // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
+      const cursorStyle = "\u001b[2 q";
+      const outputs = [
+        { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+        {
+          output_type: "error",
+          ename: "ValueError",
+          evalue: "bad value",
+          traceback: [cursorStyle + "Check input"],
+        },
+        { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
+      ];
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+      );
+      const previous = path + "-v4.txt";
+      const current = path + "-v5.txt";
+      NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
+      const expected =
+        "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
+      expect(yield* documents.ensure(path)).toBe(current);
+      expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(attachmentStoragePaths(path)).toContain(previous);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -474,6 +543,62 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("preserves Office Math group characters and refreshes stale extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const group = (base: string, properties = "") =>
+        `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      const square = (base: string) =>
+        `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
+      // The shape Pandoc emits for an annotated overbrace.
+      const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
+      const cases = [
+        [annotated, "(overbrace(x+y))^sum"],
+        [group("a+b"), "underbrace(a+b)"],
+        [
+          group("A", '<eq:groupChrPr><eq:chr eq:val="→"/><eq:pos eq:val="top"/></eq:groupChrPr>'),
+          "above[→](A)",
+        ],
+        [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
+        [square("y"), "y^2"],
+        [mathRun("(a+b") + square(")"), "(a+b)^2"],
+        [mathRun("|x") + square("|"), "|x|^2"],
+      ] as const;
+      for (const extension of [".docx", ".pptx"] as const) {
+        const word = extension === ".docx";
+        const para = word ? "w:p" : "a:p";
+        const body = cases
+          .map(([source]) => `<${para}><eq:oMath>${source}</eq:oMath></${para}>`)
+          .join("");
+        const path = NodePath.join(config.attachmentsDir, `groups${extension}`);
+        const { local, central, end } = buildZip(
+          word
+            ? {
+                "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>${body}</w:body></w:document>`,
+              }
+            : {
+                "ppt/presentation.xml":
+                  '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels":
+                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+                "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+              },
+        );
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const stale = path + (word ? "-v22.txt" : "-v21.txt");
+        NodeFS.writeFileSync(stale, "(a+b ())^2");
+        const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
+        expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
+        const current = path + (word ? "-v25.txt" : "-v22.txt");
+        expect(yield* documents.ensure(path)).toBe(current);
+        expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(stale);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("extracts office and EPUB archives within size and entry limits", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -523,9 +648,26 @@ describe("DocumentText", () => {
         {
           ext: "docx",
           parts: {
+            "word/numbering.xml":
+              '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+              '<w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☐"/></w:lvl></w:abstractNum>' +
+              '<w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>' +
+              '<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☒"/></w:lvl></w:lvlOverride></w:num>' +
+              "</w:numbering>",
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
+            "word/footnotes.xml":
+              '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Archive draft.</w:t></w:r></w:p><w:p><w:r>' +
+              picture('<wp:docPr descr="North pier: 12 m"/>') +
+              '</w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r>' +
+              picture('<wp:docPr descr="South pier: 8 m"/>') +
+              "</w:r></w:p></w:footnote></w:footnotes>",
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Review</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Publish</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
@@ -576,6 +718,8 @@ describe("DocumentText", () => {
           },
           expected: [
             "## Report & totals",
+            "☒ Review\n☐ Publish",
+            "☒ [Note: Archive draft.\nNorth pier: 12 m][Note: South pier: 8 m]",
             "North\t12 34",
             "Fee $700",
             "Callout box",
@@ -648,6 +792,9 @@ describe("DocumentText", () => {
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>Ca</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2+</a:t></a:r></a:p>' +
+              // Impress saves a charge sign formatted apart from its digits as its own raised run.
+              '<a:p><a:r><a:t>Fe</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>3</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>+</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>Na</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>+</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
@@ -675,7 +822,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\nFe³⁺\nNa⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -696,14 +843,22 @@ describe("DocumentText", () => {
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
               '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
+              '<text:p>Energy is <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><draw:image xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Object 1" xlink:type="simple"/></draw:frame> here.</text:p>' +
+              '<text:p>Let <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="././Object 2/" xlink:type="simple"/></draw:frame> be real, <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame> too.</text:p>' +
+              '<text:p>Cost<text:note text:note-class="footnote"><text:note-citation>2</text:note-citation><text:note-body><text:p><draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame></text:p></text:note-body></text:note></text:p>' +
               "</office:text></office:body></office:document-content>",
+            // LibreOffice Writer saves each formula as MathML in its own object folder.
+            "Object 1/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m {c} ^ {2}</annotation></semantics></math>',
+            "Object 2/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow></semantics></math>',
           },
           expected: [
             "Fee $700[1: Includes freight.]",
             "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
-            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet x be real, x too.\nCost[2: x]",
           ],
-          absent: ["$500", "Reviewer note"],
+          absent: ["$500", "Reviewer note", "StarMath", "{c}"],
         },
         {
           ext: "ods",
@@ -730,14 +885,18 @@ describe("DocumentText", () => {
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
+              // Impress saves an inserted formula as an object frame; its MathML is in its own folder.
+              '<draw:frame xmlns:xlink="http://www.w3.org/1999/xlink"><draw:object xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><loext:p xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"/></draw:object><draw:image xlink:href="./ObjectReplacements/Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>' +
               '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
               '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
+            "Object 1/content.xml":
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m c^2</annotation></semantics></math>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\nE=m c^2\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
-          absent: ["Hidden draft"],
+          absent: ["Hidden draft", "StarMath"],
         },
         {
           ext: "epub",
@@ -751,6 +910,8 @@ describe("DocumentText", () => {
               '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
               '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
               '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+              '<p xmlns:book="http://www.idpf.org/2007/ops">Stock: 12<a book:type="noteref" href="#note">1</a>; Remaining: 45<a role="doc-noteref" href="#note"><em>2</em></a>; SKU: 12<a href="#note">3</a>; See <a book:type="noteref" href="#note">note A</a>.</p>' +
+              '<aside id="note">Restock Monday.</aside>' +
               "<p>10<sup>6</sup> vs 106, 10<sup>−<em>3</em></sup>, log<sub>2</sub>16 = 4, Ca<sup>2+</sup></p>" +
               '<table><tr><th>A = <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mtable>' +
               "<mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr>" +
@@ -761,6 +922,12 @@ describe("DocumentText", () => {
               "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
               "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
               '<p>Changes: <math xmlns="http://www.w3.org/1998/Math/MathML"><mphantom><mo>−</mo></mphantom><mn>42</mn><mo>,</mo><mo>−</mo><mn>42</mn><mphantom><mn>0</mn></mphantom><mn>7</mn></math>.</p>' +
+              '<p>Rows: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<mn>1</mn><mspace width="1.0em"/><mn>23</mn><mo>≠</mo>' +
+              '<mn>12</mn><mspace width="thinmathspace"/><mn>3</mn><mo>≠</mo>' +
+              '<mn>1</mn><mspace width="1vw"/><mn>.5</mn><mo>≠</mo>' +
+              '<mn>1.</mn><mspace width="1em"/><mn>5</mn><mo>≠</mo>' +
+              '<mn>1</mn><mspace width="0em"/><mn>2</mn><mspace width="-0.167em"/><mn>3</mn></math>.</p>' +
               '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
               "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
@@ -774,11 +941,20 @@ describe("DocumentText", () => {
               '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
-              '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
+              "<mo>+</mo><mover><mo>∫</mo><mo>¯</mo></mover>" +
+              '<mo>+</mo><mover accent="false"><mo>∫</mo><mo accent="true">¯</mo></mover>' +
+              '<mo>+</mo><mover><mo>∫</mo><mstyle accent="false"><mo>¯</mo></mstyle></mover>' +
+              "<mo>+</mo><mover><mo>∫</mo><mo>′</mo></mover>" +
+              "<mo>+</mo><munderover><mo>∑</mo><mi>i</mi><mo>′</mo></munderover>" +
+              "<mo>+</mo><msup><mstyle><mi>x</mi></mstyle><mn>2</mn></msup>" +
+              "<mo>+</mo><munder><mstyle><mo>∫</mo></mstyle><mn>2</mn></munder>" +
+              '<mo>+</mo><mover><mo movablelimits="true">∑</mo><mo>¯</mo></mover>' +
+              '<mo>+</mo><munderover accent="TRUE"><mo>∫</mo><mn>0</mn><mo accent="false">¯</mo></munderover></math>.</p>' +
               '<p>Functions: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
               '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
+              '<p>Isotope: <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mrow><mi mathvariant="normal">C</mi></mrow><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>, sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mo>∑</mo><mprescripts/><mi>b</mi><mi>a</mi></mmultiscripts></math>, tensor <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mi>R</mi><mi>i</mi><none/><none/><mi>j</mi></mmultiscripts></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
@@ -797,9 +973,12 @@ describe("DocumentText", () => {
             "Use 1/2 cup per batch.",
             "Add 2 1/(x+4) kg.",
             "Choose (n, k) ways.",
+            "Stock: 12[1]; Remaining: 45[2]; SKU: 123; See note A.",
+            "Restock Monday.",
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
             "Changes: 42,−42 7.",
+            "Rows: 1 23≠12 3≠1 .5≠1. 5≠123.",
             "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
@@ -807,9 +986,10 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
-            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯.",
+            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
+            "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
             '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
@@ -865,6 +1045,9 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
             NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
             NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
+            NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
+            NodeFS.writeFileSync(path + "-v23.txt", "Review\nPublish");
+            NodeFS.writeFileSync(path + "-v24.txt", "The note lost its chart.");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -872,11 +1055,15 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
             NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
+            NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
+            NodeFS.writeFileSync(path + "-v7.txt", "Integral: ∫^¯.");
+            NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
+            NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
@@ -920,16 +1107,21 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
             NodeFS.writeFileSync(path + "-v11.txt", "Series: ∑i=1234i+∏kx→.");
             NodeFS.writeFileSync(path + "-v12.txt", "Functions: (log\u2061)_2 n+(sin\u2061)^2 x.");
+            NodeFS.writeFileSync(path + "-v13.txt", "Stock: 121; Remaining: 452.");
+            NodeFS.writeFileSync(path + "-v14.txt", "Isotope: 6 14 C.");
+            NodeFS.writeFileSync(path + "-v16.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯.");
+            NodeFS.writeFileSync(path + "-v17.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
+            NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v6.txt"
+              ? path + "-v9.txt"
               : item.ext === "docx"
-                ? path + "-v20.txt"
+                ? path + "-v25.txt"
                 : item.ext === "pptx"
-                  ? path + "-v19.txt"
+                  ? path + "-v22.txt"
                   : item.ext === "epub"
-                    ? path + "-v13.txt"
+                    ? path + "-v19.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -983,6 +1175,44 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps numbers raised or lowered by a Word character style", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+      const run = (style: string, value: string, direct = "") =>
+        `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
+      const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+      // LibreOffice saves its Subscript and Superscript character styles to Word this way.
+      const { local, central, end } = buildZip({
+        "word/styles.xml":
+          `<w:styles ${w}>` +
+          '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          // A style without an ID cannot be referenced, so it raises nothing.
+          '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
+          "</w:styles>",
+        "word/document.xml":
+          `<w:document ${w}><w:body><w:p>` +
+          `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
+          // A direct value wins over the style, and is not raised twice.
+          `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
+          `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
+          // Letters and styles that do not raise stay as written.
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}</w:p>` +
+          // Runs in a text box sit inside the drawing run that holds the box.
+          '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
+          `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "</w:body></w:document>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123\nCO₂");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("omits picture file names saved as descriptions from ODP text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1011,6 +1241,33 @@ describe("DocumentText", () => {
       expect(extracted).toContain("/orders returns the current customer’s orders");
       expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
       expect(extracted).not.toContain("photo.png");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps task list checkboxes in EPUB text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "tasks.epub");
+      // Pandoc writes a Markdown task list as checkbox inputs, which the book shows ticked or not.
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">tasks</dc:identifier><dc:title>Tasks</dc:title><dc:language>en</dc:language></metadata>' +
+          '<manifest><item id="ch" href="text/ch001.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tasks</title></head><body>' +
+          '<ul class="task-list"><li><label><input type="checkbox" />Book the venue</label></li>' +
+          '<li><label><input type="checkbox" checked="" />Send invites</label></li></ul>' +
+          '<p>Agree <input type="text" value="x" /> and <input type="radio" /><input type="checkbox" style="visibility: hidden" /> stay as before.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\n☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+      );
     }).pipe(Effect.provide(layer)),
   );
 });

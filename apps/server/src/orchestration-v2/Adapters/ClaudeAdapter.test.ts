@@ -115,6 +115,7 @@ import {
   claudePreparedCompactionTail,
   CLAUDE_COMPACTION_TITLE,
   isUnusedClaudeCompaction,
+  readClaudeTranscriptText,
 } from "./claudePreparedCompaction.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
@@ -2996,6 +2997,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       ]
         .map((row) => encodeJsonString(row))
         .join("\n");
+    const isUnused = (text: string, interruptedCut?: string) =>
+      isUnusedClaudeCompaction(readClaudeTranscriptText(text).entries, interruptedCut);
     const unlabelled = { type: "queue-operation", operation: "enqueue", sessionId: "copy" };
     const command = {
       type: "user",
@@ -3003,31 +3006,29 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       rowSource: "local",
       message: { role: "user", content: "<command-name>/compact</command-name>\n" },
     };
-    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command)));
-    assert.isTrue(isUnusedClaudeCompaction(copy(unlabelled, command), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, forkedFrom: {} })));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, { ...command, sessionId: "other" })));
-    assert.isFalse(isUnusedClaudeCompaction(copy(unlabelled, command, unlabelled), "s1"));
-    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue("/compact"), command, unlabelled)));
+    assert.isTrue(isUnused(copy(unlabelled, command)));
+    assert.isTrue(isUnused(copy(unlabelled, command), "s1"));
+    assert.isFalse(isUnused(copy(unlabelled), "s1"));
+    assert.isFalse(isUnused(copy(unlabelled, { ...command, forkedFrom: {} })));
+    assert.isFalse(isUnused(copy(unlabelled, { ...command, sessionId: "other" })));
+    assert.isFalse(isUnused(copy(unlabelled, command, unlabelled), "s1"));
+    assert.isFalse(isUnused(copy(enqueue("/compact"), command, unlabelled)));
 
     const notified = copy(enqueue(notification), enqueue("/compact"), system);
-    assert.isTrue(isUnusedClaudeCompaction(notified, "s1"));
+    assert.isTrue(isUnused(notified, "s1"));
     // Applying the copy still refuses it; only cleanup accepts the notification.
-    assert.isFalse(isUnusedClaudeCompaction(notified));
+    assert.isFalse(isUnused(notified));
     const prompt = `${notification}\nWhat causes this message?`;
-    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue(prompt), enqueue("/compact")), "s1"));
+    assert.isFalse(isUnused(copy(enqueue(prompt), enqueue("/compact")), "s1"));
     assert.isFalse(
-      isUnusedClaudeCompaction(
+      isUnused(
         copy(enqueue(notification), enqueue("/compact"), system, enqueue(notification)),
         "s1",
       ),
     );
     // A notification copied from the source does not account for a new enqueue in the copy.
     const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
-    assert.isFalse(
-      isUnusedClaudeCompaction(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"),
-    );
+    assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
   });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
@@ -3065,8 +3066,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       line("r2", "r1", "user", [res("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    const cutOf = (text: string) =>
+      claudeCompactionCutPoint(readClaudeTranscriptText(text, { live: true }).entries);
+    assert.equal(cutOf(parallel.join("\n")), "a0");
+    assert.equal(cutOf(finished.join("\n")), "a2");
 
     const copyAt = (cutPoint: string) => [
       { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
@@ -3096,7 +3099,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
+        source: readClaudeTranscriptText(source.join("\n"), { keepAfter: cutPoint }).entries,
         copy: copyAt(cutPoint),
         sourceSessionId: sessionId,
         copySessionId,
@@ -3136,12 +3139,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     assert.deepEqual(copied(branched), ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"]);
     const [rd, re, rc] = branched.slice(6, 9);
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!].join("\n")), "a0");
-    assert.equal(
-      claudeCompactionCutPoint([...branched.slice(0, 6), rc!, rd!, re!].join("\n")),
-      "a0",
-    );
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(cutOf([...branched.slice(0, 6), rc!].join("\n")), "a0");
+    assert.equal(cutOf([...branched.slice(0, 6), rc!, rd!, re!].join("\n")), "a0");
+    assert.equal(cutOf(branched.join("\n")), "a3");
     assert.deepEqual(
       copied([
         ...parallel.slice(0, 3),
@@ -4152,6 +4152,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.startTurn("Five", { modelSelection: sel("claude-haiku-6") });
         assert.deepEqual(pins(), [undefined, undefined]);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a running turn's catalog for a steer after a catalog refresh", () =>
+    Effect.gen(function* () {
+      const modelCatalog = yield* Ref.make(BUNDLED_CLAUDE_MODEL_CATALOG);
+      const h = yield* makeClaudeHarness({ modelCatalog: Ref.get(modelCatalog) });
+      const turn = yield* h.startTurn("Hello");
+      yield* Ref.set(modelCatalog, { models: [] });
+      yield* h.steerTurn(turn, "Keep going");
+      assert.equal(h.claude.offers()[1]?.message.content, "Ultrathink:\nKeep going");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -10777,6 +10788,36 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("keeps /goal active when Claude's Stop-hook block cap ends the turn", () =>
+      Effect.gen(function* () {
+        const condition = "The file never.txt exists";
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn(`/goal ${condition}`);
+        yield* h.claude.emitAll([
+          syntheticFrame(`Goal set: ${condition}`),
+          F.assistantText("The file does not exist."),
+          stopHookFeedback("goal-check-1", condition, "The file is missing."),
+          F.assistantText("The file is still missing."),
+          stopHookFeedback("goal-check-2", condition, "The file is still missing."),
+          F.raw({
+            type: "system",
+            subtype: "notification",
+            key: "stop-hook-block-cap",
+            text: "A hook blocked the turn from ending 2 consecutive times — overriding and ending turn.",
+            priority: "high",
+            color: "warning",
+            uuid: "stop-hook-block-cap-1",
+          }),
+          F.result({ result: "The file is still missing." }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const goals = h.harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal != null ? [e.providerThread.goal] : []));
+        assert.equal(goals.at(-1)?.status, "active");
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
 });

@@ -185,6 +185,8 @@ export function NavigationBar(props: {
     readonly debounceMs?: number;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
+    /** Called with the field's text when the keyboard's Search key is pressed. */
+    readonly onSubmit?: (text: string) => void;
     /** Lets the screen fill this bar's field. */
     readonly field?: SearchField;
   };
@@ -327,6 +329,7 @@ export function NavigationBar(props: {
       : baseMinimization;
   const hasSearch = search !== undefined;
   const hasSearchActive = search?.onActiveChange !== undefined;
+  const hasSearchSubmit = search?.onSubmit !== undefined;
   const hasFilters = filters?.onSelect !== undefined;
   const hasActions = effectiveActions.length > 0 || effectiveMenuItems.length > 0;
   const hasTitleMenu = title?.menu?.onSelect !== undefined;
@@ -335,6 +338,7 @@ export function NavigationBar(props: {
   const handlersRef = useRef({
     onSearch,
     onSearchActive: search?.onActiveChange,
+    onSearchSubmit: search?.onSubmit,
     onFilter: filters?.onSelect,
     onAction,
     onTitleMenu: title?.menu?.onSelect,
@@ -344,6 +348,7 @@ export function NavigationBar(props: {
     handlersRef.current = {
       onSearch,
       onSearchActive: search?.onActiveChange,
+      onSearchSubmit: search?.onSubmit,
       onFilter: filters?.onSelect,
       onAction,
       onTitleMenu: title?.menu?.onSelect,
@@ -359,6 +364,9 @@ export function NavigationBar(props: {
       view.setOnSearchActiveChanged(
         hasSearchActive ? (active) => handlersRef.current.onSearchActive?.(active) : undefined,
       );
+      view.setOnSearchSubmitted(
+        hasSearchSubmit ? (text) => handlersRef.current.onSearchSubmit?.(text) : undefined,
+      );
       searchField?.attach(view);
       view.setOnFilterSelected(hasFilters ? (id) => handlersRef.current.onFilter?.(id) : undefined);
       view.setOnActionSelected(hasActions ? (id) => handlersRef.current.onAction(id) : undefined);
@@ -371,6 +379,7 @@ export function NavigationBar(props: {
       return () => {
         view.setOnSearchTextChanged(undefined);
         view.setOnSearchActiveChanged(undefined);
+        view.setOnSearchSubmitted(undefined);
         searchField?.detach(view);
         view.setOnFilterSelected(undefined);
         view.setOnActionSelected(undefined);
@@ -378,7 +387,16 @@ export function NavigationBar(props: {
         view.setOnStatusTitlePressed(undefined);
       };
     },
-    [hasSearch, hasSearchActive, hasFilters, hasActions, hasTitleMenu, hasStatusPress, searchField],
+    [
+      hasSearch,
+      hasSearchActive,
+      hasSearchSubmit,
+      hasFilters,
+      hasActions,
+      hasTitleMenu,
+      hasStatusPress,
+      searchField,
+    ],
   );
   // Inactive backgrounded inspector panes must not compete for the inspector navigation bar.
   if (inspectorPane !== null && !inspectorPane.active) {

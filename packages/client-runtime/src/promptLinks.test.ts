@@ -189,6 +189,7 @@ describe("parseNewThreadLink", () => {
       "https://source.tanstack.com/@TanStack/router/settings",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
+      "https://git.cafe/owner/repo/commit/0123456/files",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",

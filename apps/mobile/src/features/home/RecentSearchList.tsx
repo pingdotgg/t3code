@@ -28,6 +28,11 @@ export function RecentSearchList(props: {
   if (!props.active || queries.length === 0) return null;
 
   const horizontalPadding = Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20;
+  // Android paints the drawer with the screen color, so only other drawers need thread-hover.
+  const pressedClassName =
+    props.surface === "drawer" && Platform.OS !== "android"
+      ? "active:bg-thread-hover"
+      : "active:bg-row-hover";
 
   return (
     <View
@@ -53,7 +58,7 @@ export function RecentSearchList(props: {
             accessibilityRole="button"
             accessibilityLabel={query}
             onPress={() => props.onSelect(query)}
-            className="active:bg-surface-hover"
+            className={pressedClassName}
             style={{
               flexDirection: "row",
               alignItems: "center",

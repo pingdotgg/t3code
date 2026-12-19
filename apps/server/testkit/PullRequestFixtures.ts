@@ -136,6 +136,7 @@ export function pullRequestServiceTestLayer(
     detail: unused("PullRequestService.detail"),
     preview: unused("PullRequestService.preview"),
     checks: unused("PullRequestService.checks"),
+    pollsChecks: () => false,
     watchFingerprint: unused("PullRequestService.watchFingerprint"),
     activity: unused("PullRequestService.activity"),
     artifacts: unused("PullRequestService.artifacts"),

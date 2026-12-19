@@ -47,7 +47,6 @@ private constructor(
   private var onDismiss: Callback<() -> Unit>? = null
   private var dialogFragment: DialogFragment? = null
   private var wantsPresented = false
-  private var dismissingProgrammatically = false
 
   override fun setOnDismiss(listener: Callback<() -> Unit>?) {
     onDismiss = listener
@@ -57,10 +56,8 @@ private constructor(
     wantsPresented = false
     mainHandler.post {
       val current = dialogFragment ?: return@post
-      dismissingProgrammatically = true
       dialogFragment = null
       if (current.isAdded) current.dismissAllowingStateLoss()
-      dismissingProgrammatically = false
     }
   }
 
@@ -96,11 +93,10 @@ private constructor(
   }
 
   internal fun handleUserDismissed(closed: DialogFragment) {
-    if (dialogFragment === closed) dialogFragment = null
+    if (dialogFragment !== closed) return
+    dialogFragment = null
     wantsPresented = false
-    if (!dismissingProgrammatically) {
-      onDismiss?.callAndForget()
-    }
+    onDismiss?.callAndForget()
   }
 
   init {

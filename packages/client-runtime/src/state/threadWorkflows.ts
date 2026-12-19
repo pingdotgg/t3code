@@ -23,6 +23,14 @@ const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "starting",
   "running",
 ]);
+/** The server forks only from a run in one of these; `waiting` is provider-finished. */
+const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
+  "waiting",
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
 
 export interface QueuedThreadRun {
   readonly run: Run;
@@ -260,6 +268,10 @@ export function queuedRunMoves(
       beforeRunId: queued[index + 1] ? (queued[index + 2]?.run.id ?? null) : undefined,
     },
   ] as const;
+}
+
+export function canForkFromRun(run: Pick<Run, "status">): boolean {
+  return FORKABLE_RUN_STATUSES.has(run.status);
 }
 
 export function canForkProjectedAssistantItem(input: {

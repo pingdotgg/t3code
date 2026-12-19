@@ -154,11 +154,17 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
  */
 export const PullRequestSpeedModeContext = createContext(false);
 
+function isShiftOnly(event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey" | "altKey">) {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
+export function usePullRequestSpeedMode() {
+  return isShiftOnly(useShortcutModifierState(true));
+}
+
 /** Tracks Shift for the quick actions below it. */
 export function PullRequestSpeedModeProvider({ children }: { children: ReactNode }) {
-  const modifiers = useShortcutModifierState(true);
-  const speedMode =
-    modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
+  const speedMode = usePullRequestSpeedMode();
   return <PullRequestSpeedModeContext value={speedMode}>{children}</PullRequestSpeedModeContext>;
 }
 
@@ -180,6 +186,13 @@ function SpeedModeGroup({
       style={{ display: speedMode || busy ? "flex" : "none" }}
       role="group"
       aria-label={label}
+      onPointerDownCapture={(event) => {
+        if (!isShiftOnly(event)) event.stopPropagation();
+      }}
+      onClickCapture={(event) => {
+        // Keyboard and assistive clicks have no pointer click count.
+        if (event.detail > 0 && !isShiftOnly(event)) event.stopPropagation();
+      }}
       data-pull-request-action-pending={pending}
     >
       {children}

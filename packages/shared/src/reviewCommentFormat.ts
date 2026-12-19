@@ -197,6 +197,22 @@ function escapeReviewCommentAttribute(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/** Past the limit the shared truncator needs only one more code unit to add its marker. */
+function fileQuote(lines: ReadonlyArray<ReviewCommentLine>): string {
+  const parts: string[] = [];
+  let remaining = COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS + 1;
+  for (const { content } of lines) {
+    if (parts.length > 0) remaining -= 1;
+    if (content.length >= remaining) {
+      parts.push(content.slice(0, remaining));
+      break;
+    }
+    parts.push(content);
+    remaining -= content.length;
+  }
+  return parts.join("\n");
+}
+
 function buildReviewCommentFields<Line extends ReviewCommentLine>(
   target: ReviewCommentTarget<Line>,
   comment: string,
@@ -214,9 +230,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
   const filePath = clampReviewCommentShortString(target.filePath);
   const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
   const selectedLines = getSelectedReviewCommentLines(target);
-  const rawDiff = isFile
-    ? selectedLines.map((line) => line.content).join("\n")
-    : formatDiffExcerpt(selectedLines);
+  const rawDiff = isFile ? fileQuote(selectedLines) : formatDiffExcerpt(selectedLines);
   const diff = clampReviewCommentText(rawDiff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS);
   const fenceLanguage = isFile
     ? clampReviewCommentFenceLanguage(inferReviewCommentFenceLanguage(target.filePath))

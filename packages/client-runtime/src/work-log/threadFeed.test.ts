@@ -1854,7 +1854,7 @@ describe("buildThreadFeed", () => {
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
-      return row?.type === "thinking" ? row.label : undefined;
+      return row?.type === "thinking" && row.waitingOnSubagents ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
     expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");

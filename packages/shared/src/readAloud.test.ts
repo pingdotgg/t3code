@@ -501,6 +501,11 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   for (const [spoken, word, sentence] of [
     ['It says "Done." Restart the server.', "server", "Restart"],
     ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
+    ["Fue «¿Listo?» Después seguimos.", "seguimos", "Después"],
+    ["„Fertig!“ Danach läuft der Test.", "Test", "Danach"],
+    ["Il dit « Terminé ! » Reprenez le test.", "test", "Reprenez"],
+    ["Il dit « Terminé !\u202f» Reprenez.", "Reprenez", "Reprenez"],
+    ["Done. “Next now.”", "now", "“Next"],
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],

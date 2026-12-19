@@ -521,7 +521,7 @@ export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
   const ends =
-    /[.!?]["'”’)\]]*\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
   while (ends.test(prefix)) start = ends.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }

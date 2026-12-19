@@ -10,6 +10,7 @@ import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
+  canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
@@ -799,6 +800,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       const capabilities = source?.providerSessions.find(
         (session) => session.id === provider?.providerSessionId,
       )?.capabilities;
+      const run = source?.runs.find((candidate) => candidate.id === item.runId);
+      if (run && !canForkFromRun(run)) return null;
       return canForkProjectedAssistantItem({ projectedItem, capabilities })
         ? { sourceThreadId, runId: projectedItem.item.runId }
         : null;

@@ -25,6 +25,16 @@ describe("workspace file previews", () => {
     expect(epubPreviewRequest(viewer)).toBeNull();
   });
 
+  it("does not split an emoji at the EPUB preview name limit", () => {
+    const prefix = "a".repeat(299);
+    const source = "https://code.example/api/assets/book.epub";
+    const split = new URL(epubPreviewUrl(source, `${prefix}📚.epub`)!);
+    const fits = new URL(epubPreviewUrl(source, `${prefix.slice(1)}📚.epub`)!);
+
+    expect(epubPreviewRequest(split)?.name).toBe(prefix);
+    expect(epubPreviewRequest(fits)?.name).toBe(`${prefix.slice(1)}📚`);
+  });
+
   it.each([
     ["zip", "archive", "application/zip"],
     ["sqlite", "sqlite", "application/vnd.sqlite3"],

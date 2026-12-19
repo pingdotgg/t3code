@@ -189,6 +189,7 @@ internal class ToolbarSearch(
   private val palette: AndroidNavigationChrome.Palette,
   private val hint: String,
   private val onText: (String) -> Unit,
+  private val onSubmit: (String) -> Unit,
   private val onClosed: () -> Unit,
 ) {
   private val context = toolbar.context
@@ -249,6 +250,7 @@ internal class ToolbarSearch(
       )
       setOnEditorActionListener { _, _, _ ->
         hideKeyboard()
+        onSubmit(text?.toString() ?: "")
         true
       }
     }

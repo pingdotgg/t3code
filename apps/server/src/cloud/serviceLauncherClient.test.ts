@@ -9,8 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import packageJson from "../../package.json" with { type: "json" };
+import * as DatabaseMigrationProgress from "../persistence/DatabaseMigrationProgress.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { SERVICE_LOG_MAX_BYTES } from "../serviceLauncher.ts";
 import { BOOT_SERVICE_PLIST_FILE } from "./bootService.ts";
@@ -191,6 +195,38 @@ it.effect("returns the launcher-generated ID only after update acceptance", () =
     });
     expect(yield* Fiber.join(requested)).toBe("launcher-id");
   }),
+);
+
+it.effect("tells the launcher a trial is still migrating, and only then", () =>
+  Effect.gen(function* () {
+    const host = new FakeLauncherProcess({
+      protocol: SERVICE_LAUNCHER_PROTOCOL,
+      childVersion: packageJson.version,
+      update: {
+        id: "update-id",
+        fromVersion: "1.0.0",
+        targetVersion: packageJson.version,
+        dbPath: "/tmp/state.sqlite",
+        status: "pending",
+      },
+    });
+    const progress = yield* DatabaseMigrationProgress.DatabaseMigrationProgress;
+    yield* Layer.build(ServiceLauncherClient.layerReportTrialMigrations).pipe(
+      Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, host),
+      Effect.provideService(HostProcess.Environment, host.env),
+    );
+    yield* TestClock.adjust("1 minute");
+    expect(host.sent).toEqual([]);
+    yield* Ref.set(progress.current, { current: 1, total: 2, long: true });
+    yield* TestClock.adjust("2 minutes");
+    expect(host.sent).toEqual([
+      { type: "migrating", updateId: "update-id" },
+      { type: "migrating", updateId: "update-id" },
+    ]);
+    yield* Ref.set(progress.current, null);
+    yield* TestClock.adjust("2 minutes");
+    expect(host.sent).toHaveLength(2);
+  }).pipe(Effect.provide(DatabaseMigrationProgress.layer)),
 );
 
 it.effect("preserves a launcher rejection as a distinct error", () =>

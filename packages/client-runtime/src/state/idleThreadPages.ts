@@ -1,0 +1,75 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { Atom, AtomRegistry } from "effect/reactivity";
+
+import { threadKey } from "./entities.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { isThreadWorking } from "./threadInbox.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+
+// A reconnect after a long absence can report many finished threads at once.
+const MAX_IDLE_PAGES_PER_UPDATE = 8;
+
+type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
+  Parameters<typeof isThreadWorking>[0] &
+  Parameters<typeof effectiveSnoozed>[0];
+
+interface SeenThread {
+  readonly working: boolean;
+  readonly runId: string | null;
+}
+
+/**
+ * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
+ * A thread seen for the first time is never returned: at launch that is every row.
+ */
+export function threadsThatWentIdle(
+  seen: ReadonlyMap<string, SeenThread>,
+  threads: ReadonlyArray<ListedThread>,
+  now: string,
+): {
+  readonly seen: ReadonlyMap<string, SeenThread>;
+  readonly idle: ReadonlyArray<ScopedThreadRef>;
+} {
+  const next = new Map<string, SeenThread>();
+  const idle: ListedThread[] = [];
+  for (const thread of threads) {
+    const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+    const working = isThreadWorking(thread);
+    const runId = thread.latestRun?.runId ?? null;
+    const previous = seen.get(key);
+    next.set(key, { working, runId });
+    if (previous === undefined || working) continue;
+    // A run can start and finish between two updates, as it does while the app is closed.
+    if (!previous.working && previous.runId === runId) continue;
+    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
+    idle.push(thread);
+  }
+  const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
+  return {
+    seen: next,
+    idle: idle
+      .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
+      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
+      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
+  };
+}
+
+/**
+ * Calls `save` for each listed thread as it stops working, whatever screen shows, so its latest
+ * page is on the device before the user opens it. Returns the stop.
+ */
+export function startIdleThreadPageSaver(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
+  readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly save: (ref: ScopedThreadRef) => void;
+}): () => void {
+  let seen: ReadonlyMap<string, SeenThread> = new Map();
+  const update = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
+    // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
+    const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
+    seen = result.seen;
+    for (const ref of result.idle) input.save(ref);
+  };
+  return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
+}

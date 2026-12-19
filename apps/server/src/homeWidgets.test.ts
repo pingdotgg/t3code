@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -63,6 +64,27 @@ it.layer(layer)("HomeWidgetService", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(missing.message, "t3_widget_list");
+    }),
+  );
+
+  it.effect("saves a widget while another stored widget is unreadable", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const content = { title: "Notes", elements: [{ type: "text", text: "hello" }] } as const;
+      const unreadable = yield* widgets.set({ content });
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"from-a-newer-version"}]' WHERE widget_id = ${unreadable.id}`;
+
+      const created = yield* widgets.set({ content });
+      assert.deepStrictEqual(created.elements, content.elements);
+      const edited = yield* widgets.set({
+        id: created.id,
+        content: { ...content, title: "Updated" },
+      });
+      assert.strictEqual(edited.title, "Updated");
+
+      yield* widgets.delete(unreadable.id);
+      yield* widgets.delete(created.id);
     }),
   );
 

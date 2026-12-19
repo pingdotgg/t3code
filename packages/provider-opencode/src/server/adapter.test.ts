@@ -793,6 +793,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       if (kind === "supported" || kind === "unknown" || kind === "failure")
         assert.equal(p.variant, "medium");
       else assert.isFalse(Object.hasOwn(p, "variant"));
+      if (request !== "command") {
+        assert.equal(
+          String(p.system).includes("with medium reasoning effort"),
+          Object.hasOwn(p, "variant"),
+        );
+      }
       if (kind === "unset") assert.equal(invCalls, 0);
     }),
   );

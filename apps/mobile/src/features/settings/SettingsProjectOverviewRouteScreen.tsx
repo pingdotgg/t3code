@@ -95,6 +95,7 @@ export function SettingsProjectOverviewRouteScreen() {
     <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-6 px-5 pt-4"

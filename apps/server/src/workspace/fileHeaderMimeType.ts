@@ -10,7 +10,9 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   const header = new TextDecoder().decode(bytes);
   if (header.startsWith("%PDF-")) return "application/pdf";
   if (header.startsWith("SQLite format 3\0")) return "application/vnd.sqlite3";
-  const shebang = /^#![ \t]*([^ \t\n]+)([^\n]*)/.exec(header);
+  // A CRLF checkout must not make the line-ending carriage return part of the interpreter name.
+  const firstLine = header.split(/\r?\n/, 1)[0] ?? "";
+  const shebang = /^#![ \t]*([^ \t]+)(.*)/s.exec(firstLine);
   if (!shebang) return undefined;
   const [, command = "", args = ""] = shebang;
   const executable = command.slice(command.lastIndexOf("/") + 1);

@@ -25,7 +25,7 @@ const repositoryName = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull-requests\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commits\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/src\/[^/]/u;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
@@ -66,6 +66,8 @@ const apiTokenScopes = [
   "admin:repository:bitbucket",
   "read:pullrequest:bitbucket",
   "write:pullrequest:bitbucket",
+  "read:pipeline:bitbucket",
+  "write:pipeline:bitbucket",
 ];
 
 const apiTokenCreationUrl = `https://id.atlassian.com/manage-profile/security/api-tokens?${new URLSearchParams(

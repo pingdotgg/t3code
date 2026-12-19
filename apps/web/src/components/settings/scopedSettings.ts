@@ -150,7 +150,14 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     null;
-  return { environments, connectedEnvironments, environment };
+  const configPending =
+    connectedEnvironments.length === 0 &&
+    environments.some(
+      (candidate) =>
+        candidate.connection.phase === "connecting" ||
+        (candidate.connection.phase === "connected" && candidate.serverConfig === null),
+    );
+  return { environments, connectedEnvironments, environment, configPending };
 }
 
 export interface ScopedSettingsTarget {
