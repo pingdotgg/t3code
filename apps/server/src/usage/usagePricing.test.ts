@@ -54,6 +54,21 @@ describe("usage pricing", () => {
     expect(cacheSavingsUsd(table, record("example-model"), overrides)).toBe(1.5);
   });
 
+  it("falls back to estimates for negative costs but respects a reported zero", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6) });
+    expect(priceUsage(table, record("example-model", -1))).toEqual(
+      priceUsage(table, record("example-model")),
+    );
+    expect(priceUsage(table, record("unknown-model", -1))).toMatchObject({
+      costUsd: 0,
+      costSource: "unpriced",
+    });
+    expect(priceUsage(table, record("example-model", 0))).toMatchObject({
+      costUsd: 0,
+      costSource: "providerReported",
+    });
+  });
+
   it("splits cost by category and prices the speed premium", () => {
     const table = parseRateTable({
       "claude-opus-5-5": {
@@ -265,6 +280,48 @@ describe("usage pricing", () => {
 
     expect(lookupRate(table, "example-model")).toEqual(
       lookupRate(table, "provider-a/example-model"),
+    );
+  });
+
+  it("prices a name LiteLLM lists only as alias_of at its target's rate", () => {
+    const table = parseRateTable({
+      "gemini/gemini-4-helium": { alias_of: "gemini/gemini-helium" },
+      "gemini/gemini-helium": rate(1.5e-6, 1.5e-7),
+    });
+
+    const target = lookupRate(table, "gemini/gemini-helium");
+    expect(target).not.toBeNull();
+    expect(lookupRate(table, "gemini/gemini-4-helium")).toEqual(target);
+    expect(lookupRate(table, "gemini-4-helium")).toEqual(target);
+  });
+
+  it("leaves a bare name unpriced when an alias points at one of its conflicting entries", () => {
+    const table = parseRateTable({
+      "provider-a/example-model": rate(1),
+      "provider-b/example-model": rate(2),
+      "provider-c/example-model": { alias_of: "provider-a/example-model" },
+    });
+
+    expect(lookupRate(table, "provider-c/example-model")).toEqual(
+      lookupRate(table, "provider-a/example-model"),
+    );
+    expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
+  it("keeps a priced entry's bare name when aliases of it point at other prices", () => {
+    const table = parseRateTable({
+      "fireworks_ai/routers/kimi-latest": rate(2e-6),
+      "azure_ai/kimi-latest": { alias_of: "azure_ai/kimi-k3" },
+      "azure_ai/kimi-k3": rate(3e-6),
+      "together_ai/kimi-latest": { alias_of: "together_ai/kimi-k3" },
+      "together_ai/kimi-k3": rate(4e-6),
+    });
+
+    expect(lookupRate(table, "kimi-latest")).toEqual(
+      lookupRate(table, "fireworks_ai/routers/kimi-latest"),
+    );
+    expect(lookupRate(table, "azure_ai/kimi-latest")).toEqual(
+      lookupRate(table, "azure_ai/kimi-k3"),
     );
   });
 

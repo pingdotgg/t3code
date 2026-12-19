@@ -41,6 +41,10 @@ import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -613,6 +617,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/),
           ]);
           expect(
             (yield* h.readRequests)
@@ -859,6 +865,58 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           status: "current",
           latestVersion: "1.5.18",
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a disabled instance does not pair the remembered PATH version with the managed runtime's update (#59214)",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const managedBehind: ProviderInstallState = {
+          ...outdatedManagedRuntime,
+          installedVersion: "1.5.26",
+          version: "1.6.0",
+        };
+        const h = yield* makeHarness({ installState: managedBehind });
+        h.controls.selected = {
+          ...(yield* h.makeExecutable("path-agy", { agentVersion: "1.6.0" })),
+          source: "path",
+          version: "1.6.0",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        const enabled = yield* h.instance.snapshot.getSnapshot;
+        expect(enabled.version).toBe("1.6.0");
+        expect(enabled.versionAdvisory?.status).not.toBe("behind_latest");
+        yield* writeProviderStatusCache({
+          filePath: yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: h.instance.instanceId,
+          }),
+          provider: enabled,
+        });
+
+        const disabled = yield* AntigravityDriver.create({
+          instanceId: h.instance.instanceId,
+          displayName: "Google test account",
+          enabled: false,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir, {
+              state: Effect.succeed(managedBehind),
+              latestVersion: Effect.succeed("1.6.0"),
+            }),
+          ),
+        );
+        const snapshot = yield* disabled.snapshot.getSnapshot;
+        // The provider card draws the update arrow beside `snapshot.version`, so both must
+        // describe the same installation.
+        expect(snapshot.versionAdvisory?.currentVersion ?? snapshot.version).toBe(snapshot.version);
+        yield* h.assertClosed;
       }),
   );
 

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
   IssueComment,
@@ -526,10 +527,7 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      item={{
-        subject: props.detail.url,
-        issue: { ...input, host: params.host ?? props.detail.host },
-      }}
+      item={workflowRunsAboutIssue({ ...input, host: params.host }, props.detail)}
       headingSize={16}
       paddingBottom={20}
     />

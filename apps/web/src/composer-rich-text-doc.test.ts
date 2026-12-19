@@ -27,7 +27,7 @@ import {
   skillChipReplacements,
   stepCaretAcrossStyledEdge,
   surroundSelectionWithMark,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({

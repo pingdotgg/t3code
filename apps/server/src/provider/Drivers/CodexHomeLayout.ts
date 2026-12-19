@@ -42,6 +42,10 @@ function isPrivateEntryName(entryName: string): boolean {
   return PRIVATE_ENTRY_NAMES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
 }
 
+// Windows SQLite names -wal/-shm after the path it opens, so a linked database gets a second WAL.
+// Shadow homes open the shared databases in place through CODEX_SQLITE_HOME instead.
+const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
+
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -96,6 +100,15 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   const override = `-c ${quoteCliArg(setting)}`;
   // User launch args come last so an explicit source still wins.
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+}
+
+export function withCodexSqliteHome(
+  layout: CodexHomeLayout,
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  // A root sqlite_home in the shared config.toml still wins over this, for every instance alike.
+  if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
+  return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
 }
 
 const CodexShadowHomeContext = {
@@ -217,7 +230,7 @@ const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (inpu
   );
 });
 
-const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
+const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
@@ -452,7 +465,11 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !SQLITE_ENTRY_PATTERN.test(entryName)
+    ) {
       entries.add(entryName);
     }
   }
@@ -460,8 +477,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   yield* Effect.forEach(
     shadowEntryNames,
     (entryName) =>
-      entryName !== "auth.json" && isPrivateEntryName(entryName)
-        ? removePrivateSymlink({
+      (entryName !== "auth.json" && isPrivateEntryName(entryName)) ||
+      SQLITE_ENTRY_PATTERN.test(entryName)
+        ? removeShadowSymlink({
             fileSystem,
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,

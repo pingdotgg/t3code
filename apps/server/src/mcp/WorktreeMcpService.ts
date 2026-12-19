@@ -33,6 +33,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -407,16 +408,21 @@ const make = Effect.gen(function* () {
                   : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause as Cause.Cause<never>)
-                  : Effect.fail(
-                      failure(
-                        "operation_failed",
-                        `Unable to re-point the thread at the worktree: ${errorMessage(Cause.squash(cause))}`,
-                      ),
-                    ),
-              ),
+              Effect.catchCause((cause) => {
+                if (Cause.hasInterruptsOnly(cause)) {
+                  return Effect.failCause(cause as Cause.Cause<never>);
+                }
+                const error = Cause.findErrorOption(cause);
+                const reason = Option.isSome(error)
+                  ? dispatchFailure(error.value).message
+                  : unavailable().message;
+                return Effect.fail(
+                  failure(
+                    "operation_failed",
+                    `Unable to re-point the thread at the worktree: ${reason}`,
+                  ),
+                );
+              }),
             );
         }).pipe(
           // Do not remove on interruption alone; the thread binding may already have committed.

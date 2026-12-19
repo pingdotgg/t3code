@@ -14,6 +14,7 @@ import { serverEnvironment } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
+import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
 
@@ -134,7 +135,7 @@ function OutputResizeHandle({
   onResize: (height: number | undefined) => void;
 }) {
   const gt = useGT();
-  const drag = useRef<{ id: number; offset: number } | null>(null);
+  const drag = useRef<{ pointerId: number; pointerType: string; offset: number } | null>(null);
   const [height, setHeight] = useState(MIN_OUTPUT_HEIGHT);
   const [minHeight, setMinHeight] = useState(MIN_OUTPUT_HEIGHT);
   const viewport = useViewportSize();
@@ -166,13 +167,18 @@ function OutputResizeHandle({
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, offset: event.clientY - output.current.offsetHeight };
+        drag.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          offset: event.clientY - output.current.offsetHeight,
+        };
       }}
       onPointerMove={(event) => {
-        if (drag.current?.id === event.pointerId) resize(event.clientY - drag.current.offset);
+        if (drag.current && isPressMove(drag.current, event))
+          resize(event.clientY - drag.current.offset);
       }}
       onLostPointerCapture={(event) => {
-        if (drag.current?.id === event.pointerId) drag.current = null;
+        if (drag.current?.pointerId === event.pointerId) drag.current = null;
       }}
       onDoubleClick={() => onResize(undefined)}
       onKeyDown={(event) => {

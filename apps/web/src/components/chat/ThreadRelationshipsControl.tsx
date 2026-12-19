@@ -77,8 +77,9 @@ import {
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
+  useThreadHasSubagents,
 } from "../../state/entities";
-import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import { useEnvironment, useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -540,9 +541,10 @@ export function ThreadRelationshipsPanel(props: {
   const m = useMessages();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const projection = useQuietThreadProjection(ref)?.projection ?? null;
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
+  const threadHasSubagents = useThreadHasSubagents(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -1195,12 +1197,9 @@ export function ThreadRelationshipsPanel(props: {
     );
   };
 
+  // Previous rows include archived children, which the Subagents panel leaves out.
   const hasSubagents =
-    active.length > 0 ||
-    previous.length > 0 ||
-    remoteActive.length > 0 ||
-    remotePrevious.length > 0 ||
-    hasProjectionSubagents;
+    subagentsOpen || active.length > 0 || remoteActive.length > 0 || threadHasSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
 
   return (

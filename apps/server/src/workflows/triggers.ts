@@ -113,7 +113,11 @@ export const daily = (
     kind: "schedule",
     // From what the schedule reads, not how it was written: `"9:00"` and `"09:00"` are one time.
     id: dailyId(time, days),
-    schedule: { type: "fixed_time", timeOfDay, ...(weekdays === undefined ? {} : { weekdays }) },
+    schedule: {
+      type: "fixed_time",
+      timeOfDay,
+      ...(weekdays === undefined ? {} : { weekdays: days }),
+    },
   };
 };
 

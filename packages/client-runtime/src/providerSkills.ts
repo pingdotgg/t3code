@@ -24,6 +24,11 @@ export function providerSkillInstructions(
   return maskMarkdownFrontmatter(file.contents).trim() || null;
 }
 
+/** A provider names a skill it keeps in memory with a URI (`acp://`, OpenCode's `skill://`). */
+export function providerSkillHasFile(skill: Pick<ServerProviderSkill, "path">): boolean {
+  return !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path);
+}
+
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
 
 function normalizePathSeparators(pathValue: string): string {

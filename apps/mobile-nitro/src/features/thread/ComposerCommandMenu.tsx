@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -18,6 +19,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillHasFile,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
@@ -114,7 +116,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage";
       readonly label: string;
       readonly description: string;
     }
@@ -171,7 +173,11 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  expectedDraftKey?: string,
+) => boolean;
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
@@ -283,7 +289,7 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (command: "side" | "btw" | "clear" | "fork" | "usage", description: string) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -299,6 +305,9 @@ function slashItems(input: {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
+  if (input.atPromptStart && input.local.forkLatest) {
+    local("fork", resolve(msg("Fork from the last response")));
+  }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
@@ -311,6 +320,7 @@ function slashItems(input: {
     for (const command of commands) {
       const name = command.name.toLowerCase();
       if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+      if (name === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -351,7 +361,7 @@ function skillItems(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
-  ).filter((skill) => !expandsSkillText || !skill.path.startsWith("acp://"));
+  ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
@@ -815,6 +825,7 @@ function MenuPopover(props: {
                   environmentId,
                   linkedEnvironments,
                   excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  threadOpens: appThreadOpens,
                   query: trigger.query,
                   now,
                 },
@@ -899,6 +910,10 @@ function MenuPopover(props: {
         break;
       default:
         break;
+    }
+    if (item.type === "command" && item.command === "fork") {
+      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      return;
     }
     props.onEdit(trigger, replacementFor(item));
     if (item.type === "model-picker") openModelPicker(props.threadRef);

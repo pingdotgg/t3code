@@ -4,15 +4,17 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
-  isBareLink,
-  remarkEndAutolinksAtScriptPunctuation,
-} from "@t3tools/shared/markdownScriptPunctuationAutolinks";
-import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import {
+  markdownWithNativeAutolinks,
+  mayHoldNativeMath,
+  nativeAutolinkEdit,
+  needsOwnAutolinkParse,
+} from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -456,15 +458,21 @@ const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
 const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
+/** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdown, fileLink, false);
+  return transformNativeMarkdown(markdown, fileLink, false, true);
 }
 
 function transformNativeMarkdown(
-  markdown: string,
+  input: string,
   fileLink: RegExp | undefined,
   tableBreaks: boolean,
+  autolinks: boolean,
 ): string {
+  // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
+  const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
+  const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
+  const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
   let linkFiles = false;
   if (fileLink) {
@@ -481,12 +489,12 @@ function transformNativeMarkdown(
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
   const linkProseFiles =
     fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
-  if (!linkFiles && !linkProseFiles && !breakTables) return markdown;
+  if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
-  const visit = (node: MarkdownNode) => {
+  const visit = (node: MarkdownNode, math = false) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
@@ -529,7 +537,8 @@ function transformNativeMarkdown(
         edits.push(edit);
         fileEdits.push(edit);
       }
-    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
+    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
+      const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
         const start = child.position?.start;
@@ -551,8 +560,17 @@ function transformNativeMarkdown(
             content: `${markers.trimEnd()}${ending}${markers}`,
           });
         }
-        visit(child);
+        const urlEdit =
+          linkUrls && !inMath && child.type === "link"
+            ? nativeAutolinkEdit(child, node.children[index + 1], source)
+            : null;
+        if (urlEdit) {
+          edits.push(urlEdit);
+          fileEdits.push(urlEdit);
+        }
+        visit(child, inMath);
       });
+    }
   };
   visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
@@ -582,7 +600,7 @@ function mayHaveTableUnderText(markdown: string): boolean {
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */
 export function markdownWithTableBreaks(markdown: string): string {
-  return transformNativeMarkdown(markdown, undefined, true);
+  return transformNativeMarkdown(markdown, undefined, true, false);
 }
 
 // `>` covers a destination continued on a blockquote line.
@@ -685,70 +703,8 @@ function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
 }
 
-const autolinkParser = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkKeepWindowsProsePaths)
-  .use(remarkEndAutolinksAtScriptPunctuation);
-
-// md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
-const blocksNativeAutolink = (text: string | undefined) =>
-  text !== undefined && /[^\0-\x7f\s]/u.test(text);
-
-function mayNeedNativeAutolinks(markdown: string): boolean {
-  if (!/[^\0-\x7f]/u.test(markdown)) return false;
-  // A bare URL matches its source and contains no whitespace. Let the parser decide
-  // where it ends if any non-ASCII text follows the scheme before the next space.
-  for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
- * ending each where web does.
- */
-export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!mayNeedNativeAutolinks(markdown)) return markdown;
-  const [, source] = splitLeadingBom(markdown);
-  const edits: MarkdownEdit[] = [];
-  const visit = (node: MarkdownNode) => {
-    if (node.type === "link") {
-      const label = node.children.length === 1 ? node.children[0] : undefined;
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (
-        label?.type === "text" &&
-        label.value === node.url &&
-        /^https?:\/\/[^\s<>\\]+$/i.test(node.url) &&
-        start !== undefined &&
-        end !== undefined &&
-        isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
-      ) {
-        edits.push({ start, end, content: `<${node.url}>` });
-      }
-      return;
-    }
-    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
-    const inlineBlock =
-      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
-    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
-  };
-  visit(autolinkParser.runSync(autolinkParser.parse(source), source));
-  return applyMarkdownEdits(markdown, edits);
-}
-
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
+  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
@@ -756,7 +712,7 @@ export function parseMarkdownDocument(markdown: string): Root {
 }
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true, true);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

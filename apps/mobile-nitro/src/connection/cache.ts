@@ -6,6 +6,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
@@ -401,6 +402,23 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         }),
       );
     }),
+    saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilScrollIdle;
+        if (!wanted()) return false;
+        const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+          Effect.mapError(persistenceError("save-thread")),
+        );
+        if (Option.isNone(encoded)) return false;
+        const path = paths.thread(environmentId, threadId);
+        const stored = yield* read(path, "save-thread");
+        // This app is the store's only writer, and `wanted` rules out its own readers.
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
+        yield* write(path, encoded.value, "save-thread");
+        return true;
+      },
+    ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");

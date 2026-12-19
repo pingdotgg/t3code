@@ -8,8 +8,10 @@ import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   filePreviewKind,
+  isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -272,6 +274,7 @@ function AttachmentText(props: {
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
+  const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
   const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
   const table =
     content && delimiter
@@ -337,7 +340,13 @@ function AttachmentText(props: {
             url={props.url}
             icon="exclamationmark.triangle"
             title={m(msg("Couldn't show this file"))}
-            detail={formatQueryError(result.cause)}
+            detail={
+              isFilePreviewDecodeError(readError)
+                ? readError.code === "text-binary"
+                  ? m(msg("This file contains binary data and cannot be shown as text."))
+                  : m(msg("Could not read this file."))
+                : formatQueryError(result.cause, m)
+            }
           />
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />

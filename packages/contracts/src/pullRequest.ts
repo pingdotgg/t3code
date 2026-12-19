@@ -369,6 +369,12 @@ export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
 export const PullRequestListEntry = Schema.Struct({
   stack: Schema.optional(PullRequestStackMembership),
+  /**
+   * The login this row was read as, which is what "authored" compares its author with. Absent
+   * from a server that predates it, where `viewers` names the host's one account. Two rows on one
+   * host can differ: GitHub reads each repository owner as the account Settings choose for it.
+   */
+  viewer: Schema.optional(TrimmedNonEmptyString),
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
   projectId: ProjectId,
@@ -444,7 +450,11 @@ export const PullRequestListProjectError = Schema.Struct({
 export type PullRequestListProjectError = typeof PullRequestListProjectError.Type;
 
 export const PullRequestListResult = Schema.Struct({
-  /** Unreadable hosts are absent; JSON codecs reject optional record values. */
+  /**
+   * The signed-in account per host, for rows without a `viewer` of their own; a host read as
+   * several accounts names the first. Unreadable hosts are absent; JSON codecs reject optional
+   * record values.
+   */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
   providers: Schema.Array(PullRequestProviderSummary),
   /** Re-sort after appending: one repository's older slice may outrank another's existing rows. */
@@ -498,6 +508,12 @@ export type PullRequestReviewerCandidatesInput = typeof PullRequestReviewerCandi
 
 export const PullRequestRoutingIdentityInput = Schema.Struct({
   host: TrimmedNonEmptyString,
+  /**
+   * The `owner/name` the routed request is about, for a host that signs in per repository owner.
+   * Absent asks for the host's own account; a server that predates it ignores it, answers for
+   * that account, and so is only chosen when the two accounts match.
+   */
+  repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestRoutingIdentityInput = typeof PullRequestRoutingIdentityInput.Type;
 

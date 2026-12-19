@@ -32,7 +32,7 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -131,6 +131,29 @@ describe("sameThreadStructure", () => {
   it("sees changes outside the turn items", () => {
     expect(sameThreadStructure(before, { ...before, runs: [] })).toBe(false);
   });
+});
+
+it("exposes a thread sync error as data and clears it on recovery", () => {
+  const state = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
+  const details = createEnvironmentThreadDetailAtoms(() => state);
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
+  const error = details.errorAtom(ref);
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(error);
+  try {
+    expect(registry.get(error)).toBeNull();
+    const failure = new ThreadSyncError({ detail: "Connection interrupted" });
+    registry.set(
+      state,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, error: Option.some(failure) }),
+    );
+    expect(registry.get(error)).toBe(failure);
+    registry.set(state, AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "live" }));
+    expect(registry.get(error)).toBeNull();
+  } finally {
+    unmount();
+    registry.dispose();
+  }
 });
 
 describe("lastVisitedAtAtom", () => {

@@ -1,7 +1,10 @@
 {
   "dictationSeconds": 30,
-  "freeWaitSeconds": 3,
-  "waitWeight": 0.5,
+  "speedTradeErrorShare": 0.2,
+  "errorOffsetPercent": 3,
+  "instantWaitSeconds": 1.5,
+  "worstLanguageWeight": 0.5,
+  "streamingErrorDiscount": 0.05,
   "overallMaxWaitSeconds": 5,
   "maxLanguageErrorPercent": 20,
   "noteMinErrorPercent": 15,

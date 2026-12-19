@@ -876,7 +876,8 @@ export function openCode2SkillsToServerProviderSkills(
       const description = trimOptional(skill.description);
       return {
         name: skill.id,
-        path: skill.path,
+        // Built-ins report a virtual `/builtin/<id>.md`; name them like OpenCode 1 so clients know no file exists.
+        path: skill.path === `/builtin/${skill.id}.md` ? `skill://${skill.id}` : skill.path,
         enabled: true,
         ...(skill.name === skill.id ? {} : { displayName: skill.name }),
         ...(description ? { description, shortDescription: description } : {}),

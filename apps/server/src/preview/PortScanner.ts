@@ -112,6 +112,23 @@ const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
 const LSOF_TIMEOUT_MS = 5_000;
+// Node raises RLIMIT_NOFILE to the hard limit and children inherit it; macOS lsof closes every fd
+// up to that limit, so each run would make up to ~2M failed close() calls that auditd logs.
+const LSOF_PROBE = {
+  command: "/bin/sh",
+  args: [
+    "-c",
+    'ulimit -n 256 2>/dev/null; exec lsof "$@"',
+    "lsof",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-P",
+    "-n",
+    "-F",
+    "pcn",
+  ],
+} as const;
+const SHELL_COMMAND_NOT_FOUND = 127;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
@@ -1158,20 +1175,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if (yield* Ref.get(lsofMissingRef)) return emptyUnixScanResult();
     const lsofResult = yield* processRunner
       .run({
-        command: "lsof",
-        args: ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pcn"],
+        ...LSOF_PROBE,
         timeout: Duration.millis(LSOF_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
       })
       .pipe(
         Effect.flatMap((result) =>
-          resolveOwners(lsofProcessIds(result.stdout)).pipe(
-            Effect.map((owners) => ({
-              listeners: parseLsofOutput(result.stdout, owners),
-              owners,
-            })),
-          ),
+          result.code === SHELL_COMMAND_NOT_FOUND
+            ? Ref.set(lsofMissingRef, true).pipe(Effect.as(null))
+            : resolveOwners(lsofProcessIds(result.stdout)).pipe(
+                Effect.map((owners) => ({
+                  listeners: parseLsofOutput(result.stdout, owners),
+                  owners,
+                })),
+              ),
         ),
         Effect.catchTags({
           ProcessSpawnError: (error) =>

@@ -376,6 +376,46 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(paged.totalCount).toBe(42);
   });
 
+  it("leaves out a settled delegated child that a settled family read no longer has", () => {
+    const archivedId = ThreadId.make("child-archived");
+    const keptId = ThreadId.make("child-kept");
+    const liveId = ThreadId.make("child-live");
+    const runs = [run("run-1", "running")];
+    const subagents = [
+      subagent({ id: "archived", childThreadId: archivedId, status: "completed" }),
+      subagent({ id: "kept", childThreadId: keptId, status: "completed" }),
+      subagent({ id: "live", childThreadId: liveId, status: "running" }),
+    ];
+    // Archiving removes the child's shell; the parent keeps its subagent record.
+    const shells = [
+      {
+        id: keptId,
+        status: "idle",
+        activityRunStatus: null,
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+        updatedAt: at("2026-06-20T00:00:10.000Z"),
+        createdAt: at("2026-06-20T00:00:00.000Z"),
+      },
+    ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
+    const derive = (childShellsComplete: boolean) =>
+      deriveThreadSubagentsOverview({
+        currentThreadId: parentId,
+        projection: { runs, subagents },
+        shells,
+        childShellsComplete,
+      });
+
+    const settled = derive(true);
+    expect(settled.rows.map((row) => row.childThreadId).sort()).toEqual([keptId, liveId].sort());
+    expect(settled.totalCount).toBe(2);
+    // A family read still pending or failed cannot prove the child is gone.
+    expect(derive(false).totalCount).toBe(3);
+  });
+
   it("keeps a settled earlier-turn ancestor in primaryRows when a nested grandchild is active", () => {
     const oldChildId = ThreadId.make("child-old");
     const liveGrandchildId = ThreadId.make("grandchild-live");

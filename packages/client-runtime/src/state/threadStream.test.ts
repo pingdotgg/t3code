@@ -310,6 +310,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
             projection: streamingProjection(options?.initialText ?? "Hel"),
           }),
         saveThread: () => Effect.void,
+        saveThreadIfNewer: () => Effect.succeed(false),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,

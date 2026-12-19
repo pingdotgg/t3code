@@ -26,7 +26,6 @@ import {
   acpTransportError,
   defaultAcpInitializeResult,
   makeFakeAcpRuntime,
-  type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
 } from "@t3tools/provider-acp/testing";
@@ -76,6 +75,7 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
+  type AntigravityAdapterRuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -378,7 +378,7 @@ interface OpenAgyOptions {
   readonly ensureThread?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
-    | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
+    | ((index: number, input: AntigravityAdapterRuntimeInput) => FakeAcpRuntimeOptions);
 }
 
 const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOptions = {}) {
@@ -1808,6 +1808,50 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         "completed",
       );
       assert.lengthOf(agy.offers, 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  const abortAfter = (reason: string) =>
+    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+    "x".repeat(180000);
+  it.effect.each([
+    { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
+    { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
+    { name: "permission denied", log: abortAfter("permission denied"), full: false },
+    {
+      name: "a log cut off by the full disk",
+      log:
+        "E1218 21:12:33.076844  656 dbtrajectory.go:653] TRAJ_STORAGE_V1_DISK_FULL: failed to save step 2: database or disk is full\n" +
+        "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
+      full: true,
+    },
+  ])("classifies an agy exit after $name", ({ log, full }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        profileDirectory,
+        runtime: (_, { profileMcpLogFile }) => ({
+          onPrompt: () =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              yield* fs
+                .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs.writeFileString(profileMcpLogFile!, log).pipe(Effect.orDie);
+              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+            }),
+        }),
+      });
+      const turn = yield* agy.thread.startTurn("continue");
+      const { failure } = yield* turn.awaitTerminal();
+      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      assert.notInclude(failure!.message, "/private/sess");
+      if (full) {
+        assert.equal(failure?.retryable, false);
+        assert.include(failure!.message, "Check free space");
+      }
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -3495,6 +3539,62 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           (e) => e.providerThread.status === "active" && !updatesBeforeWake.has(e),
         );
         assert.deepEqual(wakeUpdate.providerThread.pendingBackgroundTasks ?? [], []);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "drops a finished detached command from pendingBackgroundTasks when its wake ends without starting",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-abandoned-wake-roster-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.lengthOf(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [],
+          1,
+        );
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        assert.lengthOf(agy.offers, 1);
+        // While the wake is still pending, the roster keeps holding the thread until it runs.
+        assert.lengthOf(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [],
+          1,
+        );
+
+        // The queued continuation ends before starting, so no wake turn will clear the roster.
+        const updatesBeforeAbandon = new Set(agy.harness.eventsOf("provider_thread.updated"));
+        yield* agy.offers[0]!.onRunEndedWithoutStarting!();
+        const abandonedUpdate = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => !updatesBeforeAbandon.has(e),
+        );
+        assert.equal(abandonedUpdate.providerThread.status, "idle");
+        assert.deepEqual(abandonedUpdate.providerThread.pendingBackgroundTasks ?? [], []);
       }).pipe(Effect.provide(layerSession)),
   );
 

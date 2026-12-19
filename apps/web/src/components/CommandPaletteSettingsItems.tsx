@@ -1,9 +1,9 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, useMessages } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 
-import { composerRequiresModifier } from "../composer-logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { shortcutContextForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";

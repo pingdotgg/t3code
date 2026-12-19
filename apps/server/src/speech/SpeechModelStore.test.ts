@@ -9,10 +9,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
+import { getSpeechModel } from "./model.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const bytes = Uint8Array.from({ length: 64 }, (_, index) => (index * 7) % 256);
@@ -39,6 +41,7 @@ const harness = Effect.gen(function* () {
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
     });
+  const status = { current: undefined as number | undefined };
   const bodies = {
     current: (
       request: HttpClientRequest.HttpClientRequest,
@@ -48,6 +51,12 @@ const harness = Effect.gen(function* () {
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
+      if (status.current !== undefined) {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("denied", { status: status.current }),
+        );
+      }
       const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
       const resumed = from > 0;
@@ -81,6 +90,7 @@ const harness = Effect.gen(function* () {
     stale,
     fs,
     requests,
+    status,
     bodies,
     transportFailure,
     store,
@@ -154,6 +164,11 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
     h.bodies.current = () => Stream.succeed(new Uint8Array(bytes.length));
     const result = yield* Effect.result(h.store.download(h.model));
     expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "verification" } });
+    expect(
+      result._tag === "Failure"
+        ? SpeechModelStore.describeSpeechModelDownloadFailure(result.failure)
+        : undefined,
+    ).toBe("The downloaded model failed integrity verification. Try downloading it again.");
     expect(yield* h.fs.readDirectory(h.directory)).toEqual(["model.gguf"]);
     expect(yield* h.store.installedPath(h.model)).toBeUndefined();
   }).pipe(Effect.provide(dependencies)),
@@ -240,5 +255,111 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.fs.exists(partial)).toBe(false);
     expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
+  }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("describes transport, HTTP status, and filesystem model download failures safely", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const request = HttpClientRequest.get("https://huggingface.co/secret-org/model?token=secret");
+
+    const dnsError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request,
+        cause: new TypeError("fetch failed", {
+          cause: Object.assign(new Error("getaddrinfo ENOTFOUND huggingface.co"), {
+            code: "ENOTFOUND",
+          }),
+        }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(dnsError)).toBe(
+      "Could not reach the model download server (ENOTFOUND).",
+    );
+
+    const oddCodeError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request,
+        cause: Object.assign(new Error("secret internal details"), { code: "X".repeat(200) }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(oddCodeError)).toBe(
+      "Could not reach the model download server. Check this environment's connection and try again.",
+    );
+
+    const interruptedError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.DecodeError({
+        request,
+        response: HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+        cause: new TypeError("terminated", {
+          cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+        }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(interruptedError)).toBe(
+      "The model download connection was interrupted (UND_ERR_SOCKET). Try downloading it again.",
+    );
+
+    const diskFull = PlatformError.systemError({
+      _tag: "Unknown",
+      module: "FileSystem",
+      method: "writeFile",
+      cause: Object.assign(new Error("no space left"), { code: "ENOSPC" }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(diskFull)).toBe(
+      "Not enough disk space on this environment to save the model.",
+    );
+
+    const spawnPermissionDenied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "ChildProcess",
+      method: "spawn",
+      cause: Object.assign(new Error("spawn EACCES"), { code: "EACCES" }),
+    });
+    expect(
+      SpeechModelStore.describeSpeechModelDownloadFailure(spawnPermissionDenied),
+    ).toBeUndefined();
+
+    h.status.current = 503;
+    const statusFailure = yield* Effect.flip(h.store.download(h.model));
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(statusFailure)).toBe(
+      "The model download server answered with HTTP 503.",
+    );
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect(
+  "keeps a Whisper Large v3 Turbo file installed from the previous catalog revision ready",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const whisper = getSpeechModel("handy-computer/whisper-large-v3-turbo-gguf");
+      expect(whisper).toBeDefined();
+      if (!whisper) return;
+      // Revision 5eaf945c shipped this file at 886381760 bytes before the catalog moved to a newer one.
+      const installed = `${h.directory}/${whisper.filename}`;
+      const file = yield* h.fs.open(installed, { flag: "w" });
+      yield* file.truncate(886_381_760);
+      expect(yield* h.store.isReady(whisper)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("verifies a file an earlier catalog shipped against that file's own digest", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const updated = {
+      ...h.model,
+      size: bytes.length + 1,
+      sha256: "0".repeat(64),
+      superseded: [{ size: h.model.size, sha256: h.model.sha256 }],
+    };
+    expect(yield* h.store.installedPath(updated)).toBeUndefined();
+
+    yield* h.fs.writeFile(h.stale, bytes);
+    // The store remembers a failed digest by size, mtime and inode; a rewrite in the same millisecond keeps all three.
+    yield* h.fs.utimes(h.stale, 0, 0);
+    expect(yield* h.store.installedPath(updated)).toBe(h.stale);
+    expect(yield* h.store.download(updated)).toBe(h.stale);
+    expect(h.requests).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );

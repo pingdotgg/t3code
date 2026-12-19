@@ -30,6 +30,7 @@ const SCENARIO_BUCKET_MAP: ReadonlyArray<
   ["command-output-stream", "active-streaming-ws"],
   ["ws-control-and-activity-tx", "active-streaming-ws"],
   ["shell-resume-check", "reconnect-resume"],
+  ["config-reconnect-unchanged", "reconnect-resume"],
   ["resume-idle-thread", "reconnect-resume"],
   ["resume-short-turn", "reconnect-resume"],
   ["terminal-burst-and-reattach", "terminal-vcs-diff-sse"],

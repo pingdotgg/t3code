@@ -11,6 +11,7 @@ import {
   previewImageSize,
   parseXml,
   rubyText,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -289,6 +290,10 @@ function navLabelText(node: XmlNode): string {
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
+  const only = node.children.length === 1 ? node.children[0] : undefined;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
+    return scriptNumber(tag, only.text) ?? only.text;
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 

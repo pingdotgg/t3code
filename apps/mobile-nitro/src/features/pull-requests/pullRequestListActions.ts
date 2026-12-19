@@ -1,3 +1,5 @@
+import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -11,6 +13,7 @@ import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, forgeEnvironmentsAtom, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import type { MenuEntry } from "../../ui/ContextMenu.tsx";
 import { confirmAlert, copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 import {
@@ -32,6 +35,43 @@ function entryParams(entry: EnvironmentPullRequestListEntry): DetailRoutes["Pull
     title: `#${entry.number}`,
     initialSummary: entry,
   };
+}
+
+/**
+ * apps/mobile's useOpenPullRequestReference: a pull request URL submitted in the list search opens
+ * that pull request, through any project on its host. False leaves the text to search as typed.
+ */
+export function openPullRequestReference(
+  navigation: StackNavigationProp<DetailRoutes>,
+  query: string,
+  splitRole: SplitRole | null,
+): boolean {
+  const reference = parsePullRequestReference(query);
+  if (reference === null) return false;
+  // Server configs are cached, so a loaded one says nothing about the machine being reachable.
+  const environments = appAtomRegistry.get(forgeEnvironmentsAtom);
+  const target = resolveChangeRequestLinkTarget({
+    url: reference,
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    configLoaded: (environmentId) =>
+      environments.some(
+        (environment) =>
+          environment.environmentId === environmentId &&
+          environment.connected &&
+          environment.pullRequests,
+      ),
+    lendHostProject: true,
+  });
+  if (target === null) return false;
+  selectSplitDetail<DetailRoutes, "PullRequest">(navigation, splitRole, "PullRequest", {
+    environmentId: target.project.environmentId,
+    projectId: target.project.id,
+    repository: target.repository,
+    number: target.number,
+    title: `#${target.number}`,
+    ...(target.host === undefined ? {} : { host: target.host }),
+  });
+  return true;
 }
 
 /** Whether rows of the environment offer state changes; one boolean, so rows rarely re-render. */

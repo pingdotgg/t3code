@@ -50,6 +50,14 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
+  it("matches Git's ASCII named classes inside bracket expressions", () => {
+    expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
+    expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
+    expect(decide("[[:digit:]A-Z_].log", "F.log")).toBe("ignored");
+    expect(decide("[[:digit:]A-Z_].log", "f.log")).toBeUndefined();
+    expect(decide("[![:xdigit:]].log", "b.log")).toBeUndefined();
+  });
+
   it("matches literal and extension rules at segment boundaries in non-ASCII paths", () => {
     expect(decide("*.log", "docs/線性代數/café.log")).toBe("ignored");
     expect(decide("/*.log", "sub/app.log")).toBeUndefined();
