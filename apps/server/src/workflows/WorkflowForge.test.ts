@@ -233,3 +233,74 @@ it.effect("what a step does through the forge is kept against it, one key per th
     }).pipe(Effect.provide(makeForge(workspaceRoot)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+const issueListResult = {
+  entries: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+      displayKey: "#3",
+      title: "Issue 3",
+      url: "https://github.com/me/app/issues/3",
+      author: null,
+      state: { category: "open" as const, name: "open" },
+      createdAt: TIMESTAMP,
+      updatedAt: TIMESTAMP,
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    },
+  ],
+  errors: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      scope: "ENG",
+      message: "Linear unavailable",
+    },
+  ],
+  trackers: [],
+  nextCursors: {},
+};
+
+it.effect("issues.listPage marks partial tracker listings incomplete", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    let current = issueListResult;
+    const prHarness = yield* makePullRequestServiceHarness({
+      projects: [makeProject(workspaceRoot)],
+      providers: [],
+    });
+    const forgeLayer = WorkflowForge.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(IssueService.IssueService, {
+            list: () => Effect.succeed(current),
+          } as unknown as IssueService.IssueService["Service"]),
+          prHarness.layer,
+          Layer.succeed(ProjectService.ProjectService, prHarness.projectService),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const partial = yield* issues.listPage({ project: workspaceRoot });
+      assert.isTrue(partial.incomplete);
+      assert.lengthOf(partial.entries, 1);
+      assert.lengthOf(yield* issues.list({ project: workspaceRoot }), 1);
+
+      current = { ...issueListResult, errors: [] };
+      const complete = yield* issues.listPage({ project: workspaceRoot });
+      assert.isFalse(complete.incomplete);
+      assert.lengthOf(complete.entries, 1);
+    }).pipe(Effect.provide(forgeLayer));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
