@@ -169,18 +169,34 @@ export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
 
+  const aliasTargets = new Map<string, string>();
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
-    const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
-
     const key = normalizeRateKey(name);
     if (key.length === 0) continue;
+    const standard = readTokenRates(entry, "");
+    if (standard === null) {
+      const target = entry["alias_of"];
+      if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
+      continue;
+    }
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
     });
+  }
+  for (const [key, target] of aliasTargets) {
+    let next: string | undefined = target;
+    // Bounded so a cyclic alias_of chain cannot loop forever.
+    for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
+      const rate = table.get(next);
+      if (rate !== undefined) {
+        table.set(key, rate);
+        break;
+      }
+      next = aliasTargets.get(next);
+    }
   }
 
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
