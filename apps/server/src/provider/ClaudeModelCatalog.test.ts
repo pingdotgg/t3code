@@ -15,6 +15,8 @@ import {
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
+  resolveClaudeApiModelSlug,
+  resolveClaudeReportedModelSlug,
   resolveClaudeUpdateRequiredModels,
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
@@ -205,6 +207,24 @@ describe("Claude model catalog", () => {
       }),
       "claude-synthetic-next[large]",
     );
+  });
+
+  it("resolves the catalog model a cloud backend reports under its own id", () => {
+    for (const reported of [
+      "us.anthropic.claude-opus-4-8-v1:0",
+      "anthropic.claude-opus-4-8-20260101-v1",
+      "claude-opus-4-8@20260101",
+    ]) {
+      assert.strictEqual(
+        resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, reported),
+        "claude-opus-4-8",
+      );
+    }
+    // Claude Code's `opus` alias can route to a model other than the catalog's owner of it.
+    const routed = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { value: "opus", resolvedModel: "us.anthropic.claude-opus-5-v1" },
+    ]);
+    assert.strictEqual(resolveClaudeApiModelSlug(routed, "opus[1m]"), "claude-opus-5");
   });
 
   it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {

@@ -242,6 +242,7 @@ import {
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
   resolveClaudeModelSlug,
+  resolveClaudeApiModelSlug,
   resolveClaudeReportedModelSlug,
   scopeClaudeModelCatalog,
 } from "../../provider/ClaudeModelCatalog.ts";
@@ -13171,18 +13172,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.scope !== "local" &&
               input.replayed !== true
             ) {
-              const slug = (id: string) =>
-                resolveClaudeReportedModelSlug(modelCatalog, id.trim().replace(/\[1m\]$/i, ""));
+              const routedCatalog = yield* routedCatalogFor(liveQuery);
+              const slug = (id: string) => resolveClaudeApiModelSlug(routedCatalog, id);
               const from = slug(message.original_model);
               const to = slug(message.fallback_model);
               const selection = context.input.modelSelection;
               if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
                 // The CLI switched but kept its effort and settings: the next turn applies the thread's.
                 liveQuery.selection = {
-                  ...compileClaudeModelSelection(
-                    { ...selection, model: to },
-                    yield* routedCatalogFor(liveQuery),
-                  ),
+                  ...compileClaudeModelSelection({ ...selection, model: to }, routedCatalog),
                   queryIdentity: "",
                 };
                 autoCompactThresholds.delete(liveQuery.nativeThreadId);
