@@ -28,5 +28,7 @@
   // The plan lives in packages/client-runtime; its SDK import resolves to this package's copy, so a
   // deploy needs only this folder installed.
   "alias": { "@gils/analytics/plan": "./node_modules/@gils/analytics/dist/plan.js" },
-  "observability": { "enabled": true },
+  // Our own lines only: an invocation log records the request URL, and a phone's URL carries its
+  // device token (`/d/<token>/...`). src/access.ts logs every decision and error by ids instead.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
 }
