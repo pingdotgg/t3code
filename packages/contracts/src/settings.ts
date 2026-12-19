@@ -670,6 +670,8 @@ export const ClientSettingsSchema = Schema.Struct({
   botEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** The bot pane shows what the user wrote and what the bot sent them, without the run's steps. */
+  botCleanView: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;

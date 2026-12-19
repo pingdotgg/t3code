@@ -9,6 +9,7 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
   FolderCogIcon,
+  MessagesSquareIcon,
   PictureInPicture2Icon,
   SettingsIcon,
   XIcon,
@@ -24,7 +25,7 @@ import {
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
 import { openFloatingBot } from "../floatingBotStore";
-import { updateClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -66,6 +67,7 @@ import {
 } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
+import { Toggle } from "./ui/toggle";
 
 // Open layers that take Escape before the bot pane, even when focus is outside them
 // (for instance a popover with `initialFocus={false}` opened after the pane).
@@ -214,6 +216,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(environmentId);
+  const cleanView = useClientSettings((settings) => settings.botCleanView);
   const showOpenInPicker = shouldShowOpenInPicker({
     activeProjectName: workspaceRoot ?? undefined,
     activeThreadEnvironmentId: environmentId,
@@ -309,6 +312,21 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         ) : null}
         <BotWorkSidebarToggle />
         <SharedTooltipTrigger
+          label={cleanView ? gt`Show every step` : gt`Show messages only`}
+          side="bottom"
+          render={
+            <Toggle
+              size="sm"
+              variant="ghost"
+              aria-label={gt`Messages only`}
+              pressed={cleanView}
+              onPressedChange={(pressed) => void updateClientSettings({ botCleanView: pressed })}
+            />
+          }
+        >
+          <MessagesSquareIcon />
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
           label={gt`Open floating bot`}
           side="bottom"
           render={
@@ -347,6 +365,7 @@ function BotPaneThread({
 }) {
   const navigate = useNavigate();
   const shell = useQuietThreadShell(threadRef);
+  const cleanView = useClientSettings((settings) => settings.botCleanView);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const threadKey = scopedThreadKey(threadRef);
   const failure = useBotPaneStore((state) =>
@@ -390,6 +409,7 @@ function BotPaneThread({
               threadId={threadRef.threadId}
               routeKind="server"
               embedded={panel}
+              botCleanView={cleanView}
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>
