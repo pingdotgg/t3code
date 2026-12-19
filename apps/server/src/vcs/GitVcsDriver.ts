@@ -1214,6 +1214,44 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
+  // A ref written without a flush can be left an empty file by a power loss. Git calls that ref
+  // broken and will neither overwrite nor delete it, so the file is removed to make it absent again.
+  const dropEmptyCheckpointRef = Effect.fn("GitVcsDriver.checkpoints.dropEmptyCheckpointRef")(
+    function* (cwd: string, checkpointRef: string) {
+      const located = yield* execute({
+        operation: "GitVcsDriver.checkpoints.dropEmptyCheckpointRef",
+        cwd,
+        args: ["rev-parse", "--git-path", checkpointRef],
+        allowNonZeroExit: true,
+      });
+      const relative = located.stdout.replace(/\r?\n$/, "");
+      if (located.exitCode !== 0 || relative === "") return false;
+      const file = path.resolve(cwd, relative);
+      const content = yield* fileSystem.readFile(file).pipe(Effect.option);
+      if (
+        Option.isNone(content) ||
+        content.value.some((byte) => byte !== 0 && byte !== 0x0a && byte !== 0x0d && byte !== 0x20)
+      ) {
+        return false;
+      }
+      return yield* fileSystem.remove(file).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    },
+  );
+
+  const writeCheckpointRef = (cwd: string, checkpointRef: string, args: ReadonlyArray<string>) => {
+    const write = execute({ operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION, cwd, args });
+    return write.pipe(
+      Effect.catch((error) =>
+        Effect.flatMap(dropEmptyCheckpointRef(cwd, checkpointRef), (dropped) =>
+          dropped ? write : Effect.fail(error),
+        ),
+      ),
+    );
+  };
+
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
@@ -2370,11 +2408,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* publishLfsObjects;
         yield* publishObjects;
 
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
-        });
+        yield* writeCheckpointRef(input.cwd, input.checkpointRef, [
+          ...durableWrite,
+          "update-ref",
+          input.checkpointRef,
+          commitOid,
+        ]);
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
             ...captureIndex,
@@ -2505,11 +2544,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ? checkpointIdentity
               : { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${input.seenAt} +0000` },
         });
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
-        });
+        yield* writeCheckpointRef(input.cwd, input.checkpointRef, [
+          ...durableWrite,
+          "update-ref",
+          input.checkpointRef,
+          commit.stdout.trim(),
+        ]);
       },
     ),
 
@@ -2521,12 +2561,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
       if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
-      return yield* execute({
-        operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
-        cwd: input.cwd,
-        // An empty old value creates the ref only if it is absent.
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit, ""],
-      }).pipe(
+      // An empty old value creates the ref only if it is absent.
+      return yield* writeCheckpointRef(input.cwd, input.toCheckpointRef, [
+        ...durableWrite,
+        "update-ref",
+        input.toCheckpointRef,
+        commit,
+        "",
+      ]).pipe(
         Effect.as(true),
         Effect.catch((error) =>
           Effect.flatMap(resolveCheckpointCommit(input.cwd, input.toCheckpointRef), (existing) =>
@@ -2559,7 +2601,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+      if (resolved.exitCode !== 0 || lines.length !== 7) {
+        if (resolved.stderr.includes("ignoring broken ref")) {
+          yield* dropEmptyCheckpointRef(input.cwd, from);
+        }
+        return false;
+      }
       const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
         lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
@@ -2603,11 +2650,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           if (!copied) return false;
         }
       }
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
-      });
+      // Every untouched repository gets this ref on every turn, and its commit is already flushed.
+      // Unflushed, the ref outlives the server; a power loss can only cost the next turn's baseline.
+      yield* writeCheckpointRef(input.cwd, input.toCheckpointRef, [
+        "update-ref",
+        input.toCheckpointRef,
+        commit,
+      ]);
       return true;
     }),
 
@@ -3226,7 +3275,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   cwd: input.cwd,
                   args: ["update-ref", "-d", checkpointRef],
                   allowNonZeroExit: true,
-                }),
+                }).pipe(
+                  Effect.flatMap((result) =>
+                    result.exitCode === 0
+                      ? Effect.void
+                      : dropEmptyCheckpointRef(input.cwd, checkpointRef),
+                  ),
+                ),
               { discard: true },
             );
           }

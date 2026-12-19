@@ -2260,6 +2260,65 @@ it.effect("copies a checkpoint under another name without making a commit", () =
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// The copy is made for every untouched repository on every turn; a flush each would stall turns.
+it.effect(
+  "copies an unchanged checkpoint without a flush, and recovers a ref a power loss emptied",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const refWrites: Array<ReadonlyArray<string>> = [];
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (input.args.includes("update-ref")) refWrites.push(input.args);
+            return liveProcess.run(input);
+          },
+        }),
+      );
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unflushed-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+      const refFile = (ordinal: number) => path.join(cwd, ".git", ref(ordinal));
+      const commitOf = (ordinal: number) =>
+        git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
+      const copy = (from: number) =>
+        driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref(from),
+          toCheckpointRef: ref(from + 1),
+        });
+      const flushed = (args: ReadonlyArray<string>) =>
+        args.some((arg) => arg.startsWith("core.fsync"));
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      assert.isTrue(yield* copy(1));
+      assert.deepStrictEqual(refWrites.map(flushed), [true, false]);
+      assert.strictEqual(yield* commitOf(2), yield* commitOf(1));
+
+      // What the unflushed write can leave behind. Git refuses to overwrite or delete such a ref.
+      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(2) }));
+      assert.isTrue(yield* copy(1));
+      assert.strictEqual(yield* commitOf(2), yield* commitOf(1));
+
+      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(2) });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(2) }));
+
+      // The next turn reads it as its baseline: nothing to copy, and the ref is absent afterwards.
+      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
+      assert.isFalse(yield* copy(2));
+      assert.isFalse(yield* fileSystem.exists(refFile(2)));
+
+      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
+      yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [ref(1), ref(2)] });
+      assert.strictEqual((yield* git(["for-each-ref", "refs/t3"])).stdout, "");
+      assert.isFalse(yield* fileSystem.exists(refFile(2)));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // A turn leaves most of a project's repositories alone, uncommitted work included.
 it.effect("copies a checkpoint only while a capture would record the same files", () =>
   Effect.gen(function* () {
