@@ -52,6 +52,7 @@ export type ModelOption = {
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
   readonly isHidden?: boolean;
+  readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
@@ -492,6 +493,7 @@ function computeModelOptions(
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
+        canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
@@ -512,6 +514,10 @@ function computeModelOptions(
     const model = findSelectedModel(provider, fallbackModelSelection.model);
     const slug = model?.slug ?? fallbackModelSelection.model;
     const key = `${fallbackModelSelection.instanceId}:${slug}`;
+    const hiddenModels = new Set(
+      config?.settings?.providerModelPreferences?.[fallbackModelSelection.instanceId]
+        ?.hiddenModels ?? [],
+    );
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
@@ -522,13 +528,7 @@ function computeModelOptions(
           existing.capabilities,
         ),
       });
-    } else if (
-      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
-      model?.isCustom ||
-      !config?.settings?.providerModelPreferences?.[
-        fallbackModelSelection.instanceId
-      ]?.hiddenModels?.includes(slug)
-    ) {
+    } else if (includeHidden || model?.isCustom || !hiddenModels.has(slug)) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
@@ -554,6 +554,8 @@ function computeModelOptions(
         providerDriver,
         providerBadge,
         isDefault: false,
+        ...(model?.isCustom === false && hiddenModels.has(slug) ? { isHidden: true } : {}),
+        canHide: model?.isCustom === false,
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
