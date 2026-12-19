@@ -113,24 +113,24 @@ export interface VcsCheckpointOps {
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
-   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
-   * nothing, when the source is absent or the folder holds populated submodules (their own refs).
+   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False when the
+   * source is absent, or when the folder holds populated submodules (their own refs) unless
+   * `withSubmodules` copies their refs as well.
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range"> & { readonly withSubmodules?: boolean },
   ) => Effect.Effect<boolean, VcsError>;
   /**
-   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
-   * record the files that commit holds, for the price of one status instead of staging them all.
-   * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
-   * without a capture.
+   * Whether a capture of the folder now would record the files `checkpointRef` holds, for the
+   * price of one status instead of staging them all. Writes nothing. False when a file, HEAD or a
+   * submodule changed, or when that cannot be told without a capture.
    */
-  readonly copyCheckpointRefIfUnchanged: (
-    input: Omit<VcsListAuthoredPathsInput, "range"> & {
-      /** Folders below `cwd` left out, as in a capture. */
-      readonly excludePaths?: ReadonlyArray<string>;
-    },
-  ) => Effect.Effect<boolean, VcsError>;
+  readonly isCheckpointRefUnchanged: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    /** Folders below `cwd` left out, as in a capture. */
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

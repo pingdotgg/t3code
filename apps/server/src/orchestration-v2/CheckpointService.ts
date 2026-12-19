@@ -511,19 +511,25 @@ export const layer: Layer.Layer<
 
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
-    // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
+    // turn changes it; null means the ref of `refOrdinal` (an earlier one when the turns since
+    // left it alone) holds its state. Unknown after a restart.
     const repositoryStates = new Map<
       CheckpointScopeId,
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
+        readonly refOrdinal?: number;
         /** Epoch seconds. */
         readonly seenAt: number;
       }
     >();
     const noteRepositoryState = Effect.fnUntraced(function* (
       scopeId: CheckpointScopeId,
-      state: { readonly ordinal: number; readonly cleanHead: string | null },
+      state: {
+        readonly ordinal: number;
+        readonly cleanHead: string | null;
+        readonly refOrdinal?: number;
+      },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       repositoryStates.set(scopeId, { ...state, seenAt });
@@ -653,7 +659,11 @@ export const layer: Layer.Layer<
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(id, {
+            ordinal: input.ordinalWithinScope,
+            cleanHead,
+            ...(cleanHead === null ? { refOrdinal: input.ordinalWithinScope } : {}),
+          });
         }),
       );
 
@@ -1163,30 +1173,63 @@ export const layer: Layer.Layer<
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead };
+          // Uncommitted work left alone keeps the ref that first held it, so an untouched turn
+          // writes no ref. A retried turn finds the same pointer at its own ordinal.
+          const refOrdinal =
+            stored !== undefined &&
+            (stored.ordinal === baselineOrdinal || stored.ordinal === input.ordinalWithinScope) &&
+            stored.refOrdinal !== undefined &&
+            stored.refOrdinal < baselineOrdinal
+              ? stored.refOrdinal
+              : baselineOrdinal;
+          const unchanged = { changed: false as const, cleanHead, refOrdinal };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
-          // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
-          // copied instead of every file being staged: most repositories of a turn are untouched.
+          const sourceRef =
+            refOrdinal === baselineOrdinal
+              ? baselineRef
+              : yield* checkpointRefFor({ scopeId: id, ordinalWithinScope: refOrdinal });
           if (
             cleanHead === null &&
             cleanAtStart === null &&
             (yield* checkpointStore
-              .copyCheckpointRefIfUnchanged({
+              .isCheckpointRefUnchanged({
                 cwd,
-                fromCheckpointRef: baselineRef,
-                toCheckpointRef: yield* checkpointRefFor({
-                  scopeId: id,
-                  ordinalWithinScope: input.ordinalWithinScope,
-                }),
+                checkpointRef: sourceRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
               .pipe(Effect.orElseSucceed(() => false)))
           ) {
             return unchanged;
+          }
+          const changed = {
+            changed: true as const,
+            cleanHead,
+            refOrdinal: input.ordinalWithinScope,
+            baselineMissing: false,
+          };
+          // The turn changed it, so the turn's diff needs the baseline under its own ordinal.
+          if (sourceRef !== baselineRef) {
+            const copied = yield* checkpointStore
+              .copyCheckpointRef({
+                cwd,
+                fromCheckpointRef: sourceRef,
+                toCheckpointRef: baselineRef,
+                withSubmodules: true,
+              })
+              .pipe(Effect.orElseSucceed(() => false));
+            if (!copied) {
+              yield* Effect.logWarning("orchestration V2 repository baseline copy failed", {
+                scopeId: id,
+                fromCheckpointRef: sourceRef,
+                toCheckpointRef: baselineRef,
+              });
+              return { ...changed, baselineMissing: true };
+            }
+            return changed;
           }
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
@@ -1207,10 +1250,14 @@ export const layer: Layer.Layer<
               return unchanged;
             }
           }
-          return { changed: true as const, cleanHead };
+          return changed;
         }),
       );
-      const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
+      const settled = {
+        ordinal: input.ordinalWithinScope,
+        cleanHead: start.cleanHead,
+        ...(start.cleanHead === null ? { refOrdinal: start.refOrdinal } : {}),
+      };
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);
         return Option.none();
@@ -1223,6 +1270,42 @@ export const layer: Layer.Layer<
             nodeId: input.nodeId,
             capturedAt: input.baselineCapturedAt,
           });
+      if (start.baselineMissing) {
+        repositoryStates.delete(id);
+        return yield* Effect.gen(function* () {
+          const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
+          const parentCheckpointId =
+            input.ordinalWithinScope > 0
+              ? yield* checkpointIdForScopeOrdinal(idAllocator, {
+                  scopeId: id,
+                  ordinalWithinScope: baselineOrdinal,
+                })
+              : null;
+          const checkpointRef = yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
+          return Option.some({
+            baseline,
+            checkpoint: makeCheckpoint({
+              id: checkpointId,
+              scope: input.scope,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              parentCheckpointId,
+              ordinalWithinScope: input.ordinalWithinScope,
+              appRunOrdinal: null,
+              ref: checkpointRef,
+              status: "error",
+              files: [],
+              capturedAt: input.capturedAt,
+            }),
+          });
+        }).pipe(Effect.mapError((cause) => new CheckpointCaptureError({ scopeId: id, cause })));
+      }
       const { checkpoint, summaryFailed } = yield* captureSummarized({
         scope: input.scope,
         runId: input.runId,

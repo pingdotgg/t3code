@@ -1160,4 +1160,51 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
     ),
   );
+
+  it.effect("does not rewrite git refs for an untouched dirty tracked repository", () =>
+    withTrackedRepositories("capture-dirty-subrepo-no-ref-copy", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        const repoPath = `${root}/sub`;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const sources = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dirty-sources-" });
+        const allowFile = ["-c", "protocol.file.allow=always"];
+        yield* thread.initRepository(sources);
+        yield* thread.initRepository(repoPath);
+        // Its baseline has to carry the submodule's ref along with its own.
+        yield* thread.git(repoPath, ...allowFile, "submodule", "add", sources, "lib");
+        yield* thread.git(repoPath, "commit", "-m", "add lib");
+        yield* Ref.set(thread.folders, [{ name: "sub", path: repoPath, isGitRepository: true }]);
+
+        // Turn 1 leaves uncommitted changes in `sub`.
+        yield* thread.turn(1, thread.write(`${repoPath}/README.md`, "# dirty\n"));
+        yield* thread.takeGitCommands;
+
+        // Turn 2 leaves `sub` untouched: must not run update-ref on `sub`.
+        yield* thread.turn(2, Effect.void);
+        const turn2Subcommands = (yield* thread.takeGitCommands).map(gitSubcommand);
+        assert.notInclude(turn2Subcommands, "update-ref");
+
+        // Turn 3 edits `sub` and adds a submodule the kept snapshot never saw.
+        const turn3Recorded = yield* thread.turn(
+          3,
+          thread
+            .write(`${repoPath}/README.md`, "# changed\n")
+            .pipe(
+              Effect.andThen(
+                thread.git(repoPath, ...allowFile, "submodule", "add", sources, "added"),
+              ),
+            ),
+        );
+        assert.deepEqual(
+          turn3Recorded.flatMap((entry) =>
+            entry.type === "checkpoint" && entry.label === "sub" && entry.ordinal === 3
+              ? [{ status: entry.status, files: entry.files }]
+              : [],
+          ),
+          [{ status: "ready", files: [".gitmodules", "added", "README.md"] }],
+        );
+      }),
+    ),
+  );
 });

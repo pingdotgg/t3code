@@ -2184,25 +2184,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
-    // Left alone, the submodules' refs are copied with the root's; an edit in one stops the copy.
-    const copyIfUnchanged = driver.checkpoints.copyCheckpointRefIfUnchanged({
-      cwd: root,
-      fromCheckpointRef: checkpointRef,
-      toCheckpointRef: copyRef,
-    });
-    assert.isTrue(yield* copyIfUnchanged);
-    for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
-      assert.strictEqual(
-        (yield* git(cwd, ["rev-parse", copyRef])).stdout,
-        (yield* git(cwd, ["rev-parse", checkpointRef])).stdout,
-      );
-    }
-    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [copyRef] });
+    // Left alone, the submodules leave the root unchanged; an edit in one changes it.
+    const unchanged = driver.checkpoints.isCheckpointRefUnchanged({ cwd: root, checkpointRef });
+    assert.isTrue(yield* unchanged);
     yield* fileSystem.writeFileString(files[2]!, "edited\n");
-    assert.isFalse(yield* copyIfUnchanged);
-    assert.isFalse(
-      yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
-    );
+    assert.isFalse(yield* unchanged);
 
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
@@ -2261,7 +2247,7 @@ it.effect("copies a checkpoint under another name without making a commit", () =
 );
 
 // A turn leaves most of a project's repositories alone, uncommitted work included.
-it.effect("copies a checkpoint only while a capture would record the same files", () =>
+it.effect("a checkpoint is unchanged only while a capture would record the same files", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2272,16 +2258,12 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     const write = (name: string, content: string) =>
       fileSystem.writeFileString(file(name), content);
     const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
-    const commitOf = (ordinal: number) =>
-      git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
     const excludePaths = ["nested"];
-    const copy = (from: number, options: { readonly excludePaths?: ReadonlyArray<string> }) =>
-      driver.checkpoints.copyCheckpointRefIfUnchanged({
-        cwd,
-        fromCheckpointRef: ref(from),
-        toCheckpointRef: ref(from + 1),
-        ...options,
-      });
+    const unchanged = (
+      ordinal: number,
+      options: { readonly excludePaths?: ReadonlyArray<string> },
+    ) =>
+      driver.checkpoints.isCheckpointRefUnchanged({ cwd, checkpointRef: ref(ordinal), ...options });
     // A file Git ignores but tracks, one it does not track, and a folder with its own checkpoints.
     yield* write(".git/info/exclude", "*.log\n");
     yield* write("tracked.log", "tracked\n");
@@ -2293,26 +2275,22 @@ it.effect("copies a checkpoint only while a capture would record the same files"
 
     let ordinal = 1;
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
-    // After `change` the copy is refused; captured and left alone, it is made, and a capture agrees.
+    // After `change` the checkpoint is no longer the folder's, and a capture agrees.
     const refusesAfter = Effect.fnUntraced(function* <E>(
       label: string,
       change: Effect.Effect<unknown, E>,
     ) {
-      assert.isTrue(yield* copy(ordinal, { excludePaths }), `before ${label}`);
-      assert.strictEqual(yield* commitOf(ordinal + 1), yield* commitOf(ordinal));
+      assert.isTrue(yield* unchanged(ordinal, { excludePaths }), `before ${label}`);
       yield* change;
-      assert.isFalse(yield* copy(ordinal + 1, { excludePaths }), label);
-      assert.isFalse(
-        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal + 2) }),
-      );
+      assert.isFalse(yield* unchanged(ordinal, { excludePaths }), label);
       const range = yield* driver.checkpoints.captureCheckpoint({
         cwd,
-        checkpointRef: ref(ordinal + 2),
-        previousCheckpointRef: ref(ordinal + 1),
+        checkpointRef: ref(ordinal + 1),
+        previousCheckpointRef: ref(ordinal),
         excludePaths,
       });
       assert.isFalse(range?.unchanged, label);
-      ordinal += 2;
+      ordinal += 1;
     });
 
     // The same size within the same second: only the content tells.
@@ -2327,22 +2305,22 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     );
     // Git hashes a file whose stat is unchanged by the rules it was first hashed under.
     yield* git(["config", "core.autocrlf", "input"]);
-    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+    assert.isFalse(yield* unchanged(ordinal, { excludePaths }));
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
 
     // The folder with its own checkpoints is another capture's to watch.
     yield* write("nested/file.txt", "edited\n");
-    assert.isTrue(yield* copy(ordinal, { excludePaths }));
-    assert.isFalse(yield* copy(ordinal, {}));
+    assert.isTrue(yield* unchanged(ordinal, { excludePaths }));
+    assert.isFalse(yield* unchanged(ordinal, {}));
     // A commit of the same files still moves HEAD, which a checkpoint records.
     yield* git(["add", "--all", "--", ".", ":(exclude)nested"]);
     yield* git(["commit", "-m", "commit the work"]);
-    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+    assert.isFalse(yield* unchanged(ordinal, { excludePaths }));
     // Nothing to compare with: a checkpoint that is absent, and one whose index is gone.
-    assert.isFalse(yield* copy(ordinal + 10, { excludePaths }));
+    assert.isFalse(yield* unchanged(ordinal + 10, { excludePaths }));
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
     yield* fileSystem.remove(file(".git/t3-checkpoint-indexes"), { recursive: true });
-    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+    assert.isFalse(yield* unchanged(ordinal, { excludePaths }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
