@@ -1,13 +1,16 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { T, useGT } from "gt-react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { ComposerToolbarScroller } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
@@ -19,6 +22,8 @@ export function ThreadSideChatsRow(props: {
   readonly onClose?: () => void;
 }) {
   const { sideChats } = props;
+  const { themeVariables } = useAppearancePreferences();
+  const canvas = themeVariables["--color-thread-canvas"];
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   const gt = useGT();
@@ -48,8 +53,12 @@ export function ThreadSideChatsRow(props: {
       <Text className="text-xs text-foreground-muted">
         <T>Side chats</T>
       </Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
-        <View className="flex-row gap-1 pr-4">
+      <ComposerToolbarScroller
+        fadeOpaque={canvas}
+        fadeTransparent={themeColorWithAlpha(canvas, 0)}
+        contentPaddingRight={16}
+      >
+        <View className="flex-row gap-1">
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
             return (
@@ -109,7 +118,7 @@ export function ThreadSideChatsRow(props: {
             );
           })}
         </View>
-      </ScrollView>
+      </ComposerToolbarScroller>
     </View>
   );
 }
