@@ -6,6 +6,8 @@
 export function oauthCallbackUrl(value: string, redirectUri: string, state: string) {
   const expected = new URL(redirectUri);
   const callback = pastedUrl(value, expected.protocol);
+  // Meta appends this marker to the address bar. A browser never sends it to the listener.
+  if (callback.hash === "#_=_") callback.hash = "";
   const states = callback.searchParams.getAll("state");
   const codes = callback.searchParams.getAll("code");
   const errors = callback.searchParams.getAll("error");
