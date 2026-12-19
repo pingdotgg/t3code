@@ -77,3 +77,11 @@ describe("Bitbucket repository keys", () => {
     },
   );
 });
+
+describe("Bitbucket change request actions", () => {
+  it("offers moving a pull request in and out of draft", () => {
+    const actions: ReadonlySet<string> = definition.changeRequestActions;
+    expect(actions.has("ready")).toBe(true);
+    expect(actions.has("draft")).toBe(true);
+  });
+});

@@ -254,6 +254,25 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each([
+    ["ready", false],
+    ["draft", true],
+  ] as const)("%s sets the pull request's draft flag in place", ([action, draft]) =>
+    Effect.gen(function* () {
+      mockedRequest.mockReturnValue(Effect.succeed(response(pullRequestJson({ draft }))));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      yield* api.runAction({ repository: "acme/web", number: 7, action });
+
+      expect(mockedRequest).toHaveBeenCalledTimes(1);
+      expect(callAt(0)).toMatchObject({
+        method: "PUT",
+        url: "/repositories/acme/web/pullrequests/7",
+        body: JSON.stringify({ draft }),
+      });
+    }),
+  );
+
   it.effect("posts a comment as a JSON document, so the body stays text", () =>
     Effect.gen(function* () {
       mockedRequest.mockReturnValue(Effect.succeed(response("{}")));
