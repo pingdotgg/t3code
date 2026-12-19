@@ -94,8 +94,9 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
+// The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^psql:)${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  String.raw`(?<=^psql:)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
   "u",
 );
 // libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
@@ -169,6 +170,8 @@ const PHP_ERROR_PATTERN = new RegExp(
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+// Bash names the failing script before `: line N:` and does not quote paths with spaces.
+const BASH_SPACED_SCRIPT_PATTERN = /^(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash)(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -599,6 +602,8 @@ export function extractTerminalLinks(
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  // No supported path, URL or diagnostic has only plain text and spaces.
+  if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
   if (!location || line.startsWith("file:", location[0])) {
@@ -669,6 +674,7 @@ function extractUnframedLinks(
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc path or Go frame may instead separate a build prefix or other paths, so
   // its bare paths stay fallbacks.
