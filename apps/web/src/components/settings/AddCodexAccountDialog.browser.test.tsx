@@ -22,9 +22,9 @@ vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    providersIgnoringCheckedAtAtom: (() => providersAtom.current) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      providersValueAtom: (() => providersAtom.current) as never,
       updateSettings: setup.update as never,
     },
   };
