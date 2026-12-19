@@ -1703,13 +1703,17 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(
-            task,
-            startedAtIso,
-            errorMessage(cause),
-            trigger === "scheduled",
-            webhook?.deliveryId,
-          ),
+          // Only a server stop interrupts a timed run. It stays running so startup
+          // recovery checks its receipt, as after a crash, and resends an unsent prompt.
+          trigger === "scheduled" && Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : releaseStuckRun(
+                task,
+                startedAtIso,
+                errorMessage(cause),
+                trigger === "scheduled",
+                webhook?.deliveryId,
+              ),
         ),
       );
 
