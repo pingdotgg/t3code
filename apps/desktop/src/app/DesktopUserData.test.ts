@@ -48,45 +48,68 @@ const gpuCacheDirectories = [
   "DawnGraphiteCache",
   "DawnWebGPUCache",
   "GPUPersistentCache",
+  "DawnCache",
+  "GraphiteDawnCache",
 ];
 
-it.effect.each([{ profile: "written by Electron 44.10.0", marker: "44.10.0" }])(
-  "clears GPU caches $profile once when Electron 44.10.1 starts",
-  ({ marker }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-cache-" });
-      for (const name of gpuCacheDirectories) {
-        yield* fs.makeDirectory(path.join(userDataPath, name), { recursive: true });
-        yield* fs.writeFileString(path.join(userDataPath, name, "data_0"), "44.10.0 shaders");
-      }
-      yield* fs.makeDirectory(path.join(userDataPath, "Local Storage"), { recursive: true });
-      yield* fs.writeFileString(path.join(userDataPath, "Local Storage", "LOCK"), "profile");
-      yield* fs.writeFileString(path.join(userDataPath, "Local State"), "profile");
-      if (marker !== undefined) {
-        yield* fs.writeFileString(path.join(userDataPath, "gpu-cache-electron-version"), marker);
-      }
+it.effect.each([
+  { profile: "written by Electron 44.10.0", marker: "44.10.0" },
+  { profile: "marked before GraphiteDawnCache was tracked", marker: "44.10.1" },
+])("clears GPU caches $profile once when Electron 44.10.1 starts", ({ marker }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-cache-" });
+    for (const name of gpuCacheDirectories) {
+      yield* fs.makeDirectory(path.join(userDataPath, name), { recursive: true });
+      yield* fs.writeFileString(path.join(userDataPath, name, "data_0"), "44.10.0 shaders");
+    }
+    yield* fs.makeDirectory(path.join(userDataPath, "Local Storage"), { recursive: true });
+    yield* fs.writeFileString(path.join(userDataPath, "Local Storage", "LOCK"), "profile");
+    yield* fs.writeFileString(path.join(userDataPath, "Local State"), "profile");
+    yield* fs.writeFileString(path.join(userDataPath, "gpu-cache-electron-version"), marker);
 
-      yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
+    yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
 
-      const survivingCaches: Array<string> = [];
-      for (const name of gpuCacheDirectories) {
-        if (yield* fs.exists(path.join(userDataPath, name))) survivingCaches.push(name);
-      }
-      assert.deepStrictEqual(survivingCaches, []);
+    const survivingCaches: Array<string> = [];
+    for (const name of gpuCacheDirectories) {
+      if (yield* fs.exists(path.join(userDataPath, name))) survivingCaches.push(name);
+    }
+    assert.deepStrictEqual(survivingCaches, []);
+    assert.equal(
+      yield* fs.readFileString(path.join(userDataPath, "Local Storage", "LOCK")),
+      "profile",
+    );
+    assert.equal(yield* fs.readFileString(path.join(userDataPath, "Local State")), "profile");
+
+    for (const name of ["GPUCache", "GraphiteDawnCache"]) {
+      yield* fs.makeDirectory(path.join(userDataPath, name));
+      yield* fs.writeFileString(path.join(userDataPath, name, "data_0"), "44.10.1 shaders");
+    }
+    yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
+    for (const name of ["GPUCache", "GraphiteDawnCache"]) {
       assert.equal(
-        yield* fs.readFileString(path.join(userDataPath, "Local Storage", "LOCK")),
-        "profile",
-      );
-      assert.equal(yield* fs.readFileString(path.join(userDataPath, "Local State")), "profile");
-
-      yield* fs.makeDirectory(path.join(userDataPath, "GPUCache"));
-      yield* fs.writeFileString(path.join(userDataPath, "GPUCache", "data_0"), "44.10.1 shaders");
-      yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
-      assert.equal(
-        yield* fs.readFileString(path.join(userDataPath, "GPUCache", "data_0")),
+        yield* fs.readFileString(path.join(userDataPath, name, "data_0")),
         "44.10.1 shaders",
       );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("skips GPU cache clearing when Electron version is absent", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-cache-" });
+    yield* fs.makeDirectory(path.join(userDataPath, "GraphiteDawnCache"), { recursive: true });
+    yield* fs.writeFileString(path.join(userDataPath, "GraphiteDawnCache", "data_0"), "shaders");
+
+    yield* clearStaleGpuCaches({ userDataPath, electronVersion: undefined });
+
+    assert.equal(
+      yield* fs.readFileString(path.join(userDataPath, "GraphiteDawnCache", "data_0")),
+      "shaders",
+    );
+    assert.isFalse(yield* fs.exists(path.join(userDataPath, "gpu-cache-electron-version")));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
