@@ -53,13 +53,13 @@ function textSidecars(path: string): [string, ...string[]] {
       v2,
       legacy,
     ];
-    if (extension === ".rtf") return [`${base}-v9.txt`, `${base}-v8.txt`, ...v7];
     const v10: [string, ...string[]] = [
       `${base}-v10.txt`,
       `${base}-v9.txt`,
       `${base}-v8.txt`,
       ...v7,
     ];
+    if (extension === ".rtf") return v10;
     const v12: [string, ...string[]] = [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
     const v13: [string, ...string[]] = [`${base}-v13.txt`, ...v12];
     const v14: [string, ...string[]] = [`${base}-v14.txt`, ...v13];
@@ -74,7 +74,7 @@ function textSidecars(path: string): [string, ...string[]] {
     const v22: [string, ...string[]] = [`${base}-v22.txt`, ...v21];
     const v23: [string, ...string[]] = [`${base}-v23.txt`, ...v22];
     return extension === ".docx"
-      ? [`${base}-v26.txt`, `${base}-v25.txt`, `${base}-v24.txt`, ...v23]
+      ? [`${base}-v27.txt`, `${base}-v26.txt`, `${base}-v25.txt`, `${base}-v24.txt`, ...v23]
       : v23;
   }
   return [v2, legacy];
