@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { markdownLinkLabelTextLength } from "./markdownLinks.ts";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -23,7 +24,7 @@ export type TurnFoldReplyEntry =
   | { readonly kind: "steer" }
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
-  | { readonly kind: "reasoning" }
+  | { readonly kind: "non-work" }
   | {
       readonly kind: "work";
       readonly toolName?: string | undefined;
@@ -53,29 +54,39 @@ const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
-// Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
-// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
+// A 400-character placeholder clears the long-answer bar and every sign-off length
+// comparison (260 * 1.5 = 390). Linked replies need more source text to measure the label.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
+export const TURN_FOLD_LINK_TEXT_MAX_CHARS = 2_000;
 
-function isShortInterimNarration(text: string): boolean {
-  return (
-    text.length < 320 &&
-    !text.includes("\n\n") &&
-    !RICH_STRUCTURE_RE.test(text) &&
-    !text.match(LIST_ITEM_RE) &&
-    looksLikeInterimNarration(text)
-  );
+function replyLength(text: string): number {
+  return text.length > TURN_FOLD_LINK_TEXT_MAX_CHARS
+    ? text.length
+    : markdownLinkLabelTextLength(text);
+}
+
+function isPlainReply(text: string): boolean {
+  return !text.includes("\n\n") && !RICH_STRUCTURE_RE.test(text) && !text.match(LIST_ITEM_RE);
+}
+
+function isShortInterimNarration(text: string, length = replyLength(text)): boolean {
+  return length < 320 && looksLikeInterimNarration(text) && isPlainReply(text);
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+function isThinReply(text: string, length: number): boolean {
   return (
-    text.length <= 260 &&
-    !RICH_STRUCTURE_RE.test(text) &&
-    (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
+    length <= 260 && !RICH_STRUCTURE_RE.test(text) && (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
   );
 }
+
+export const NON_WORK_TURN_ITEM_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "reasoning",
+  "checkpoint",
+  "notification",
+  "system_notice",
+  "todo_list",
+]);
 
 const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "user_input_request",
@@ -91,9 +102,11 @@ export function turnItemFoldReplyEntry(
   item:
     | (Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null | undefined })
     | undefined,
+  fallbackType?: OrchestrationV2TurnItem["type"],
 ): TurnFoldReplyEntry {
-  if (item?.type === "reasoning") return { kind: "reasoning" };
-  if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
+  const type = item?.type ?? fallbackType;
+  if (type !== undefined && NON_WORK_TURN_ITEM_TYPES.has(type)) return { kind: "non-work" };
+  if (type !== undefined && INTERACTIVE_REQUEST_TYPES.has(type)) {
     return { kind: "interactive-pause" };
   }
   return {
@@ -130,7 +143,7 @@ export function selectTurnFoldSteerAnswerIds(
   let awaitingReply = false;
   let candidate: string | null = null;
   for (const entry of entries) {
-    if (entry.kind === "reasoning" || isAsyncAssistantReply(entry)) continue;
+    if (entry.kind === "non-work" || isAsyncAssistantReply(entry)) continue;
     const reply = entry.kind === "assistant" ? entry : null;
     if (candidate !== null && entry.kind === "work" && entry.unread === true) {
       options?.onUnread?.(entry);
@@ -163,7 +176,7 @@ function toolMatches(
   return entry.toolName !== undefined && pattern.test(entry.toolName);
 }
 
-/** The reply reached by walking back from `index` past reasoning and whatever `skip` accepts. */
+/** The reply reached by walking back from `index` past non-work items and whatever `skip` accepts. */
 function replyBefore(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   index: number,
@@ -171,10 +184,60 @@ function replyBefore(
 ): AssistantReply | null {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const entry = entries[cursor]!;
-    if (entry.kind === "reasoning" || skip(entry)) continue;
+    if (entry.kind === "non-work" || skip(entry)) continue;
     return entry.kind === "assistant" ? entry : null;
   }
   return null;
+}
+
+function answerBeforeSignOff(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+  onUnread: TurnFoldUnreadHandler | undefined,
+): string | null {
+  const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
+  if (terminalIndex <= 0) return null;
+  const terminal = entries[terminalIndex];
+  if (terminal?.kind !== "assistant") return null;
+  const terminalText = terminal.text.trim();
+  const terminalLength = replyLength(terminalText);
+  if (!isThinReply(terminalText, terminalLength)) return null;
+
+  let housekeepingTools = 0;
+  let workItems = 0;
+  let linkedAnswer: string | null = null;
+  for (let index = terminalIndex - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind === "non-work" || isAsyncAssistantReply(entry)) continue;
+    if (toolMatches(entry, HOUSEKEEPING_TOOL_RE, onUnread)) {
+      housekeepingTools += 1;
+      if (housekeepingTools > MAX_HOUSEKEEPING_TOOLS) break;
+      continue;
+    }
+    if (entry.kind === "work") {
+      workItems += 1;
+      if (workItems > MAX_WORK_AFTER_LONG_ANSWER) break;
+      continue;
+    }
+    if (entry.kind !== "assistant") break;
+    const text = entry.text.trim();
+    if (text.length < MIN_ANSWER_LENGTH) continue;
+
+    const length = replyLength(text);
+    // A progress note can reach the answer threshold without ending the search.
+    if (entry.phase === undefined && isShortInterimNarration(text, length)) continue;
+
+    const eligible =
+      entry.phase === undefined &&
+      (workItems === 0 || length >= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) &&
+      length >= terminalLength * 1.5;
+    // A long link can make an acknowledgment look like an answer. Prefer the report
+    // before it, but keep a lone linked answer that would otherwise disappear.
+    if (length >= MIN_ANSWER_LENGTH || !isPlainReply(text)) {
+      return eligible ? entry.id : linkedAnswer;
+    }
+    if (eligible) linkedAnswer ??= entry.id;
+  }
+  return linkedAnswer;
 }
 
 /**
@@ -220,30 +283,7 @@ export function selectRetainedTurnFoldAssistantIds(
     }
   }
 
-  const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
-  const terminal = entries[terminalIndex];
-  if (terminal?.kind !== "assistant") return retained;
-  const terminalText = terminal.text.trim();
-  if (!isThinReply(terminalText)) return retained;
-  let housekeepingTools = 0;
-  let workItems = 0;
-  const reply = replyBefore(entries, terminalIndex, (skipped) => {
-    if (skipped.kind === "assistant") {
-      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
-    }
-    if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) {
-      housekeepingTools += 1;
-      return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
-    }
-    if (skipped.kind !== "work") return false;
-    workItems += 1;
-    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
-  });
-  if (reply === null || reply.phase !== undefined) return retained;
-  const text = reply.text.trim();
-  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
-  if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
-    retained.add(reply.id);
-  }
+  const answer = answerBeforeSignOff(entries, onUnread);
+  if (answer !== null) retained.add(answer);
   return retained;
 }

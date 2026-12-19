@@ -1189,6 +1189,22 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+/** Count text links by their labels. Keep code and images, including linked images, intact. */
+export function markdownLinkLabelTextLength(text: string): number {
+  if (!text.includes("](")) return text.length;
+  const links: Array<{ start: number; hidden: number }> = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, from, end, start, image) => {
+    // Inner links are visited first. An enclosing image or link around an image counts in full.
+    let hidden = image ? 0 : end - from + 2;
+    while ((links.at(-1)?.start ?? -1) > start) {
+      links.pop();
+      hidden = 0;
+    }
+    links.push({ start, hidden });
+  });
+  return links.reduce((length, link) => length - link.hidden, text.length);
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];

@@ -16484,7 +16484,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runAnchor,
           nodeAnchor,
           ord++,
-          "Watching PR now.",
+          `Watching [the PR](https://example.org/${"project/".repeat(50)}pull/42).`,
         );
         const anchoredSnap = yield* store.getThreadSnapshotWindow(anchorThread, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,

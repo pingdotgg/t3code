@@ -4,6 +4,7 @@ import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
 
@@ -17,7 +18,7 @@ describe("turnFoldReplies", () => {
         id: "context",
         text: "The pin icon is just the hover button on the highlighted row.",
       },
-      { kind: "reasoning" },
+      turnItemFoldReplyEntry({ type: "reasoning" }),
       { kind: "work", toolName: "AskUserQuestion" },
       { kind: "question-answer" },
       { kind: "work" },
@@ -42,7 +43,7 @@ describe("turnFoldReplies", () => {
 
     it("keeps the answer when only housekeeping separates them", () => {
       expect(retained(answer, watch)).toEqual(["answer"]);
-      expect(retained(answer, { kind: "reasoning" })).toEqual(["answer"]);
+      expect(retained(answer, turnItemFoldReplyEntry({ type: "reasoning" }))).toEqual(["answer"]);
       expect(
         retained(answer, watch, { kind: "assistant", id: "note", text: "The watch is on." }),
       ).toEqual(["answer"]);
@@ -63,13 +64,63 @@ describe("turnFoldReplies", () => {
         ),
       ).toEqual(["answer"]);
     });
+    it("keeps the answer across plain or linked progress notes and short sign-offs", () => {
+      const link = `[report](https://example.org/${"project/".repeat(50)}results)`;
+      const before = (text: string, earlier: TurnFoldReplyEntry = answer) => [
+        ...selectRetainedTurnFoldAssistantIds([
+          earlier,
+          watch,
+          { kind: "assistant", id: "final", text },
+        ]),
+      ];
+      expect(before(`Checks passed. See the ${link}.`)).toEqual(["answer"]);
+      expect(before(`!${link}`)).toEqual([]);
+      expect(before(`[![preview](image.png)](${"path/".repeat(60)}report)`)).toEqual([]);
+      expect(before("`" + link + "`")).toEqual([]);
+      const note = { ...answer, id: "note", text: `Checks passed. See the ${link}.` };
+      expect(retained(answer, note)).toEqual(["answer"]);
+      const summary = `${answer.text} See the ${link}.`;
+      expect(before(summary, note)).toEqual([]);
+      expect(before(summary, { ...answer, text: summary })).toEqual([]);
+      const question = {
+        ...answer,
+        text: `I checked the ${link}. Should I roll back the release?`,
+      };
+      expect(retained(question, watch)).toEqual(["answer"]);
+      expect(retained({ ...note, text: `I'm checking the ${link}.` })).toEqual([]);
+      expect(retained({ ...note, text: `## Findings\n\nChecks passed. See the ${link}.` })).toEqual(
+        ["note"],
+      );
+
+      const report = { ...answer, text: "The checks are complete. ".repeat(20) };
+      const edit = { kind: "work" } as const;
+      for (const reference of ["report", link]) {
+        const progress = {
+          ...note,
+          text: `I'm checking the pending test results against the ${reference} before I close out the run. The unit tests are complete and the browser checks are still waiting on the last background task.`,
+        };
+        expect(retained(report, progress)).toEqual(["answer"]);
+        expect(retained(report, edit, progress)).toEqual(["answer"]);
+        expect(retained(report, edit, progress, edit)).toEqual([]);
+        expect(retained(report, { ...progress, text: `${progress.text}\n\n## Findings` })).toEqual([
+          "note",
+        ]);
+      }
+    });
     it("keeps a long answer when one tool call separates them", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
       const edit = { kind: "work" } as const;
-      expect(retained(longAnswer, edit)).toEqual(["answer"]);
+      const notice = turnItemFoldReplyEntry({ type: "notification" });
+      const linked = (length: number) => ({
+        ...answer,
+        text: `[${"x".repeat(length)}](https://example.org/report)`,
+      });
+      expect(retained(longAnswer, edit, notice)).toEqual(["answer"]);
+      expect(retained(linked(399), edit)).toEqual([]);
+      expect(retained(linked(400), edit)).toEqual(["answer"]);
       // Server paging sees a long reply as this placeholder and must agree.
       expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
-      expect(retained(longAnswer, edit, edit)).toEqual([]);
+      expect(retained(longAnswer, edit, notice, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
     });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {

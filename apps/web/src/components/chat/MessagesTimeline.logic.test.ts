@@ -1598,6 +1598,9 @@ describe("v2 run and attempt history", () => {
         itemType: "notification",
       },
     };
+    const notice = { ...wake, entry: { ...wake.entry, runId } };
+    expect(rows([user, steer, answer, notice, final], "zen", running)).toContain("answer");
+    expect(rows([user, steer, wake, answer, final], "zen", running)).not.toContain("answer");
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
       "final",
