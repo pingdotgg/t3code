@@ -390,7 +390,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** Whether `destinationPath` is the root of a checkout with a remote for `remoteUrl`. */
   const isCheckoutOf = Effect.fn("SourceControlRepositoryService.isCheckoutOf")(
     function* (destinationPath: string, remoteUrl: string) {
       const run = (args: ReadonlyArray<string>) =>
