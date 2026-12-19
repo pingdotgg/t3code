@@ -12,13 +12,16 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
+  type OrchestratorMcpSendConflict,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
@@ -1250,20 +1253,45 @@ function threadDetail(
   };
 }
 
+type RunTurnLookupProjection = Pick<OrchestrationV2ThreadProjection, "providerTurns"> & {
+  readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
+};
+
+function runProviderTurn(
+  projection: RunTurnLookupProjection,
+  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+): OrchestrationV2ProviderTurn | undefined {
+  if (run === undefined || run.activeAttemptId === null) return undefined;
+  const direct = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  if (direct !== undefined) return direct;
+  const attemptTurnId = projection.attempts?.find(
+    (attempt) => attempt.id === run.activeAttemptId,
+  )?.providerTurnId;
+  if (attemptTurnId == null) return undefined;
+  return projection.providerTurns.find((turn) => turn.id === attemptTurnId);
+}
+
 function runExecutedModel(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnLookupProjection,
   run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
 ): string | null {
-  return run === undefined
-    ? null
-    : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
+  return runProviderTurn(projection, run)?.model ?? null;
+}
+
+function runExecutedOptions(
+  projection: RunTurnLookupProjection,
+  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const options = runProviderTurn(projection, run)?.executedOptions;
+  return options !== undefined && options.length > 0 ? options : undefined;
 }
 
 function threadRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnLookupProjection,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
+  const executedOptions = runExecutedOptions(projection, run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
@@ -1271,6 +1299,7 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     ...(executedModel === null ? {} : { executedModel }),
+    ...(executedOptions === undefined ? {} : { executedOptions }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -1855,6 +1884,7 @@ const make = Effect.gen(function* () {
       const target = yield* threadManagement
         .getProjectThreadRecords(input, [
           "runs",
+          "attempts",
           "providerTurns",
           "runtimeRequests",
           "contextTransfers",
@@ -1871,15 +1901,40 @@ const make = Effect.gen(function* () {
       }),
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
-    const { providerTurns } =
-      records.runs.length === 0
-        ? { providerTurns: [] }
+    const activeAttemptIds = records.runs.flatMap((run) => run.activeAttemptId ?? []);
+    const runTurns =
+      activeAttemptIds.length === 0
+        ? { attempts: [], providerTurns: [] }
         : yield* threadManagement
-            .getProjectThreadRecords(input, ["providerTurns"], {
-              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+            .getProjectThreadRecords(input, ["attempts", "providerTurns"], {
+              attemptIds: activeAttemptIds,
+              providerTurnAttemptIds: activeAttemptIds,
             })
             .pipe(Effect.mapError(threadManagementFailure));
-    const target = { ...records, providerTurns, contextTransfers: [] };
+    const knownTurnIds = new Set(runTurns.providerTurns.map((turn) => turn.id));
+    const missingTurnIds = [
+      ...new Set(
+        runTurns.attempts.flatMap((attempt) =>
+          attempt.providerTurnId !== null && !knownTurnIds.has(attempt.providerTurnId)
+            ? [attempt.providerTurnId]
+            : [],
+        ),
+      ),
+    ];
+    const steeredProviderTurns =
+      missingTurnIds.length === 0
+        ? []
+        : (yield* threadManagement
+            .getProjectThreadRecords(input, ["providerTurns"], {
+              providerTurnIds: missingTurnIds,
+            })
+            .pipe(Effect.mapError(threadManagementFailure))).providerTurns;
+    const target = {
+      ...records,
+      attempts: runTurns.attempts,
+      providerTurns: [...runTurns.providerTurns, ...steeredProviderTurns],
+      contextTransfers: [],
+    };
     return { parent, target, shell, runCount } as const;
   });
 
@@ -2205,6 +2260,7 @@ const make = Effect.gen(function* () {
         task.childThreadId,
         [
           "runs",
+          "attempts",
           "messages",
           "contextTransfers",
           "subagents",
@@ -2337,6 +2393,15 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const executedOptions =
+      runExecutedOptions(childControls, executionRun) ??
+      (executionRun !== undefined &&
+      childRun !== undefined &&
+      executionRun.id === childRun.id &&
+      task.executedOptions !== undefined &&
+      task.executedOptions.length > 0
+        ? task.executedOptions
+        : undefined);
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2352,6 +2417,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
+      ...(executedOptions === undefined ? {} : { executedOptions }),
       options: modelSelection.options ?? [],
       summary: derivedResult,
       resultContextTransferId,
@@ -2552,6 +2618,9 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      ...(task.executedOptions === undefined || task.executedOptions.length === 0
+        ? {}
+        : { executedOptions: task.executedOptions }),
       options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,
@@ -3324,6 +3393,7 @@ const make = Effect.gen(function* () {
           incrementalThreadRead: true,
           scheduledTasks: true,
           maxBatchThreads: 20,
+          atomicSteerOrStart: true,
         },
       };
     }),
@@ -4249,12 +4319,60 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
-      yield* assertSendableThread(target.thread, parent?.thread.id);
-
       const mode = input.mode ?? "auto";
+      const steerOrStartConflict = (
+        reason: OrchestratorMcpSendConflict["reason"],
+        message: string,
+      ) =>
+        new OrchestratorMcpFailure({
+          code: "send_conflict",
+          message,
+          conflict: {
+            reason,
+            activeRunId: null,
+            latestRunId: null,
+            ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+          },
+        });
+      const unauthorizedSteerOrStartMessage =
+        "Caller is not authorized to send to this thread; nothing was sent.";
+      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      yield* assertLiveCallerForOtherThread(scope, parent, target).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" &&
+          (error.code === "capability_denied" || error.code === "parent_not_active")
+            ? steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage)
+            : error,
+        ),
+      );
+      yield* assertTargetWithinLimits(limits, target.thread, scope.client).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" &&
+          (error.code === "runtime_mode_escalation_denied" ||
+            error.code === "interaction_mode_escalation_denied")
+            ? steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage)
+            : error,
+        ),
+      );
+      yield* Effect.suspend<void, OrchestratorMcpFailure, never>(() =>
+        assertSendableThread(target.thread, parent?.thread.id),
+      ).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" && error.code === "thread_not_sendable"
+            ? steerOrStartConflict("read_only_thread", error.message)
+            : error,
+        ),
+      );
+
+      if (
+        mode !== "steer_or_start" &&
+        (input.expectedRunId !== undefined || input.allowStartOnFinishedChild !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "`expectedRunId` and `allowStartOnFinishedChild` are only supported with `mode: 'steer_or_start'`.",
+        );
+      }
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -4279,23 +4397,67 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode,
+          ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+          ...(input.allowStartOnFinishedChild === undefined
+            ? {}
+            : { allowStartOnFinishedChild: input.allowStartOnFinishedChild }),
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
           creationSource: "mcp",
         })
         .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
-                ? failure("thread_not_sendable", error.message)
-                : failure(
-                    "orchestration_error",
-                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
-          ),
+          Effect.mapError((error) => {
+            if (isThreadManagementError(error)) {
+              if (
+                mode === "steer_or_start" &&
+                error._tag === "ThreadManagementThreadArchivedError"
+              ) {
+                return steerOrStartConflict(
+                  "thread_archived",
+                  threadManagementFailure(error).message,
+                );
+              }
+              return threadManagementFailure(error);
+            }
+            if (error._tag === "OrchestratorSteerOrStartConflictError") {
+              return new OrchestratorMcpFailure({
+                code: "send_conflict",
+                message: error.message,
+                conflict: {
+                  reason: error.reason,
+                  activeRunId: error.activeRunId,
+                  latestRunId: error.latestRunId,
+                  ...(error.expectedRunId === undefined
+                    ? {}
+                    : { expectedRunId: error.expectedRunId }),
+                  ...(error.pendingQuestionRequestIds === undefined
+                    ? {}
+                    : { pendingQuestionRequestIds: error.pendingQuestionRequestIds }),
+                },
+              });
+            }
+            if (
+              mode === "steer_or_start" &&
+              (error._tag === "OrchestratorThreadAboveModeLimitError" ||
+                error._tag === "OrchestratorRuntimeModeAboveCeilingError")
+            ) {
+              return steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage);
+            }
+            if (
+              mode === "steer_or_start" &&
+              error._tag === "OrchestratorSubagentThreadReadOnlyError"
+            ) {
+              return steerOrStartConflict("read_only_thread", error.message);
+            }
+            return error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+              error._tag === "OrchestratorSubagentThreadReadOnlyError"
+              ? failure("thread_not_sendable", error.message)
+              : failure(
+                  "orchestration_error",
+                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                );
+          }),
         );
       return {
         threadId: input.threadId,

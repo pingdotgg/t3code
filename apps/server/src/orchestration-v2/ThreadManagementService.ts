@@ -91,7 +91,7 @@ import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
-export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
+export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart" | "steer_or_start";
 
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
@@ -180,6 +180,8 @@ export interface ThreadManagementSendInput {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
+  readonly expectedRunId?: RunId;
+  readonly allowStartOnFinishedChild?: boolean;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
@@ -618,6 +620,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
+  readonly markSteerUndelivered: Orchestrator.OrchestratorV2["Service"]["markSteerUndelivered"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
@@ -977,31 +980,46 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
+    const isSteerOrStart = input.mode === "steer_or_start";
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
-      startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
+      !isSteerOrStart && startsNewTurn && (input.mode === "steer" || input.mode === "restart")
+        ? "queue"
+        : input.mode;
     const target =
-      mode === "queue"
-        ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
-            runStatuses: ["running"],
-            runningProviderTurnsOnly: true,
-          });
-    if (target.thread.archivedAt !== null) {
+      isSteerOrStart || mode === "queue"
+        ? {
+            ...(yield* getProjectThreadRecords(input, [])),
+            runs: [],
+            providerTurns: [],
+            runtimeRequests: [],
+          }
+        : {
+            ...(yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
+              runStatuses: ["running"],
+              runningProviderTurnsOnly: true,
+            })),
+            runtimeRequests: [],
+          };
+    const replaying = isSteerOrStart ? yield* hasReceipt(input.commandId) : false;
+    if (!replaying && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
     }
     const schemaProblem =
-      input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
+      isSteerOrStart || input.outputSchema === undefined
+        ? null
+        : outputRequestProblem(input.outputSchema, input);
     if (schemaProblem !== null) {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,
         problem: schemaProblem,
       });
     }
-    const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
+    const steerableRun =
+      mode === "queue" || isSteerOrStart ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
     const missingSteeringTarget = explicitSteer && steerableRun === undefined;
     // A command receipt outlives its target turn. Dispatch validates and replays it.
@@ -1016,7 +1034,15 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
+    if (isSteerOrStart) {
+      dispatchMode = {
+        type: "steer_or_start",
+        ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+        ...(input.allowStartOnFinishedChild === undefined
+          ? {}
+          : { allowStartOnFinishedChild: input.allowStartOnFinishedChild }),
+      };
+    } else if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
       dispatchMode = {
         type: mode === "restart" ? "restart_active" : "steer_active",
         targetRunId: steerableRun.id,
@@ -1031,16 +1057,19 @@ const make = Effect.gen(function* () {
     }
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
-    // A live steer, a receipt replay without a target turn and a compaction need no workspace.
-    if (
+    // A live steer, a receipt replay without a target turn, and a compaction need no workspace.
+    // mode: 'steer_or_start' never mutates the workspace before the locked orchestrator decision;
+    // when an idle start commits, ProviderTurnStartService restores a missing managed worktree.
+    const shouldRestoreWorktree =
+      !isSteerOrStart &&
       !missingSteeringTarget &&
       dispatchMode.type !== "steer_active" &&
       !isCompactionCommandMessage({
         role: "user",
         text: input.text,
         attachments: input.attachments,
-      })
-    ) {
+      });
+    if (shouldRestoreWorktree) {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(
@@ -2412,6 +2441,7 @@ const make = Effect.gen(function* () {
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+    markSteerUndelivered: orchestrator.markSteerUndelivered,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     streamStoredEvents: orchestrator.streamStoredEvents,

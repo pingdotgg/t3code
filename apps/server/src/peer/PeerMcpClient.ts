@@ -71,7 +71,11 @@ const ToolCallResponse = Schema.Struct({
 const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+    Schema.Struct({
+      code: OrchestratorMcpFailure.fields.code,
+      message: Schema.String,
+      conflict: OrchestratorMcpFailure.fields.conflict,
+    }),
   ),
 );
 
@@ -359,6 +363,9 @@ const make = Effect.gen(function* () {
             ? new OrchestratorMcpFailure({
                 code: refused.value.code,
                 message: refused.value.message,
+                ...(refused.value.conflict === undefined
+                  ? {}
+                  : { conflict: refused.value.conflict }),
               })
             : new OrchestratorMcpFailure({
                 code: "orchestration_error",

@@ -3,9 +3,11 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ProviderSetupError,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -79,10 +81,16 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  AntigravityProviderCapabilities,
+  antigravityModelOptions,
+  antigravityThinkingConfig,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+const ANTIGRAVITY_THOUGHT_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
 // Updates agy sends only once it works on a prompt, unlike session metadata.
 const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
   "user_message_chunk",
@@ -92,6 +100,39 @@ const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
   "tool_call_update",
   "plan",
 ]);
+
+export function antigravityExecutedOptions(input: {
+  readonly requestedModel: string;
+  readonly executedModel: string | undefined;
+  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+}): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const executedModel = input.executedModel?.trim();
+  if (!executedModel || executedModel === input.requestedModel) return undefined;
+  const listedModels = new Set(
+    antigravityModelOptions(input.configOptions).map((entry) => entry.value),
+  );
+  // A complete catalog model ID that happens to end in a thinking-level token is ambiguous.
+  if (listedModels.has(executedModel)) return undefined;
+  const separator = executedModel.lastIndexOf("-");
+  if (separator <= 0) return undefined;
+  const baseModel = executedModel.slice(0, separator);
+  const suffix = executedModel.slice(separator + 1);
+  if (!ANTIGRAVITY_THOUGHT_LEVELS.has(suffix)) return undefined;
+  if (listedModels.size > 0 ? !listedModels.has(baseModel) : baseModel !== input.requestedModel) {
+    return undefined;
+  }
+  const thoughtOption =
+    antigravityThinkingConfig(input.configOptions) ??
+    input.configOptions.find((option) => option.type === "select" && option.id === "thought_level");
+  if (thoughtOption?.type !== "select") return undefined;
+  const validChoices = new Set(
+    thoughtOption.options.flatMap((entry) =>
+      "options" in entry ? entry.options.map((choice) => choice.value) : [entry.value],
+    ),
+  );
+  if (!validChoices.has(suffix)) return undefined;
+  return [{ id: thoughtOption.id, value: suffix }];
+}
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -197,6 +238,7 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const cancelledBeforePromptSessions = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -211,6 +253,7 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      let activeSessionId: string | undefined = input.resumeSessionId;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -275,6 +318,9 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
+          if (activeSessionId !== undefined) {
+            cancelledBeforePromptSessions.delete(activeSessionId);
+          }
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
             return yield* prompt(payload, promptOptions);
@@ -328,7 +374,12 @@ export function makeAntigravityAcpAdapterFlavor(
               return sending;
             }),
           );
-          if (sending === undefined) return { stopReason: "cancelled" as const };
+          if (sending === undefined) {
+            if (activeSessionId !== undefined) {
+              cancelledBeforePromptSessions.add(activeSessionId);
+            }
+            return { stopReason: "cancelled" as const };
+          }
           return yield* Fiber.join(sending);
         }),
         cancel: Effect.suspend(() => {
@@ -380,14 +431,16 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
-          Effect.tap(
-            (started) =>
+          Effect.tap((started) => {
+            activeSessionId = started.sessionId;
+            return (
               options.onSessionStarted?.(started, input.cwd, {
                 resumed:
                   input.resumeSessionId !== undefined &&
                   started.sessionId === input.resumeSessionId,
-              }) ?? Effect.void,
-          ),
+              }) ?? Effect.void
+            );
+          }),
         ),
       } satisfies typeof runtime;
     },
@@ -555,6 +608,10 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
+          executedOptions: (input) =>
+            cancelledBeforePromptSessions.delete(input.sessionId)
+              ? Effect.undefined
+              : Effect.succeed(antigravityExecutedOptions(input)),
         }),
   };
 }

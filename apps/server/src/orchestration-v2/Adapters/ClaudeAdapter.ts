@@ -120,6 +120,7 @@ import {
 import {
   type AgentFeedbackMode,
   type ChatAttachment,
+  type ProviderOptionSelection,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   TrimmedNonEmptyString,
@@ -5920,6 +5921,21 @@ interface ActiveClaudeTurnContext {
   heldResult: SDKResultMessage | undefined;
   // Claude can run another model than requested, such as when an organization disallows it.
   executedModel: string | undefined;
+  executedEffort: string | undefined;
+  executedFastMode: boolean | undefined;
+}
+
+function claudeExecutedOptions(
+  context: Pick<ActiveClaudeTurnContext, "executedEffort" | "executedFastMode">,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const options: Array<ProviderOptionSelection> = [];
+  if (context.executedEffort !== undefined) {
+    options.push({ id: "effort", value: context.executedEffort });
+  }
+  if (context.executedFastMode !== undefined) {
+    options.push({ id: "fastMode", value: context.executedFastMode });
+  }
+  return options.length > 0 ? options : undefined;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -7719,6 +7735,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt: null,
               tokenUsage,
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
+              ...(() => {
+                const executedOptions = claudeExecutedOptions(context);
+                return executedOptions === undefined ? {} : { executedOptions };
+              })(),
             },
           });
         });
@@ -8518,6 +8538,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ...(input.context.executedModel === undefined
             ? {}
             : { model: input.context.executedModel }),
+          ...(() => {
+            const executedOptions = claudeExecutedOptions(input.context);
+            return executedOptions === undefined ? {} : { executedOptions };
+          })(),
         });
 
         const buildToolCallArtifacts = (input: {
@@ -13005,6 +13029,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          if (message.type === "system" && message.subtype === "init") {
+            const reportedEffort = typeof message.effort === "string" ? message.effort.trim() : "";
+            context.executedEffort = reportedEffort.length > 0 ? reportedEffort : undefined;
+            context.executedFastMode =
+              message.fast_mode_state === undefined ? undefined : message.fast_mode_state === "on";
+          }
+
           if (message.type === "assistant" && input.replayed !== true) {
             if (message.parent_tool_use_id === null) {
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
@@ -14062,6 +14093,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (message.type === "result") {
+            if ("fast_mode_state" in message && message.fast_mode_state !== undefined) {
+              context.executedFastMode = message.fast_mode_state === "on";
+            }
             if (context === (yield* Ref.get(activeTurn))) {
               yield* reportMcpStartupFailures(liveQuery, context);
             }
@@ -15221,17 +15255,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(selection)),
             ),
             Effect.tapError(() =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 live.selection = { ...live.selection, queryIdentity: "" };
                 autoCompactThresholds.delete(live.nativeThreadId);
+                const turn = yield* Ref.get(activeTurn);
+                if (turn !== null) {
+                  turn.executedEffort = undefined;
+                  turn.executedFastMode = undefined;
+                }
               }),
             ),
           );
           live.selection = selection;
           autoCompactThresholds.delete(live.nativeThreadId);
-          // The running turn reads the new model's point on its next usage.
+          // The running turn reads the new model's point on its next usage; earlier init options
+          // no longer reflect the live selection after a mid-turn change.
           const turn = yield* Ref.get(activeTurn);
-          if (turn !== null) autoCompactThresholdReads.delete(turn);
+          if (turn !== null) {
+            autoCompactThresholdReads.delete(turn);
+            turn.executedEffort = undefined;
+            turn.executedFastMode = undefined;
+          }
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -16127,6 +16171,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               unresolvedToolUseBatches: new Map(),
               heldResult: undefined,
               executedModel: undefined,
+              executedEffort: undefined,
+              executedFastMode: undefined,
             };
             if (
               !(yield* backgroundCompactionEnabled) ||

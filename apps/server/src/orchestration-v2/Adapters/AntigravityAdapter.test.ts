@@ -76,6 +76,7 @@ import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
   type AntigravityAdapterRuntimeInput,
+  antigravityExecutedOptions,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -3870,6 +3871,82 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it("extracts verified thought_level from Antigravity executedModel without fabricating unverified options", () => {
+    const withThoughtLevel: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "xhigh",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "Extra High" },
+        ],
+      },
+    ];
+    const withCatalogAndThought: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "gemini-4-neon",
+        options: [
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-3.5-flash-medium", name: "Gemini 3.5 Flash Medium" },
+        ],
+      },
+      ...withThoughtLevel,
+    ];
+    assert.deepEqual(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "gemini-4-neon-high",
+        configOptions: withCatalogAndThought,
+      }),
+      [{ id: "thought_level", value: "high" }],
+    );
+    // Reject a complete catalog model ID that happens to end in a thinking-level token.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "gemini-3.5-flash-medium",
+        configOptions: withCatalogAndThought,
+      }),
+      undefined,
+    );
+    // Reject an unknown rerouted model whose base is not in the session's model catalog.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "unknown-rerouted-medium",
+        configOptions: withCatalogAndThought,
+      }),
+      undefined,
+    );
+    // Do not fabricate thought_level when the model slug itself already ends in -medium or has no option.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-3.5-flash-medium",
+        executedModel: "gemini-3.5-flash-medium",
+        configOptions: [],
+      }),
+      undefined,
+    );
+    // Do not fall back to configOption.currentValue when executedModel was not reported.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: undefined,
+        configOptions: withCatalogAndThought,
+      }),
+      undefined,
+    );
+  });
 });
 
 describe("AntigravityAdapter forwarded child tool calls", () => {

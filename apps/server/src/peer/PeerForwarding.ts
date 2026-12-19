@@ -6,6 +6,7 @@ import {
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
+  type OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
@@ -103,6 +104,16 @@ const BEFORE_POSITION_REFUSAL =
   /^Invalid parameters for tool 't3_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
 const refusesBeforePosition = (failure: { readonly code: string; readonly message: string }) =>
   failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
+
+// Older peers reject mode:'steer_or_start' or its parameters during parameter validation.
+const refusesSteerOrStart = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" &&
+  failure.message.startsWith("Invalid parameters for tool 't3_thread_send':") &&
+  (failure.message.includes('"mode"') ||
+    failure.message.includes("at `mode`") ||
+    failure.message.includes("steer_or_start") ||
+    failure.message.includes("expectedRunId") ||
+    failure.message.includes("allowStartOnFinishedChild"));
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
 const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
@@ -290,7 +301,20 @@ const make = Effect.gen(function* () {
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined
-        ? forwardTool(params)
+        ? tool.name === "t3_thread_send" &&
+          (params as OrchestratorMcpThreadSendInput).mode === "steer_or_start"
+          ? forwardTool(params).pipe(
+              Effect.catchIf(refusesSteerOrStart, () =>
+                Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message:
+                      'This linked environment does not support mode "steer_or_start" on t3_thread_send (check orchestrator_capabilities features.atomicSteerOrStart). Nothing was sent; update the peer or choose an explicit supported mode.',
+                  }),
+                ),
+              ),
+            )
+          : forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
     return Effect.andThen(requireEnabled, forwarded);
   };

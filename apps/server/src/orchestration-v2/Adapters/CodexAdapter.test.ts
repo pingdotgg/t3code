@@ -961,7 +961,134 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .providerTurns()
         .findLast((providerTurn) => providerTurn.status === "completed");
       assert.equal(completed?.model, CODEX_TEST_MODEL_SELECTION.model);
+      assert.equal(completed?.executedOptions, undefined);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "records executedOptions from thread/settings/updated and omits stale options after model/rerouted",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "model-switch-label",
+        });
+        yield* controller.emitNotification("thread/settings/updated", {
+          threadId: nativeThreadId(),
+          threadSettings: {
+            model: "gpt-6.3-astra",
+            effort: "high",
+            serviceTier: "priority",
+            modelProvider: "openai",
+            cwd: "/workspace",
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            collaborationMode: { mode: "default", settings: { model: "gpt-6.3-astra" } },
+            sandboxPolicy: { type: "dangerFullAccess" },
+          },
+        });
+        yield* thread.turn("First turn.");
+        const firstCompleted = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(firstCompleted?.model, "gpt-6.3-astra");
+        assert.deepEqual(firstCompleted?.executedOptions, [
+          { id: "reasoningEffort", value: "high" },
+          { id: "serviceTier", value: "priority" },
+        ]);
+
+        // After model/rerouted without fresh thread/settings/updated, stale options are omitted.
+        yield* controller.emitNotification("model/rerouted", {
+          threadId: nativeThreadId(),
+          turnId: "rerouted-turn",
+          fromModel: "gpt-6.3-astra",
+          toModel: "gpt-6-luna",
+          reason: "highRiskCyberActivity",
+        });
+        yield* thread.turn("Second turn.");
+        const secondCompleted = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(secondCompleted?.executedOptions, undefined);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "clears verified executedOptions on metadata-only resume and suppresses options on a rerouted turn even after settings updates",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "codex-options-provenance",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) =>
+              method === "thread/resume"
+                ? Effect.succeed({
+                    thread: {
+                      id: (params as { readonly threadId: string }).threadId,
+                      updatedAt: 1_782_622_450,
+                    },
+                  })
+                : fallback(),
+            onTurnStart: ({ threadId, turnId, controller: ctrl }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-2") {
+                  yield* ctrl.emitNotification("model/rerouted", {
+                    threadId,
+                    turnId,
+                    fromModel: "gpt-6.3-astra",
+                    toModel: "gpt-6-luna",
+                    reason: "highRiskCyberActivity",
+                  });
+                  // A later thread/settings/updated before completion must not attach unrelated
+                  // options onto this already-rerouted turn.
+                  yield* ctrl.emitNotification("thread/settings/updated", {
+                    threadId,
+                    threadSettings: {
+                      model: "gpt-6.3-astra",
+                      effort: "low",
+                      serviceTier: "fast",
+                      modelProvider: "openai",
+                      cwd: "/workspace",
+                      approvalPolicy: "never",
+                      approvalsReviewer: "user",
+                      collaborationMode: { mode: "default", settings: { model: "gpt-6.3-astra" } },
+                      sandboxPolicy: { type: "dangerFullAccess" },
+                    },
+                  });
+                }
+                yield* ctrl.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* controller.emitNotification("thread/settings/updated", {
+          threadId: nativeThreadId(),
+          threadSettings: {
+            model: "gpt-6.3-astra",
+            effort: "high",
+            serviceTier: null,
+            modelProvider: "openai",
+            cwd: "/workspace",
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            collaborationMode: { mode: "default", settings: { model: "gpt-6.3-astra" } },
+            sandboxPolicy: { type: "dangerFullAccess" },
+          },
+        });
+        // Metadata-only resume omits model/effort, so prior options must be cleared.
+        yield* thread.resume();
+        yield* thread.turn("Turn after metadata-only resume.");
+        const afterResume = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(afterResume?.executedOptions, undefined);
+
+        // Turn 2 is rerouted, then receives thread/settings/updated before completing.
+        yield* thread.turn("Rerouted turn.");
+        const rerouted = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(rerouted?.model, "gpt-6-luna");
+        assert.equal(rerouted?.executedOptions, undefined);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
@@ -2199,6 +2326,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           cachedInputTokens: 2,
           outputTokens: 5,
           reasoningTokens: 1,
+          models: ["gpt-5.4"],
         });
         assert.isEmpty(assistantMessages(harness));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
