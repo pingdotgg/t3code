@@ -185,6 +185,7 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
       "run-setup-script",
       "create-thread",
       "update-thread",
+      "verify-thread",
       "dispatch-message",
       "release-run",
       "fail-run",
@@ -1720,9 +1721,9 @@ const make = Effect.gen(function* () {
           .threadId ?? candidateThreadId;
       const committedThread = yield* threads
         .getThreadShell(threadId)
-        .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
+        .pipe(Effect.mapError(mapError(input, "verify-thread", threadId)));
       if (committedThread?.projectId !== input.projectId) {
-        return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+        return yield* mapError(input, "verify-thread", threadId)("Project identity changed.");
       }
       let runId: RunId | null = null;
       let messageSequence: number | undefined;
