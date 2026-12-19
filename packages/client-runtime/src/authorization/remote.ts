@@ -230,7 +230,6 @@ export const issueRemoteWebSocketTicket = Effect.fn(
       environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
       input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
       // Bearer tickets are stateless and short-lived, so an unused duplicate is harmless.
-      // DPoP tickets are not hedged: the server rejects a replayed proof.
       hedgeIdempotentRequest(
         use === undefined
           ? client.webSocketTicket({ headers })
@@ -245,7 +244,8 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 )(function* <E = never>(input: {
   readonly httpBaseUrl: string;
   readonly accessToken: string;
-  readonly dpopProof: string;
+  /** Signs a fresh proof for each attempt: the server rejects a replayed one. */
+  readonly dpopProof: Effect.Effect<string, E>;
   readonly use?: AuthWebSocketTicketUse;
   /** Proof for the bare path, used only when the server lacks the `/:use` route. */
   readonly fallbackProof?: Effect.Effect<string, E>;
@@ -253,23 +253,28 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
-  return yield* issueWebSocketTicketWithFallback(
-    input.use,
-    (use) =>
-      Effect.gen(function* () {
-        // The proof names the path it signs, so the fallback request needs its own.
-        const dpopProof =
-          use === input.use || fallbackProof === undefined ? input.dpopProof : yield* fallbackProof;
-        const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
-        return yield* executeEnvironmentHttpRequest(
-          environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-          input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-          use === undefined
-            ? client.webSocketTicket({ headers })
-            : client.webSocketTicketFor({ headers, params: { use } }),
-        );
-      }),
-    fallbackProof !== undefined,
+  // Each hedged attempt runs the whole exchange, so its own 404 can fall back to the bare path.
+  return yield* hedgeIdempotentRequest(
+    issueWebSocketTicketWithFallback(
+      input.use,
+      (use) =>
+        Effect.gen(function* () {
+          // The proof names the path it signs, so the fallback request needs its own.
+          // Signed outside the request wrapper so a signer failure is not mapped to a fetch error.
+          const dpopProof = yield* use === input.use || fallbackProof === undefined
+            ? input.dpopProof
+            : fallbackProof;
+          const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+          return yield* executeEnvironmentHttpRequest(
+            environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+            input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+            use === undefined
+              ? client.webSocketTicket({ headers })
+              : client.webSocketTicketFor({ headers, params: { use } }),
+          );
+        }),
+      fallbackProof !== undefined,
+    ),
   );
 });
 
@@ -350,15 +355,16 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   readonly connectionMethod?: ClientConnectionMethod;
   readonly timeoutMs?: number;
 }) {
-  const ticketProof = yield* input.createProof({
-    method: "POST",
-    url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
-    accessToken: input.accessToken,
-  });
   const issued = yield* issueRemoteDpopWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     accessToken: input.accessToken,
-    dpopProof: ticketProof,
+    dpopProof: Effect.suspend(() =>
+      input.createProof({
+        method: "POST",
+        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
+        accessToken: input.accessToken,
+      }),
+    ),
     use: "rpc",
     fallbackProof: Effect.suspend(() =>
       input.createProof({
