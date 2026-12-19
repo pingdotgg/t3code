@@ -1,7 +1,7 @@
 import { ProjectId, SourceControlProviderKind, type RepositoryIdentity } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
+import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 describe("pullRequestSyncKey", () => {
   const reference = { projectId: ProjectId.make("project"), repository: "web", number: 7 };
@@ -39,5 +39,42 @@ describe("pullRequestSyncKey", () => {
     expect(
       pullRequestSyncKey({ ...reference, host: "otherorg.visualstudio.com" }, modern),
     ).toBeNull();
+  });
+});
+
+describe("ownPullRequestRepositories", () => {
+  const azureIdentity = (canonicalKey: string, originCanonicalKey: string): RepositoryIdentity => ({
+    canonicalKey,
+    locator: { source: "git-remote", remoteName: "upstream", remoteUrl: `https://${canonicalKey}` },
+    displayName: canonicalKey.split("/").slice(1).join("/"),
+    provider: SourceControlProviderKind.make("azure-devops"),
+    origin: { canonicalKey: originCanonicalKey, remoteUrl: `https://${originCanonicalKey}` },
+  });
+  const keysOf = (identity: RepositoryIdentity) =>
+    ownPullRequestRepositories(identity).map(
+      ({ key, locator }) => `${locator.remoteName} ${key.host}/${key.repository}`,
+    );
+
+  it("matches an Azure DevOps origin fork across the two cloud hosts", () => {
+    const own = [
+      "upstream dev.azure.com/acme/proj/_git/web",
+      "origin dev.azure.com/acme/proj/_git/fork",
+    ];
+    expect(
+      keysOf(
+        azureIdentity("dev.azure.com/acme/proj/_git/web", "acme.visualstudio.com/proj/_git/fork"),
+      ),
+    ).toEqual(own);
+    expect(
+      keysOf(
+        azureIdentity("acme.visualstudio.com/proj/_git/web", "dev.azure.com/acme/proj/_git/fork"),
+      ),
+    ).toEqual(own);
+    // One repository spelled on both hosts is not its own fork.
+    expect(
+      keysOf(
+        azureIdentity("dev.azure.com/acme/proj/_git/web", "acme.visualstudio.com/proj/_git/web"),
+      ),
+    ).toEqual([own[0]]);
   });
 });

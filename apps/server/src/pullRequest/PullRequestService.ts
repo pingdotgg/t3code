@@ -114,6 +114,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import { ownPullRequestRepositories } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -1389,12 +1390,37 @@ const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        const match = supported.find(
-          (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
-            (host === undefined || host === candidate.host),
-        );
+        const named = (candidate: Pick<SupportedProject, "repository" | "host">) =>
+          candidate.repository.toLowerCase() === repository.toLowerCase() &&
+          (host === undefined || host === candidate.host);
+        const match = supported.find(named);
         if (match !== undefined) return Effect.succeed(match);
+        // A keyed host has no same-host fallback below. The fork a checkout's `origin` remote
+        // names is read from that checkout, whose host tools take their scope from `origin`.
+        const originForks = supported.flatMap((candidate) => {
+          const keyOf = candidate.api.repositoryKey;
+          if (keyOf === undefined) return [];
+          return ownPullRequestRepositories(candidate.project.repositoryIdentity)
+            .slice(1)
+            .flatMap(({ key, identity }) => {
+              const forkRepository = sourceControlDefinitions.repositorySelector(identity);
+              if (forkRepository === null) return [];
+              const forkHost = sourceControlDefinitions.changeRequestHost(identity, candidate.kind);
+              const remote = keyOf({ canonicalKey: identity.canonicalKey });
+              return [
+                {
+                  ...candidate,
+                  cursorKey: listCursorKey(forkHost, remote),
+                  repository: forkRepository,
+                  host: forkHost,
+                  remote,
+                  repositoryKey: `${key.host}/${key.repository}`,
+                },
+              ];
+            });
+        });
+        const namedFork = originForks.find(named);
+        if (namedFork !== undefined) return withCredentialScope(namedFork);
         if (host === undefined) {
           if (own === undefined) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
@@ -1416,11 +1442,18 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.flatMap(({ supported }) => {
             const onHost = supported.filter((candidate) => candidate.host === host);
+            const checkout = supported.find(
+              (candidate) =>
+                candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
+            );
+            const originFork = originForks.find(
+              (candidate) => candidate.repositoryKey === repositoryKey,
+            );
+            if (checkout === undefined && originFork !== undefined) {
+              return withCredentialScope(originFork);
+            }
             const route =
-              supported.find(
-                (candidate) =>
-                  candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
-              ) ??
+              checkout ??
               onHost.find(
                 (candidate) =>
                   candidate.repositoryKey === null &&
