@@ -300,16 +300,12 @@ export function pullRequestCheckStatusLabel(
     : resolve(checkStatusPresentation(check).label);
 }
 
-export function PullRequestCheckStatusIcon({
-  status,
-  waiting,
-  className,
-}: Pick<PullRequestCheck, "status" | "waiting"> & { className?: string }) {
-  const presentation = checkStatusPresentation({ status, waiting });
+export function PullRequestCheckStatusIcon(check: Pick<PullRequestCheck, "status" | "waiting">) {
+  const presentation = checkStatusPresentation(check);
   return (
     <presentation.Icon
       aria-hidden
-      className={cn("size-3.5 shrink-0", presentation.toneClassName, className)}
+      className={cn("size-3.5 shrink-0", presentation.toneClassName)}
     />
   );
 }

@@ -179,7 +179,6 @@ export function PullRequestChecksPopover({
       : variant === "summary"
         ? summary
         : null;
-  const iconClassName = label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0";
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -219,19 +218,19 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {checksState === "pending" &&
+        {variant === "summary" &&
+        checksState === "pending" &&
         !stale &&
         checks !== undefined &&
         !checks.some((check) => check.status === "action-required") ? (
-          <PullRequestCheckStatusIcon
-            status="pending"
-            waiting={areChecksOnlyWaiting(checks)}
-            className={iconClassName}
-          />
+          <PullRequestCheckStatusIcon status="pending" waiting={areChecksOnlyWaiting(checks)} />
         ) : (
           <presentation.Icon
             aria-hidden
-            className={cn(iconClassName, presentation.toneClassName)}
+            className={cn(
+              label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
+              presentation.toneClassName,
+            )}
           />
         )}
         {label !== undefined && variant === "icon" ? (
