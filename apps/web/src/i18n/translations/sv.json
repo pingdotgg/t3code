@@ -23392,6 +23392,8 @@
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "eaf3beb8101eccd9": "Inget valt",
+  "f5738dd4762a44ce": "Visa text med jämnt flöde",
+  "a1e82d802ace399e": "Visa texten efter hand som den kommer, även mitt i ett stycke eller kodblock.",
   "6a1d62b29c4562f0": "Labs-funktioner är inte stabila",
   "d35a2f7b216acf35": "Allt i Labs är fortfarande under utveckling. Funktionerna här kan ändras, sluta fungera eller försvinna i vilken uppdatering som helst, och vissa påverkar dina trådar och datorer.",
   "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",

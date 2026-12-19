@@ -175,6 +175,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useThreadShell } from "../../state/entities";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -499,8 +500,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const m = useMessages();
+  const configAtom = serverEnvironment.configValueAtom(activeThreadEnvironmentId);
   const windowsHost = useAtomValue(
-    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    configAtom,
     (config) => config?.environment.platform.os === "windows",
   );
   const gt = useGT();
@@ -574,6 +576,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
+  const projectId = useThreadShell(citationThreadRef)?.source.projectId;
+  const responseMode = useAtomValue(
+    configAtom,
+    (config) =>
+      (projectId
+        ? config?.settings.projectSettingsOverrides[projectId]?.responseStreamingMode
+        : undefined) ?? config?.settings.responseStreamingMode,
+  );
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
@@ -1517,6 +1527,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     resolvedTheme,
     workspaceRoot,
     windowsHost,
+    smoothResponses: !prefersReducedMotion && responseMode === "smooth",
     skills,
     runs,
     activeThreadEnvironmentId,
