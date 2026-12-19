@@ -531,6 +531,17 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    ["a_test.cc:3: Failure", "a_test.cc:3"],
+    ["c_test.cpp:2", "c_test.cpp:2"],
+    ["d_test.cpp:3:", "d_test.cpp:3"],
+    ["bad.c:3: error: ';' expected (got \"return\")", "bad.c:3"],
+  ])("opens the C or C++ source of the test or tcc failure %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
@@ -585,6 +596,15 @@ describe("extractTerminalLinks", () => {
   ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
+    ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
   });
 
