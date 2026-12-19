@@ -229,8 +229,9 @@ function elevenLabsAudioBody(
   for (const term of speechRecognitionWords(
     options.speechHints,
     options.speechCustomWords.map(({ term }) => term),
+    (term) => term.length <= 50 && term.split(/\s+/).length <= 5,
   )) {
-    if (term.length <= 50 && term.split(/\s+/).length <= 5) form.append("keyterms", term);
+    form.append("keyterms", term);
   }
   form.set("tag_audio_events", "false");
   form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
@@ -249,8 +250,8 @@ function audioBody(
   for (const term of speechRecognitionWords(
     options.speechHints,
     options.speechCustomWords.map(({ term }) => term),
+    provider === "openai" ? (term) => !/[<>\r\n]/.test(term) : undefined,
   )) {
-    if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
     form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
   }
   if (provider === "xai") {

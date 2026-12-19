@@ -29,16 +29,26 @@ const makeUploadFixture = (
   const lookups: Array<string> = [];
   const signedUrls: Array<string> = [];
   const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
-  const credential = (host: string) =>
-    Effect.sync(() => ({
-      host,
-      token: Redacted.make(state.account),
-      fingerprint: state.account,
-      source: "gh" as const,
-    }));
+  /** The repositories credential lookups and renders were scoped to. */
+  const credentialScopes: Array<string | null | undefined> = [];
+  const renderScopes: Array<string | null> = [];
+  const credential = (host: string, repository?: string | null) =>
+    Effect.sync(
+      () => (
+        credentialScopes.push(repository),
+        {
+          host,
+          token: Redacted.make(state.account),
+          fingerprint: state.account,
+          source: "gh" as const,
+        }
+      ),
+    );
   const layer = Layer.mergeAll(
     Layer.mock(GitHubCredentials.GitHubCredentials)({ get: credential }),
     Layer.mock(GitHubRest.GitHubRest)({
+      withRepositoryAccount: (input, effect) =>
+        Effect.sync(() => renderScopes.push(input.repository)).pipe(Effect.andThen(effect)),
       rest: (input) => {
         if (input.path !== "markdown") {
           lookups.push(input.path);
@@ -110,7 +120,16 @@ const makeUploadFixture = (
       ),
     ),
   );
-  return { layer, state, rendered, lookups, signedUrls, requests };
+  return {
+    layer,
+    state,
+    rendered,
+    lookups,
+    signedUrls,
+    requests,
+    credentialScopes,
+    renderScopes,
+  };
 };
 
 describe("GitHubMediaFetch", () => {
@@ -237,6 +256,9 @@ describe("GitHubMediaFetch", () => {
           { url: fixture.signedUrls[0] },
           { url: fixture.signedUrls[0], range: "bytes=2-5" },
         ]);
+        // Every credential lookup and the render run as the pull request repository's account.
+        expect(new Set(fixture.credentialScopes)).toEqual(new Set([PR_REPOSITORY]));
+        expect(fixture.renderScopes).toEqual([PR_REPOSITORY]);
       }).pipe(Effect.provide(fixture.layer));
     },
   );
@@ -255,6 +277,8 @@ describe("GitHubMediaFetch", () => {
         expect(fixture.rendered).toHaveLength(2);
         // The repository's visibility outlives a signed URL.
         expect(fixture.lookups).toEqual([`repos/${PR_REPOSITORY}`]);
+        // The visibility lookup runs as the repository's account, like both renders.
+        expect(fixture.renderScopes).toEqual([PR_REPOSITORY, PR_REPOSITORY, PR_REPOSITORY]);
 
         // It is not another account's to reuse: one that cannot read the repository renders nothing.
         fixture.state.account = "account-b";
