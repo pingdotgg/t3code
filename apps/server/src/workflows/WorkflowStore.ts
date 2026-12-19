@@ -95,6 +95,7 @@ export interface StepRow {
   readonly thread_id: string | null;
   readonly environment_id: string | null;
   readonly result_json: string | null;
+  readonly result_completeness: "complete" | "truncated" | "unknown";
   readonly said: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
@@ -206,9 +207,9 @@ type WorkflowMilestoneNews = WorkflowMilestone extends infer Event
 // A wake is one write away from its claim. A claim this old without its run moving had none.
 const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
-// Enough to read what a step said; the page that shows it is not a place for a whole report.
-const STEP_RESULT_KEPT = 8_000;
-const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
+// Enough to read what an agent said in closing; the page that shows it is not a place for a whole report.
+const STEP_SAID_KEPT = 8_000;
+const stepSaidCut = (text: string) => `${cutGraphemes(text, STEP_SAID_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
@@ -449,7 +450,7 @@ export class WorkflowStore extends Context.Service<
     readonly progress: (
       runIds: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyMap<string, WorkflowRunProgress>>;
-    /** Keep what a step produced for a person to read. A large value is kept as its start. */
+    /** Keep what a step produced for detail readback, plus an agent's bounded closing reply. */
     readonly stepResult: (
       runId: string,
       name: string,
@@ -1621,12 +1622,12 @@ export const make = Effect.gen(function* () {
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
       const full = jsonText(value);
-      const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
       const words = said?.trim() ?? "";
       const keptSaid =
-        words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);
+        words === "" ? null : words.length <= STEP_SAID_KEPT ? words : stepSaidCut(words);
       yield* sql`
-        UPDATE workflow_steps SET result_json = ${kept}, said = ${keptSaid}
+        UPDATE workflow_steps
+        SET result_json = ${full}, result_completeness = 'complete', said = ${keptSaid}
         WHERE run_id = ${runId} AND name = ${name}
       `.pipe(Effect.orDie);
     }),
@@ -1914,7 +1915,7 @@ export const make = Effect.gen(function* () {
       return yield* sql<StepRow>`
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
-               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
+               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.result_completeness, s.said,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

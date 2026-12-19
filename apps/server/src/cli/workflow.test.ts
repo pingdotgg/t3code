@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { WorkflowRun } from "@t3tools/contracts";
+import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -68,7 +68,12 @@ const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
-    return { error, calls, errors: yield* TestConsole.errorLines };
+    return {
+      error,
+      calls,
+      logs: yield* TestConsole.logLines,
+      errors: yield* TestConsole.errorLines,
+    };
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
@@ -133,4 +138,68 @@ it.effect("list pages with --limit and --before, and says on stderr when more ru
     assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
     assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
   }),
+);
+
+it.effect(
+  "show --json preserves structured step results past 8,000 chars and resultCompleteness",
+  () =>
+    Effect.gen(function* () {
+      const bigObject = { payload: "x".repeat(8_001 - '{"payload":""}'.length) };
+      const steps: ReadonlyArray<WorkflowStep> = [
+        {
+          name: "build",
+          kind: "step",
+          status: "completed",
+          attempts: 1,
+          detail: null,
+          threadId: null,
+          environmentId: null,
+          result: bigObject,
+          said: null,
+          startedAt: "2026-11-20T00:00:00.000Z",
+          endedAt: "2026-11-20T00:00:01.000Z",
+        },
+        {
+          name: "legacy",
+          kind: "step",
+          status: "completed",
+          attempts: 1,
+          detail: null,
+          threadId: null,
+          environmentId: null,
+          result: '{"old":"clipped…',
+          resultCompleteness: "truncated",
+          said: null,
+          startedAt: "2026-11-20T00:00:01.000Z",
+          endedAt: "2026-11-20T00:00:02.000Z",
+        },
+        {
+          name: "legacy-ambiguous",
+          kind: "step",
+          status: "completed",
+          attempts: 1,
+          detail: null,
+          threadId: null,
+          environmentId: null,
+          result: '{"k":"ambiguous…',
+          resultCompleteness: "unknown",
+          said: null,
+          startedAt: "2026-11-20T00:00:02.000Z",
+          endedAt: "2026-11-20T00:00:03.000Z",
+        },
+      ];
+      const shown = yield* runCli(["show", "run-1", "--json"], () =>
+        Effect.succeed({ structuredContent: { run: makeRun("completed"), steps } }),
+      );
+      assert.isUndefined(shown.error);
+      const parsed = JSON.parse(String(shown.logs.at(-1))) as {
+        readonly steps: ReadonlyArray<WorkflowStep>;
+      };
+      assert.deepStrictEqual(parsed.steps[0]?.result, bigObject);
+      assert.isUndefined(parsed.steps[0]?.resultCompleteness);
+      assert.strictEqual(parsed.steps[1]?.result, '{"old":"clipped…');
+      assert.strictEqual(parsed.steps[1]?.resultCompleteness, "truncated");
+      assert.strictEqual(parsed.steps[2]?.result, '{"k":"ambiguous…');
+      assert.strictEqual(parsed.steps[2]?.resultCompleteness, "unknown");
+    }),
 );

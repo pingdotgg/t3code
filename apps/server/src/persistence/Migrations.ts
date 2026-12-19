@@ -482,6 +482,11 @@ const migrationEntries = [
     () => import("./Migrations/164_ProviderThreadNativeIdIndex.ts"),
   ],
   [165, "ProviderTurnUsageIndex", () => import("./Migrations/165_ProviderTurnUsageIndex.ts")],
+  [
+    166,
+    "WorkflowStepResultCompleteness",
+    () => import("./Migrations/166_WorkflowStepResultCompleteness.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

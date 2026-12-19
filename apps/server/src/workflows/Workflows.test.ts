@@ -50,6 +50,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepResultCompletenessMigration from "../persistence/Migrations/166_WorkflowStepResultCompleteness.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1101,6 +1102,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStepResultCompletenessMigration),
     ),
     database,
   );
@@ -2409,6 +2411,65 @@ it.effect.each(["live list", "parent detail"] as const)(
           );
           assert.deepStrictEqual((yield* workflows.get("older")).run.result, report);
         }).pipe(Effect.provide(database)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "run detail returns complete structured step results past 8,000 chars and marks old clipped rows",
+  () =>
+    Effect.gen(function* () {
+      const fullObject = {
+        summary: "Complete",
+        body: "x".repeat(8_001 - '{"summary":"Complete","body":""}'.length),
+      };
+      assert.strictEqual(JSON.stringify(fullObject).length, 8_001);
+      const fullString = `${"y".repeat(8_005)}…`;
+      const legacyClipped = `{"summary":"Old","body":"${"z".repeat(7_975)}…`;
+      const runReport = { summary: "Done\nmore", log: "r".repeat(5_000) };
+      const bigSteps = workflow(
+        "big-steps",
+        { version: 1, payload: Schema.Struct({}), returns: Schema.Json },
+        Effect.fn(function* () {
+          yield* step("structured", { returns: Schema.Json, ...once }, Effect.succeed(fullObject));
+          yield* step("text", { returns: Schema.String, ...once }, Effect.succeed(fullString));
+          return runReport;
+        }),
+      );
+      const { boot, database } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const sql = yield* SqlClient.SqlClient;
+          const { runId } = yield* workflows.start("big-steps", {}, { idempotencyKey: "k-detail" });
+          yield* workflows.waitFor(runId, (run) => run.status === "completed");
+          yield* sql`
+            INSERT INTO workflow_steps (
+              run_id, name, kind, status, attempts, result_json, result_completeness, started_at, ended_at
+            ) VALUES
+              (${runId}, 'legacy-clipped', 'step', 'completed', 1, ${JSON.stringify(legacyClipped)}, 'truncated',
+               '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z'),
+              (${runId}, 'legacy-ambiguous', 'step', 'completed', 1, ${JSON.stringify('{"k":"ambiguous…')}, 'unknown',
+               '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z')
+          `;
+
+          const detail = yield* workflows.get(runId);
+          const byName = new Map(detail.steps.map((s) => [s.name, s]));
+          assert.deepStrictEqual(byName.get("structured")?.result, fullObject);
+          assert.isUndefined(byName.get("structured")?.resultCompleteness);
+          assert.strictEqual(byName.get("text")?.result, fullString);
+          assert.isUndefined(byName.get("text")?.resultCompleteness);
+          assert.strictEqual(byName.get("legacy-clipped")?.result, legacyClipped);
+          assert.strictEqual(byName.get("legacy-clipped")?.resultCompleteness, "truncated");
+          assert.strictEqual(byName.get("legacy-ambiguous")?.result, '{"k":"ambiguous…');
+          assert.strictEqual(byName.get("legacy-ambiguous")?.resultCompleteness, "unknown");
+
+          const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch)).runs;
+          assert.deepStrictEqual(listed.find((run) => run.runId === runId)?.result, {
+            summary: "Done",
+          });
+        }).pipe(Effect.provide(database)),
+        [bigSteps],
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

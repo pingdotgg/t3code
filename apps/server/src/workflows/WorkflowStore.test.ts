@@ -24,7 +24,9 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
+import WorkflowStepResultCompletenessMigration from "../persistence/Migrations/166_WorkflowStepResultCompleteness.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const sender = { answeredBy: "t3 CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
@@ -54,6 +56,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
+        Effect.andThen(WorkflowStepResultCompletenessMigration),
       ),
     );
     return yield* Effect.provide(
@@ -1067,4 +1070,147 @@ it.effect("keeps new runs in start order when the list and watch share a timesta
       }
     }),
   ),
+);
+
+it.effect("keeps full structured and string step results past 8,000 chars while cutting said", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r-big",
+        workflow: "report",
+        version: 1,
+        engineTag: "report@1",
+        idempotencyKey: "k-big",
+        input: {},
+      });
+      const atBoundary = { payload: "a".repeat(8_000 - '{"payload":""}'.length) };
+      const pastBoundary = { payload: "a".repeat(8_001 - '{"payload":""}'.length) };
+      assert.strictEqual(JSON.stringify(atBoundary).length, 8_000);
+      assert.strictEqual(JSON.stringify(pastBoundary).length, 8_001);
+      const unicodeObject = {
+        text: `${"a".repeat(7_990)}\u{1F1FA}\u{1F1F8}e\u0301\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}done`,
+      };
+      const longString = `{"looks":"like-truncated","body":"${"b".repeat(8_005)}…`;
+      const longSaid = `${"s".repeat(7_998)}\u{1F1FA}\u{1F1F8}tail`;
+
+      for (const [name, value, said] of [
+        ["at-8000", atBoundary, undefined],
+        ["at-8001", pastBoundary, longSaid],
+        ["unicode", unicodeObject, undefined],
+        ["string", longString, undefined],
+      ] as const) {
+        yield* store.stepStarted("r-big", name, "step");
+        yield* store.stepResult("r-big", name, value, said);
+        yield* store.stepEnded("r-big", name, "completed", null);
+      }
+
+      const byName = new Map((yield* store.steps("r-big")).map((step) => [step.name, step]));
+      assert.deepStrictEqual(
+        WorkflowStore.jsonValue(byName.get("at-8000")!.result_json!),
+        atBoundary,
+      );
+      assert.deepStrictEqual(
+        WorkflowStore.jsonValue(byName.get("at-8001")!.result_json!),
+        pastBoundary,
+      );
+      assert.deepStrictEqual(
+        WorkflowStore.jsonValue(byName.get("unicode")!.result_json!),
+        unicodeObject,
+      );
+      assert.strictEqual(WorkflowStore.jsonValue(byName.get("string")!.result_json!), longString);
+      assert.strictEqual(byName.get("at-8001")!.said, `${"s".repeat(7_998)}…`);
+      for (const step of byName.values()) {
+        assert.strictEqual(step.result_completeness, "complete");
+      }
+    }),
+  ),
+);
+
+it.effect("migration classifies legacy clipped, ambiguous grapheme-cut, and real string rows", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-mig-" });
+    const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+    yield* Effect.provide(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* WorkflowsMigration;
+        yield* sql`
+          INSERT INTO workflow_runs (
+            run_id, workflow, version, engine_tag, idempotency_key, title, status,
+            started_at, updated_at
+          ) VALUES (
+            'r-old', 'report', 1, 'report@1', 'k-old', 'report k-old', 'completed',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        const legacyObject = JSON.stringify(`{"k":"${"x".repeat(7_994)}…`);
+        // 4,000 emoji occupy > 8,000 UTF-16 units even though SQLite length() counts ~4,010 code points.
+        const legacyEmoji = JSON.stringify(`{"k":"${"\u{1F600}".repeat(3_997)}…`);
+        // A multi-code-unit ZWJ grapheme cluster at 8,000 shrinks the legacy clipped preview to
+        // 7,999 UTF-16 units, indistinguishable from a legitimate legacy string of the same text.
+        const zwjSource = JSON.stringify({ k: `${"x".repeat(7_987)}👨‍👩‍👧‍👦done` });
+        const legacyZwjCut = JSON.stringify(`${graphemePrefix(zwjSource, 8_000)}…`);
+        const exactObject = JSON.stringify({ k: "y".repeat(8_000 - '{"k":""}'.length) });
+        const realStringAtBoundary = JSON.stringify(`${"z".repeat(7_997)}…`);
+        const shortEllipsisString = JSON.stringify('{"not":"truncated"}…');
+        assert.isAbove(legacyObject.length, 8_000);
+        assert.isAbove(legacyEmoji.length, 8_000);
+        assert.strictEqual(zwjSource.length, 8_010);
+        assert.strictEqual(legacyZwjCut.length, 7_999);
+        assert.strictEqual(exactObject.length, 8_000);
+        assert.strictEqual(realStringAtBoundary.length, 8_000);
+
+        for (const [name, resultJson] of [
+          ["legacy-object", legacyObject],
+          ["legacy-emoji", legacyEmoji],
+          ["legacy-zwj-cut", legacyZwjCut],
+          ["exact-object", exactObject],
+          ["real-string-boundary", realStringAtBoundary],
+          ["short-ellipsis", shortEllipsisString],
+        ] as const) {
+          yield* sql`
+            INSERT INTO workflow_steps (
+              run_id, name, kind, status, attempts, result_json, started_at
+            ) VALUES (
+              'r-old', ${name}, 'step', 'completed', 1, ${resultJson}, '2026-01-01T00:00:00.000Z'
+            )
+          `;
+        }
+
+        yield* WorkflowStepResultCompletenessMigration;
+
+        const rows = yield* sql<{
+          readonly name: string;
+          readonly result_json: string;
+          readonly result_completeness: string;
+        }>`
+          SELECT name, result_json, result_completeness FROM workflow_steps
+          WHERE run_id = 'r-old' ORDER BY name
+        `;
+        const completenessByName = Object.fromEntries(
+          rows.map((row) => [row.name, row.result_completeness]),
+        );
+        assert.deepStrictEqual(completenessByName, {
+          "exact-object": "complete",
+          "legacy-emoji": "truncated",
+          "legacy-object": "truncated",
+          "legacy-zwj-cut": "unknown",
+          "real-string-boundary": "complete",
+          "short-ellipsis": "complete",
+        });
+        assert.strictEqual(
+          rows.find((row) => row.name === "legacy-object")?.result_json,
+          legacyObject,
+        );
+        assert.strictEqual(
+          rows.find((row) => row.name === "legacy-zwj-cut")?.result_json,
+          legacyZwjCut,
+        );
+      }),
+      database,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
