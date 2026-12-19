@@ -29,6 +29,9 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -708,6 +711,8 @@ function ThreadDetailBody(
     reportFailure: false,
   });
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
+  const unarchiveThread = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
+  const [unarchivingThread, setUnarchivingThread] = useState(false);
   const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
   const canTriageThread = !useEnvironmentScopeDenied(
     props.environmentId,
@@ -1213,9 +1218,11 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  const isArchivedThread = props.selectedThread.archivedAt !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
+    isArchivedThread ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
     composerSlotHidden ||
@@ -2070,12 +2077,51 @@ function ThreadDetailBody(
                     <View
                       // With the composer closed, the card pads the home indicator itself.
                       style={
+                        isArchivedThread ||
                         threadHandoffClosesComposer(props.selectedThread.handoff)
                           ? { paddingBottom: composerBottomInset }
                           : undefined
                       }
                     >
-                      <ThreadHandoffCard thread={props.selectedThread} />
+                      {isArchivedThread ? (
+                        <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+                          <Text className="text-sm font-t3-bold text-foreground">
+                            {gt`This thread is archived`}
+                          </Text>
+                          <Text className="text-sm text-foreground-secondary">
+                            {gt`Restore it to continue the conversation.`}
+                          </Text>
+                          {props.canOperateThread ? (
+                            <Button
+                              label={gt`Unarchive`}
+                              size="compact"
+                              loading={unarchivingThread}
+                              onPress={() => {
+                                setUnarchivingThread(true);
+                                void unarchiveThread({
+                                  environmentId: props.environmentId,
+                                  input: { threadId: props.selectedThread.id },
+                                })
+                                  .then((result) => {
+                                    if (result._tag === "Success") {
+                                      refreshArchivedThreadsForEnvironment(props.environmentId);
+                                      return;
+                                    }
+                                    if (isAtomCommandInterrupted(result)) return;
+                                    const failure = squashAtomCommandFailure(result);
+                                    Dialog.alert(
+                                      gt`Failed to unarchive thread`,
+                                      failure instanceof Error ? failure.message : gt`Try again.`,
+                                    );
+                                  })
+                                  .finally(() => setUnarchivingThread(false));
+                              }}
+                            />
+                          ) : null}
+                        </View>
+                      ) : (
+                        <ThreadHandoffCard thread={props.selectedThread} />
+                      )}
                     </View>
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}

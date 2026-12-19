@@ -2,6 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   nextShownOrder,
+  threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -15,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { MessageSquareIcon } from "lucide-react";
+import { MessageSquareIcon, ArchiveIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
@@ -24,7 +25,8 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { readThreadShell, usePaletteThreadShells } from "../state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { readThreadShell, useHiddenThreadKeys, usePaletteThreadShells } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -36,7 +38,11 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import {
+  buildThreadActionItems,
+  ITEM_ICON_CLASS,
+  type CommandPaletteActionItem,
+} from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
@@ -129,11 +135,10 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
-  return useThreadSearch(
-    environmentIds,
-    query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  return useThreadSearch(environmentIds, query, {
+    includeArchived: true,
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
 }
 
 type PaletteActiveThread = {
@@ -225,9 +230,17 @@ export function useCommandPaletteThreadItems(input: {
   readonly hasInteractedWithResults?: boolean;
 }) {
   const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
+  const hiddenKeys = useHiddenThreadKeys();
+  const { environments } = useEnvironments();
+  const { projectEnvironmentLocationById } = useEnvironmentLookups();
+  const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
+  const providerEntryByEnvironmentAndInstanceId = useAtomValue(
+    providerEntryByEnvironmentAndInstanceIdAtom,
+  );
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
@@ -320,9 +333,106 @@ export function useCommandPaletteThreadItems(input: {
     .slice(0, order.shown)
     .flatMap((value) => messageItemByValue.get(value) ?? []);
 
+  const archivedMatchByKey = new Map(
+    messageSearch.archivedMatches.map((match) => [
+      `${match.environmentId}:${match.threadId}`,
+      match,
+    ]),
+  );
+  const seenArchivedKeys = new Set<string>();
+  const archivedThreadItems: CommandPaletteActionItem[] = messageSearch.archivedThreads
+    .flatMap((thread) => {
+      const value = `thread:${thread.environmentId}:${thread.id}`;
+      const key = `${thread.environmentId}:${thread.id}`;
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      if (
+        itemByValue.has(value) ||
+        hiddenKeys.has(threadKey(ref)) ||
+        seenArchivedKeys.has(value) ||
+        thread.archivedAt === null
+      ) {
+        return [];
+      }
+      seenArchivedKeys.add(value);
+      const projectKey = `${thread.environmentId}:${thread.projectId}`;
+      const project = projectByKey.get(projectKey) ?? null;
+      const projectTitle = project?.title;
+      const modelInstanceId =
+        thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+      const providerEntry =
+        providerEntryByEnvironmentAndInstanceId.get(`${thread.environmentId}:${modelInstanceId}`) ??
+        null;
+      const match = archivedMatchByKey.get(key);
+      const environmentLabel =
+        projectEnvironmentLocationById.get(thread.environmentId)?.label ??
+        gt({ context: "machine location" })`Remote`;
+      const baseItem: CommandPaletteActionItem = {
+        kind: "action",
+        value,
+        threadRef: ref,
+        searchTerms: [thread.title],
+        threadSearch: threadSearchSubject(
+          thread,
+          project?.isScratch ? null : projectTitle,
+          environments.length > 1 ? environmentLabel : null,
+        ),
+        title: thread.title,
+        timestamp: formatRelativeTimeLabel(
+          match?.messageCreatedAt ?? thread.archivedAt ?? thread.updatedAt ?? thread.createdAt,
+          undefined,
+          messages,
+        ),
+        icon: <ArchiveIcon className={ITEM_ICON_CLASS} />,
+        ...(match
+          ? {
+              threadContentMatch: {
+                source: match.source,
+                snippet: match.snippet,
+                query: messageSearch.query,
+                quality: match.quality,
+              },
+            }
+          : {
+              description: (
+                <ThreadCommandSubtitle
+                  project={project}
+                  projectIconFallbacks={projectIconFallbacksByKey.get(projectKey) ?? []}
+                  projectTitle={projectTitle ?? null}
+                  environmentLabel={environmentLabel}
+                  branch={thread.branch}
+                  worktreePath={thread.worktreePath}
+                  isCurrent={false}
+                  driverKind={providerEntry?.driverKind ?? null}
+                  providerDisplayName={
+                    thread.runtime?.providerName ?? providerEntry?.displayName ?? modelInstanceId
+                  }
+                  acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+                  acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
+                />
+              ),
+              descriptionBelow: true,
+            }),
+        run: async () => {
+          await navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(ref),
+          });
+          if (match) {
+            openThreadFindOnQuery(
+              scopedThreadKey(ref),
+              findForMessageMatch(match, messageSearch.query),
+            );
+          }
+        },
+      };
+      return [baseItem];
+    })
+    .slice(0, PALETTE_MESSAGE_LIMIT);
+
   return {
     threadItems,
     threadMessageItems,
+    archivedThreadItems,
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,

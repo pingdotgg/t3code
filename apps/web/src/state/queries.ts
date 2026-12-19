@@ -15,6 +15,7 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
@@ -44,7 +45,9 @@ import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { environmentPresentations } from "./presentation";
+import { serverEnvironment } from "./server";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
@@ -64,17 +67,27 @@ const EMPTY_PROJECT_ENTRIES: ReadonlyArray<ProjectEntry> = [];
 const EMPTY_CONTENT_MATCHES: ReadonlyArray<ProjectContentMatch> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
+const EMPTY_ARCHIVED_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = Object.freeze([]);
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: EMPTY_THREAD_SEARCH_MATCHES,
   isLoading: false,
   failed: false,
   rows: [],
+  archivedMatches: EMPTY_THREAD_SEARCH_MATCHES,
+  archivedThreads: EMPTY_ARCHIVED_THREAD_SHELLS,
 }).pipe(Atom.withLabel("web:thread-search:empty"));
 
 const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
     Atom.withLabel(`web:older-settled-before:${environmentId}`),
   ),
+);
+const supportsArchivedSearchAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(environmentPresentations.serverConfigsAtom).get(environmentId)?.archivedThreadSearch ===
+      true,
+  ).pipe(Atom.withLabel(`web:supports-archived-search:${environmentId}`)),
 );
 // Whether any of these environments leaves older settled threads out, so short queries matter.
 const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
@@ -84,12 +97,26 @@ const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
     ),
   ).pipe(Atom.withLabel(`web:any-older-settled:${environmentIdsKey}`)),
 );
+const anySupportsArchivedSearchAtom = Atom.family((environmentIdsKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>).some((environmentId) =>
+      get(supportsArchivedSearchAtom(environmentId)),
+    ),
+  ).pipe(Atom.withLabel(`web:any-supports-archived-search:${environmentIdsKey}`)),
+);
 const threadSearch = createThreadSearchResultsAtomFamily({
   getSearchAtom: (environmentId, input) =>
-    input.olderSettledBefore === undefined
+    input.archivedOnly === true || input.olderSettledBefore === undefined
       ? orchestrationEnvironment.threadSearch({ environmentId, input })
       : olderSettledThreads.searchAtom(environmentId, input),
   olderSettledBefore: olderSettledBeforeAtom,
+  supportsArchivedSearch: supportsArchivedSearchAtom,
+  archivedTagFilter: {
+    hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+    hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
+    liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
+    anyEnvironmentHidingAtom: environmentThreadShells.anyEnvironmentHidingAtom,
+  },
   labelPrefix: "web:thread-search",
 });
 
@@ -120,6 +147,8 @@ export function useThreadSearch(
   scope: ThreadSearchScope = {},
 ): {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly archivedMatches: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly archivedThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly query: string;
   readonly isPending: boolean;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
@@ -141,12 +170,18 @@ export function useThreadSearch(
       ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
       : THREAD_SEARCH_DEBOUNCE_MS,
   );
-  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
-  // Messages need a word of three or more letters; older settled titles match from two.
+  const scopedEnvKey = JSON.stringify(scopedEnvironmentIds);
+  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(scopedEnvKey));
+  const anySupportsArchived = useAtomValue(anySupportsArchivedSearchAtom(scopedEnvKey));
+  const hasMessageToken = messageSearchTokens(normalizedQuery).long.length > 0;
+  // Messages need a word of three or more letters; older settled and archived titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
-    ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
-      (anyOlderSettled && normalizedQuery.length >= 2));
+    (scope.archivedOnly === true
+      ? anySupportsArchived && hasMessageToken
+      : (scope.titlesOnly !== true && hasMessageToken) ||
+        (anyOlderSettled && normalizedQuery.length >= 2) ||
+        (scope.includeArchived === true && anySupportsArchived && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
@@ -159,15 +194,36 @@ export function useThreadSearch(
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
     settledQuery !== null &&
-    (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+    (!result.isLoading ||
+      result.matches.length > 0 ||
+      result.rows.length > 0 ||
+      result.archivedMatches.length > 0 ||
+      result.archivedThreads.length > 0)
+      ? {
+          query: settledQuery,
+          matches: result.matches,
+          archivedMatches: result.archivedMatches,
+          archivedThreads: result.archivedThreads,
+        }
       : null;
   // Kept from earlier renders: React's pattern for information from previous renders.
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
+  if (
+    ready !== null &&
+    (previous?.matches !== ready.matches ||
+      previous?.archivedMatches !== ready.archivedMatches ||
+      previous?.archivedThreads !== ready.archivedThreads)
+  ) {
+    setPrevious(ready);
+  }
   const visible = canSearch
     ? visibleThreadSearch(normalizedQuery, ready, previous)
-    : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
+    : {
+        query: "",
+        matches: EMPTY_THREAD_SEARCH_MATCHES,
+        archivedMatches: EMPTY_THREAD_SEARCH_MATCHES,
+        archivedThreads: EMPTY_ARCHIVED_THREAD_SHELLS,
+      };
   // The shown results' rows stay mounted until newer results replace them.
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
   const [mountedKey, setMountedKey] = useState<string | null>(null);
@@ -221,6 +277,8 @@ export function useThreadSearch(
   const isSettled = shownKey !== null && settledKey === shownKey;
   return {
     matches: visible.matches,
+    archivedMatches: visible.archivedMatches ?? EMPTY_THREAD_SEARCH_MATCHES,
+    archivedThreads: visible.archivedThreads ?? EMPTY_ARCHIVED_THREAD_SHELLS,
     query: visible.query,
     isPending,
     isSettled,

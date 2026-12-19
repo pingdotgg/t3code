@@ -4,10 +4,15 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
+import { useNavigate } from "@tanstack/react-router";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  groupProjectIdsByEnvironment,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
   projectSearchPathTerm,
@@ -21,9 +26,13 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
+import { useThreadSearch } from "../../state/queries";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { findForMessageMatch, openThreadFindOnQuery } from "../chat/threadFindStore";
 import { RelativeTime } from "../RelativeTime";
+import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -102,6 +111,7 @@ export function ArchivedThreadsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
@@ -114,6 +124,25 @@ export function ArchivedThreadsPanel() {
     isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
   } = useArchivedThreadSnapshots(scope.environmentIds);
+  const selectedProjectRefs =
+    scope.kind === "project" || scope.kind === "checkout"
+      ? scope.members.map((member) => ({
+          environmentId: member.environmentId,
+          projectId: member.id,
+        }))
+      : null;
+  const archivedMessageSearch = useThreadSearch(scope.environmentIds, searchQuery, {
+    archivedOnly: true,
+    ...(selectedProjectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(selectedProjectRefs) }),
+  });
+  const archivedMessageMatchByKey = new Map<string, EnvironmentThreadSearchMatch>(
+    archivedMessageSearch.matches.map((match) => [
+      `${match.environmentId}:${match.threadId}`,
+      match,
+    ]),
+  );
 
   const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
@@ -228,6 +257,7 @@ export function ArchivedThreadsPanel() {
           threads = [];
           for (const thread of group.threads) {
             if (
+              archivedMessageMatchByKey.has(`${thread.environmentId}:${thread.id}`) ||
               matches(thread.project.title) ||
               matches(thread.project.searchPath) ||
               (hasMultipleEnvironments && matches(thread.environmentLabel))
@@ -306,24 +336,46 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const openArchivedThread = (
+    thread: ArchivedThread,
+    match?: EnvironmentThreadSearchMatch | undefined,
+  ) => {
+    const target = scopeThreadRef(thread.environmentId, thread.id);
+    if (match) {
+      openThreadFindOnQuery(
+        scopedThreadKey(target),
+        findForMessageMatch(match, archivedMessageSearch.query),
+      );
+    }
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(target),
+    });
+  };
+
   const handleContextMenu = async (
     thread: ArchivedThread,
     position: { x: number; y: number },
     source: ContextMenuSource,
+    match?: EnvironmentThreadSearchMatch | undefined,
   ) => {
     const pending = pendingActionsRef.current;
     if (pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))) return;
     const result = await settlePromise(async () => {
       const clicked = await readLocalApi()?.contextMenu.show(
-        ARCHIVE_ACTIONS.map(({ action, label }) => ({
-          id: action,
-          label: m(label),
-          destructive: action === "delete",
-        })),
+        [
+          { id: "open", label: gt`Open` },
+          ...ARCHIVE_ACTIONS.map(({ action, label }) => ({
+            id: action,
+            label: m(label),
+            destructive: action === "delete",
+          })),
+        ],
         position,
         source,
       );
-      if (clicked === "unarchive" || clicked === "delete")
+      if (clicked === "open") openArchivedThread(thread, match);
+      else if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
     reportFailure(result, gt`Archived thread action failed`);
@@ -331,36 +383,61 @@ export function ArchivedThreadsPanel() {
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const messageMatch = archivedMessageMatchByKey.get(`${thread.environmentId}:${thread.id}`);
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
-        className="rounded-none"
+        className="cursor-pointer rounded-none transition-colors hover:bg-muted/40"
+        onClick={() => openArchivedThread(thread, messageMatch)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openArchivedThread(thread, messageMatch);
+          }
+        }}
+        tabIndex={0}
         onContextMenu={(event) => {
           event.preventDefault();
           void handleContextMenu(
             thread,
             { x: event.clientX, y: event.clientY },
             contextMenuSourceOf(event),
+            messageMatch,
           );
         }}
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
-          <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-            <T>
-              Archived{" "}
-              <Var>
-                <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-              </Var>
-              {" \u00b7 Created "}
-              <Var>
-                <RelativeTime timestamp={thread.createdAt} />
-              </Var>
-            </T>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            {messageMatch ? (
+              <ThreadSearchMatchExcerpt
+                match={{
+                  source: messageMatch.source,
+                  snippet: messageMatch.snippet,
+                  query: archivedMessageSearch.query,
+                }}
+              />
+            ) : null}
+            <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
+              {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
+              <T>
+                Archived{" "}
+                <Var>
+                  <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                </Var>
+                {" \u00b7 Created "}
+                <Var>
+                  <RelativeTime timestamp={thread.createdAt} />
+                </Var>
+              </T>
+            </span>
           </span>
         }
         control={
-          <div className="flex shrink-0 items-center gap-2">
+          <div
+            className="flex shrink-0 items-center gap-2"
+            onClick={(event) => event.stopPropagation()}
+          >
             {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
               <SharedTooltipTrigger
                 key={action}
@@ -487,12 +564,19 @@ export function ArchivedThreadsPanel() {
           </SettingsSearchTarget>
           {filteredGroups.length === 0 ? (
             <div role="status">
-              <PageEmptyState
-                icon={<SearchIcon />}
-                title={gt`No matching archived threads`}
-                description={gt`Try another title, project, or environment.`}
-                className="py-12"
-              />
+              {archivedMessageSearch.isPending ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                  <Spinner size="sm" tone="muted" />
+                  <span>{gt`Searching archived messages…`}</span>
+                </div>
+              ) : (
+                <PageEmptyState
+                  icon={<SearchIcon />}
+                  title={gt`No matching archived threads`}
+                  description={gt`Try another title, message text, project, or environment.`}
+                  className="py-12"
+                />
+              )}
             </div>
           ) : (
             filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (

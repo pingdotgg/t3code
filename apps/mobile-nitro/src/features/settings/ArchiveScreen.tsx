@@ -23,6 +23,9 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { useThreadSearch } from "../../state/threadList.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
@@ -78,6 +81,7 @@ function archivedGroups(input: {
   readonly environmentId: EnvironmentId | null;
   readonly query: string;
   readonly sortOrder: SortOrder;
+  readonly messageMatchByKey?: ReadonlyMap<string, EnvironmentThreadSearchMatch>;
 }): ReadonlyArray<ArchivedGroup> {
   const query = input.query.trim().toLocaleLowerCase();
   const matches = (value: string | null | undefined) =>
@@ -103,7 +107,12 @@ function archivedGroups(input: {
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads
-        : threads.filter((thread) => matches(thread.title) || matches(thread.branch));
+        : threads.filter(
+            (thread) =>
+              matches(thread.title) ||
+              matches(thread.branch) ||
+              input.messageMatchByKey?.has(`${thread.environmentId}:${thread.id}`) === true,
+          );
       if (kept.length === 0) continue;
       groups.push({
         key: `${project.environmentId}:${project.id}`,
@@ -179,11 +188,14 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
 
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
   const index = await chooseOption(thread.title, [
+    { title: mNow(msg("Open")), selected: false },
     { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
     { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
   ]);
-  if (index === 0) await runThreadAction("unarchive", thread);
-  else if (index === 1) await confirmDelete(thread);
+  if (index === 0) {
+    openAppLink({ kind: "thread", environmentId: thread.environmentId, threadId: thread.id });
+  } else if (index === 1) await runThreadAction("unarchive", thread);
+  else if (index === 2) await confirmDelete(thread);
 }
 
 function swipeActions(
@@ -212,6 +224,7 @@ function swipeActions(
 function ArchivedThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentLabel: string | undefined;
+  readonly messageMatch?: EnvironmentThreadSearchMatch | undefined;
   readonly first: boolean;
   readonly last: boolean;
   readonly nowMs: number;
@@ -219,8 +232,8 @@ function ArchivedThreadRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread } = props;
-  const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
-    Boolean(part),
+  const subtitle = [props.messageMatch?.snippet, props.environmentLabel, thread.branch].filter(
+    (part): part is string => Boolean(part),
   );
   const key = `${thread.environmentId}:${thread.id}`;
   const row = (
@@ -297,6 +310,15 @@ export function ArchiveScreen() {
   const environmentIds = environments.map((entry) => entry.environmentId);
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
+  const archivedMessageSearch = useThreadSearch(environmentIds, query, {
+    archivedOnly: true,
+  });
+  const messageMatchByKey = new Map<string, EnvironmentThreadSearchMatch>(
+    archivedMessageSearch.matches.map((match) => [
+      `${match.environmentId}:${match.threadId}`,
+      match,
+    ]),
+  );
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
   const groups = archivedGroups({
     snapshots: archive.snapshots,
@@ -304,6 +326,7 @@ export function ArchiveScreen() {
     environmentId: activeEnvironmentId,
     query,
     sortOrder,
+    messageMatchByKey,
   });
   const filtered = query.trim() !== "" || activeEnvironmentId !== null;
 
@@ -361,6 +384,8 @@ export function ArchiveScreen() {
         {groups.length === 0 ? (
           archive.isLoading ? (
             <Note key="loading">{m(msg("Loading archive..."))}</Note>
+          ) : archivedMessageSearch.isPending ? (
+            <Note key="searching">{m(msg("Searching archived messages…"))}</Note>
           ) : (
             <View key="empty" layout={{ alignItems: "center", gap: 6, paddingTop: 48 }}>
               <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
@@ -368,7 +393,7 @@ export function ArchiveScreen() {
               </Text>
               <Text fontSize={15} color={theme.secondary}>
                 {filtered
-                  ? m(msg("Try another search or environment."))
+                  ? m(msg("Try another title, message text, or environment."))
                   : m(msg("Threads you archive will appear here."))}
               </Text>
             </View>
@@ -398,6 +423,7 @@ export function ArchiveScreen() {
                     key={`${thread.environmentId}:${thread.id}`}
                     thread={thread}
                     environmentLabel={environmentLabel}
+                    messageMatch={messageMatchByKey.get(`${thread.environmentId}:${thread.id}`)}
                     first={index === 0}
                     last={index === group.threads.length - 1}
                     nowMs={nowMs}

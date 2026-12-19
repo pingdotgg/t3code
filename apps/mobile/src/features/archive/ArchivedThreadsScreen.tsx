@@ -17,7 +17,8 @@ import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
@@ -31,6 +32,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
@@ -180,6 +182,8 @@ function ArchivedThreadRow(props: {
   readonly environmentLabel: string | null;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  readonly messageMatch?: EnvironmentThreadSearchMatch | undefined;
+  readonly onOpen: () => void;
   readonly onDelete: () => void;
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
@@ -198,7 +202,10 @@ function ArchivedThreadRow(props: {
     Boolean(part),
   );
   const rowContent = (
-    <View
+    <Pressable
+      onPress={props.onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={props.thread.title}
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
     >
       <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
@@ -222,6 +229,11 @@ function ArchivedThreadRow(props: {
             <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
           </Text>
         </View>
+        {props.messageMatch ? (
+          <Text className="min-w-0 text-xs text-foreground-muted" numberOfLines={2}>
+            {props.messageMatch.snippet}
+          </Text>
+        ) : null}
         {subtitle.length > 0 ? (
           <View className="flex-row items-center gap-1.5">
             <SymbolView
@@ -239,7 +251,7 @@ function ArchivedThreadRow(props: {
           </View>
         ) : null}
       </View>
-    </View>
+    </Pressable>
   );
   const containerStyle = {
     borderTopLeftRadius: props.isFirst ? 20 : 0,
@@ -294,9 +306,15 @@ export function ArchivedThreadsScreen(props: {
   readonly error: string | null;
   readonly groups: ReadonlyArray<ArchivedThreadGroup>;
   readonly isLoading: boolean;
+  readonly isSearchingMessages?: boolean;
+  readonly messageMatchByKey?: ReadonlyMap<string, EnvironmentThreadSearchMatch>;
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly sortOrder: ArchivedThreadSortOrder;
+  readonly onOpenThread: (
+    thread: EnvironmentThreadShell,
+    match: EnvironmentThreadSearchMatch | undefined,
+  ) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onRefresh: () => void;
@@ -304,7 +322,7 @@ export function ArchivedThreadsScreen(props: {
   readonly onSortOrderChange: (sortOrder: ArchivedThreadSortOrder) => void;
   readonly onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const { onDeleteThread, onUnarchiveThread } = props;
+  const { onDeleteThread, onOpenThread, onUnarchiveThread } = props;
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -372,11 +390,16 @@ export function ArchivedThreadsScreen(props: {
       );
     }
 
+    const messageMatch = props.messageMatchByKey?.get(
+      scopedThreadKey(item.thread.environmentId, item.thread.id),
+    );
     return (
       <ArchivedThreadRow
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
         isLast={item.isLast}
+        messageMatch={messageMatch}
+        onOpen={() => onOpenThread(item.thread, messageMatch)}
         onDelete={() => onDeleteThread(item.thread)}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
@@ -387,12 +410,16 @@ export function ArchivedThreadsScreen(props: {
     );
   };
   const listEmptyComponent = useMemo(() => {
-    if (isInitialLoad) {
+    if (isInitialLoad || props.isSearchingMessages) {
       return (
         <View className="items-center py-16">
           <AppActivityIndicator colorClassName="accent-icon" />
           <Text className="mt-3 text-sm text-foreground-muted">
-            <T>Loading archive...</T>
+            {props.isSearchingMessages ? (
+              <T>Searching archived messages…</T>
+            ) : (
+              <T>Loading archive...</T>
+            )}
           </Text>
         </View>
       );
@@ -402,13 +429,13 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? gt`Try another search or environment.`
+            ? gt`Try another title, message text, or environment.`
             : gt`Threads you archive will appear here.`
         }
         title={isFiltered ? gt`No matching threads` : gt`No archived threads`}
       />
     );
-  }, [gt, isFiltered, isInitialLoad]);
+  }, [gt, isFiltered, isInitialLoad, props.isSearchingMessages]);
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.

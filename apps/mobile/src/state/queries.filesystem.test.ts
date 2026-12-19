@@ -1,4 +1,5 @@
 import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -26,6 +27,10 @@ vi.mock("gt-react-native", async (importOriginal) => {
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
+vi.mock("./server", () => ({
+  environmentServerConfigsAtom: Atom.make(new Map()),
+  serverEnvironment: { hiddenThreadTagsAtom: () => Atom.make(null) },
+}));
 vi.mock("./presentation", () => ({
   useEnvironmentConnection: () => ({
     isReady: true,
@@ -43,7 +48,14 @@ vi.mock("./projects", () => ({
 }));
 vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
+vi.mock("./threads", () => ({
+  useEnvironmentThread: vi.fn(),
+  environmentThreadShells: {
+    hiddenThreadKeysAtom: Atom.make(new Set<string>()),
+    threadRefsAtom: Atom.make([]),
+    anyEnvironmentHidingAtom: Atom.make(false),
+  },
+}));
 vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
 vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({

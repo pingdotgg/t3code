@@ -7,6 +7,8 @@ import {
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -23,8 +25,10 @@ import {
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
-import type { EnvironmentThreadShell } from "./models.ts";
+import { threadKey } from "./entities.ts";
+import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
+import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
 
 /**
  * This client's own thread opens. Recents and palette ranking read them before the server echo
@@ -151,6 +155,8 @@ export interface ThreadSearchResultsState {
     readonly environmentId: EnvironmentId;
     readonly read: OrchestrationV2ThreadFamily;
   }>;
+  readonly archivedMatches: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly archivedThreads: ReadonlyArray<EnvironmentThreadShell>;
 }
 
 // Pickers test one query against every title, so the last query's words are kept (long pastes are not).
@@ -210,6 +216,8 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  includeArchived: Schema.optionalKey(Schema.Boolean),
+  archivedOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -246,6 +254,8 @@ const ThreadSearchKey = Schema.fromJsonString(
 );
 const decodeThreadSearchKey = Schema.decodeUnknownOption(ThreadSearchKey);
 const EMPTY_SEARCH_ROWS: ThreadSearchResultsState["rows"] = [];
+const EMPTY_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
+const EMPTY_ARCHIVED_THREADS: ReadonlyArray<EnvironmentThreadShell> = Object.freeze([]);
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 
 export function makeThreadSearchKey(
@@ -278,13 +288,29 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
     input: OrchestrationV2SearchThreadsInput,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, E>>;
   readonly olderSettledBefore?: (environmentId: EnvironmentId) => Atom.Atom<string | null>;
+  readonly supportsArchivedSearch?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  readonly archivedTagFilter?: {
+    readonly hiddenThreadTagsAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ReadonlyArray<string> | null>;
+    readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
+    readonly liveThreadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+    readonly anyEnvironmentHidingAtom: Atom.Atom<boolean>;
+  };
   readonly labelPrefix: string;
 }) {
   const results = Atom.family((key: string) =>
     Atom.make((get): ThreadSearchResultsState => {
       const parsedKey = parseThreadSearchKey(key);
       if (Option.isNone(parsedKey)) {
-        return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
+        return {
+          matches: EMPTY_SEARCH_MATCHES,
+          isLoading: false,
+          failed: false,
+          rows: EMPTY_SEARCH_ROWS,
+          archivedMatches: EMPTY_SEARCH_MATCHES,
+          archivedThreads: EMPTY_ARCHIVED_THREADS,
+        };
       }
 
       const [environmentIds, query, scope = {}] = parsedKey.value;
@@ -292,34 +318,55 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       const searchMessages =
         scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
       const matches: EnvironmentThreadSearchMatch[] = [];
+      let archivedMatches: EnvironmentThreadSearchMatch[] = [];
+      let archivedThreads: EnvironmentThreadShell[] = [];
+      const rawArchivedByEnv = new Map<EnvironmentId, OrchestrationV2ThreadShell[]>();
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
       let isLoading = false;
       let asked = 0;
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
-        if (!searchMessages && before === null) continue;
-        const label = scope.environmentLabels?.[environmentId];
+        const supportsArchived = options.supportsArchivedSearch
+          ? get(options.supportsArchivedSearch(environmentId))
+          : false;
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
         if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
           continue;
         }
-        const result = get(
-          options.getSearchAtom(environmentId, {
+        let input: OrchestrationV2SearchThreadsInput;
+        if (scope.archivedOnly === true) {
+          if (!supportsArchived || !searchMessages) continue;
+          input = {
+            query,
+            archivedOnly: true,
+            ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
+          };
+        } else {
+          const before = options.olderSettledBefore
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
+          const wantArchived = scope.includeArchived === true && supportsArchived;
+          if (!searchMessages && before === null && !(wantArchived && query.length >= 2)) {
+            continue;
+          }
+          const label = scope.environmentLabels?.[environmentId];
+          input = {
             query,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
             ...(before === null
               ? {}
               : {
                   olderSettledBefore: before,
-                  ...(label === undefined ? {} : { environmentLabel: label }),
-                  ...(searchMessages ? {} : { titlesOnly: true }),
                 }),
-          }),
-        );
+            ...((before !== null || wantArchived) && label !== undefined
+              ? { environmentLabel: label }
+              : {}),
+            ...(!searchMessages && (before !== null || wantArchived) ? { titlesOnly: true } : {}),
+            ...(wantArchived ? { includeArchived: true } : {}),
+          };
+        }
+        const result = get(options.getSearchAtom(environmentId, input));
         isLoading ||= result.waiting;
         asked += 1;
         if (AsyncResult.isFailure(result)) failures += 1;
@@ -332,6 +379,52 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
               read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
             });
           }
+          if (value.archivedMatches !== undefined && value.archivedMatches.length > 0) {
+            archivedMatches.push(
+              ...value.archivedMatches.map((match) => ({ ...match, environmentId })),
+            );
+          }
+          if (value.archivedThreads !== undefined && value.archivedThreads.length > 0) {
+            const list = rawArchivedByEnv.get(environmentId) ?? [];
+            list.push(...value.archivedThreads);
+            rawArchivedByEnv.set(environmentId, list);
+            archivedThreads.push(
+              ...value.archivedThreads.map((thread) => presentThreadShell(environmentId, thread)),
+            );
+          }
+        }
+      }
+
+      const tagFilter = options.archivedTagFilter;
+      if (tagFilter !== undefined && archivedThreads.length > 0) {
+        const environments: TagFilteredEnvironment[] = environmentIds.map((environmentId) => ({
+          environmentId,
+          threads: rawArchivedByEnv.get(environmentId) ?? [],
+          hiddenTags: get(tagFilter.hiddenThreadTagsAtom(environmentId)),
+        }));
+        const hidingAnywhere = get(tagFilter.anyEnvironmentHidingAtom);
+        const live = new Set(get(tagFilter.liveThreadRefsAtom).map(threadKey));
+        const hidden = hiddenThreadKeys(
+          environments,
+          get(tagFilter.hiddenThreadKeysAtom),
+          hidingAnywhere ? live : undefined,
+          hidingAnywhere,
+        );
+        if (hidden.size > 0) {
+          archivedThreads = archivedThreads.filter(
+            (thread) =>
+              !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+          );
+          const survivingKeys = new Set(
+            archivedThreads.map((thread) =>
+              threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            ),
+          );
+          archivedMatches = archivedMatches.filter((match) =>
+            survivingKeys.has(
+              threadKey({ environmentId: match.environmentId, threadId: match.threadId }),
+            ),
+          );
         }
       }
 
@@ -340,6 +433,8 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         isLoading,
         failed: asked > 0 && failures === asked,
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
+        archivedMatches: archivedMatches.length === 0 ? EMPTY_SEARCH_MATCHES : archivedMatches,
+        archivedThreads: archivedThreads.length === 0 ? EMPTY_ARCHIVED_THREADS : archivedThreads,
       };
     }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
   );
@@ -501,6 +596,8 @@ export function nextShownOrder(
 export interface SettledThreadSearch {
   readonly query: string;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly archivedMatches?: ReadonlyArray<EnvironmentThreadSearchMatch>;
+  readonly archivedThreads?: ReadonlyArray<EnvironmentThreadShell>;
 }
 
 /**
@@ -522,5 +619,10 @@ export function visibleThreadSearch(
     before.length > 0 &&
     (current.startsWith(before) || before.startsWith(current))
     ? previous
-    : { query: "", matches: [] };
+    : {
+        query: "",
+        matches: EMPTY_SEARCH_MATCHES,
+        archivedMatches: EMPTY_SEARCH_MATCHES,
+        archivedThreads: EMPTY_ARCHIVED_THREADS,
+      };
 }

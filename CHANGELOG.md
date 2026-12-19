@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.74] - 2026-12-19
+
+- Added full-text and title search for archived threads across server, contracts, `client-runtime`, web/desktop, mobile, and mobile-nitro (`archivedThreadSearch` capability, `includeArchived` / `archivedOnly` inputs, and separate `archivedMatches` / `archivedThreads` results keeping archived shells out of active thread rows).
+- Added fork migration `Mncode012_ArchivedMessageSearch` (`mncode_migrations` ID `12`) creating dedicated `orchestration_v2_archived_message_search` and `orchestration_v2_archived_message_cjk_search` FTS5 tables, `idx_archived_threads_search`, lifecycle triggers across archive/unarchive/delete, backfill, and scan fallback when FTS5 tables are absent, without altering active search candidate caps or query plans.
+- Extended `mn_thread_search` with optional `allProjects` and `includeArchived` parameters and an `archived` result flag (updated `agentContextBudget.json` `mcpToolListJsonBytes` `100487` → `100611`).
+- Surfaced archived matches under **Archived** in sidebar search, the command palette (`Cmd/Ctrl+K`), and **Settings → Archive** with highlighted snippets and match-jump navigation; opening an archived thread now renders read-only with a **This thread is archived** banner and one-click **Unarchive** action across web/desktop, mobile, and mobile-nitro, translated across all 10 non-English locale catalogs.
+
 ## [0.1.17-pr.16076.73] - 2026-12-19
 
 - Hardened Thread Continuity (Retomadas) across `M1-R`, `P1`–`P5`, and Round 1 security-gate findings `R1`–`R9` and `R11` (keeping default `mode: "shadow"`):

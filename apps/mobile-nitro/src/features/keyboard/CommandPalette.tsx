@@ -131,7 +131,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
 
 const ROW_MIN_HEIGHT = 50;
 
-function itemIcon(item: CommandPaletteItem): string {
+function itemIcon(item: CommandPaletteItem & { readonly archived?: boolean }): string {
+  if (item.archived) return "archivebox";
   if (item.kind === "thread") return "text.bubble";
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
@@ -345,11 +346,10 @@ function OpenCommandPaletteContent() {
     [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
   );
 
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels ? { environmentLabels } : {},
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    includeArchived: true,
+    ...(environmentLabels ? { environmentLabels } : {}),
+  });
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
   const triageEnvironmentId = pickTriageEnvironment({
@@ -687,6 +687,63 @@ function OpenCommandPaletteContent() {
     [messageOrder.keys, messageOrder.shown],
   );
 
+  const archivedItems = useMemo((): CommandPaletteResult[] => {
+    if (!query.trim() || query.startsWith(">") || search.archivedThreads.length === 0) return [];
+    const activeKeys = new Set(
+      items.filter((item) => item.kind === "thread").map((item) => item.key),
+    );
+    const archivedMatchByKey = new Map(
+      search.archivedMatches.map((match) => [
+        scopedKey(match.environmentId, match.threadId),
+        match,
+      ]),
+    );
+    const archivedProjectByKey = new Map(
+      projects.map((project) => [scopedKey(project.environmentId, project.id), project]),
+    );
+    const seen = new Set<string>();
+    return search.archivedThreads
+      .flatMap((thread): CommandPaletteResult[] => {
+        const key = scopedKey(thread.environmentId, thread.id);
+        if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
+        seen.add(key);
+        const project = archivedProjectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+        const environment =
+          labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+        const match = archivedMatchByKey.get(key);
+        return [
+          {
+            key,
+            kind: "thread",
+            title: thread.title || m(msg("Untitled thread")),
+            detail: match
+              ? match.snippet
+              : [m(msg("Archived")), project?.title, environment]
+                  .filter(Boolean)
+                  .map((label) => `\u2068${label}\u2069`)
+                  .join(" · "),
+            searchTerms: [],
+            archived: true,
+            ...(match ? { fromMessages: true } : {}),
+            run: () =>
+              openAppLink({
+                kind: "thread",
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+              }),
+          },
+        ];
+      })
+      .slice(0, PALETTE_MESSAGE_LIMIT);
+  }, [
+    items,
+    labelByEnvironmentId,
+    m,
+    projects,
+    query,
+    search.archivedMatches,
+    search.archivedThreads,
+  ]);
   const results = useMemo(() => {
     const ranked = filterCommandPaletteItems(
       items,
@@ -694,10 +751,20 @@ function OpenCommandPaletteContent() {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
+      archivedItems,
     );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [
+    activeThread,
+    archivedItems,
+    contentMatchByKey,
+    items,
+    messageMatchKeys,
+    now,
+    query,
+    search.query,
+  ]);
 
   const selectedIndex = Math.max(
     0,
@@ -706,7 +773,7 @@ function OpenCommandPaletteContent() {
 
   const runResult = (item: CommandPaletteResult) => {
     const thread =
-      item.kind === "thread" && query.trim() && !query.startsWith(">")
+      !item.archived && item.kind === "thread" && query.trim() && !query.startsWith(">")
         ? threads.find((candidate) => scopedKey(candidate.environmentId, candidate.id) === item.key)
         : undefined;
     if (thread && !item.secondary) {

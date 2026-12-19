@@ -31,6 +31,8 @@ export interface CommandPaletteItem {
 export interface CommandPaletteResult extends CommandPaletteItem {
   /** Listed because its messages match; the row shows the message snippet. */
   readonly fromMessages?: boolean;
+  /** Archived thread result, shown after active matches. */
+  readonly archived?: boolean;
   /** Title ranges the query matched, for highlighting. */
   readonly titleRanges?: ReadonlyArray<SearchRange>;
   /** Shown in place of the detail when the match is not in the title. */
@@ -46,6 +48,7 @@ export function filterCommandPaletteItems(
   messageMatchKeys: ReadonlyArray<string>,
   now = Date.now(),
   currentMessageMatches?: ReadonlyMap<string, { readonly quality?: number | undefined }>,
+  archivedItems?: ReadonlyArray<CommandPaletteResult>,
 ): CommandPaletteResult[] {
   const actionsOnly = query.startsWith(">");
   const normalizedQuery = foldSearchQuery(actionsOnly ? query.slice(1) : query);
@@ -95,7 +98,8 @@ export function filterCommandPaletteItems(
       remaining -= 1;
     }
   }
-  if (actionsOnly || messageMatchKeys.length === 0) return ranked;
+  const archived = !actionsOnly && archivedItems && archivedItems.length > 0 ? archivedItems : [];
+  if (actionsOnly || (messageMatchKeys.length === 0 && archived.length === 0)) return ranked;
 
   const listed = new Set([...wholeNames, ...ranked].map((item) => item.key));
   const threadByKey = new Map(
@@ -109,7 +113,13 @@ export function filterCommandPaletteItems(
       (phraseKeys.has(key) ? phrases : fromMessages).push({ ...item, fromMessages: true });
     }
   }
-  return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
+  const shown = new Set([
+    ...listed,
+    ...phrases.map((item) => item.key),
+    ...fromMessages.map((item) => item.key),
+  ]);
+  const visibleArchived = archived.filter((item) => !shown.has(item.key));
+  return [...wholeNames, ...phrases, ...ranked, ...fromMessages, ...visibleArchived];
 }
 
 export function nextPaletteIndex(index: number, direction: -1 | 1, count: number): number {

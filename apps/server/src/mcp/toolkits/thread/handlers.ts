@@ -291,8 +291,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      const projectId =
+        input.allProjects === true ? undefined : (input.projectId ?? caller?.projectId);
       const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({
+          ...input,
+          projectId,
+          ...(input.includeArchived === undefined
+            ? {}
+            : { includeArchived: input.includeArchived }),
+          ...(input.allProjects === undefined ? {} : { allProjects: input.allProjects }),
+        })
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,

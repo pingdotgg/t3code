@@ -62,6 +62,7 @@ export function useThreadListSearchMatches(input: {
           }),
         );
   const search = useThreadSearch(input.environmentIds, input.query, {
+    includeArchived: true,
     ...(input.projectRefs === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
@@ -92,19 +93,34 @@ export function useThreadListSearchMatches(input: {
     locked: search.isSettled,
   });
   if (order !== shownOrder) setShownOrder(order);
-  const searchMatches = useMemo(() => {
-    if (order.keys.length === 0) return NO_MATCHES;
-    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
+  const archivedMatchesByKey = useMemo(() => {
+    if (search.archivedMatches.length === 0) return NO_MATCHES;
     return new Map(
-      order.keys.flatMap((key) => {
-        const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
-      }),
+      search.archivedMatches.map((match) => [threadSearchMatchKey(match), match] as const),
     );
-  }, [order, search.matches]);
+  }, [search.archivedMatches]);
+  const archivedMatchedThreadKeys = useMemo(
+    () => new Set(archivedMatchesByKey.keys()),
+    [archivedMatchesByKey],
+  );
+  const searchMatches = useMemo(() => {
+    if (order.keys.length === 0 && archivedMatchesByKey.size === 0) return NO_MATCHES;
+    const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
+    const merged = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const key of order.keys) {
+      const match = matchByKey.get(key);
+      if (match) merged.set(key, match);
+    }
+    for (const [key, match] of archivedMatchesByKey) {
+      if (!merged.has(key)) merged.set(key, match);
+    }
+    return merged;
+  }, [archivedMatchesByKey, order, search.matches]);
   return {
     search,
     searchMatches,
+    archivedThreads: search.archivedThreads,
+    archivedMatchedThreadKeys,
     projectTitleByKey,
     environmentLabelById,
   };
