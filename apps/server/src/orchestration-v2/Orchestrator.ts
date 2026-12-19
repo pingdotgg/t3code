@@ -661,6 +661,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
   readonly planArchiveOlderThreads: (
     target: OrchestrationV2ArchiveOlderThreadsTarget,
+    limit?: number,
   ) => Effect.Effect<ArchiveOlderThreadsPlan, OrchestratorV2Error>;
   readonly archiveThreadIfEligible: (input: {
     readonly commandId: CommandId;
@@ -20657,11 +20658,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .listOlderSettledThreads(query)
         .pipe(Effect.mapError(shellProjectionError));
     }),
-    planArchiveOlderThreads: Effect.fn("OrchestratorV2.planArchiveOlderThreads")(function (target) {
-      return projectionStore
-        .planArchiveOlderThreads(target)
-        .pipe(Effect.mapError(shellProjectionError));
-    }),
+    planArchiveOlderThreads: Effect.fn("OrchestratorV2.planArchiveOlderThreads")(
+      function (target, limit) {
+        return projectionStore
+          .planArchiveOlderThreads(target, limit)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     archiveThreadIfEligible: Effect.fn("OrchestratorV2.archiveThreadIfEligible")(function* ({
       commandId,
       threadId,
