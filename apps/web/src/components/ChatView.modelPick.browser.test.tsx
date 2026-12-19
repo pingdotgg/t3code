@@ -31,7 +31,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
-it("a queued follow-up leaves the thread model free to change before it starts", async () => {
+it("a queued follow-up names no model, and a later pick reaches the server before it starts", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
