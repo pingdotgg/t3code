@@ -4,7 +4,12 @@ import { WebView, type WebViewProps } from "react-native-webview";
 import { uuidv4 } from "../../../lib/uuid";
 import { useStableCallback } from "../../../lib/useStableCallback";
 import { DictationMarkupOverlay } from "./DictationMarkupOverlay";
-import { captureScrawlScreen, DocumentFrame, type ScrawlCanvasProps } from "./ScrawlCanvas";
+import {
+  captureScrawlScreen,
+  DocumentFrame,
+  releaseScrawlCapture,
+  type ScrawlCanvasProps,
+} from "./ScrawlCanvas";
 
 const ignore = () => {};
 const withoutFragment = (url: string) => url.split("#", 1)[0];
@@ -36,11 +41,15 @@ function maskFields(id: string, closedShadowToken: string) {
     const root = document.documentElement;
     const fields = 'input:not([type=button],[type=submit],[type=reset],[type=image],[type=checkbox],[type=radio],[type=range],[type=color]), textarea, [contenteditable]:not([contenteditable=false])';
     const masks = new Map();
+    const observers = [];
     const inert = root.inert;
+    let scopeChanged = false;
     window["${id}"] = () => {
+      for (const observer of observers) observer.disconnect();
       for (const mask of masks.values()) mask.remove();
       root.inert = inert;
       delete window["${id}"];
+      delete window["${id}:verify"];
     };
     function* scopes(scope, seen = new Set()) {
       if (seen.has(scope)) return;
@@ -62,6 +71,28 @@ function maskFields(id: string, closedShadowToken: string) {
       }
     }
     const fail = () => window.ReactNativeWebView.postMessage("${id}:failed");
+    const hasScopeNode = (node) => {
+      if (node.nodeType !== 1) return false;
+      if (node.localName === "iframe" || node.shadowRoot) return true;
+      if (typeof node.querySelector === "function" && node.querySelector("iframe")) return true;
+      return false;
+    };
+    const verifyScopes = () => {
+      if (scopeChanged || !root.inert || !root.isConnected) return false;
+      for (const scope of scopes(document)) {
+        if (!scope) return false;
+        const mask = masks.get(scope);
+        if (!mask?.isConnected || !mask.sheet) return false;
+        for (const field of scope.querySelectorAll(fields)) {
+          const style = field.ownerDocument.defaultView?.getComputedStyle(field);
+          if (style?.opacity !== "0" || style.display === "contents") return false;
+        }
+      }
+      return true;
+    };
+    window["${id}:verify"] = () => {
+      window.ReactNativeWebView.postMessage(verifyScopes() ? "${id}:verified" : "${id}:verify-failed");
+    };
     document.activeElement?.blur?.();
     root.inert = true;
     for (const scope of scopes(document)) {
@@ -71,20 +102,34 @@ function maskFields(id: string, closedShadowToken: string) {
       mask.textContent = fields + " { opacity: 0 !important; transition: none !important; }";
       masks.set(scope, mask);
       (scope === owner ? owner.head ?? owner.documentElement : scope).append(mask);
+      const Observer = owner.defaultView?.MutationObserver;
+      if (typeof Observer === "function") {
+        const observer = new Observer((records) => {
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if (hasScopeNode(node)) scopeChanged = true;
+            }
+            for (const node of record.removedNodes) {
+              if (node === mask || hasScopeNode(node)) scopeChanged = true;
+            }
+          }
+        });
+        observer.observe(scope === owner ? owner.documentElement : scope, {
+          childList: true,
+          subtree: true,
+        });
+        observers.push(observer);
+      }
     }
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (!root.inert || !root.isConnected) return fail();
-      for (const scope of scopes(document)) {
-        const mask = masks.get(scope);
-        if (!mask?.isConnected || !mask.sheet) return fail();
-        for (const field of scope.querySelectorAll(fields)) {
-          const style = field.ownerDocument.defaultView?.getComputedStyle(field);
-          if (style?.opacity !== "0" || style.display === "contents") return fail();
-        }
-      }
+      if (!verifyScopes()) return fail();
       window.ReactNativeWebView.postMessage("${id}");
     }));
   })(); true;`;
+}
+
+function verifyFields(id: string) {
+  return `window["${id}:verify"] ? window["${id}:verify"]() : window.ReactNativeWebView.postMessage("${id}:verify-failed"); true;`;
 }
 
 function restoreFields(id: string) {
@@ -120,6 +165,8 @@ export function ScrawlWebView({
   const mask = useRef<{
     id: string;
     ready: PromiseWithResolvers<boolean>;
+    verify: () => Promise<boolean>;
+    resolveVerified: (ok: boolean) => void;
     restore: () => void;
   } | null>(null);
 
@@ -138,12 +185,30 @@ export function ScrawlWebView({
     const id = `t3-scrawl-${uuidv4()}`;
     const ready = Promise.withResolvers<boolean>();
     const timeout = setTimeout(() => ready.resolve(false), 3000);
+    let verified: PromiseWithResolvers<boolean> | null = null;
+    let verifyTimeout: ReturnType<typeof setTimeout> | null = null;
+    const resolveVerified = (ok: boolean) => {
+      if (verifyTimeout) {
+        clearTimeout(verifyTimeout);
+        verifyTimeout = null;
+      }
+      verified?.resolve(ok);
+    };
     const cycle = {
       id,
       ready,
+      verify: () => {
+        if (verified) return verified.promise;
+        verified = Promise.withResolvers<boolean>();
+        verifyTimeout = setTimeout(() => resolveVerified(false), 3000);
+        view.injectJavaScript(verifyFields(id));
+        return verified.promise;
+      },
+      resolveVerified,
       restore: () => {
         clearTimeout(timeout);
         ready.resolve(false);
+        resolveVerified(false);
         view.injectJavaScript(restoreFields(id));
       },
     };
@@ -167,11 +232,14 @@ export function ScrawlWebView({
     const cycle = ensureMask();
     if (!target || !cycle || !(await cycle.ready.promise))
       throw new Error("Scrawl page unavailable");
-    return captureScrawlScreen(
-      target,
-      size,
-      () => mask.current !== cycle || frameRef.current !== target || measured.current !== size,
-    );
+    const isStale = () =>
+      mask.current !== cycle || frameRef.current !== target || measured.current !== size;
+    const shot = await captureScrawlScreen(target, size, isStale);
+    if (isStale() || !(await cycle.verify()) || isStale()) {
+      releaseScrawlCapture(shot.uri);
+      throw new Error("Scrawl page unavailable");
+    }
+    return shot;
   });
 
   if (!scrawl) return <WebView<object> {...props} ref={ref} />;
@@ -215,6 +283,10 @@ export function ScrawlWebView({
             if (pending && event.nativeEvent.data === pending.id) pending.ready.resolve(true);
             else if (pending && event.nativeEvent.data === `${pending.id}:failed`)
               pending.ready.resolve(false);
+            else if (pending && event.nativeEvent.data === `${pending.id}:verified`)
+              pending.resolveVerified(true);
+            else if (pending && event.nativeEvent.data === `${pending.id}:verify-failed`)
+              pending.resolveVerified(false);
             else if (!maskSize) props.onMessage?.(event);
           }}
           onShouldStartLoadWithRequest={(request) => {

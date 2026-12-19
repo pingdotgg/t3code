@@ -203,6 +203,9 @@ it("keeps the page interactive until Pen masks fields and waits for the current 
   await act(async () => {});
   expect(native.snapshot).not.toHaveBeenCalled();
   acknowledge(1);
+  await act(async () => {});
+  expect(postMessage).toHaveBeenCalledTimes(3);
+  acknowledge(2);
   await expect(retry).resolves.toMatchObject({
     uri: "file:///tmp/report.jpg",
     width: 360,
@@ -228,12 +231,25 @@ it("masks nested frame editors and refuses to capture inaccessible frames", asyn
   render(true);
   expect(opacity()).toBe(initial);
 
+  // A new iframe added while captureScrawlScreen is in flight must reject the capture.
+  native.snapshot.mockImplementationOnce(async () => {
+    page.body.insertAdjacentHTML(
+      "beforeend",
+      '<iframe id="late-frame" sandbox="allow-same-origin"></iframe>',
+    );
+    return "/tmp/report.jpg";
+  });
+  render(true, true);
+  await expect(onCapture.mock.calls[1]![0]).rejects.toThrow();
+  render(true);
+  page.querySelector("#late-frame")?.remove();
+
   child.body.insertAdjacentHTML("beforeend", "<iframe sandbox></iframe>");
   const nested = child.querySelector("iframe")!;
   Object.defineProperty(nested, "contentDocument", { value: null });
   native.snapshot.mockClear();
   render(true, true);
-  await expect(onCapture.mock.calls[1]![0]).rejects.toThrow();
+  await expect(onCapture.mock.calls[2]![0]).rejects.toThrow();
   expect(native.snapshot).not.toHaveBeenCalled();
   render(false);
   expect(opacity()).toBe(initial);
