@@ -114,6 +114,37 @@ export const Issue = Schema.Struct({
 })
 export interface Issue extends Schema.Struct.Type<typeof Issue.fields> {}
 
+/** A team of users in an organization. */
+export const Team = Schema.Struct({
+  __typename: Schema.Literal("Team"),
+  /** The slug corresponding to the organization and team. */
+  combinedSlug: Schema.String
+})
+export interface Team extends Schema.Struct.Type<typeof Team.fields> {}
+
+/** Types that can be requested reviewers. */
+export const ReviewRequestsNodesRequestedReviewerRequestedReviewerOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.RequestedReviewer>()(["Team"])
+})
+export interface ReviewRequestsNodesRequestedReviewerRequestedReviewerOther extends Schema.Struct.Type<typeof ReviewRequestsNodesRequestedReviewerRequestedReviewerOther.fields> {}
+
+/** A request for a user to review a pull request. */
+export const ReviewRequest = Schema.Struct({
+  /** The reviewer that is requested. */
+  requestedReviewer: Schema.NullOr(Schema.Union([
+    Team,
+    ReviewRequestsNodesRequestedReviewerRequestedReviewerOther
+  ]))
+})
+export interface ReviewRequest extends Schema.Struct.Type<typeof ReviewRequest.fields> {}
+
+/** The connection type for ReviewRequest. */
+export const ReviewRequestConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ReviewRequest)))
+})
+export interface ReviewRequestConnection extends Schema.Struct.Type<typeof ReviewRequestConnection.fields> {}
+
 /** A review object for a given pull request. */
 export const PullRequestReview = Schema.Struct({
   __typename: Schema.Literal("PullRequestReview"),
@@ -145,10 +176,10 @@ export const RequestedReviewerUser = Schema.Struct({
 export interface RequestedReviewerUser extends Schema.Struct.Type<typeof RequestedReviewerUser.fields> {}
 
 /** Types that can be requested reviewers. */
-export const RequestedReviewerOther = Schema.Struct({
+export const PullActivityNodesRequestedReviewerRequestedReviewerOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.RequestedReviewer>()(["User"])
 })
-export interface RequestedReviewerOther extends Schema.Struct.Type<typeof RequestedReviewerOther.fields> {}
+export interface PullActivityNodesRequestedReviewerRequestedReviewerOther extends Schema.Struct.Type<typeof PullActivityNodesRequestedReviewerRequestedReviewerOther.fields> {}
 
 /** Represents an 'review_requested' event on a given pull request. */
 export const ReviewRequestedEvent = Schema.Struct({
@@ -158,7 +189,7 @@ export const ReviewRequestedEvent = Schema.Struct({
   /** Identifies the reviewer whose review was requested. */
   requestedReviewer: Schema.NullOr(Schema.Union([
     RequestedReviewerUser,
-    RequestedReviewerOther
+    PullActivityNodesRequestedReviewerRequestedReviewerOther
   ]))
 })
 export interface ReviewRequestedEvent extends Schema.Struct.Type<typeof ReviewRequestedEvent.fields> {}
@@ -237,6 +268,8 @@ export const PullRequest = Schema.Struct({
   headRefOid: Shared.GitObjectID,
   /** Identifies the oid of the base ref associated with the pull request, even if the ref has been deleted. */
   baseRefOid: Shared.GitObjectID,
+  /** A list of review requests associated with the pull request. */
+  reviewRequests: Schema.NullOr(ReviewRequestConnection),
   /** A list of events, comments, commits, etc. associated with the pull request. */
   pullActivity: PullRequestTimelineItemsConnection
 })
@@ -269,7 +302,7 @@ export const InboxActivity = GraphQL.query("InboxActivity", {
       { name: "before", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage issueState:state author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage pullState:state isDraft reviewDecision author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage issueState:state author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage pullState:state isDraft reviewDecision author{__typename login avatarUrl}headRefOid baseRefOid reviewRequests(first:20){nodes{requestedReviewer{__typename...on Team{combinedSlug}}}}pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
     ],
     fragments: [
       { name: "InboxMessage", body: ["on Comment{__typename createdAt viewerDidAuthor bodyText}"] },

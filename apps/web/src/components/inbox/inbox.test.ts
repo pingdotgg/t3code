@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupInboxItems,
   inboxItems,
+  mentionedTeamTargets,
   type InboxSettings,
   rememberInboxPings,
   updateInboxHistory,
@@ -136,6 +137,58 @@ describe("GitHub inbox", () => {
     expect(numbers("state", ["open"])).toEqual([]);
     expect(numbers("review", ["approved"])).toEqual([2]);
     expect(numbers("review", ["changesRequested", "reviewRequired"])).toEqual([1]);
+  });
+
+  it("requests only specific teams named by mention conditions", () => {
+    const withValues = (values: string[]): InboxSettings => ({
+      ...settings,
+      rules: [{ id: "r", groupId: "reviews", conditions: [{ kind: "ping", values }] }],
+    });
+    expect(
+      mentionedTeamTargets(withValues(["mention", "anyTeam:mention", "octo-org/a:reviewRequest"])),
+    ).toEqual([]);
+    expect(mentionedTeamTargets(withValues(["Octo-Org/B:mention", "octo-org/a:mention"]))).toEqual([
+      "octo-org/a",
+      "octo-org/b",
+    ]);
+  });
+
+  it("matches team pings by target and keeps the original bare values personal", () => {
+    const items = inboxItems(
+      [
+        page([
+          { ...entry, number: 1, reason: "team_mention", mentionedTeams: ["octo-org/reviewers"] },
+          { ...entry, number: 2, reason: "team_mention" },
+          { ...entry, number: 3, reason: "mention", mentionedAt: entry.updatedAt },
+          {
+            ...entry,
+            number: 4,
+            reason: "review_requested",
+            reviewRequestedTeams: ["octo-org/reviewers"],
+          },
+        ]),
+      ],
+      {},
+    );
+    const numbers = (kind: "ping" | "newPing", values: string[]) =>
+      groupInboxItems(
+        {
+          ...settings,
+          rules: [{ id: "r", groupId: "reviews", conditions: [{ kind, values }] }],
+        },
+        items,
+      )
+        .groups.find(({ group }) => group.id === "reviews")
+        ?.items.map((item) => item.number)
+        .sort();
+    expect(numbers("ping", ["mention"])).toEqual([3]);
+    expect(numbers("ping", ["me:mention"])).toEqual([3]);
+    expect(numbers("ping", ["anyTeam:mention"])).toEqual([1, 2]);
+    expect(numbers("ping", ["octo-org/reviewers:mention"])).toEqual([1]);
+    expect(numbers("ping", ["octo-org/other:mention"])).toEqual([]);
+    expect(numbers("ping", ["anyTeam:reviewRequest"])).toEqual([4]);
+    expect(numbers("newPing", ["octo-org/reviewers:reviewRequest"])).toEqual([4]);
+    expect(numbers("ping", ["reviewRequest"])).toEqual([4]);
   });
 
   it("restores the last handled revision on discard without turning old mentions into new pings", () => {

@@ -50,6 +50,15 @@ query InboxActivity($owner: String!, $name: String!, $number: Int!, $before: Str
         }
         headRefOid
         baseRefOid
+        reviewRequests(first: 20) {
+          nodes {
+            requestedReviewer {
+              ... on Team {
+                combinedSlug
+              }
+            }
+          }
+        }
         pullActivity: timelineItems(
           last: 100
           before: $before

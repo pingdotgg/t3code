@@ -36,6 +36,7 @@ import { formatUpcomingTimestamp } from "~/timestampFormat";
 import {
   groupInboxItems,
   inboxItems,
+  mentionedTeamTargets,
   inboxItemId,
   undoInboxDone,
   InboxHistory,
@@ -95,10 +96,19 @@ function inboxSuggestions(results: ReadonlyArray<readonly [EnvironmentId, InboxL
   const repositories = new Set<string>();
   const organizations = new Set<string>();
   const authors = new Set<string>();
+  const teams = new Set<string>();
   const avatarUrls = new Map<string, string>();
   for (const [, { viewer, entries }] of results) {
     authors.add(viewer);
-    for (const { author, repository, authorAvatarUrl } of entries) {
+    for (const {
+      author,
+      repository,
+      authorAvatarUrl,
+      mentionedTeams,
+      reviewRequestedTeams,
+    } of entries) {
+      for (const team of [...(mentionedTeams ?? []), ...(reviewRequestedTeams ?? [])])
+        teams.add(team);
       if (author) authors.add(author);
       if (author && authorAvatarUrl) avatarUrls.set(author.toLowerCase(), authorAvatarUrl);
       repositories.add(repository);
@@ -111,6 +121,7 @@ function inboxSuggestions(results: ReadonlyArray<readonly [EnvironmentId, InboxL
     authors: [...authors].sort(),
     organizations: [...organizations].sort(),
     repositories: [...repositories].sort(),
+    teams: [...teams].sort(),
   };
 }
 
@@ -136,6 +147,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const allowed = useEnvironmentsWithScope(supported, AuthSourceControlWriteScope);
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, number>>(new Map());
   const { ownPullRequests, ownIssues, backgroundSync } = settings;
+  const mentionTeams = mentionedTeamTargets(settings);
   const pagingKey = JSON.stringify([ownPullRequests, ownIssues, ...allowed]);
   const [previousKey, setPreviousKey] = useState(pagingKey);
   if (pagingKey !== previousKey) {
@@ -162,6 +174,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
           ownPullRequests,
           ownIssues,
           page: index + 1,
+          ...(mentionTeams.length > 0 && { mentionTeams }),
           watch: streaming.has(environmentId),
         },
       })),

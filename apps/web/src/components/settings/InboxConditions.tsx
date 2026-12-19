@@ -5,6 +5,8 @@ import {
   Building2Icon,
   CircleDashedIcon,
   CircleXIcon,
+  EyeIcon,
+  UsersIcon,
   MessageSquareWarningIcon,
   UserCheckIcon,
   CircleCheckIcon,
@@ -20,9 +22,9 @@ import {
   UserIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
-import type { InboxCondition, InboxConditionKind } from "../inbox/inbox";
+import { parsePingValue, type InboxCondition, type InboxConditionKind } from "../inbox/inbox";
 import { useInbox, useInboxSettings } from "../inbox/useInbox";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -120,15 +122,22 @@ function useValueLabels(kind: InboxConditionKind) {
         ["changesRequested", gt`Changes requested`],
         ["reviewRequired", gt`Review required`],
       ]);
-    case "ping":
-    case "newPing":
-      return new Map([
-        ["mention", gt`Mention`],
-        ["reviewRequest", gt`Review request`],
-      ]);
     default:
       return null;
   }
+}
+
+const isPing = (kind: InboxConditionKind) => kind === "ping" || kind === "newPing";
+
+function usePingLabel() {
+  const gt = useGT();
+  return (value: string) => {
+    const ping = parsePingValue(value);
+    if (!ping) return value;
+    const who =
+      ping.target === "me" ? gt`Me` : ping.target === "anyTeam" ? gt`Any of my teams` : ping.target;
+    return ping.kind === "mention" ? gt`${{ who }} mention` : gt`${{ who }} review`;
+  };
 }
 
 function AuthorAvatar({ login }: { login: string }) {
@@ -157,8 +166,16 @@ function useAccessibleRepositories(enabled: boolean) {
           .map(({ environmentId }) => ({ environmentId, input: {} }))
       : [],
   );
+  const { suggestions } = useInboxSettings();
+  const results = view.values.map(([, result]) => result);
   return {
-    repositories: [...new Set(view.values.flatMap(([, { repositories }]) => repositories))],
+    repositories: [...new Set(results.flatMap(({ repositories }) => repositories))],
+    // Teams seen on inbox items still work when the credential cannot list teams.
+    teams: [
+      ...new Set([...results.flatMap(({ teams }) => teams ?? []), ...suggestions.teams]),
+    ].sort((a, b) => a.localeCompare(b)),
+    teamsMissing:
+      results.length > 0 && results.every(({ teamsAccess }) => teamsAccess === "missing"),
     viewers: sync.map(({ viewer }) => viewer),
   };
 }
@@ -260,6 +277,102 @@ function SuggestedValues({
   );
 }
 
+function PingGrid({
+  kind,
+  checked,
+  onChange,
+}: {
+  kind: InboxConditionKind;
+  checked: readonly string[];
+  onChange: (next: string[]) => void;
+}) {
+  const gt = useGT();
+  const [search, setSearch] = useState("");
+  const { teams, teamsMissing, viewers } = useAccessibleRepositories(true);
+  const viewer = viewers[0];
+  const query = search.trim().toLowerCase();
+  const rows = [
+    { target: "me", label: gt`Me` },
+    { target: "anyTeam", label: gt`Any of my teams` },
+    ...teams.map((team) => ({ target: team, label: team })),
+  ].filter(({ label }) => label.toLowerCase().includes(query));
+  const value = (target: string, ping: "mention" | "reviewRequest") =>
+    target === "me" ? ping : `${target}:${ping}`;
+  const isChecked = (target: string, ping: "mention" | "reviewRequest") =>
+    checked.some((candidate) => {
+      const parsed = parsePingValue(candidate);
+      return parsed?.target === target && parsed.kind === ping;
+    });
+  const toggle = (target: string, ping: "mention" | "reviewRequest", next: boolean) =>
+    onChange(
+      next
+        ? [...checked, value(target, ping)]
+        : checked.filter((candidate) => {
+            const parsed = parsePingValue(candidate);
+            return !(parsed?.target === target && parsed.kind === ping);
+          }),
+    );
+  return (
+    <div className="flex flex-col gap-2">
+      {kind === "newPing" && (
+        <p className="text-xs text-muted-foreground">
+          <T>Only since you last marked the item done.</T>
+        </p>
+      )}
+      <Input
+        type="search"
+        size="sm"
+        aria-label={gt`Search teams`}
+        placeholder={gt`Search teams`}
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
+      <div className="grid max-h-56 grid-cols-[1fr_auto_auto] items-center gap-x-4 gap-y-2 overflow-y-auto">
+        <span className="text-xs font-medium text-muted-foreground">
+          <T>Pinged</T>
+        </span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <AtSignIcon className="size-3" />
+          <T>Mention</T>
+        </span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <EyeIcon className="size-3" />
+          <T>Review</T>
+        </span>
+        {rows.map(({ target, label }) => (
+          <Fragment key={target}>
+            {target === "anyTeam" && <div className="col-span-3 h-px bg-border" />}
+            <span className="flex min-w-0 items-center gap-2 text-sm">
+              {target === "me" && viewer ? (
+                <AuthorAvatar login={viewer} />
+              ) : target === "me" ? (
+                <UserIcon className="size-3.5 shrink-0" />
+              ) : (
+                <UsersIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate">{label}</span>
+            </span>
+            {(["mention", "reviewRequest"] as const).map((ping) => (
+              <Checkbox
+                key={ping}
+                aria-label={`${label} ${ping === "mention" ? gt`Mention` : gt`Review`}`}
+                checked={isChecked(target, ping)}
+                onCheckedChange={(next) => toggle(target, ping, next)}
+              />
+            ))}
+            {target === "anyTeam" && <div className="col-span-3 h-px bg-border" />}
+          </Fragment>
+        ))}
+      </div>
+      {teamsMissing && (
+        <p className="text-xs text-muted-foreground">
+          <T>Grant the read:org scope to GitHub to list all your teams.</T>
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ConditionForm({
   kind,
   initial,
@@ -274,16 +387,17 @@ function ConditionForm({
   const [checked, setChecked] = useState(initial);
   const [search, setSearch] = useState("");
   const [text, setText] = useState(initial.join(", "));
-  const values = choices
-    ? checked
-    : [
-        ...new Set(
-          text
-            .split(",")
-            .map((value) => value.trim().replace(/^@/, ""))
-            .filter(Boolean),
-        ),
-      ];
+  const values =
+    choices || isPing(kind)
+      ? checked
+      : [
+          ...new Set(
+            text
+              .split(",")
+              .map((value) => value.trim().replace(/^@/, ""))
+              .filter(Boolean),
+          ),
+        ];
   return (
     <form
       className="flex flex-col gap-3"
@@ -293,13 +407,10 @@ function ConditionForm({
       }}
     >
       <PopoverTitle>{labels[kind]}</PopoverTitle>
-      {choices ? (
+      {isPing(kind) ? (
+        <PingGrid kind={kind} checked={checked} onChange={setChecked} />
+      ) : choices ? (
         <>
-          {kind === "newPing" && (
-            <p className="text-xs text-muted-foreground">
-              <T>Only since you last marked the item done.</T>
-            </p>
-          )}
           {kind === "type" && (
             <Input
               type="search"
@@ -369,7 +480,10 @@ function ConditionChip({
   const labels = useConditionLabels();
   const choices = useValueLabels(kind);
   const Icon = ICONS[kind];
-  const title = values.map((value) => choices?.get(value) ?? value).join(", ");
+  const pingLabel = usePingLabel();
+  const title = values
+    .map((value) => (isPing(kind) ? pingLabel(value) : (choices?.get(value) ?? value)))
+    .join(", ");
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted ps-2 text-xs">
       <Popover open={open} onOpenChange={setOpen}>
