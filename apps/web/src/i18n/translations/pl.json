@@ -19011,6 +19011,7 @@
   "7654e172ff3b2511": "Nie udało się usunąć skrótu klawiszowego",
   "f8c163a469780599": "Skrót klawiszowy nie został usunięty.",
   "0d1271defa812dae": "Otwórz keybindings.json",
+  "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
   "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
@@ -20466,7 +20467,7 @@
     " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "086f5a6d6476d383": [
     "Usunąć ",
     {
@@ -22726,7 +22727,6 @@
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
-  "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "ef28651b439c7ef2": "Zapisane na tym urządzeniu. Wybierz Wszystkie projekty, aby to zmienić.",
   "4bec371d2bc40155": "Mieszane na wybranych środowiskach",
   "3e5dfaef8d5cc08a": "Nadpisane dla tego projektu",
