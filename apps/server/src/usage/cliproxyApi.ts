@@ -13,7 +13,13 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
@@ -405,7 +411,8 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
   [
     "xai",
     {
-      driver: ProviderDriverKind.make("grok"),
+      // Grok Build logins report as the cursor driver; the legacy grok driver is retired.
+      driver: ProviderDriverKind.make("cursor"),
       header: () => ({
         Authorization: "Bearer $TOKEN$",
         "x-xai-token-auth": "xai-grok-cli",
@@ -449,6 +456,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
         Effect.mapError(
           (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
