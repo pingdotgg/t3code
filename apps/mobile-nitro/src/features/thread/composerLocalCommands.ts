@@ -19,6 +19,7 @@ import {
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   CommandId,
   MessageId,
@@ -41,6 +42,7 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
@@ -80,8 +82,12 @@ export function useComposerLocalCommands(
     ? environmentThreadDetails.pendingRequestsAtom(threadRef)
     : NO_SHELL;
   const pending = useAtomValue(pendingAtom);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const handlesFork =
-    !editingQueuedMessage && !pending?.approvals.length && !pending?.userInputs.length;
+    canOperate &&
+    !editingQueuedMessage &&
+    !pending?.approvals.length &&
+    !pending?.userInputs.length;
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
     hasThread && handlesFork ? threadRef : null,
   );
