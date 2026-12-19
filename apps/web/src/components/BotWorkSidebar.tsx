@@ -1,15 +1,26 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
+  BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
+  botAnswersTurnInput,
+  botQuestionAnswer,
+  botQuestionDraftsAtom,
+  botQuestionGroupsOf,
+  botQuestionKey,
+  botQuestionsWaiting,
   botThreadAgent,
   botTodoRunsFile,
+  formatBotQuestionAnswers,
   isBotLaunchedThread,
   BotWorkTab,
   parseBotTodoGroups,
   parseBotTodoRuns,
   type BotAgentGroup,
+  type BotQuestion,
+  type BotQuestionDraft,
   type BotTodo,
 } from "@t3tools/client-runtime/state/bot-work";
 import {
@@ -17,6 +28,10 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   deriveThreadSubagentsOverview,
@@ -24,22 +39,29 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CircleCheckIcon,
   CircleDotIcon,
+  CircleHelpIcon,
   CircleIcon,
   CirclePauseIcon,
   CircleXIcon,
   PanelRightIcon,
   RefreshCwIcon,
+  SendIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
@@ -47,7 +69,7 @@ import { isElectron } from "../env";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
-import { cn } from "../lib/utils";
+import { cn, newMessageId } from "../lib/utils";
 import { botWorkspaceRootAtom } from "../state/bot";
 import {
   useDescendantSubagentShells,
@@ -60,6 +82,9 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { useLinkedThreadOpener } from "../state/linkedThreadView";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
+import { useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
@@ -71,6 +96,8 @@ import {
 } from "./sidebar/SidebarThreadRow";
 import { Button } from "./ui/button";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
+import { Input } from "./ui/input";
+import { Radio, RadioGroup } from "./ui/radio-group";
 import { ScrollArea } from "./ui/scroll-area";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
@@ -80,6 +107,7 @@ import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
 const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:last-tab";
 const CLOSED_LIST_LIMIT = 20;
+const isBotWorkTab = Schema.is(BotWorkTab);
 
 // A narrow window lays the sidebar over the chat, so there it opens only when asked and only
 // for one opening of the pane.
@@ -129,10 +157,12 @@ function BotWorkRailButton({
   readonly onOpen: () => void;
 }) {
   const gt = useGT();
-  const waiting = useBotAgents(target).agents.filter((agent) => agent.group === "needsYou").length;
+  const { agents, botShell } = useBotAgents(target);
+  const questions = useBotQuestions(target.environmentId, useBotFileRevision(botShell));
+  const waiting = agents.filter((agent) => agent.group === "needsYou").length + questions.waiting;
   return (
     <SharedTooltipTrigger
-      label={gt`Agents and to-dos`}
+      label={gt`Agents, questions, and to-dos`}
       side="left"
       render={
         <button
@@ -147,7 +177,7 @@ function BotWorkRailButton({
       }
     >
       <PanelRightIcon aria-hidden className="size-4" />
-      <span className="sr-only">{gt`Agents and to-dos`}</span>
+      <span className="sr-only">{gt`Agents, questions, and to-dos`}</span>
       {waiting > 0 ? (
         <>
           <WaitingCount count={waiting} />
@@ -177,7 +207,7 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
   if (!open) return null;
   return (
     <aside
-      aria-label={gt`Agents and to-dos`}
+      aria-label={gt`Agents, questions, and to-dos`}
       className={cn(
         "flex min-h-0 w-80 max-w-full shrink-0 flex-col border-l border-border bg-background",
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
@@ -263,6 +293,41 @@ function useBotAgents(target: BotTarget) {
   return { botRef, botShell, botGroupId, agents, threadsById, tasksById };
 }
 
+/** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
+function useBotFileRevision(botShell: EnvironmentThreadShell | null) {
+  // A run that starts has no end yet, and keeps the last one.
+  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
+  const [revision, setRevision] = useState(runEndedAt);
+  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
+  return revision;
+}
+
+function useBotFolderFile(
+  environmentId: EnvironmentId,
+  relativePath: string,
+  revision: string | null,
+) {
+  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
+  return useEnvironmentQuery(
+    workspaceRoot === null
+      ? null
+      : revisionedQuery(
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd: workspaceRoot, relativePath, allowMissing: true },
+          }),
+          revision,
+        ),
+  );
+}
+
+function useBotQuestions(environmentId: EnvironmentId, revision: string | null) {
+  const file = useBotFolderFile(environmentId, BOT_QUESTIONS_FILE, revision);
+  const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
+  const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
+  return { file, groups, drafts, waiting: botQuestionsWaiting(groups, drafts) };
+}
+
 function BotWorkBoard({
   target,
   onClose,
@@ -275,22 +340,9 @@ function BotWorkBoard({
   const { botRef, botShell, botGroupId, agents, threadsById, tasksById } = useBotAgents(target);
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
-  // The bot is the only writer of its to-dos, so they are read again when one of its runs ends.
-  // A run that starts has no end yet, and keeps the last one.
-  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
-  const [revision, setRevision] = useState(runEndedAt);
-  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
-  const todoFile = useEnvironmentQuery(
-    workspaceRoot === null
-      ? null
-      : revisionedQuery(
-          projectEnvironment.readFile({
-            environmentId: target.environmentId,
-            input: { cwd: workspaceRoot, relativePath: BOT_TODO_FILE, allowMissing: true },
-          }),
-          revision,
-        ),
-  );
+  const revision = useBotFileRevision(botShell);
+  const todoFile = useBotFolderFile(target.environmentId, BOT_TODO_FILE, revision);
+  const questions = useBotQuestions(target.environmentId, revision);
 
   const machineOf = (environmentId: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === environmentId)?.label ?? null;
@@ -340,43 +392,33 @@ function BotWorkBoard({
       >
         <ToggleGroup
           className="mr-auto"
-          aria-label={gt`Agents and to-dos`}
+          aria-label={gt`Agents, questions, and to-dos`}
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "todos" || value === "coding") setTab(value);
+            if (isBotWorkTab(value)) setTab(value);
           }}
         >
           <ToggleGroupItem value="coding">
             {gt({ context: "tab, the threads and tasks the bot started" })`Coding`}
             {needsYou.length > 0 ? <WaitingCount count={needsYou.length} /> : null}
           </ToggleGroupItem>
+          <ToggleGroupItem value="questions">
+            {gt({ context: "tab, the bot's questions for the user" })`Questions`}
+            {questions.waiting > 0 ? <WaitingCount count={questions.waiting} /> : null}
+          </ToggleGroupItem>
           <ToggleGroupItem value="todos">
             {gt({ context: "tab, the bot's to-do list" })`To-dos`}
           </ToggleGroupItem>
         </ToggleGroup>
-        {tab === "todos" ? (
-          <>
-            {todoFile.isPending ? <Spinner size="xs" tone="muted" /> : null}
-            <SharedTooltipTrigger
-              label={gt`Read the to-do list again`}
-              side="bottom"
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Read the to-do list again`}
-                  onClick={todoFile.refresh}
-                />
-              }
-            >
-              <RefreshCwIcon />
-            </SharedTooltipTrigger>
-          </>
+        {tab === "questions" ? (
+          <ReadAgainButton file={questions.file} label={gt`Read the questions again`} />
+        ) : tab === "todos" ? (
+          <ReadAgainButton file={todoFile} label={gt`Read the to-do list again`} />
         ) : null}
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
-          label={gt`Agents and to-dos`}
+          label={gt`Agents, questions, and to-dos`}
           side="bottom"
         >
           <Toggle
@@ -388,7 +430,7 @@ function BotWorkBoard({
               handOffToggleFocus(details.event);
               onClose();
             }}
-            aria-label={gt`Toggle agents and to-dos`}
+            aria-label={gt`Toggle agents, questions, and to-dos`}
           >
             <PanelRightIcon className="size-3.5" />
           </Toggle>
@@ -397,8 +439,9 @@ function BotWorkBoard({
       <div className="min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
-            "flex h-full w-[200%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
-            tab === "todos" && "-translate-x-1/2",
+            "flex h-full w-[300%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
+            tab === "questions" && "-translate-x-1/3",
+            tab === "todos" && "-translate-x-2/3",
           )}
         >
           <BoardTab shown={tab === "coding"}>
@@ -441,6 +484,12 @@ function BotWorkBoard({
               </Note>
             ) : null}
           </BoardTab>
+          <BotQuestionsTab
+            shown={tab === "questions"}
+            environmentId={target.environmentId}
+            botShell={botShell}
+            questions={questions}
+          />
           <BoardTab shown={tab === "todos"}>
             {todos !== null && todos.waiting.length > 0 ? (
               <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
@@ -487,14 +536,46 @@ function BotWorkBoard({
   );
 }
 
-/** One tab's list. Both stay mounted, so each keeps its scroll and its open sections. */
-function BoardTab({ shown, children }: { readonly shown: boolean; readonly children: ReactNode }) {
+/** One tab's list. All tabs stay mounted, so each keeps its scroll and its open sections. */
+function BoardTab({
+  shown,
+  footer,
+  children,
+}: {
+  readonly shown: boolean;
+  readonly footer?: ReactNode;
+  readonly children: ReactNode;
+}) {
   return (
-    <div inert={!shown} className="h-full w-1/2">
-      <ScrollArea scrollFade>
-        <div className="flex flex-col gap-1 p-1.5">{children}</div>
-      </ScrollArea>
+    <div inert={!shown} className="flex h-full w-1/3 flex-col">
+      <div className="min-h-0 flex-1">
+        <ScrollArea scrollFade>
+          <div className="flex flex-col gap-1 p-1.5">{children}</div>
+        </ScrollArea>
+      </div>
+      {footer}
     </div>
+  );
+}
+
+function ReadAgainButton({
+  file,
+  label,
+}: {
+  readonly file: { readonly isPending: boolean; readonly refresh: () => void };
+  readonly label: string;
+}) {
+  return (
+    <>
+      {file.isPending ? <Spinner size="xs" tone="muted" /> : null}
+      <SharedTooltipTrigger
+        label={label}
+        side="bottom"
+        render={<Button size="icon-xs" variant="ghost" aria-label={label} onClick={file.refresh} />}
+      >
+        <RefreshCwIcon />
+      </SharedTooltipTrigger>
+    </>
   );
 }
 
@@ -879,5 +960,290 @@ function TodoRuns(props: {
         </span>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * The bot's open questions with its recommended answers already picked, sent together in one
+ * message the bot's hook records, and the questions it has closed.
+ */
+function BotQuestionsTab({
+  shown,
+  environmentId,
+  botShell,
+  questions,
+}: {
+  readonly shown: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly botShell: EnvironmentThreadShell | null;
+  readonly questions: ReturnType<typeof useBotQuestions>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { file, groups, drafts, waiting } = questions;
+  const pending = groups?.pending ?? [];
+  const answers = pending.flatMap((question) => {
+    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
+    return answer === null ? [] : [{ question, answer }];
+  });
+  const count = answers.length;
+
+  // Drafts of the questions the bot has closed go with the next change.
+  const editDrafts = (edit: (next: Map<string, BotQuestionDraft>) => void) => {
+    const open = new Set(pending.map(botQuestionKey));
+    const next = new Map([...drafts].filter(([key]) => open.has(key)));
+    edit(next);
+    setDrafts(next);
+  };
+  const editDraft = (question: BotQuestion, change: BotQuestionDraft) =>
+    editDrafts((next) => {
+      const key = botQuestionKey(question);
+      next.set(key, { ...next.get(key), ...change });
+    });
+  const send = async () => {
+    if (botShell === null || count === 0) return;
+    setSending(true);
+    setFailure(null);
+    const result = await startTurn({
+      environmentId,
+      input: botAnswersTurnInput({
+        shell: botShell,
+        messageId: newMessageId(),
+        text: formatBotQuestionAnswers(answers),
+      }),
+    });
+    setSending(false);
+    if (result._tag === "Success") {
+      editDrafts((next) => {
+        for (const { question, answer } of answers)
+          next.set(botQuestionKey(question), { sent: answer });
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      setFailure(
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Could not send the answers.`,
+      );
+    }
+  };
+
+  return (
+    <BoardTab
+      shown={shown}
+      footer={
+        waiting === 0 ? null : (
+          <div className="shrink-0 border-t border-border/60 p-1.5">
+            {failure === null ? null : (
+              <p role="alert" className="px-2 pb-1.5 text-2xs text-destructive-foreground">
+                {failure}
+              </p>
+            )}
+            <Button
+              size="sm"
+              className="w-full"
+              disabled={!canOperate || botShell === null || count === 0 || sending}
+              onClick={() => void send()}
+            >
+              {sending ? <Spinner size="xs" /> : <SendIcon />}
+              {count === 0
+                ? gt`Send answers`
+                : gt`${plural(
+                    { count },
+                    {
+                      one: part`Send ${{ count }} answer`,
+                      other: part`Send ${{ count }} answers`,
+                    },
+                  )}`}
+            </Button>
+          </div>
+        )
+      }
+    >
+      {pending.length > 0 ? (
+        <Section title={gt`Waiting for your answer`} count={pending.length}>
+          {pending.map((question) => (
+            <PendingQuestionRow
+              key={botQuestionKey(question)}
+              question={question}
+              draft={drafts.get(botQuestionKey(question))}
+              disabled={!canOperate || sending}
+              onChange={(change) => editDraft(question, change)}
+            />
+          ))}
+        </Section>
+      ) : null}
+      {groups !== null && groups.closed.length > 0 ? (
+        <CappedSection
+          title={gt`Closed questions`}
+          items={groups.closed}
+          render={(question) => (
+            <ClosedQuestionRow key={botQuestionKey(question)} question={question} />
+          )}
+        />
+      ) : null}
+      {groups !== null ? (
+        pending.length + groups.closed.length === 0 ? (
+          <Note>
+            <T>The bot has no questions for you.</T>
+          </Note>
+        ) : null
+      ) : file.data === null ? (
+        file.error === null ? null : (
+          <Note>
+            <T>Could not read the questions.</T>
+          </Note>
+        )
+      ) : (
+        <Note>
+          <T>The question list has a format this version cannot read.</T>
+        </Note>
+      )}
+    </BoardTab>
+  );
+}
+
+function PendingQuestionRow({
+  question,
+  draft,
+  disabled,
+  onChange,
+}: {
+  readonly question: BotQuestion;
+  readonly draft: BotQuestionDraft | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (change: BotQuestionDraft) => void;
+}) {
+  const gt = useGT();
+  const textId = useId();
+  const custom = draft?.custom ?? "";
+  const picked = custom.trim().length > 0 ? null : (draft?.choice ?? question.recommended);
+  const state = draft?.sent !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
+  return (
+    <li className="flex list-none items-start gap-2 px-2 py-1.5">
+      <span className="flex h-5 shrink-0 items-center">
+        {state === "sent" ? (
+          <SendIcon aria-hidden className="size-3.5 text-info-foreground" />
+        ) : state === "skipped" ? (
+          <CirclePauseIcon aria-hidden className="size-3.5 text-muted-foreground/60" />
+        ) : (
+          <CircleHelpIcon aria-hidden className="size-3.5 text-warning-foreground" />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span
+          id={textId}
+          className={cn(
+            "text-sm wrap-anywhere",
+            state === "open" ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {question.text}
+        </span>
+        {question.reason === null ? null : (
+          <span className="text-2xs text-muted-foreground wrap-anywhere">{question.reason}</span>
+        )}
+        {state === "sent" ? (
+          <span className="text-2xs text-muted-foreground wrap-anywhere">
+            {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+          </span>
+        ) : state === "skipped" ? (
+          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+            <span className="min-w-0 flex-1">{gt`Left out of the next send`}</span>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => onChange({ skipped: false })}
+            >
+              {gt`Put back`}
+            </Button>
+          </span>
+        ) : (
+          <>
+            <RadioGroup
+              aria-labelledby={textId}
+              disabled={disabled}
+              value={picked}
+              onValueChange={(value) => onChange({ choice: String(value), custom: "" })}
+            >
+              {question.options.map((option) => (
+                <label
+                  key={option}
+                  className="flex cursor-pointer items-start gap-2 text-sm text-foreground"
+                >
+                  <span className="flex h-5 shrink-0 items-center">
+                    <Radio value={option} />
+                  </span>
+                  <span className="min-w-0 flex-1 wrap-anywhere">{option}</span>
+                  {option === question.recommended ? (
+                    <span className="shrink-0 text-2xs leading-5 text-info-foreground">
+                      {gt({ context: "the answer the bot suggests" })`Recommended`}
+                    </span>
+                  ) : null}
+                </label>
+              ))}
+            </RadioGroup>
+            <Input
+              size="sm"
+              value={custom}
+              disabled={disabled}
+              placeholder={gt`Your own answer`}
+              aria-label={gt`Your own answer`}
+              onChange={(event) => onChange({ custom: event.currentTarget.value })}
+            />
+            <span className="flex items-center gap-1.5">
+              <span className="min-w-0 flex-1 text-2xs text-muted-foreground tabular-nums">
+                <RelativeTimeLabel timestamp={question.askedAt} />
+              </span>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={disabled}
+                onClick={() => onChange({ skipped: true })}
+              >
+                {gt`Answer later`}
+              </Button>
+            </span>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ClosedQuestionRow({ question }: { readonly question: BotQuestion }) {
+  const gt = useGT();
+  const cancelled = question.status === "cancelled";
+  const Icon = cancelled ? CircleXIcon : CircleCheckIcon;
+  return (
+    <li className="flex list-none items-start gap-2 px-2 py-1.5">
+      <span className="flex h-5 shrink-0 items-center">
+        <Icon aria-hidden className="size-3.5 text-muted-foreground/60" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span
+          className={cn("text-sm text-muted-foreground wrap-anywhere", cancelled && "line-through")}
+        >
+          {question.text}
+        </span>
+        <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
+          <span className="min-w-0 flex-1 wrap-anywhere">
+            {cancelled
+              ? question.closeReason === null
+                ? gt`Cancelled`
+                : gt`Cancelled: ${{ reason: question.closeReason }}`
+              : question.answer === null
+                ? gt`Answered`
+                : gt`Answer: ${{ answer: question.answer }}`}
+          </span>
+          <span className="shrink-0 tabular-nums">
+            <RelativeTimeLabel timestamp={question.resolvedAt ?? question.askedAt} />
+          </span>
+        </span>
+      </span>
+    </li>
   );
 }

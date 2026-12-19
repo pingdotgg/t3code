@@ -2,7 +2,17 @@ import { EnvironmentId, RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { botAgentGroup, botThreadAgent, parseBotTodoGroups, parseBotTodoRuns } from "./botWork.ts";
+import {
+  BOT_ANSWERS_MARKER,
+  botAgentGroup,
+  botQuestionAnswer,
+  botThreadAgent,
+  formatBotQuestionAnswers,
+  parseBotQuestionGroups,
+  parseBotTodoGroups,
+  parseBotTodoRuns,
+  type BotQuestion,
+} from "./botWork.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -124,6 +134,77 @@ describe("botThreadAgent", () => {
       status: "ready",
       group: "finished",
       failure: null,
+    });
+  });
+});
+
+const question = (id: number, status: BotQuestion["status"], resolvedAt: string | null = null) => ({
+  id,
+  text: `question ${id}`,
+  options: ["morning", "night"],
+  recommended: "night",
+  reason: null,
+  status,
+  answer: status === "answered" ? "morning" : null,
+  askedAt: `2026-12-19T0${id}:00:00Z`,
+  resolvedAt,
+  closeReason: null,
+});
+
+describe("parseBotQuestionGroups", () => {
+  it("keeps pending questions in the bot's order and lists the last closed first", () => {
+    const groups = parseBotQuestionGroups(
+      JSON.stringify({
+        version: 1,
+        questions: [
+          question(1, "answered", "2026-12-19T05:00:00Z"),
+          question(3, "pending"),
+          question(2, "cancelled", "2026-12-19T06:00:00Z"),
+          question(4, "pending"),
+        ],
+      }),
+    );
+    expect(groups?.pending.map((item) => item.id)).toEqual([3, 4]);
+    expect(groups?.closed.map((item) => item.id)).toEqual([2, 1]);
+  });
+
+  it("reports a list it does not know as unreadable", () => {
+    expect(parseBotQuestionGroups(JSON.stringify({ version: 2, questions: [] }))).toBeNull();
+    expect(parseBotQuestionGroups(JSON.stringify([question(1, "pending")]))).toBeNull();
+  });
+});
+
+describe("botQuestionAnswer", () => {
+  const pending = question(1, "pending");
+
+  it("sends the recommended option until the owner picks another or writes their own", () => {
+    expect(botQuestionAnswer(pending, undefined)).toBe("night");
+    expect(botQuestionAnswer(pending, { choice: "morning" })).toBe("morning");
+    expect(botQuestionAnswer(pending, { choice: "morning", custom: "  at noon " })).toBe("at noon");
+    expect(botQuestionAnswer(pending, { custom: "   " })).toBe("night");
+  });
+
+  it("leaves out a skipped or already sent question, and one with no usable option", () => {
+    expect(botQuestionAnswer(pending, { skipped: true })).toBeNull();
+    expect(botQuestionAnswer(pending, { sent: "night" })).toBeNull();
+    expect(botQuestionAnswer({ ...pending, recommended: null }, undefined)).toBeNull();
+    expect(botQuestionAnswer({ ...pending, recommended: "noon" }, undefined)).toBeNull();
+  });
+});
+
+describe("formatBotQuestionAnswers", () => {
+  it("starts with the marker the bot's hook looks for and ends with every answer as JSON", () => {
+    const lines = formatBotQuestionAnswers([
+      { question: { ...question(1, "pending"), text: "When\nto ship?" }, answer: "night" },
+      { question: question(2, "pending"), answer: "my own\nanswer" },
+    ]).split("\n");
+    expect(lines[0]).toBe(BOT_ANSWERS_MARKER);
+    expect(lines.slice(1, -1)).toEqual(["- When to ship? → night", "- question 2 → my own answer"]);
+    expect(JSON.parse(lines.at(-1) ?? "")).toEqual({
+      answers: [
+        { id: 1, answer: "night" },
+        { id: 2, answer: "my own\nanswer" },
+      ],
     });
   });
 });
