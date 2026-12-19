@@ -336,6 +336,39 @@ describe("decodePolicyChecksJson", () => {
     ).toMatchObject({ name: "SonarCloud", status: "failure", url: null });
   });
 
+  // Rows as `az repos pr policy list` returns them when the work-item policy blocks completion.
+  it("reports a required policy Azure rejected, so passing builds do not read as all checks passed", () => {
+    const page = expectSuccess(
+      decodePolicyChecksJson(
+        asJson([
+          evaluation(
+            "approved",
+            null,
+            { statusName: "ci" },
+            {
+              type: { id: STATUS_TYPE, displayName: "Status" },
+            },
+          ),
+          evaluation(
+            "rejected",
+            null,
+            {},
+            {
+              type: {
+                id: "40e92b44-2fe1-4dd6-b3d8-74a9c21d0c6e",
+                displayName: "Work item linking",
+              },
+            },
+          ),
+        ]),
+        { isDraft: false },
+      ),
+    );
+    expect(page.checks).toContainEqual(
+      expect.objectContaining({ status: "failure", required: true }),
+    );
+  });
+
   // Both arrive as `queued`; a spinner would never stop on either.
   it.each([
     {

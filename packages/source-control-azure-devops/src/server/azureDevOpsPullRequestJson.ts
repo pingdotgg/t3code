@@ -394,8 +394,15 @@ type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
-// Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
+
+// Other policy types wait on people or restrict pushes, so they would read as checks that never end
+// while they wait; once Azure rejects a blocking one, completion is blocked and it must show as failed.
+function isReportedPolicy(raw: RawPolicyEvaluation): boolean {
+  if (CHECK_POLICY_TYPES.has(raw.configuration.type.id.toLowerCase())) return true;
+  const status = raw.status.trim().toLowerCase();
+  return raw.configuration.isBlocking === true && (status === "rejected" || status === "broken");
+}
 
 /** Azure reports `queued` for a build that will never start on its own, so name those apart. */
 function toPolicyCheckProgress(
@@ -439,7 +446,7 @@ function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
 function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestCheck | null {
   const { configuration, context } = raw;
   if (
-    !CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase()) ||
+    !isReportedPolicy(raw) ||
     configuration.isEnabled === false ||
     configuration.isDeleted === true
   ) {
