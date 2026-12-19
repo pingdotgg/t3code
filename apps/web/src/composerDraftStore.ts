@@ -71,7 +71,10 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { invalidatePendingSubmit } from "./components/chat/preparingComposerImages";
+import {
+  invalidatePendingSubmit,
+  movePreparingComposerImagesToThread,
+} from "./components/chat/preparingComposerImages";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
@@ -4994,6 +4997,8 @@ export function subscribeMovedComposerDrafts(
       if (!composerDraftStore.getState().moveComposerContent(from, to)) return;
       // A send queued behind a dictation there was pressed without the moved draft in view.
       invalidatePendingSubmit(scopedThreadKey(to));
+      // An image still compressing would otherwise finish in the draft left behind.
+      movePreparingComposerImagesToThread(scopedThreadKey(from), to);
     },
   });
   return () => {

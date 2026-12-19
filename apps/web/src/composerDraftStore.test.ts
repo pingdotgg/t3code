@@ -60,7 +60,13 @@ import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
-import { composerAttachmentCancelGeneration } from "./components/chat/preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  composerAttachmentCancelGeneration,
+  getPreparingComposerImages,
+  movedPreparingImageThread,
+  removePreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
@@ -1432,6 +1438,17 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   const store = useComposerDraftStore.getState();
   store.setPrompt(here, "Half-written message");
   expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
+  const compressing = {
+    id: "compressing",
+    name: "shot.png",
+    file: new File([], "shot.png", { type: "image/png" }),
+    hidden: false,
+  };
+  addPreparingComposerImages(scopedThreadKey(here), [compressing]);
+  onTestFinished(() => {
+    removePreparingComposerImages(scopedThreadKey(there), new Set([compressing.id]));
+    removePreparingComposerImages(scopedThreadKey(here), new Set([compressing.id]));
+  });
   // A send queued behind a dictation there holds this generation and fires only if it is unchanged.
   const queuedSend = composerAttachmentCancelGeneration(scopedThreadKey(there));
 
@@ -1442,6 +1459,10 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
   expect(store.getComposerDraft(here)).toBeNull();
   expect(composerAttachmentCancelGeneration(scopedThreadKey(there))).not.toBe(queuedSend);
+  // An image still compressing finishes in the draft that moved, not the one left behind.
+  expect(getPreparingComposerImages(scopedThreadKey(here))).toEqual([]);
+  expect(getPreparingComposerImages(scopedThreadKey(there))).toEqual([compressing]);
+  expect(movedPreparingImageThread(compressing)).toEqual(there);
 
   // A destination with its own draft takes nothing, so a send queued there still goes out.
   const keptSend = composerAttachmentCancelGeneration(scopedThreadKey(there));
