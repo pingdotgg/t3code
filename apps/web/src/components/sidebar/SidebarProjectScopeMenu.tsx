@@ -1,17 +1,23 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type {
+  ContextMenuSource,
   EnvironmentId,
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
+  SidebarProjectSection,
+  SidebarProjectSectionsConfig,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   FolderIcon,
+  FolderOpenIcon,
   FolderPlusIcon,
   LayoutDashboardIcon,
   ListFilterIcon,
+  MoreHorizontalIcon,
   SettingsIcon,
 } from "lucide-react";
 import {
@@ -26,9 +32,20 @@ import {
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "~/projectIconColors";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import {
+  buildSidebarSectionTree,
+  flattenSidebarSectionTree,
+  type FlatSidebarSectionTreeRow,
+  type SidebarSectionTreeNode,
+} from "~/sidebarProjectSections";
 import { textDirection } from "~/textDirection";
+import { useUiStateStore } from "~/uiStateStore";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
+import { sidebarSectionIndentPx } from "./SidebarProjectSectionHeader";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -45,12 +62,19 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
+const SECTION_SCOPE_ITEM_PREFIX = "__section__:";
 
 const EMPTY_PROJECT_GROUP_MAP: ReadonlyMap<string, SidebarProjectSnapshot> = new Map();
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_SECTION_NODE_MAP: ReadonlyMap<
+  string,
+  SidebarSectionTreeNode<SidebarProjectSnapshot>
+> = new Map();
+const EMPTY_PROJECT_DEPTH_MAP: ReadonlyMap<string, number> = new Map();
 
 function identityKey(value: string) {
   return value;
@@ -88,6 +112,24 @@ export interface SidebarProjectScopeMenuProps {
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenProjectCoordinatorHub?: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
+  readonly projectSectionsConfig?: SidebarProjectSectionsConfig;
+  readonly getProjectSectionLookupKeys?: (
+    projectGroup: SidebarProjectSnapshot,
+  ) => readonly string[];
+  readonly onCreateSection?: () => void;
+  readonly onCreateSubSection?: (section: SidebarProjectSection) => void;
+  readonly onSectionContextMenu?: (
+    section: SidebarProjectSection,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+    onBeforeOpenDialog?: () => void,
+  ) => void;
+  readonly onProjectContextMenu?: (
+    projectGroup: SidebarProjectSnapshot,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+    onBeforeOpenDialog?: () => void,
+  ) => void;
 }
 
 /**
@@ -110,6 +152,12 @@ export function SidebarProjectScopeMenu({
   onOpenProjectSettings,
   onOpenProjectCoordinatorHub,
   onOpenAddProject,
+  projectSectionsConfig,
+  getProjectSectionLookupKeys,
+  onCreateSection,
+  onCreateSubSection,
+  onSectionContextMenu,
+  onProjectContextMenu,
 }: SidebarProjectScopeMenuProps) {
   const gt = useGT();
   const selected = environments.filter(
@@ -144,8 +192,12 @@ export function SidebarProjectScopeMenu({
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const combobox = useVirtualizedCombobox();
+  const sidebarSectionExpandedById = useUiStateStore((store) => store.sidebarSectionExpandedById);
+  const setSidebarSectionExpanded = useUiStateStore((store) => store.setSidebarSectionExpanded);
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
+
+  const hasSections = (projectSectionsConfig?.sections.length ?? 0) > 0;
 
   // Keeping string keys available while closed lets Base UI track selectedIndex before open
   // without allocating row maps or search sets.
@@ -165,33 +217,112 @@ export function SidebarProjectScopeMenu({
     ? new Set(projectScopeKeys)
     : EMPTY_STRING_SET;
 
+  const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
+
+  const sectionTreeRows: readonly FlatSidebarSectionTreeRow<SidebarProjectSnapshot>[] | null =
+    hasPopupContent && hasSections && projectSectionsConfig
+      ? flattenSidebarSectionTree(
+          buildSidebarSectionTree({
+            config: projectSectionsConfig,
+            projects: orderedKeys.flatMap((key) => {
+              const project = projectGroupByScopeKey.get(key);
+              return project ? [project] : [];
+            }),
+            getProjectKeys: (project) =>
+              getProjectSectionLookupKeys
+                ? getProjectSectionLookupKeys(project)
+                : [project.projectKey],
+            expandedById: sidebarSectionExpandedById,
+            searchQuery: normalizedQuery,
+            matchesSearch: (text, query) => baseFilter.contains(text.normalize("NFC"), query),
+            getProjectSearchText: (project) => project.displayName,
+            hideEmptySections: filtered,
+          }),
+        )
+      : null;
+
+  const sectionNodeByItemKey: ReadonlyMap<
+    string,
+    SidebarSectionTreeNode<SidebarProjectSnapshot>
+  > = sectionTreeRows !== null
+    ? new Map(
+        sectionTreeRows.flatMap((row) =>
+          row.kind === "section"
+            ? [[`${SECTION_SCOPE_ITEM_PREFIX}${row.node.section.id}`, row.node] as const]
+            : [],
+        ),
+      )
+    : EMPTY_SECTION_NODE_MAP;
+
+  const projectDepthByKey: ReadonlyMap<string, number> =
+    sectionTreeRows !== null
+      ? new Map(
+          sectionTreeRows.flatMap((row) =>
+            row.kind === "project" ? [[row.project.projectKey, row.depth] as const] : [],
+          ),
+        )
+      : EMPTY_PROJECT_DEPTH_MAP;
+
+  const flatSectionKeys: readonly string[] | null =
+    sectionTreeRows !== null
+      ? sectionTreeRows.map((row) =>
+          row.kind === "section"
+            ? `${SECTION_SCOPE_ITEM_PREFIX}${row.node.section.id}`
+            : row.project.projectKey,
+        )
+      : null;
+
+  const allItemKeys: readonly string[] =
+    flatSectionKeys !== null
+      ? [
+          ADD_PROJECT_SCOPE_ITEM_VALUE,
+          ALL_PROJECTS_SCOPE_VALUE,
+          ...flatSectionKeys,
+          // Keep collapsed projects known to Base UI so selection resolution stays stable.
+          ...orderedKeys.filter(
+            (key) =>
+              key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
+              key !== ALL_PROJECTS_SCOPE_VALUE &&
+              !flatSectionKeys.includes(key),
+          ),
+        ]
+      : orderedKeys;
+
   const selectedKey =
     projectScopeKeys.length > 1
       ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
+      : (allItemKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
         ALL_PROJECTS_SCOPE_VALUE);
 
-  const initialSelectedIndex =
-    hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
+  const filteredKeys: readonly string[] = !hasPopupContent
+    ? allItemKeys
+    : flatSectionKeys !== null
+      ? normalizedQuery.length === 0
+        ? [ADD_PROJECT_SCOPE_ITEM_VALUE, ALL_PROJECTS_SCOPE_VALUE, ...flatSectionKeys]
+        : flatSectionKeys
+      : normalizedQuery.length === 0
+        ? orderedKeys
+        : orderedKeys.filter((key) => {
+            if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+              return false;
+            }
+            const project = projectGroupByScopeKey.get(key);
+            return (
+              project !== undefined &&
+              baseFilter.contains(project.displayName.normalize("NFC"), normalizedQuery)
+            );
+          });
 
-  const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
-  const filteredKeys: readonly string[] =
-    !hasPopupContent || normalizedQuery.length === 0
-      ? orderedKeys
-      : orderedKeys.filter((key) => {
-          if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-            return false;
-          }
-          const project = projectGroupByScopeKey.get(key);
-          return (
-            project !== undefined &&
-            baseFilter.contains(project.displayName.normalize("NFC"), normalizedQuery)
-          );
-        });
+  const initialSelectedIndex =
+    hasPopupContent && projectScopeKeys.length > 0
+      ? filteredKeys.indexOf(projectScopeKeys[0]!)
+      : -1;
 
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
     if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
+    const sectionNode = sectionNodeByItemKey.get(key);
+    if (sectionNode) return sectionNode.section.name;
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
@@ -223,6 +354,11 @@ export function SidebarProjectScopeMenu({
     onOpenProjectCoordinatorHub?.(projectGroup);
   };
 
+  const closePopupBeforeModal = () => {
+    combobox.clearHighlight();
+    dispatchMenu({ type: "open-changed", open: false });
+  };
+
   const commitKeySelection = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
       dispatchMenu({ type: "open-changed", open: false });
@@ -243,11 +379,13 @@ export function SidebarProjectScopeMenu({
     environmentMachineById,
     pinShortcutLabel,
     scopeGroups,
+    projectSectionsConfig,
+    sidebarSectionExpandedById,
   };
 
   return (
     <Combobox
-      items={orderedKeys}
+      items={allItemKeys}
       filteredItems={filteredKeys}
       autoHighlight
       virtualized
@@ -275,6 +413,14 @@ export function SidebarProjectScopeMenu({
           return;
         }
         if (!key) return;
+        const sectionNode = sectionNodeByItemKey.get(key);
+        if (sectionNode) {
+          eventDetails.cancel();
+          if (normalizedQuery.length === 0 && !sectionNode.forcedExpandedBySearch) {
+            setSidebarSectionExpanded(sectionNode.section.id, !sectionNode.expanded);
+          }
+          return;
+        }
         if (
           key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
           key !== ALL_PROJECTS_SCOPE_VALUE &&
@@ -349,46 +495,76 @@ export function SidebarProjectScopeMenu({
         finalFocus={(closeType) => closeType === "keyboard"}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
-        <ComboboxSearchInput
-          aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
-          value={menuState.query}
-          onKeyDown={(event) => {
-            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
-              return;
-            }
-            const scopeKey = combobox.getHighlightedKey();
-            const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
-            // The thread pin shortcut pins the highlighted project here.
-            if (
-              project &&
-              canPinProjectGroup(project) &&
-              isProjectPinShortcut(event, keybindings)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              toggleProjectGroupPin(project);
-              return;
-            }
-            if (event.ctrlKey || event.altKey || event.metaKey) return;
-            if (event.shiftKey && event.key === "Enter") {
-              if (!project) return;
-              event.preventDefault();
-              onToggleProjectScopeKey(project.projectKey);
-              return;
-            }
-            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
-              return;
-            }
-            if (project) handleProjectSettings(event, project);
-          }}
-          onChange={(event) => {
-            dispatchMenu({
-              type: "query-changed",
-              query: event.target.value,
-            });
-          }}
-        />
+        <div className="flex shrink-0 items-center gap-1 pr-2">
+          <div className="min-w-0 flex-1">
+            <ComboboxSearchInput
+              aria-label={gt`Search projects`}
+              placeholder={gt`Search projects...`}
+              value={menuState.query}
+              onKeyDown={(event) => {
+                if (
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
+                ) {
+                  return;
+                }
+                const scopeKey = combobox.getHighlightedKey();
+                const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
+                // The thread pin shortcut pins the highlighted project here.
+                if (
+                  project &&
+                  canPinProjectGroup(project) &&
+                  isProjectPinShortcut(event, keybindings)
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleProjectGroupPin(project);
+                  return;
+                }
+                if (event.ctrlKey || event.altKey || event.metaKey) return;
+                if (event.shiftKey && event.key === "Enter") {
+                  if (!project) return;
+                  event.preventDefault();
+                  onToggleProjectScopeKey(project.projectKey);
+                  return;
+                }
+                if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
+                  return;
+                }
+                if (project) handleProjectSettings(event, project);
+              }}
+              onChange={(event) => {
+                dispatchMenu({
+                  type: "query-changed",
+                  query: event.target.value,
+                });
+              }}
+            />
+          </div>
+          {onCreateSection ? (
+            <div className="pt-1.5">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`New section`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => {
+                      dispatchMenu({ type: "open-changed", open: false });
+                      onCreateSection();
+                    }}
+                  />
+                }
+                label={gt`New section`}
+              >
+                <FolderPlusIcon aria-hidden />
+              </SharedTooltipTrigger>
+            </div>
+          ) : null}
+        </div>
         <ComboboxEmpty>
           <T>No matching projects.</T>
         </ComboboxEmpty>
@@ -419,7 +595,116 @@ export function SidebarProjectScopeMenu({
                 </ComboboxItem>
               );
             }
+            const sectionNode = sectionNodeByItemKey.get(key);
+            if (sectionNode) {
+              const { section, depth, expanded, aggregate } = sectionNode;
+              const indentPx = sidebarSectionIndentPx(depth);
+              const iconColorClass = section.color
+                ? projectIconColorClassName(section.color)
+                : "text-muted-foreground";
+              return (
+                <ComboboxItem
+                  key={key}
+                  index={index}
+                  aria-posinset={index + 1}
+                  aria-setsize={filteredKeys.length}
+                  aria-expanded={expanded}
+                  hideIndicator
+                  value={key}
+                  data-selected={undefined}
+                  data-scope-section-id={section.id}
+                  onContextMenu={(event) => {
+                    if (!onSectionContextMenu) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onSectionContextMenu(
+                      section,
+                      { x: event.clientX, y: event.clientY },
+                      contextMenuSourceOf(event),
+                      closePopupBeforeModal,
+                    );
+                  }}
+                >
+                  <span
+                    className="flex min-w-0 flex-1 items-center gap-1.5"
+                    style={indentPx > 0 ? { paddingInlineStart: `${indentPx}px` } : undefined}
+                  >
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3 shrink-0 text-muted-foreground transition-transform",
+                        !expanded && "-rotate-90",
+                      )}
+                    />
+                    {expanded ? (
+                      <FolderOpenIcon
+                        aria-hidden
+                        className={cn("size-3.5 shrink-0", iconColorClass)}
+                      />
+                    ) : (
+                      <FolderIcon aria-hidden className={cn("size-3.5 shrink-0", iconColorClass)} />
+                    )}
+                    <span
+                      className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground"
+                      dir={textDirection(section.name)}
+                    >
+                      {section.name}
+                    </span>
+                    {!expanded && aggregate.projectCount > 0 ? (
+                      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                        {aggregate.projectCount}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center">
+                    {onCreateSubSection ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        title={gt`New sub-section in ${{ section: section.name }}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closePopupBeforeModal();
+                          onCreateSubSection(section);
+                        }}
+                      >
+                        <FolderPlusIcon className="size-3.5" />
+                      </Button>
+                    ) : null}
+                    {onSectionContextMenu ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        title={gt`Section actions for ${{ section: section.name }}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          onSectionContextMenu(
+                            section,
+                            { x: rect.left, y: rect.bottom + 4 },
+                            contextMenuSourceOf(event),
+                            closePopupBeforeModal,
+                          );
+                        }}
+                      >
+                        <MoreHorizontalIcon className="size-3.5" />
+                      </Button>
+                    ) : null}
+                  </span>
+                </ComboboxItem>
+              );
+            }
             const project = projectGroupByScopeKey.get(key) ?? null;
+            const projectDepth = project ? (projectDepthByKey.get(project.projectKey) ?? 0) : 0;
+            const projectIndentPx = sidebarSectionIndentPx(projectDepth);
             const isSelected = project
               ? projectScopeKeySet.has(key)
               : projectScopeKeys.length === 0;
@@ -435,21 +720,40 @@ export function SidebarProjectScopeMenu({
                 // The icon badge marks selection; Base UI's single value would shade one row.
                 data-selected={undefined}
                 onContextMenu={(event) => {
-                  if (project) handleProjectSettings(event, project);
+                  if (!project) return;
+                  if (onProjectContextMenu) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onProjectContextMenu(
+                      project,
+                      { x: event.clientX, y: event.clientY },
+                      contextMenuSourceOf(event),
+                      closePopupBeforeModal,
+                    );
+                    return;
+                  }
+                  handleProjectSettings(event, project);
                 }}
               >
-                <ProjectScopeRowIcon isSelected={isSelected}>
-                  {project ? (
-                    <ProjectFavicon
-                      project={project}
-                      fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
-                      defer
-                    />
-                  ) : (
-                    <FolderIcon className="size-4 shrink-0" />
-                  )}
-                </ProjectScopeRowIcon>
+                <span
+                  className="flex shrink-0 items-center"
+                  style={
+                    projectIndentPx > 0 ? { paddingInlineStart: `${projectIndentPx}px` } : undefined
+                  }
+                >
+                  <ProjectScopeRowIcon isSelected={isSelected}>
+                    {project ? (
+                      <ProjectFavicon
+                        project={project}
+                        fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                        className="size-4 shrink-0"
+                        defer
+                      />
+                    ) : (
+                      <FolderIcon className="size-4 shrink-0" />
+                    )}
+                  </ProjectScopeRowIcon>
+                </span>
                 <span
                   className="min-w-0 truncate text-sm"
                   dir={project ? textDirection(label) : undefined}

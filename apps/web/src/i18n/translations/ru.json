@@ -8650,9 +8650,56 @@
   "2713f967f437f01d": "Не удалось удалить тред",
   "2a75a0477e58f02c": ["Проекты: ", ["projects"]],
   "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
+  "8cf42ef95d7d5615": "New section",
+  "c0eaa8b3ad5fafa5": ["New sub-section in ", ["section"]],
+  "d467ec16c8d889e6": ["Section actions for ", ["section"]],
   "985e9f1dac7c604e": "Поиск проектов",
   "c5411f9b4e5753a8": "Поиск проектов...",
   "a39800db88f2d5c6": ["Настройки проекта ", ["project"]],
+  "0f4d479007183fe9": "Edit section",
+  "3ae883447b83eebe": "Delete section",
+  "29e6497c839cc78e": "New sub-section",
+  "064031158ffb297d": "Section name",
+  "758dd61252d2cfdb": "Section color",
+  "764401b752ff9b17": "Default color",
+  "b0466c5807d528da": [
+    "Create a nested section inside ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ed64759eea2c55a7": [
+    "Delete ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Projects will not be deleted. Its projects and sub-sections will move up to",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "81dde9d493b16ca0": [
+    "Delete ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Projects will not be deleted. Its projects and sub-sections will move to the top level."
+  ],
+  "3799839cb211fedf": "Organize projects into collapsible sections and sub-sections.",
+  "3460a6540fd215a5": "Accent color (optional)",
+  "049f3c3fa9464f6c": ", needs you",
+  "98baa8af1392f078": ", failed",
+  "cea5f28d3689594b": ", done",
+  "501c5ee9457461e3": ", working",
+  "11124f80c11dc9ac": "Section actions",
+  "d7d4605937f26599": "Drop here for top level",
   "67869bdb794465ef": "Результаты поиска тредов",
   "234faf7d865dd9e7": "Не удалось выполнить поиск по сообщениям тредов",
   "783b07af89f80cc1": "Треды не найдены",
@@ -23329,6 +23376,12 @@
   "3d9a2f6b9c114039": "Провайдеры",
   "f4baf8deafbb227d": "Пропущено",
   "f938bb483eb3d189": "перезапуск последним",
+  "97f7433d1501b8f9": "Top level",
+  "51446d019c07b66a": "Rename section",
+  "ec2b2b20fef7befb": "Move section to",
+  "f1107aea8ff3aef1": "Top level (no section)",
+  "d7c528feb327d83e": "New section…",
+  "2146229c844c526d": "Move to section",
   "c7a96a282279387e": "обновите T3 Code на этом компьютере",
   "4a537961b4c9ed6d": "не подключено",
   "b65827a0bb2842d9": "нужно обновить вручную",

@@ -49,7 +49,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { ProjectScript, type ProjectMutation } from "./project.ts";
+import { ProjectIconColor, ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
 import {
@@ -109,6 +109,50 @@ export const SidebarProjectGroupingMode = Schema.Literals([
 ]);
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
+
+export const SIDEBAR_PROJECT_SECTION_NAME_MAX_LENGTH = 128;
+export const SIDEBAR_PROJECT_SECTIONS_MAX_COUNT = 256;
+export const SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT = 2000;
+const SIDEBAR_PROJECT_SECTION_ID_MAX_LENGTH = 128;
+const SIDEBAR_PROJECT_SECTION_PROJECT_KEY_MAX_LENGTH = 512;
+
+const SidebarProjectSectionId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_ID_MAX_LENGTH),
+);
+const SidebarProjectSectionProjectKey = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_PROJECT_KEY_MAX_LENGTH),
+);
+
+export const SidebarProjectSection = Schema.Struct({
+  id: SidebarProjectSectionId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(SIDEBAR_PROJECT_SECTION_NAME_MAX_LENGTH)),
+  parentId: Schema.NullOr(SidebarProjectSectionId),
+  order: Schema.Number.check(Schema.isFinite()),
+  color: ForwardCompatibleOptional(ProjectIconColor),
+  icon: ForwardCompatibleOptional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+});
+export type SidebarProjectSection = typeof SidebarProjectSection.Type;
+
+export const SidebarProjectSectionsConfig = Schema.Struct({
+  sections: Schema.Array(SidebarProjectSection)
+    .check(Schema.isMaxLength(SIDEBAR_PROJECT_SECTIONS_MAX_COUNT))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  projectSectionByKey: Schema.Record(SidebarProjectSectionProjectKey, SidebarProjectSectionId)
+    .check(
+      Schema.makeFilter(
+        (entries) =>
+          Object.keys(entries).length <= SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT ||
+          `At most ${SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT} project section assignments are allowed.`,
+      ),
+    )
+    .pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+});
+export type SidebarProjectSectionsConfig = typeof SidebarProjectSectionsConfig.Type;
+
+export const DEFAULT_SIDEBAR_PROJECT_SECTIONS: SidebarProjectSectionsConfig = {
+  sections: [],
+  projectSectionByKey: {},
+};
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
@@ -1806,6 +1850,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Nested sidebar project categories and project-to-section membership. */
+  sidebarProjectSections: SidebarProjectSectionsConfig.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_SECTIONS)),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2552,6 +2600,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  sidebarProjectSections: Schema.optionalKey(SidebarProjectSectionsConfig),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

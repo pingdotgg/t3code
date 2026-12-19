@@ -25,7 +25,9 @@ import {
   RunId,
   ThreadId,
   type ScopedThreadRef,
+  type SidebarProjectSectionsConfig,
 } from "@t3tools/contracts";
+import { create } from "zustand";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
@@ -40,7 +42,9 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useSidebarProjectSections } from "../hooks/useSidebarProjectSections";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { readLocalApi } from "../localApi";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
@@ -62,6 +66,7 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+import { closeSidebarProjectSectionDialog } from "./sidebar/SidebarProjectSectionDialog";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -72,6 +77,7 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useSidebarProjectSections", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
@@ -1588,5 +1594,484 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("sidebar project sections", () => {
+  function createMockSectionsStore(initial: SidebarProjectSectionsConfig) {
+    const store = create<{ config: SidebarProjectSectionsConfig }>(() => ({ config: initial }));
+    vi.mocked(useSidebarProjectSections).mockImplementation(() => {
+      const config = store((state) => state.config);
+      return {
+        config,
+        saveConfig: (next, options) => {
+          store.setState({ config: next });
+          options?.onSaved?.();
+        },
+      };
+    });
+    return store;
+  }
+
+  it("creates nested sections, moves projects in and out, persists collapse state, and aggregates collapsed status", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarWorkingShelfEnabled: false,
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    useUiStateStore.setState({ sidebarSectionExpandedById: {} });
+    stack.defer(() => useUiStateStore.setState({ sidebarSectionExpandedById: previousExpanded }));
+
+    const sectionsStore = createMockSectionsStore({ sections: [], projectSectionByKey: {} });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-thread"),
+      projectId: alpha.id,
+      title: "Alpha working run",
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const betaThread = makeThreadFixture({
+      environmentId: beta.environmentId,
+      id: ThreadId.make("beta-thread"),
+      projectId: beta.id,
+      title: "Beta idle run",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread, betaThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    let nextMenuChoice: string | null = null;
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: {
+        show: vi.fn(async () => nextMenuChoice),
+      },
+    } as never);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    // 1. Create top-level section "Hardware"
+    await userEvent.click(screen.getByRole("button", { name: "New section" }));
+    const nameInput = page.getByLabelText("Section name");
+    await expect.element(nameInput).toBeVisible();
+    await userEvent.fill(nameInput, "Hardware");
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+
+    await expect.element(screen.getByText("Hardware")).toBeVisible();
+    const hardwareId = sectionsStore.getState().config.sections[0]!.id;
+
+    // 2. Create nested sub-section "Firmware" inside "Hardware"
+    await userEvent.click(screen.getByRole("button", { name: "New sub-section in Hardware" }));
+    const subInput = page.getByLabelText("Section name");
+    await expect.element(subInput).toBeVisible();
+    await userEvent.fill(subInput, "Firmware");
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+
+    await expect.element(screen.getByText("Firmware")).toBeVisible();
+    const firmwareSection = sectionsStore
+      .getState()
+      .config.sections.find((s) => s.name === "Firmware")!;
+    expect(firmwareSection.parentId).toBe(hardwareId);
+    const firmwareRow = screen.container.querySelector<HTMLElement>(
+      `[data-section-id="${firmwareSection.id}"]`,
+    )!;
+    expect(firmwareRow.dataset.sectionDepth).toBe("1");
+
+    // 3. Move project "alpha" into nested sub-section "Firmware" via context menu
+    nextMenuChoice = `project:section:id:${firmwareSection.id}`;
+    const alphaFolderButton = screen.container.querySelector<HTMLElement>(
+      `button[data-project-folder="local:/projects/alpha"]`,
+    )!;
+    alphaFolderButton.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }),
+    );
+    await vi.waitFor(() => {
+      const alphaLi = screen.container
+        .querySelector<HTMLElement>(`button[data-project-folder="local:/projects/alpha"]`)
+        ?.closest("li");
+      expect(alphaLi?.dataset.projectDepth).toBe("2");
+    });
+
+    // 4. Collapse "Hardware": hides nested children, persists collapse state, shows count & working dot
+    const hardwareButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="section:${hardwareId}"]`,
+    )!;
+    await userEvent.click(hardwareButton);
+    await expect.element(hardwareButton).toHaveAttribute("aria-expanded", "false");
+    expect(useUiStateStore.getState().sidebarSectionExpandedById[hardwareId]).toBe(false);
+    expect(screen.container.querySelector(`[data-section-id="${firmwareSection.id}"]`)).toBeNull();
+    expect(
+      screen.container.querySelector(`[data-project-folder="local:/projects/alpha"]`),
+    ).toBeNull();
+    const hardwareLi = hardwareButton.closest("li")!;
+    expect(hardwareLi.querySelector('[data-testid="sidebar-section-count"]')?.textContent).toBe(
+      "1",
+    );
+    expect(
+      hardwareLi
+        .querySelector('[data-testid="sidebar-section-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("working");
+
+    // 5. Re-expand "Hardware" and safely delete "Firmware" (promotes alpha to Hardware, never deletes alpha)
+    await userEvent.click(hardwareButton);
+    await expect
+      .element(
+        screen.container.querySelector<HTMLElement>(`[data-section-id="${firmwareSection.id}"]`)!,
+      )
+      .toBeVisible();
+
+    nextMenuChoice = "section:delete";
+    await userEvent.click(screen.getByRole("button", { name: "Section actions for Firmware" }));
+    await expect.element(page.getByRole("button", { name: "Delete section" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Delete section" }));
+
+    await vi.waitFor(() => {
+      expect(sectionsStore.getState().config.sections.map((s) => s.name)).toEqual(["Hardware"]);
+      expect(sectionsStore.getState().config.projectSectionByKey["local:/projects/alpha"]).toBe(
+        hardwareId,
+      );
+    });
+    const alphaAfterDeleteLi = screen.container
+      .querySelector<HTMLElement>(`button[data-project-folder="local:/projects/alpha"]`)
+      ?.closest("li");
+    expect(alphaAfterDeleteLi?.dataset.projectDepth).toBe("1");
+
+    // 6. Move alpha back out to top level via context menu
+    nextMenuChoice = "project:section:root";
+    screen.container
+      .querySelector<HTMLElement>(`button[data-project-folder="local:/projects/alpha"]`)!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    await vi.waitFor(() => {
+      expect(
+        sectionsStore.getState().config.projectSectionByKey["local:/projects/alpha"],
+      ).toBeUndefined();
+      const topLi = screen.container
+        .querySelector<HTMLElement>(`button[data-project-folder="local:/projects/alpha"]`)
+        ?.closest("li");
+      expect(topLi?.dataset.projectDepth).toBe("0");
+    });
+  });
+
+  it("auto-expands matching ancestor sections during Projects menu search and restores collapse state when cleared", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarProjectSortOrder: "manual",
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    useUiStateStore.setState({
+      sidebarSectionExpandedById: { sec_hw: false, sec_empty: true },
+    });
+    stack.defer(() => useUiStateStore.setState({ sidebarSectionExpandedById: previousExpanded }));
+
+    createMockSectionsStore({
+      sections: [
+        { id: "sec_hw", name: "Hardware", parentId: null, order: 0 },
+        { id: "sec_empty", name: "Empty Bucket", parentId: null, order: 1 },
+      ],
+      projectSectionByKey: {
+        "local:/projects/foc-drive": "sec_hw",
+      },
+    });
+
+    const foc = project("foc-drive");
+    const blog = project("personal-blog");
+    vi.mocked(useProjects).mockReturnValue([foc, blog]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(foc.id, 0)]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    const searchInput = page.getByPlaceholder("Search projects...");
+    await expect.element(searchInput).toBeVisible();
+
+    // Unfiltered: collapsed Hardware hides foc-drive; Empty Bucket is visible.
+    await expect.element(page.getByRole("option", { name: /Hardware/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Empty Bucket/ })).toBeVisible();
+    expect(
+      document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // Search "foc-drive": Hardware temporarily expands, foc-drive appears, Empty Bucket hides.
+    await userEvent.fill(searchInput, "foc-drive");
+    await expect.element(page.getByRole("option", { name: /foc-drive/ })).toBeVisible();
+    expect(
+      document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(document.querySelector('[data-scope-section-id="sec_empty"]')).toBeNull();
+
+    // Clear search: Hardware restores collapsed state, Empty Bucket returns.
+    await userEvent.clear(searchInput);
+    await expect.element(page.getByRole("option", { name: /Empty Bucket/ })).toBeVisible();
+    expect(
+      document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("handles flat-mode sectioned projects without dead chevrons, toggles scope on click, and aggregates collapsed status dots", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarWorkingShelfEnabled: true,
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    useUiStateStore.setState({ sidebarSectionExpandedById: {}, sidebarProjectScopeKeys: [] });
+    stack.defer(() =>
+      useUiStateStore.setState({
+        sidebarSectionExpandedById: previousExpanded,
+        sidebarProjectScopeKeys: previousScopeKeys,
+      }),
+    );
+
+    createMockSectionsStore({
+      sections: [{ id: "sec_flat", name: "Robotics", parentId: null, order: 0 }],
+      projectSectionByKey: { "local:/projects/alpha": "sec_flat" },
+    });
+
+    const alpha = project("alpha");
+    const alphaThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      id: ThreadId.make("alpha-flat-working"),
+      projectId: alpha.id,
+      title: "Flat working thread",
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    vi.mocked(useProjects).mockReturnValue([alpha]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    const alphaButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-project-folder="local:/projects/alpha"]`,
+    )!;
+    await expect.element(alphaButton).toBeVisible();
+    // Flat-mode non-coordinator project has no misleading aria-expanded or chevron.
+    expect(alphaButton.hasAttribute("aria-expanded")).toBe(false);
+    expect(alphaButton.querySelector("svg.lucide-chevron-down")).toBeNull();
+
+    // Clicking toggles project scope filter on and off.
+    await userEvent.click(alphaButton);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(["local:/projects/alpha"]);
+    expect(alphaButton.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(alphaButton);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+
+    // Collapsing Robotics aggregates flat-mode working thread status dot.
+    const sectionButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="section:sec_flat"]`,
+    )!;
+    await userEvent.click(sectionButton);
+    await expect.element(sectionButton).toHaveAttribute("aria-expanded", "false");
+    const sectionLi = sectionButton.closest("li")!;
+    expect(sectionLi.querySelector('[data-testid="sidebar-section-count"]')?.textContent).toBe("1");
+    expect(
+      sectionLi
+        .querySelector('[data-testid="sidebar-section-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("working");
+  });
+
+  it("does not swallow clicks after scope menu context menu and preserves collapse state when clicking sections during search", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarProjectSortOrder: "manual",
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+    useUiStateStore.setState({
+      sidebarSectionExpandedById: { sec_hw: false },
+      sidebarProjectScopeKeys: [],
+    });
+    stack.defer(() =>
+      useUiStateStore.setState({
+        sidebarSectionExpandedById: previousExpanded,
+        sidebarProjectScopeKeys: previousScopeKeys,
+      }),
+    );
+
+    createMockSectionsStore({
+      sections: [{ id: "sec_hw", name: "Hardware", parentId: null, order: 0 }],
+      projectSectionByKey: { "local:/projects/foc-drive": "sec_hw" },
+    });
+
+    const foc = project("foc-drive");
+    const blog = project("personal-blog");
+    let nextMenuChoice: string | null = null;
+    vi.mocked(useProjects).mockReturnValue([foc, blog]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(foc.id, 0)]);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: {
+        show: vi.fn(async () => nextMenuChoice),
+      },
+    } as never);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    const searchInput = page.getByPlaceholder("Search projects...");
+    await expect.element(searchInput).toBeVisible();
+
+    // 1. Clicking section row during search must NOT mutate persisted collapse state.
+    await userEvent.fill(searchInput, "foc-drive");
+    const searchSectionOption = page.getByRole("option", { name: /Hardware/ });
+    await expect.element(searchSectionOption).toBeVisible();
+    await userEvent.click(searchSectionOption);
+    expect(useUiStateStore.getState().sidebarSectionExpandedById.sec_hw).toBe(false);
+    await userEvent.clear(searchInput);
+    expect(
+      document.querySelector('[data-scope-section-id="sec_hw"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // 2. Right-clicking section (dismissed without choosing modal) must NOT swallow the next click.
+    nextMenuChoice = null;
+    document.querySelector<HTMLElement>('[data-scope-section-id="sec_hw"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 16,
+        clientY: 16,
+      }),
+    );
+    await userEvent.click(page.getByRole("option", { name: /Hardware/ }));
+    expect(useUiStateStore.getState().sidebarSectionExpandedById.sec_hw).toBe(true);
+    await expect.element(page.getByRole("option", { name: /foc-drive/ })).toBeVisible();
+
+    // 3. Choosing a modal action from section context menu closes the ComboboxPopup before opening Dialog.
+    nextMenuChoice = "section:edit";
+    document.querySelector<HTMLElement>('[data-scope-section-id="sec_hw"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 16,
+        clientY: 16,
+      }),
+    );
+    await expect.element(page.getByLabelText("Section name")).toBeVisible();
+    await expect.element(searchInput).not.toBeInTheDocument();
   });
 });

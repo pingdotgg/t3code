@@ -19,6 +19,8 @@ import {
   resolveReportedProviderEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT,
+  SIDEBAR_PROJECT_SECTIONS_MAX_COUNT,
   withIdleCompaction,
 } from "./settings.ts";
 
@@ -403,3 +405,82 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("sidebar project sections settings", () => {
+  it("defaults to empty sections and drops unknown future colors safely", () => {
+    expect(decodeServerSettings({}).sidebarProjectSections).toEqual({
+      sections: [],
+      projectSectionByKey: {},
+    });
+    const decoded = decodeServerSettings({
+      sidebarProjectSections: {
+        sections: [
+          { id: "sec-1", name: "Hardware", parentId: null, order: 0, color: "emerald" },
+          { id: "sec-2", name: "Future", parentId: "sec-1", order: 1, color: "ultraviolet" },
+        ],
+        projectSectionByKey: {
+          "local:/proj": "sec-2",
+        },
+      },
+    });
+    expect(decoded.sidebarProjectSections).toEqual({
+      sections: [
+        { id: "sec-1", name: "Hardware", parentId: null, order: 0, color: "emerald" },
+        { id: "sec-2", name: "Future", parentId: "sec-1", order: 1 },
+      ],
+      projectSectionByKey: {
+        "local:/proj": "sec-2",
+      },
+    });
+  });
+
+  it("enforces section count, assignment count, and key/value length bounds", () => {
+    const tooManySections = Array.from(
+      { length: SIDEBAR_PROJECT_SECTIONS_MAX_COUNT + 1 },
+      (_, index) => ({
+        id: `sec-${index}`,
+        name: `Section ${index}`,
+        parentId: null,
+        order: index,
+      }),
+    );
+    expect(() =>
+      decodeServerSettingsPatch({
+        sidebarProjectSections: { sections: tooManySections, projectSectionByKey: {} },
+      }),
+    ).toThrow();
+
+    const tooManyAssignments = Object.fromEntries(
+      Array.from({ length: SIDEBAR_PROJECT_SECTION_ASSIGNMENTS_MAX_COUNT + 1 }, (_, index) => [
+        `local:/proj-${index}`,
+        "sec-1",
+      ]),
+    );
+    expect(() =>
+      decodeServerSettingsPatch({
+        sidebarProjectSections: {
+          sections: [{ id: "sec-1", name: "One", parentId: null, order: 0 }],
+          projectSectionByKey: tooManyAssignments,
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decodeServerSettingsPatch({
+        sidebarProjectSections: {
+          sections: [{ id: "sec-1", name: "One", parentId: null, order: 0 }],
+          projectSectionByKey: { [`local:/${"a".repeat(520)}`]: "sec-1" },
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decodeServerSettingsPatch({
+        sidebarProjectSections: {
+          sections: [{ id: "sec-1", name: "One", parentId: null, order: 0 }],
+          projectSectionByKey: { "local:/ok": "s".repeat(130) },
+        },
+      }),
+    ).toThrow();
+  });
+});
