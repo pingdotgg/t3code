@@ -87,6 +87,8 @@ export const ExtendAuthSessionInput = Schema.Struct({
   now: Schema.DateTimeUtcFromString,
   /** When set, only a row whose expiry is at or before this is moved. */
   onlyIfExpiresBy: Schema.optional(Schema.DateTimeUtcFromString),
+  /** Consume this refresh generation atomically with the extension. */
+  mcpGeneration: Schema.optional(Schema.Int),
 });
 export type ExtendAuthSessionInput = typeof ExtendAuthSessionInput.Type;
 
@@ -365,11 +367,13 @@ export const make = Effect.gen(function* () {
   const extendSessionRows = SqlSchema.findAll({
     Request: ExtendAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ sessionId, expiresAt, now, onlyIfExpiresBy }) =>
+    execute: ({ sessionId, expiresAt, now, onlyIfExpiresBy, mcpGeneration }) =>
       sql`
         UPDATE auth_sessions
         SET expires_at = ${expiresAt}
+          ${mcpGeneration === undefined ? sql`` : sql`, mcp_refresh_generation = mcp_refresh_generation + 1`}
         WHERE session_id = ${sessionId}
+          ${mcpGeneration === undefined ? sql`` : sql`AND subject = 'mcp-client' AND mcp_refresh_generation = ${mcpGeneration}`}
           AND revoked_at IS NULL
           AND expires_at > ${now}
           AND (${onlyIfExpiresBy ?? null} IS NULL OR expires_at <= ${onlyIfExpiresBy ?? null})

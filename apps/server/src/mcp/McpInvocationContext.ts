@@ -39,6 +39,7 @@ export interface McpThreadCaller {
 
 export interface McpClientCaller {
   readonly sessionId: string;
+  readonly accessTokenExpiresAt?: DateTime.DateTime | undefined;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
   /**
@@ -158,6 +159,7 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  readonly awaitClientInvalidation?: Effect.Effect<string> | undefined;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;

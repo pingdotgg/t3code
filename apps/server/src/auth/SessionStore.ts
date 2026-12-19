@@ -1,5 +1,7 @@
 import {
   AuthSessionId,
+  type AuthMcpClientAccess,
+  mcpClientScopes,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   AuthEnvironmentScopes,
@@ -433,6 +435,16 @@ export class SessionStore extends Context.Service<
       IssuedSession,
       SessionCredentialError | ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
+    readonly rotateMcp: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly generation: number;
+      readonly access: AuthMcpClientAccess;
+      readonly ttl: Duration.Duration;
+      readonly renewalWindow: Duration.Duration;
+    }) => Effect.Effect<
+      { readonly token: string; readonly expiresAt: DateTime.Utc } | undefined,
+      SessionCredentialInternalError
+    >;
     readonly verify: (token: string) => Effect.Effect<VerifiedSession, SessionCredentialError>;
     /**
      * Moves a live session's expiry to `expiresAt` unless it is already within `step` of it, and
@@ -748,7 +760,7 @@ const make = Effect.gen(function* () {
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
-        ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
+        ...(input?.renewalWindow && input.proofKeyThumbprint ? { rnw: 1 as const } : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -960,6 +972,37 @@ const make = Effect.gen(function* () {
         effect,
         (cause) => new SessionCredentialVerificationError({ sessionId, cause }),
       ),
+  );
+
+  const rotateMcp: SessionStore["Service"]["rotateMcp"] = Effect.fn("SessionStore.rotateMcp")(
+    function* ({ sessionId, generation, access, ttl, renewalWindow }) {
+      const now = yield* DateTime.now;
+      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(ttl) });
+      const rotated = yield* authSessions.extend({
+        sessionId,
+        now,
+        mcpGeneration: generation,
+        expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(renewalWindow) }),
+      });
+      if (!rotated) return undefined;
+      const session = yield* loadActiveSession(sessionId);
+      if (Option.isNone(session)) return undefined;
+      yield* emitUpsert(session.value);
+      const token = yield* signClaims({
+        v: 1,
+        kind: "session",
+        sid: sessionId,
+        sub: "mcp-client",
+        method: "bearer-access-token",
+        scopes: mcpClientScopes(access),
+        ...(access === "read-only" ? {} : { rtc: access }),
+        iat: now.epochMilliseconds,
+        exp: expiresAt.epochMilliseconds,
+      });
+      return { token, expiresAt };
+    },
+    (effect, { sessionId }) =>
+      Effect.mapError(effect, (cause) => new SessionCredentialIssueError({ sessionId, cause })),
   );
 
   const renew: SessionStore["Service"]["renew"] = Effect.fn("SessionStore.renew")(
@@ -1340,6 +1383,7 @@ const make = Effect.gen(function* () {
     legacyCookieName,
     issue,
     renew,
+    rotateMcp,
     extend,
     verify,
     issueWebSocketToken,

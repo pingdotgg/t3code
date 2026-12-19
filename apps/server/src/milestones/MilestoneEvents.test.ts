@@ -15,6 +15,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64 from "effect/encoding/Base64";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -128,13 +129,20 @@ const serve = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const clientSession = yield* sessions.issue({
     subject: "milestone-events-bot",
+    ttl: Duration.hours(1),
+    renewalWindow: Duration.days(30),
     client: { label: "Bot", deviceType: "bot" },
   });
   const clientScope: McpInvocationContext.McpInvocationScope = {
     environmentId,
     requestNamespace: clientSession.sessionId,
     thread: undefined,
-    client: { sessionId: clientSession.sessionId, label: "Bot", access: "read-only" },
+    client: {
+      sessionId: clientSession.sessionId,
+      label: "Bot",
+      access: "read-only",
+      accessTokenExpiresAt: clientSession.expiresAt,
+    },
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
   };
@@ -480,6 +488,27 @@ it.effect("streams live milestones after active, replays from a cursor and sends
       { method: "notifications/events/event", params: { data: { id: "a" } } },
       { method: "notifications/events/event", params: { data: { id: "b" } } },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("ends an open stream but not a webhook when the opening token expires", () =>
+  Effect.gen(function* () {
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const { stream, subscribe, deliveries, answer } = yield* serve;
+    yield* TestClock.adjust("3599 seconds");
+    yield* subscribe();
+    const live = yield* stream({ cursor: null });
+    expect(yield* Queue.take(live)).toMatchObject({ method: "notifications/events/active" });
+
+    yield* TestClock.adjust("1 second");
+    yield* hub.publish(settled("after-expiry"));
+    expect(yield* Queue.take(live)).toMatchObject({
+      method: "notifications/events/terminated",
+      params: { error: { code: -32024, message: "Access token expired" } },
+    });
+    const delivery = yield* Queue.take(deliveries);
+    expect(delivery.body).toMatchObject({ data: { id: "after-expiry" } });
+    yield* answer(delivery, 200);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

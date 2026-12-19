@@ -17,6 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -199,6 +200,7 @@ it.effect("derives discovery metadata from the origin the client reached", () =>
         registration_endpoint: `${ORIGIN}/oauth/mcp/register`,
         revocation_endpoint: `${ORIGIN}/oauth/mcp/revoke`,
         code_challenge_methods_supported: ["S256"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
       });
     }),
   ),
@@ -425,6 +427,103 @@ it.effect("signs in with a pairing code and issues a token only /mcp accepts", (
   ),
 );
 
+it.effect(
+  "rotates refresh tokens on one approved session and expires inactive or revoked grants",
+  () =>
+    withRoutes((handler, auth) =>
+      Effect.gen(function* () {
+        const clientId = yield* registeredClientId(handler);
+        const params = authorizeParams(clientId);
+        const exchange = (fields: Record<string, string>) =>
+          handler(at("/oauth/mcp/token", form({ client_id: clientId, ...fields })));
+        const start = Effect.gen(function* () {
+          const pairing = yield* auth.issuePairingCredential();
+          const approved = yield* decide(handler, params, {
+            _tag: "pairing-code",
+            code: pairing.credential,
+            access: "approval-required",
+          });
+          const response = yield* exchange({
+            grant_type: "authorization_code",
+            redirect_uri: params.redirect_uri,
+            code: new URL(approved.redirectTo!).searchParams.get("code")!,
+            code_verifier: verifier,
+          });
+          expect(response.status).toBe(200);
+          return yield* json<{ access_token: string; refresh_token: string; expires_in: number }>(
+            response,
+          );
+        });
+        const refresh = (token: string, extra: Record<string, string> = {}) =>
+          exchange({ grant_type: "refresh_token", refresh_token: token, ...extra });
+        const authenticate = (token: string) =>
+          auth.authenticateMcpClient(
+            HttpServerRequest.fromWeb(
+              at("/mcp", { headers: { authorization: `Bearer ${token}` } }),
+            ),
+          );
+        const first = yield* start;
+        expect(first.expires_in).toBe(3600);
+        const original = yield* authenticate(first.access_token);
+        expect(original.access).toBe("approval-required");
+        yield* authenticate(first.refresh_token).pipe(Effect.flip);
+        yield* TestClock.adjust("20 days");
+        yield* authenticate(first.access_token).pipe(Effect.flip);
+        const other = yield* registeredClientId(handler);
+        expect((yield* refresh(first.refresh_token, { client_id: other })).status).toBe(400);
+        expect(
+          (yield* refresh(first.refresh_token, { resource: "https://elsewhere.example/mcp" }))
+            .status,
+        ).toBe(400);
+        expect((yield* refresh(first.refresh_token, { scope: "settings:write" })).status).toBe(400);
+        const rotated = yield* refresh(first.refresh_token);
+        expect(rotated.status).toBe(200);
+        const second = yield* json<{ access_token: string; refresh_token: string }>(rotated);
+        expect(second.refresh_token).not.toBe(first.refresh_token);
+        expect(yield* authenticate(second.access_token)).toEqual({
+          ...original,
+          accessTokenExpiresAt: expect.objectContaining({
+            epochMilliseconds: (yield* Clock.currentTimeMillis) + 3_600_000,
+          }),
+        });
+        yield* TestClock.adjust("20 days");
+        const next = yield* refresh(second.refresh_token);
+        expect(next.status).toBe(200);
+        const third = yield* json<{ access_token: string; refresh_token: string }>(next);
+        expect((yield* refresh(second.refresh_token)).status).toBe(400);
+        yield* authenticate(third.access_token).pipe(Effect.flip);
+        expect((yield* refresh(third.refresh_token)).status).toBe(400);
+
+        const revoked = yield* start;
+        yield* handler(at("/oauth/mcp/revoke", form({ token: revoked.refresh_token })));
+        yield* authenticate(revoked.access_token).pipe(Effect.flip);
+        expect((yield* refresh(revoked.refresh_token)).status).toBe(400);
+        const raced = yield* start;
+        const results = yield* Effect.all(
+          [refresh(raced.refresh_token), refresh(raced.refresh_token)],
+          { concurrency: 2 },
+        );
+        // Reuse can revoke the session before the first caller reloads it. Either way
+        // at most one exchange succeeds, and no credential from the grant survives.
+        expect(results.filter((response) => response.ok).length).toBeLessThanOrEqual(1);
+        yield* authenticate(raced.access_token).pipe(Effect.flip);
+        for (const response of results) {
+          if (response.status === 200) {
+            const issued = yield* json<{ access_token: string; refresh_token: string }>(response);
+            yield* authenticate(issued.access_token).pipe(Effect.flip);
+            expect((yield* refresh(issued.refresh_token)).status).toBe(400);
+          } else {
+            expect(response.status).toBe(400);
+            expect(yield* json<unknown>(response)).toMatchObject({ error: "invalid_grant" });
+          }
+        }
+        const idle = yield* start;
+        yield* TestClock.adjust("30 days");
+        expect((yield* refresh(idle.refresh_token)).status).toBe(400);
+      }),
+    ),
+);
+
 it.effect("signs in a hosted agent with an https callback that asked for a client secret", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
@@ -477,6 +576,8 @@ it.effect("signs in a hosted agent with an https callback that asked for a clien
       );
       expect(tokenResponse.status).toBe(200);
       const token = (yield* json<unknown>(tokenResponse)) as { access_token: string };
+      expect(token).not.toHaveProperty("refresh_token");
+      expect(token).toMatchObject({ expires_in: expect.closeTo(30 * 86400, -1) });
       const signedIn = yield* auth.authenticateMcpClient(
         HttpServerRequest.fromWeb(
           at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
