@@ -4,9 +4,8 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT } from "gt-react";
 import { memo } from "react";
-import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -22,13 +21,19 @@ export function copyAdminRequest() {
     unavailableMessage: msg("Clipboard API is unavailable while copying admin request."),
     failureMessage: msg("Failed to copy admin request to the clipboard."),
   }).then(
-    () =>
+    async () => {
+      const m = await getMessages();
       toastManager.add({
         type: "success",
         title: m(msg("Request copied")),
         description: m(msg("Send it to your workspace admin.")),
+      });
+    },
+    async () =>
+      toastManager.add({
+        type: "error",
+        title: (await getMessages())(msg("Could not copy the request")),
       }),
-    () => toastManager.add({ type: "error", title: m(msg("Could not copy the request")) }),
   );
 }
 

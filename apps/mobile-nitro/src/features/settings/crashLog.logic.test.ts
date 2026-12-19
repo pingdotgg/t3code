@@ -34,6 +34,12 @@ describe("crashLog.logic", () => {
   it("keeps the error line once when the stack already starts with it", () => {
     const error = new TypeError("boom");
     expect(createStartupCrashRecord(error).detail).toBe(error.stack);
+
+    const emptyMessageError = new Error("");
+    emptyMessageError.stack = "Error\n    at App (App.tsx:42:5)";
+    const record = createStartupCrashRecord(emptyMessageError);
+    expect(record.description).toBe("Error");
+    expect(record.detail).toBe(emptyMessageError.stack);
   });
 
   it("keeps the current message when the stack header is stale", () => {

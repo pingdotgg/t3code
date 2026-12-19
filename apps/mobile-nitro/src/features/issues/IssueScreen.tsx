@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
   IssueComment,
@@ -15,7 +16,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -523,14 +524,10 @@ function LinkedThreadsRow(props: Rows["linkedThreads"]) {
 /** apps/mobile's WorkflowRunsAbout under the linked threads: the runs about this issue. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = useIssueContext();
-  const { environmentId, input } = issueTarget(params);
+  const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      environmentId={environmentId}
-      item={{
-        subject: props.detail.url,
-        issue: { ...input, host: params.host ?? props.detail.host },
-      }}
+      item={workflowRunsAboutIssue({ ...input, host: params.host }, props.detail)}
       headingSize={16}
       paddingBottom={20}
     />
@@ -628,6 +625,7 @@ function EventRow(props: Rows["event"]) {
         scope: target.repository,
         issueKey: String(target.number),
         title: `#${target.number}`,
+        url: target.url,
       });
     else if (sameHost)
       navigation.push("PullRequest", {
@@ -797,7 +795,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       });
   };
 
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
@@ -919,7 +917,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     return failure;
   };
 
-  const url = detail?.url;
+  const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
     ...(access?.edit
       ? [

@@ -6,10 +6,10 @@ import type {
   PullRequestListEntry,
   PullRequestMergeability,
 } from "@t3tools/contracts";
-import { msg, plural, part, type Msg } from "gt-react-native";
+import { mSource, msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 const STATES = {
@@ -48,7 +48,7 @@ const STATES = {
 
 export function pullRequestStatus(
   pr: Pick<PullRequestListEntry, "state" | "isDraft">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const status = STATES[pr.isDraft && pr.state === "open" ? "draft" : pr.state];
   return { ...status, label: resolve(status.label) };
@@ -61,7 +61,7 @@ export function pullRequestConflict(
     readonly mergeability?: PullRequestMergeability | undefined;
     readonly baseBranch?: string | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (pr.state !== "open" || pr.isDraft || pr.mergeability !== "conflicting") return null;
   return {
@@ -71,7 +71,7 @@ export function pullRequestConflict(
   };
 }
 
-export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = m) {
+export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = mSource) {
   switch (check.status) {
     case "success":
       return {
@@ -124,7 +124,7 @@ export function isFailingCheck(check: PullRequestCheck) {
 
 export function pullRequestChecksSummary(
   pr: Pick<PullRequestDetail, "checks">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const failed = pr.checks.filter(isFailingCheck).length;
   const required = pr.checks.filter((check) => check.status === "action-required").length;
@@ -234,7 +234,7 @@ export function normalizedReviewState(reviewState: string | null) {
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
   activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const latest = new Map<string, PullRequestActivity["comments"][number]>();
   const comments = new Map<string, PullRequestActivity["comments"][number]>();
@@ -341,7 +341,7 @@ export function pullRequestReviewSummary(
 
 export function pullRequestBranchSummary(
   pr: Pick<PullRequestDetail, "mergeability" | "baseComparison" | "behindBy" | "baseBranch">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
   if (pr.baseComparison === "behind")

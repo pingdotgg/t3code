@@ -1,4 +1,9 @@
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -6,11 +11,14 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  clearDraftAttachments,
+  draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 
 const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
   () => ({
@@ -28,7 +36,13 @@ vi.mock("./preferences.ts", () => ({
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  t3Platform: () => ({
+    readCacheFile: async () => undefined,
+    writeCacheFile: async () => {},
+    uploadCacheFile,
+    cancelUpload: () => {},
+    removeCacheFiles: async () => {},
+  }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
@@ -144,13 +158,17 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
     expect.not.objectContaining({ source: expect.anything() }),
   ]);
 
-  // A queued message being edited keeps its attachments outside the draft.
-  await addPastedTextAttachment({
+  // Reopening the same queued edit reuses its key while the canceled paste is still writing.
+  const canceled = addPastedTextAttachment({ key: "queued-edit", environmentId, text: "old" });
+  clearDraftAttachments("queued-edit", environmentId);
+  expect(draftImportsPending("queued-edit")).toBe(false);
+  const reopened = addPastedTextAttachment({
     key: "queued-edit",
     environmentId,
     text: "a long paste",
     existingAttachmentNames: ["pasted-text.txt"],
   });
+  await Promise.all([canceled, reopened]);
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);
@@ -223,4 +241,33 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a late paste saved with the draft while the outbox takes it", async () => {
+  const { environmentId } = environment("new-chat", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const target = {
+    environmentId,
+    threadId: ThreadId.make("draft"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(target, { runtimeMode: "approval-required", attachments: [] });
+  const key = `${environmentId}:draft`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+
+  const attachments = readDraftAttachments(key);
+  expect(attachments).toHaveLength(1);
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  expect(readDraftAttachments(key)).toHaveLength(0);
+  release();
+  expect(readComposerDraft(key).newChatPicks).toEqual({
+    runtimeMode: "approval-required",
+    attachments,
+  });
 });

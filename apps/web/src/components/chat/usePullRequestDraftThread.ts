@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg } from "gt-react";
+
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -36,6 +36,7 @@ interface PullRequestDraftThreadInput {
  * worktree on the project's draft thread, reusing the one already open when there is one.
  */
 export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
+  const m = useMessages();
   const {
     routeKind,
     draftId,

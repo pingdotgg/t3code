@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface ThirdPartyLicenseEntry {
@@ -65,7 +65,7 @@ function decodeEntry(value: unknown, index: number, resolve: M): ThirdPartyLicen
 
 export function decodeThirdPartyLicenseManifest(
   value: unknown,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThirdPartyLicenseManifest {
   if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.entries)) {
     throw new Error(resolve(msg("The open-source license manifest has an unsupported format.")));
@@ -90,7 +90,7 @@ export function decodeThirdPartyLicenseManifest(
 export function filterThirdPartyLicenseEntries(
   entries: ReadonlyArray<ThirdPartyLicenseEntry>,
   query: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
   const terms = query
     .trim()
@@ -124,10 +124,7 @@ const BUNDLE_LABELS: Readonly<Record<string, string>> = {
   web: msg("Web"),
 };
 
-export function formatLicenseBundles(
-  bundles: ReadonlyArray<string>,
-  resolve: M = mFallback,
-): string {
+export function formatLicenseBundles(bundles: ReadonlyArray<string>, resolve: M = mSource): string {
   return bundles
     .map((bundle) =>
       Object.prototype.hasOwnProperty.call(BUNDLE_LABELS, bundle)

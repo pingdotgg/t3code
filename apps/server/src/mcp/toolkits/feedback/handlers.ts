@@ -1,7 +1,10 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { FEEDBACK_CLI_CLIENT_LABEL } from "../../../feedback/FeedbackReport.ts";
+import {
+  automaticFeedbackNote,
+  FEEDBACK_CLI_CLIENT_LABEL,
+} from "../../../feedback/FeedbackReport.ts";
 import * as Feedback from "../../../feedback/FeedbackService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -24,6 +27,9 @@ export const layer = McpToolAccess.toLayer(FeedbackToolkit, {
                 ? outcome
                 : {
                     ...outcome,
+                    ...(outcome.source === "mcp"
+                      ? { note: automaticFeedbackNote(outcome.sent) }
+                      : {}),
                     trace:
                       outcome.trace === null
                         ? null

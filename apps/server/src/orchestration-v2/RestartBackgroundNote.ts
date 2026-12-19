@@ -1,6 +1,7 @@
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  type MessageId,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -11,6 +12,8 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type RunId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -179,21 +182,13 @@ export function stoppedRunIdsOnProviderThread(
     .map((run) => run.id);
 }
 
-/**
- * Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
- * ended completes. A run's turn start reads tasks after its request, but can record startedAt
- * later. A fresh context starts a new provider thread, so it never inherits the note.
- */
-export function pendingStoppedDelegatedTasks(input: {
+function lastCompletedTurnRequestMs(input: {
   readonly providerThreadId: OrchestrationV2Run["providerThreadId"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>;
   readonly attempts: ReadonlyArray<Attempt>;
-  readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
   readonly compactionMessageIds: ReadonlySet<string>;
-}): ReadonlyArray<OrchestrationV2Subagent> {
-  const stoppedRunIds = new Set(stoppedRunIdsOnProviderThread(input.runs, input.providerThreadId));
-  if (stoppedRunIds.size === 0) return [];
+}): number {
   const completedAttemptIds = new Set(
     input.providerTurns
       .filter((turn) => turn.status === "completed")
@@ -214,6 +209,25 @@ export function pendingStoppedDelegatedTasks(input: {
       lastToldRequest = Math.max(lastToldRequest, DateTime.toEpochMillis(run.requestedAt));
     }
   }
+  return lastToldRequest;
+}
+
+/**
+ * Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
+ * ended completes. A run's turn start reads tasks after its request, but can record startedAt
+ * later. A fresh context starts a new provider thread, so it never inherits the note.
+ */
+export function pendingStoppedDelegatedTasks(input: {
+  readonly providerThreadId: OrchestrationV2Run["providerThreadId"];
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>;
+  readonly attempts: ReadonlyArray<Attempt>;
+  readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
+  readonly compactionMessageIds: ReadonlySet<string>;
+}): ReadonlyArray<OrchestrationV2Subagent> {
+  const stoppedRunIds = new Set(stoppedRunIdsOnProviderThread(input.runs, input.providerThreadId));
+  if (stoppedRunIds.size === 0) return [];
+  const lastToldRequest = lastCompletedTurnRequestMs(input);
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
@@ -241,6 +255,54 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
             ` (task ${task.id})`,
           )}`,
       ),
+    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+  ].join("\n");
+}
+
+/**
+ * Pull request watches a Stop on this provider thread ended, until a turn requested after Stop
+ * completes. A fresh context starts a new provider thread, so it never inherits the note.
+ */
+export function pendingStoppedPullRequestWatches(input: {
+  readonly providerThreadId: OrchestrationV2Run["providerThreadId"];
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>;
+  readonly attempts: ReadonlyArray<Attempt>;
+  readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  readonly compactionMessageIds: ReadonlySet<string>;
+}): ReadonlyArray<ThreadPullRequestLink> {
+  const candidates = (input.pullRequests ?? []).filter(
+    (link) =>
+      link.watch === undefined &&
+      link.source !== "stack-dismissed" &&
+      link.snapshot?.state !== "merged" &&
+      link.snapshot?.state !== "closed" &&
+      link.endedWatch?.stoppedAt !== undefined,
+  );
+  if (candidates.length === 0) return [];
+  let earliestRequest = Number.POSITIVE_INFINITY;
+  for (const run of input.runs) {
+    if (run.providerThreadId === input.providerThreadId && run.status !== "rolled_back") {
+      earliestRequest = Math.min(earliestRequest, DateTime.toEpochMillis(run.requestedAt));
+    }
+  }
+  if (!Number.isFinite(earliestRequest)) return [];
+  const lastToldRequest = lastCompletedTurnRequestMs(input);
+  return candidates.filter((link) => {
+    const stoppedAtIso = link.endedWatch?.stoppedAt;
+    if (stoppedAtIso === undefined) return false;
+    const stoppedAt = Date.parse(stoppedAtIso);
+    return (
+      Number.isFinite(stoppedAt) && earliestRequest <= stoppedAt && lastToldRequest <= stoppedAt
+    );
+  });
+}
+
+export function stoppedPullRequestWatchesNote(links: ReadonlyArray<ThreadPullRequestLink>): string {
+  const omitted = links.length - MAX_NOTE_ENTRIES;
+  return [
+    "Note: Stop on this thread also stopped watching these pull requests. T3 Code will not wake you on their changes unless you call watch_pull_request again:",
+    ...links.slice(0, MAX_NOTE_ENTRIES).map((link) => `- #${link.number} (${link.url})`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
@@ -471,6 +533,89 @@ export function continuationStartRetryDelayMs(
   )
     failedStarts += 1;
   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
+}
+
+const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
+
+export interface DelegatedDeliveryStartRetryPlan {
+  readonly retryTaskIds: ReadonlySet<NodeId>;
+  readonly delayMs: number;
+}
+
+/** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
+export function delegatedDeliveryFailedBeforePrompt(
+  run: Pick<OrchestrationV2Run, "status" | "activeAttemptId">,
+  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "promptDropped">>,
+): boolean {
+  if (run.status === "failed") {
+    return !providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+    );
+  }
+  return (
+    run.status === "interrupted" &&
+    providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && turn.promptDropped === true,
+    )
+  );
+}
+
+/** Backoff and remaining retryable tasks for a delegated completion wake that failed before its prompt landed. */
+export function delegatedDeliveryStartRetry(
+  deliveryRun: OrchestrationV2Run,
+  parentRunId: RunId,
+  deliveryTaskIds: ReadonlyArray<NodeId>,
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "delegatedCompletion">
+    >;
+    readonly providerTurns: ReadonlyArray<
+      Pick<ProviderTurnState, "runAttemptId" | "promptDropped">
+    >;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+  },
+): DelegatedDeliveryStartRetryPlan | undefined {
+  if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
+  // These fail the same way however often they start.
+  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  if (
+    failureClass === "usage_limit" ||
+    failureClass === "permission_error" ||
+    failureClass === "validation_error"
+  ) {
+    return;
+  }
+  const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
+  for (const message of projection.messages) {
+    if (message.delegatedCompletion?.parentRunId === parentRunId) {
+      messageTaskIdsById.set(message.id, new Set(message.delegatedCompletion.taskIds));
+    }
+  }
+  const failedStartsByTaskId = new Map<NodeId, number>();
+  for (const candidate of projection.runs) {
+    if (
+      candidate.ordinal > deliveryRun.ordinal ||
+      !delegatedDeliveryFailedBeforePrompt(candidate, projection.providerTurns)
+    ) {
+      continue;
+    }
+    const taskIds = messageTaskIdsById.get(candidate.userMessageId);
+    if (taskIds === undefined) continue;
+    for (const taskId of taskIds) {
+      failedStartsByTaskId.set(taskId, (failedStartsByTaskId.get(taskId) ?? 0) + 1);
+    }
+  }
+  const retryTaskIds = new Set<NodeId>();
+  let delayMs = 0;
+  for (const taskId of deliveryTaskIds) {
+    const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
+    const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
+    if (taskDelay === undefined) continue;
+    retryTaskIds.add(taskId);
+    if (taskDelay > delayMs) delayMs = taskDelay;
+  }
+  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
 }
 
 export function latestRestartContinuation(

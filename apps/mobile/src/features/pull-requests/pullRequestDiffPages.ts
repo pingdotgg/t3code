@@ -2,9 +2,9 @@ import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import type { PullRequestDiffResult } from "@t3tools/contracts";
-import { msg, select } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   buildReviewParsedDiff,
   type ReviewParsedDiff,
@@ -32,7 +32,7 @@ export function getCachedPullRequestDiffPages(
   pages: readonly PullRequestDiffPage[],
   scope: string,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale = "",
 ): ReviewParsedDiff {
   const first = pages[0];
@@ -85,7 +85,7 @@ export function combinePullRequestDiffPages(
   cache: WeakMap<PullRequestDiffResult, ReviewParsedDiff>,
   scope: string,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   const parsed = pages.map((page) => {
     const cached = cache.get(page.result);
@@ -195,7 +195,7 @@ export function withWithheldFiles(
   loads: ReadonlyMap<string, WithheldFileLoad>,
   canLoad: boolean,
   scope: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale = "",
 ): ReviewParsedDiff {
   if (parsed.kind !== "files" || !parsed.files.some((file) => file.withheld)) return parsed;

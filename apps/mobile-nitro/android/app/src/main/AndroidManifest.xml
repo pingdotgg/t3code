@@ -92,6 +92,44 @@
     </receiver>
 
     <receiver
+      android:name=".HomeWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_home_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/home_widget_info" />
+    </receiver>
+
+    <activity
+      android:name=".HomeWidgetActionActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <receiver
+      android:name=".HomeWidgetEditReceiver"
+      android:exported="false" />
+
+    <receiver
+      android:name=".HomeWidgetPinnedReceiver"
+      android:exported="false" />
+
+    <activity
+      android:name=".HomeWidgetConfigureActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:label="@string/widget_home_choose">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+
+    <receiver
       android:name=".T3WidgetExpiryReceiver"
       android:exported="false">
       <intent-filter>

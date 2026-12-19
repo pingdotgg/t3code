@@ -108,12 +108,17 @@ it.effect(
         },
       ];
       for (const fixture of fixtures) {
+        const link = { ...fixture, linkedAt: createdAt, snapshot: null, stack: null };
         const payload = yield* encodePayload({
           linkedPullRequest: null,
           settledOverride: ["settled", "archived"].includes(fixture.id) ? "settled" : null,
           settledAt: fixture.id === "auto-settled" ? archivedAt : null,
           ...(fixture.id === "side-chat" ? { lineage: { sideChat: true } } : {}),
-          pullRequests: [{ ...fixture, linkedAt: createdAt, snapshot: null, stack: null }],
+          // Older threads can hold the same PR under two spellings of its key.
+          pullRequests:
+            fixture.id === "active"
+              ? [link, { ...link, host: "GitHub.com", repository: "Acme/Web" }]
+              : [link],
         });
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (

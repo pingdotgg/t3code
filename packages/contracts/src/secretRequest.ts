@@ -32,6 +32,16 @@ export const SecretRequestAnswerInput = Schema.Struct({
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
+/** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
+export const SecretStorePastedInput = Schema.Struct({
+  threadId: ThreadId,
+  value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+});
+export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
+
+export const SecretStorePastedResult = Schema.Struct({ file: Schema.String });
+export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
+
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
   declined:

@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
 
 import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 export const QUIT_HOLD_DURATION_MS = 1200;
 export const QUIT_DOUBLE_PRESS_MS = 500;
@@ -15,6 +16,7 @@ const QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER = 2;
 export interface QuitHoldKeyInput {
   readonly type: string;
   readonly key: string;
+  readonly code: string;
   readonly meta: boolean;
   readonly control: boolean;
   readonly alt: boolean;
@@ -41,7 +43,7 @@ export function makeQuitShortcutHandler(
   let armed = false;
   let quitOnRelease = false;
   let heldSince = 0;
-  let lastPressAt = 0;
+  let lastPressAt: number | undefined;
   let lastRepeatAt = 0;
   let repeatCadenceMs = 0;
   // A key release must not invalidate a pending direct-mode read; only superseding/cancelled presses do.
@@ -75,7 +77,7 @@ export function makeQuitShortcutHandler(
 
   const quitNow = () => {
     release();
-    lastPressAt = 0;
+    lastPressAt = undefined;
     options.quit();
   };
 
@@ -90,8 +92,20 @@ export function makeQuitShortcutHandler(
 
   return (event, input) => {
     const key = input.key.toLowerCase();
+    // A non-Latin letter falls back to its physical key, as the menu's quit accelerator does.
+    // Punctuation on the Q key (Dvorak's ') does not.
+    const isQ =
+      /^\p{L}$/u.test(input.key) &&
+      resolveEventKeys({
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        shiftKey: input.shift,
+        altKey: input.alt,
+      }).has("q");
     if (input.type === "keyUp") {
-      if (key === "q") {
+      if (isQ) {
         const shouldQuit = quitOnRelease;
         release(false, true);
         if (shouldQuit) options.quit();
@@ -109,23 +123,23 @@ export function makeQuitShortcutHandler(
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
     const extraModifierDown =
       (options.platform === "darwin" ? input.control : input.meta) || input.alt || input.shift;
-    if (input.isAutoRepeat && modifierDown && !extraModifierDown && key === "q") {
-      const now = Date.now();
+    if (input.isAutoRepeat && modifierDown && !extraModifierDown && isQ) {
+      const now = performance.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
     }
     if (quitOnRelease) {
       event.preventDefault();
-      if (key === "q") quitAfterQuietPeriod();
+      if (isQ) quitAfterQuietPeriod();
       return;
     }
 
-    if (!modifierDown || extraModifierDown || key !== "q") {
+    if (!modifierDown || extraModifierDown || !isQ) {
       if (key === modifierKey && !extraModifierDown) return;
 
       // release() also runs on fresh keydown after a missing macOS keyUp.
       if (!input.isAutoRepeat) {
-        lastPressAt = 0;
+        lastPressAt = undefined;
         release();
       }
       return;
@@ -134,7 +148,7 @@ export function makeQuitShortcutHandler(
     event.preventDefault();
 
     if (input.isAutoRepeat) {
-      if (mode === "hold" && armed && Date.now() - heldSince >= QUIT_HOLD_DURATION_MS) {
+      if (mode === "hold" && armed && performance.now() - heldSince >= QUIT_HOLD_DURATION_MS) {
         armed = false;
         quitOnRelease = true;
         options.concealWindow();
@@ -143,13 +157,16 @@ export function makeQuitShortcutHandler(
       return;
     }
 
-    const now = Date.now();
+    const now = performance.now();
     const previousPressAt = lastPressAt;
+    const previousMode = mode;
+    const isDoublePress =
+      previousPressAt !== undefined && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS;
     lastPressAt = now;
     if (holding || notified) release();
 
     generation += 1;
-    if (previousPressAt !== 0 && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS) {
+    if (isDoublePress && previousMode === "double-click") {
       quitNow();
       return;
     }
@@ -165,7 +182,11 @@ export function makeQuitShortcutHandler(
           return;
         }
         if (resolvedMode === "double-click") {
-          const remainingMs = QUIT_DOUBLE_PRESS_MS - (Date.now() - now);
+          if (isDoublePress) {
+            quitNow();
+            return;
+          }
+          const remainingMs = QUIT_DOUBLE_PRESS_MS - (performance.now() - now);
           if (remainingMs <= 0) {
             release();
             return;

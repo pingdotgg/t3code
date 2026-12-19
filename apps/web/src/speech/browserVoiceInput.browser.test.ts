@@ -59,14 +59,17 @@ function capture() {
       },
     ),
   );
-  resources.use(
-    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue({
-      getTracks: () => [{ stop: stopTrack, addEventListener() {} }],
-    } as unknown as MediaStream),
+  const media = {
+    getTracks: () => [{ stop: stopTrack, addEventListener() {} }],
+  } as unknown as MediaStream;
+  const getUserMedia = resources.use(
+    vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue(media),
   );
   return {
     feed: (data: Float32Array) => receive?.({ data }),
     stopTrack,
+    media,
+    getUserMedia,
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
@@ -171,7 +174,11 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).not.toBeNull();
   await controller.start();
   expect(controller.currentState.phase).toBe("idle");
-  expect(commitDraft).toHaveBeenCalledWith("bonjour", { start: 7, end: 7 });
+  expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
+    "bonjour",
+    { start: 7, end: 7 },
+    expect.any(Function),
+  );
   expect(requests).toHaveLength(2);
   for (const request of requests) {
     expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual([
@@ -238,8 +245,12 @@ it.each([
   { native: false, enabled: false, buffered: true, live: true },
   { native: false, enabled: false, buffered: false, live: false },
 ])(
-  "selects the destination model's processing path: %j",
+  "selects the destination model's processing path and streams only once audio flows: %j",
   async ({ native, enabled, buffered, live }) => {
+    using microphone = capture();
+    const prompt = Promise.withResolvers<MediaStream>();
+    microphone.getUserMedia.mockReturnValueOnce(prompt.promise);
+    const onStatus = vi.fn();
     const sockets: string[] = [];
     using _socket = stubGlobal(
       "WebSocket",
@@ -264,10 +275,10 @@ it.each([
       throw new Error(`Unexpected request: ${request.url}`);
     });
     const abort = new AbortController();
-    using _abort = { [Symbol.dispose]: () => abort.abort() };
     const platform = createBrowserVoiceInputPlatform({
       prepared,
       hasAudioConsent: () => true,
+      getStatusListener: () => onStatus,
       getStreamingEnabled: () => enabled,
       getTranscriptionOptions: () => ({
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -279,7 +290,20 @@ it.each([
       onText() {},
       onError() {},
     });
+    using _abort = {
+      [Symbol.dispose]: () => {
+        abort.abort();
+        platform.cancelRecording();
+      },
+    };
     const transcription = await platform.transcriber.prepare({ signal: abort.signal });
+    const preparing = platform.recorder.prepareToRecordAsync(abort.signal);
+    await vi.waitFor(() => expect(onStatus).toHaveBeenCalledOnce());
+    // An unanswered microphone prompt can outlast the environment's 15 second idle timeout.
+    expect(sockets).toEqual([]);
+    prompt.resolve(microphone.media);
+    await preparing;
+    platform.recorder.record();
     await vi.waitFor(() => expect(transcription.locale).toBe(native && enabled ? "fr" : "en"));
     expect(Boolean(transcription.streaming)).toBe(live);
     expect(sockets).toEqual(

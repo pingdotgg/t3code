@@ -233,6 +233,7 @@ export function RightPanelSurfaceContent(props: {
               scope: surface.scope,
               key: surface.key,
             }}
+            url={surface.url}
             threadRef={threadRef}
             onSelectPullRequest={(reference) => {
               useRightPanelStore.getState().openPullRequest(threadRef, {

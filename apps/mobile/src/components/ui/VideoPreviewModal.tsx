@@ -3,10 +3,9 @@ import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
 
-import { m } from "../../i18n/messages";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
@@ -41,6 +40,8 @@ function NativeVideoPreview(props: {
   readonly source: VideoPreviewSource;
   readonly onRequestClose: () => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { source } = props;
   const localAttachment = source.type === "local" ? source.attachment : null;
   const identifier = useId();
@@ -134,16 +135,16 @@ function NativeVideoPreview(props: {
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
       if (ready) reauthorize();
       Dialog.alert(
-        m(msg("Could not open video")),
+        readMessages()(msg("Could not open video")),
         ready
-          ? m(
+          ? readMessages()(
               msg(
                 "This video couldn't be loaded or played. Check the connection, or touch and hold the video to save or share the original.",
               ),
             )
           : error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
-            : m(msg("Could not load this video.")),
+            ? (errorDisplayMessage(error, readMessages()) ?? error.message)
+            : readMessages()(msg("Could not load this video.")),
       );
       onRequestClose();
     });

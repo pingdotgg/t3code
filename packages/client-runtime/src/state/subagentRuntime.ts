@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
@@ -105,6 +105,22 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
+/** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
+export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
+  let count = 0;
+  const remoteThreads = new Set<string>();
+  for (const item of items) {
+    if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) continue;
+    if (item.remoteChild !== undefined) {
+      const key = `${item.remoteChild.environmentId}:${item.remoteChild.threadId}`;
+      if (remoteThreads.has(key)) continue;
+      remoteThreads.add(key);
+    }
+    count += 1;
+  }
+  return count;
+}
+
 /** A child can finish after another prompt. Only join a wake to a known launching turn. */
 export function createSubagentWakeMatcher() {
   const tasks = new Map<NodeId, RunId>();
@@ -135,7 +151,7 @@ export function createSubagentWakeMatcher() {
   };
 }
 
-export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
+export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
   return resolve(
     msg`${plural(
       { count },
@@ -173,7 +189,7 @@ function workflowUsage(source: {
 }
 
 /** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
-export function workflowMemberCachedLabel(resolve: M = mFallback): string {
+export function workflowMemberCachedLabel(resolve: M = mSource): string {
   return resolve(
     msg({ context: "workflow agent whose answer was reused from an earlier run" })`Cached`,
   );
@@ -239,7 +255,7 @@ function workflowMembersToRuntime(
 export function promptTitle(prompt: string): string {
   if (prompt.length <= 80) return prompt;
   // The limit counts UTF-16 units, so find the last code point that fits.
-  const characters = Array.from(prompt);
+  const characters = Array.from(prompt.slice(0, 79));
   let end = 0;
   for (let units = 0; units + characters[end]!.length <= 77; end++) {
     units += characters[end]!.length;
@@ -322,7 +338,7 @@ export function projectedSubagentsToRuntime(
 
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SubagentWorkflowGroup> {
   const workflows = agents
     .filter((agent) => agent.kind === "workflow")
@@ -432,7 +448,7 @@ export function resolveWorkflowOpening(
     }>;
     readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorkflowOpening | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
@@ -482,7 +498,7 @@ const WORKFLOW_AGENT_COUNTS = {
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
 export function workflowOpeningHeadline(
   opening: WorkflowOpening,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly title: string;
   readonly description: string | null;

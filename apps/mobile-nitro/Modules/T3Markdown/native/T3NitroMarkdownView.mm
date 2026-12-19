@@ -1,5 +1,6 @@
 #import "T3NitroMarkdownView.h"
 
+#import "ENRMAccessibilityLabels.h"
 #import "ENRMBlockSlotRevealController.h"
 #import "ENRMBlockSlotSegmentView.h"
 #import "ENRMBlockquoteContainerView.h"
@@ -491,12 +492,6 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @end
 
 @interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
-+ (nullable T3MarkdownWarmEntry *)buildWarmEntryForSegments:(NSArray<ENRMRenderedSegment *> *)segments
-                                                     docKey:(NSString *)docKey
-                                                      style:(T3MarkdownStyle *)style
-                                                     config:(StyleConfig *)config
-                                                      width:(CGFloat)width
-                                            layoutDirection:(NSWritingDirection)layoutDirection;
 @end
 
 @implementation T3NitroMarkdownView {
@@ -565,6 +560,18 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 // recognizer is found by name. Matching by class retargeted one of UIKit's instead: a tap on a
 // link then never reached textTapped:, and UIKit acted on the link by itself.
 static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
+
+// Enriched Markdown builds VoiceOver row labels from this template, including tables in quotes.
+static ENRMAccessibilityLabels *T3MarkdownAccessibilityLabels()
+{
+  static ENRMAccessibilityLabels *labels;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    labels = [[ENRMAccessibilityLabels alloc] init];
+    labels.tableRow = @"{content}";
+  });
+  return labels;
+}
 
 static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id target, SEL action)
 {
@@ -803,6 +810,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (table.config != _config) {
       table.config = _config;
     }
+    table.accessibilityLabels = T3MarkdownAccessibilityLabels();
     table.dynamicProps = _dynamicBlockProps;
     table.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     table.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -821,6 +829,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (quote.config != _config) {
       quote.config = _config;
     }
+    quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
     quote.dynamicProps = _dynamicBlockProps;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -2107,55 +2116,6 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 #pragma mark - Prewarming
 
 static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
-static NSMutableArray<NSDictionary *> *sIdleWarmQueue;
-static BOOL sIdleWarmScheduled = NO;
-
-static void T3RunIdleWarmStep(void)
-{
-  if (sIdleWarmQueue.count == 0) {
-    sIdleWarmScheduled = NO;
-    return;
-  }
-  NSDictionary *task = sIdleWarmQueue.firstObject;
-  BOOL (^check)(void) = task[@"isIdle"];
-  if (check != nil && !check()) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-      T3RunIdleWarmStep();
-    });
-    return;
-  }
-  [sIdleWarmQueue removeObjectAtIndex:0];
-  T3MarkdownStyle *taskStyle = task[@"style"];
-  StyleConfig *taskConfig = task[@"config"];
-  NSString *taskDocKey = task[@"docKey"];
-  NSArray<ENRMRenderedSegment *> *taskSegments = task[@"segments"];
-  CGFloat taskWidth = [task[@"width"] doubleValue];
-  if (taskWidth <= 0) {
-    taskWidth = sLastMeasuredWidth > 0 ? sLastMeasuredWidth : (UIScreen.mainScreen.bounds.size.width - 32.0);
-  }
-  NSWritingDirection taskDir = (NSWritingDirection)[task[@"layoutDirection"] integerValue];
-  [sPrewarmInFlightKeys removeObject:taskDocKey];
-
-  if (![taskStyle hasWarmEntryForKey:taskDocKey] && taskWidth > 0 && taskSegments.count > 0) {
-    T3MarkdownWarmEntry *entry = [T3NitroMarkdownView buildWarmEntryForSegments:taskSegments
-                                                                         docKey:taskDocKey
-                                                                          style:taskStyle
-                                                                         config:taskConfig
-                                                                          width:taskWidth
-                                                                layoutDirection:taskDir];
-    if (entry != nil) {
-      [taskStyle storeWarmEntry:entry];
-    }
-  }
-
-  if (sIdleWarmQueue.count > 0) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-      T3RunIdleWarmStep();
-    });
-  } else {
-    sIdleWarmScheduled = NO;
-  }
-}
 
 + (void)prewarmMarkdown:(NSString *)markdown
               styleJSON:(NSString *)styleJSON
@@ -2163,6 +2123,8 @@ static void T3RunIdleWarmStep(void)
                   width:(CGFloat)width
                  isIdle:(BOOL (^)(void))isIdle
 {
+  (void)width;
+  (void)isIdle;
   if (markdown.length == 0 || styleJSON.length == 0) {
     return;
   }
@@ -2173,7 +2135,7 @@ static void T3RunIdleWarmStep(void)
   NSString *safeLinks = linksJSON ?: @"";
   NSString *docKey = T3DocumentCacheKey(markdown, safeLinks);
   if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [docKey hasPrefix:kT3LiteralMathKeyMarker] ||
-      [style hasWarmEntryForKey:docKey]) {
+      [style.renderedSegments objectForKey:docKey] != nil || [style hasWarmEntryForKey:docKey]) {
     return;
   }
 
@@ -2181,9 +2143,8 @@ static void T3RunIdleWarmStep(void)
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     sPrewarmInFlightKeys = [NSMutableSet set];
-    sIdleWarmQueue = [NSMutableArray array];
     dispatch_queue_attr_t attr =
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
     parseQueue = dispatch_queue_create("com.t3tools.t3markdown.prewarm", attr);
   });
 
@@ -2203,47 +2164,13 @@ static void T3RunIdleWarmStep(void)
       UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft
           ? NSWritingDirectionRightToLeft
           : NSWritingDirectionLeftToRight;
-  BOOL (^idleCheck)(void) = [isIdle copy];
 
-  void (^enqueueIdleWarm)(NSArray<ENRMRenderedSegment *> *) = ^(NSArray<ENRMRenderedSegment *> *segments) {
-    if (segments.count == 0 || [style hasWarmEntryForKey:docKey]) {
-      [sPrewarmInFlightKeys removeObject:docKey];
-      return;
-    }
-    if (sIdleWarmQueue.count >= kT3WarmCacheLimit) {
-      NSDictionary *dropped = sIdleWarmQueue.firstObject;
-      [sIdleWarmQueue removeObjectAtIndex:0];
-      [sPrewarmInFlightKeys removeObject:dropped[@"docKey"]];
-    }
-    [sIdleWarmQueue addObject:@{
-      @"style" : style,
-      @"config" : config,
-      @"docKey" : docKey,
-      @"segments" : segments,
-      @"width" : @(width),
-      @"layoutDirection" : @(layoutDirection),
-      @"isIdle" : idleCheck,
-    }];
-    if (!sIdleWarmScheduled) {
-      sIdleWarmScheduled = YES;
-      dispatch_async(dispatch_get_main_queue(), ^{
-        T3RunIdleWarmStep();
-      });
-    }
-  };
-
-  NSArray<ENRMRenderedSegment *> *cachedSegments = [style.renderedSegments objectForKey:docKey];
-  if (cachedSegments != nil) {
-    enqueueIdleWarm(cachedSegments);
-    return;
-  }
-
+  // Pre-parse and build NSAttributedString segments strictly off the main thread; recycled cells
+  // reuse live UITextViews in place and stashCurrentSegmentsInWarmCache warms scrollback views.
   NSString *mdCopy = [markdown copy];
   dispatch_async(parseQueue, ^{
-    NSArray<ENRMRenderedSegment *> *segments = nil;
     @autoreleasepool {
-      segments = [style.renderedSegments objectForKey:docKey];
-      if (segments == nil) {
+      if ([style.renderedSegments objectForKey:docKey] == nil) {
         static ENRMMarkdownParser *bgParser;
         static ENRMMd4cFlags *bgFlags;
         static dispatch_once_t bgOnce;
@@ -2266,9 +2193,10 @@ static void T3RunIdleWarmStep(void)
                                     activeBlockSlotIds:nil
                                         annotateImages:NO];
         if (ast != nil) {
-          segments = ENRMRenderSegmentsFromAST(ast, config, /*allowTrailingMargin*/ NO, /*allowFontScaling*/ YES,
-                                               /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
-                                               /*blockquoteContent*/ NO, /*startingTaskIndex*/ 0);
+          NSArray<ENRMRenderedSegment *> *segments = ENRMRenderSegmentsFromAST(
+              ast, config, /*allowTrailingMargin*/ NO, /*allowFontScaling*/ YES,
+              /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
+              /*blockquoteContent*/ NO, /*startingTaskIndex*/ 0);
           for (ENRMRenderedSegment *segment in segments) {
             if (segment.kind == ENRMSegmentKindText && segment.textResult) {
               ENRMApplyWritingDirectionMode(segment.textResult.attributedText, ENRMWritingDirectionModeFirstStrong,
@@ -2282,179 +2210,9 @@ static void T3RunIdleWarmStep(void)
       }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-      enqueueIdleWarm(segments ?: @[]);
+      [sPrewarmInFlightKeys removeObject:docKey];
     });
   });
-}
-
-+ (nullable T3MarkdownWarmEntry *)buildWarmEntryForSegments:(NSArray<ENRMRenderedSegment *> *)segments
-                                                     docKey:(NSString *)docKey
-                                                      style:(T3MarkdownStyle *)style
-                                                     config:(StyleConfig *)config
-                                                      width:(CGFloat)width
-                                            layoutDirection:(NSWritingDirection)layoutDirection
-{
-  NSMutableArray<UIView *> *views = [NSMutableArray arrayWithCapacity:segments.count];
-  NSMutableArray<NSNumber *> *signatures = [NSMutableArray arrayWithCapacity:segments.count];
-  for (ENRMRenderedSegment *segment in segments) {
-    UIView *view = nil;
-    if (segment.kind == ENRMSegmentKindText && segment.textResult.attributedText != nil) {
-      EnrichedMarkdownInternalText *textView = nil;
-      if (style.textViewPool.count > 0) {
-        textView = style.textViewPool.lastObject;
-        [style.textViewPool removeLastObject];
-        textView.config = config;
-      } else {
-        textView = [[EnrichedMarkdownInternalText alloc] initWithConfig:config];
-      }
-      textView.allowTrailingMargin = NO;
-      textView.lastElementMarginBottom = segment.textResult.lastElementMarginBottom;
-      textView.accessibilityInfo = segment.textResult.accessibilityInfo;
-      textView.textView.selectable = YES;
-      if (width > 0) {
-        [textView prepareForWidth:width];
-      }
-      [textView applyAttributedText:segment.textResult.attributedText context:segment.textResult.context];
-      textView.renderedRevision = segment.textResult.revision;
-      view = textView;
-    } else if (segment.kind == ENRMSegmentKindTable && segment.tableSegment != nil) {
-      TableContainerView *tableView = nil;
-      if (style.tablePool.count > 0) {
-        tableView = style.tablePool.lastObject;
-        [style.tablePool removeLastObject];
-        tableView.config = config;
-      } else {
-        tableView = [[TableContainerView alloc] initWithConfig:config];
-        tableView.allowFontScaling = YES;
-        tableView.enableLinkPreview = YES;
-        ENRMSetWritingDirection(tableView, ENRMWritingDirectionModeFirstStrong, layoutDirection);
-      }
-      [tableView applyTableNode:segment.tableSegment.tableNode];
-      view = tableView;
-    } else if (segment.kind == ENRMSegmentKindCodeBlock && segment.codeBlockSegment != nil) {
-      ENRMCodeBlockContainerView *codeView = nil;
-      if (style.codeBlockPool.count > 0) {
-        codeView = style.codeBlockPool.lastObject;
-        [style.codeBlockPool removeLastObject];
-        codeView.config = config;
-      } else {
-        codeView = [[ENRMCodeBlockContainerView alloc] initWithConfig:config];
-      }
-      codeView.pending = NO;
-      [codeView applyCodeBlockNode:segment.codeBlockSegment.codeBlockNode];
-      view = codeView;
-    } else if (segment.kind == ENRMSegmentKindBlockquote && segment.blockquoteSegment != nil) {
-      ENRMBlockquoteContainerView *quoteView = nil;
-      if (style.blockquotePool.count > 0) {
-        quoteView = style.blockquotePool.lastObject;
-        [style.blockquotePool removeLastObject];
-        quoteView.config = config;
-      } else {
-        quoteView = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
-        ENRMSetWritingDirection(quoteView, ENRMWritingDirectionModeFirstStrong, layoutDirection);
-        quoteView.allowFontScaling = YES;
-        quoteView.lineBreakStrategy = NSLineBreakStrategyNone;
-      }
-      quoteView.preparedOuterWidth = width;
-      [quoteView applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
-                     taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-      view = quoteView;
-    }
-#if ENRICHED_MARKDOWN_MATH
-    else if (segment.kind == ENRMSegmentKindMath && segment.mathSegment != nil) {
-      ENRMMathContainerView *mathView = nil;
-      if (style.mathPool.count > 0) {
-        mathView = style.mathPool.lastObject;
-        [style.mathPool removeLastObject];
-        mathView.config = config;
-      } else {
-        mathView = [[ENRMMathContainerView alloc] initWithConfig:config];
-      }
-      [mathView applyLatex:((ENRMMathSegment *)segment.mathSegment).latex];
-      view = mathView;
-    }
-#endif
-    else if (segment.kind == ENRMSegmentKindBlockSlot) {
-      return nil;
-    }
-#if ENRICHED_MARKDOWN_VIDEO
-    else if (segment.kind == ENRMSegmentKindVideo) {
-      return nil;
-    }
-#endif
-    if (view != nil) {
-      [views addObject:view];
-      [signatures addObject:@(segment.signature)];
-    }
-  }
-  if (views.count == 0) {
-    return nil;
-  }
-
-  T3MarkdownWarmEntry *entry = [[T3MarkdownWarmEntry alloc] init];
-  entry.docKey = docKey;
-  entry.views = views;
-  entry.signatures = signatures;
-  entry.config = config;
-  entry->segmentFrames.resize(views.count);
-
-  CGFloat y = 0;
-  const NSUInteger lastIndex = views.count - 1;
-  for (NSUInteger index = 0; index < views.count; index++) {
-    UIView *segment = views[index];
-    const BOOL addBottomMargin = index != lastIndex;
-    CGFloat height = 0;
-    CGFloat x = 0;
-    CGFloat segmentWidth = width;
-    if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
-      text.allowTrailingMargin = addBottomMargin;
-      height = [text measureSize:width].height;
-    } else if ([segment isKindOfClass:[TableContainerView class]]) {
-      y += config.tableMarginTop;
-      height = [(TableContainerView *)segment measureHeight:width];
-      CGFloat overhang = MAX(config.tableHorizontalOverflow, 0);
-      x = -overhang;
-      segmentWidth = width + overhang * 2;
-    }
-#if ENRICHED_MARKDOWN_MATH
-    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
-      y += config.mathMarginTop;
-      height = [(ENRMMathContainerView *)segment measureHeight:width];
-    }
-#endif
-    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
-      y += config.codeBlockMarginTop;
-      height = [(ENRMCodeBlockContainerView *)segment measureHeight:width];
-    } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      y += config.blockquoteMarginTop;
-      height = [(ENRMBlockquoteContainerView *)segment measureHeight:width];
-    }
-    CGRect frame = CGRectMake(x, y, segmentWidth, height);
-    entry->segmentFrames[index] = frame;
-    segment.frame = frame;
-    y += height;
-    if (!addBottomMargin) {
-      continue;
-    }
-    if ([segment isKindOfClass:[TableContainerView class]]) {
-      y += config.tableMarginBottom;
-    }
-#if ENRICHED_MARKDOWN_MATH
-    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
-      y += config.mathMarginBottom;
-    }
-#endif
-    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
-      y += config.codeBlockMarginBottom;
-    } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      y += config.blockquoteMarginBottom;
-    }
-  }
-  entry.layoutWidth = width;
-  entry.layoutHeight = y;
-  entry.layoutContentSize = UIApplication.sharedApplication.preferredContentSizeCategory;
-  return entry;
 }
 
 @end

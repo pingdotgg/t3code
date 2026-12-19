@@ -9,12 +9,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
-import { m } from "~/i18n/messages";
 
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
-import { useProjects, useThreadShell } from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
+import { environmentThreadShells } from "~/state/threads";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
@@ -61,13 +61,11 @@ export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
 interface LinkPullRequestDialogProps {
   open: boolean;
   threadRef: ScopedThreadRef;
-  projectId: string | null;
   onOpenChange: (open: boolean) => void;
 }
 
 export function LinkPullRequestDialogHost() {
   const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
-  const thread = useThreadShell(threadRef);
   const linking = usePullRequestLinking(threadRef?.environmentId);
   const view = useOwnerWindow();
   if (threadRef === null || linking.mode === "unsupported") return null;
@@ -77,7 +75,6 @@ export function LinkPullRequestDialogHost() {
     <LinkPullRequestDialog
       open
       threadRef={threadRef}
-      projectId={thread?.projectId ?? null}
       onOpenChange={(open) => {
         if (!open && appAtomRegistry.get(linkPullRequestDialogThreadAtom) === threadRef) {
           appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
@@ -145,12 +142,7 @@ function LinkPullRequestPreview({
   );
 }
 
-function LinkPullRequestDialog({
-  open,
-  threadRef,
-  projectId,
-  onOpenChange,
-}: LinkPullRequestDialogProps) {
+function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullRequestDialogProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -158,6 +150,8 @@ function LinkPullRequestDialog({
   const [reference, setReference] = useState("");
   const [dirty, setDirty] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const projectId =
+    useAtomValue(environmentThreadShells.threadWorkspaceAtom(threadRef))?.projectId ?? null;
   const projects = useProjects();
   const project = projects.find(
     (project) => project.environmentId === threadRef.environmentId && project.id === projectId,
@@ -199,7 +193,10 @@ function LinkPullRequestDialog({
     setPending(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setSubmitError(thrownErrorMessage(error, m) ?? m(msg("Could not link the pull request.")));
+      setSubmitError(
+        thrownErrorMessage(error, resolveMessage) ??
+          resolveMessage(msg("Could not link the pull request.")),
+      );
       return;
     }
     onOpenChange(false);

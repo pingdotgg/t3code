@@ -76,7 +76,10 @@ vi.mock("~/state/vcs", () => ({
   },
 }));
 vi.mock("~/state/entities", () => ({
-  useQuietThreadShell: () => state.thread,
+  useThreadWorkspace: () =>
+    state.thread === null
+      ? null
+      : { projectId: state.thread.projectId, worktreePath: state.thread.worktreePath },
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],

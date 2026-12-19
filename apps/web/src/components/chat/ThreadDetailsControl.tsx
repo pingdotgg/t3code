@@ -21,10 +21,8 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
-  backgroundAgent: cn(
-    THREAD_DETAILS_PANEL_ROW_CLASS,
-    "group/subagent px-2 data-popup-open:bg-black/[0.035] dark:data-popup-open:bg-white/[0.08]",
-  ),
+  backgroundAgent:
+    "group/subagent h-5.5 pointer-coarse:h-8 w-full min-w-0 justify-start gap-1.5 rounded-md border-transparent bg-transparent px-1.5 text-left text-xs font-normal text-muted-foreground shadow-none hover:!bg-black/[0.035] data-pressed:!bg-black/[0.035] dark:hover:!bg-white/[0.08] dark:data-pressed:!bg-white/[0.08] data-popup-open:bg-black/[0.035] dark:data-popup-open:bg-white/[0.08]",
   inlinePrimary: cn(
     THREAD_DETAILS_PANEL_INLINE_CLASS,
     "flex-1 justify-start hover:text-foreground max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5",

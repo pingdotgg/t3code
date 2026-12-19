@@ -20,7 +20,7 @@ export function usePromptSuggestion(
   environmentId: EnvironmentId,
   shell: EnvironmentThreadShell | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
-): string | null {
+): OrchestrationV2PromptSuggestion | null {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useAtomValue(
     environmentPresentations.presentationsAtom,
@@ -35,11 +35,9 @@ export function usePromptSuggestion(
         })
       : NO_SUGGESTION,
   );
-  return (
-    offeredPromptSuggestion(
-      AsyncResult.getOrElse(result, () => null),
-      shell?.latestRun,
-      runs,
-    )?.text ?? null
+  return offeredPromptSuggestion(
+    AsyncResult.getOrElse(result, () => null),
+    shell?.latestRun,
+    runs,
   );
 }

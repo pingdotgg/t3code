@@ -38,7 +38,9 @@ function notebookCellFileName(kind: "code" | "raw", language: string) {
 }
 
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
-  const [height, setHeight] = useState(Math.min(360, props.text.split("\n").length * 20 + 16));
+  const [height, setHeight] = useState(() =>
+    Math.min(360, props.text.split("\n", 18).length * 20 + 16),
+  );
   const measure = (node: HTMLElement) => {
     setHeight(Math.min(360, Math.ceil(node.getBoundingClientRect().height)));
   };
@@ -145,8 +147,8 @@ export default function NotebookPreview(props: {
         {gt`${plural(
           { count: props.notebook.cells.length },
           {
-            one: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cell`,
-            other: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cells`,
+            one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`,
+            other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells`,
           },
         )}`}{" "}
         · {props.notebook.language}

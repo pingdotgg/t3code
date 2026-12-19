@@ -54,6 +54,13 @@ const realpathWithFallback = (target: string) =>
     );
   });
 
+export const Realpath = Context.Reference<(target: string) => Promise<string>>(
+  "t3/workspace/WorkspaceFileSystem/Realpath",
+  {
+    defaultValue: () => realpathWithFallback,
+  },
+);
+
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
@@ -289,6 +296,7 @@ export const make = Effect.gen(function* () {
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
   ) {
+    const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
@@ -309,7 +317,7 @@ export const make = Effect.gen(function* () {
       // Others keep POSIX `link/..` semantics, which resolving first would change.
       const absolutePath = isNetworkPath(hostPath) ? path.resolve(hostPath) : hostPath;
       const realTargetPath = yield* Effect.tryPromise({
-        try: () => realpathWithFallback(absolutePath),
+        try: () => resolveRealpath(absolutePath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -335,7 +343,7 @@ export const make = Effect.gen(function* () {
     });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => realpathWithFallback(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -363,7 +371,7 @@ export const make = Effect.gen(function* () {
           try {
             return {
               realTargetPath: path.join(
-                await realpathWithFallback(candidate),
+                await resolveRealpath(candidate),
                 path.relative(candidate, target.absolutePath),
               ),
               exists: candidate === target.absolutePath,

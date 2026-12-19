@@ -47,9 +47,9 @@ export type NewThreadLink =
       readonly prompt: LinkedPrompt | null;
     };
 
-export type PromptLinkResult<T> =
+export type PromptLinkResult<T, E extends string = string> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: E };
 
 // Hidden characters let models read instructions invisible to the person reviewing the prompt.
 const HIDDEN_CHARACTERS =
@@ -146,18 +146,17 @@ function englishPromptLinkError(error: PromptLinkError): string {
   }
 }
 
-function readPrompt(
+export function readPrompt(
   params: URLSearchParams,
-  describe: (error: PromptLinkError) => string,
-): PromptLinkResult<LinkedPrompt | null> {
+): PromptLinkResult<LinkedPrompt | null, PromptLinkError> {
   const raw = params.get("prompt");
   if (raw === null) return { ok: true, value: null };
   if (raw.length > PROMPT_LINK_MAX_PROMPT_LENGTH) {
-    return { ok: false, error: describe("prompt-too-long") };
+    return { ok: false, error: "prompt-too-long" };
   }
   const prompt = sanitizeLinkedPrompt(raw);
   if (prompt.text.length === 0 && prompt.hiddenCharacters > 0) {
-    return { ok: false, error: describe("prompt-only-hidden") };
+    return { ok: false, error: "prompt-only-hidden" };
   }
   return { ok: true, value: prompt.text.length > 0 ? prompt : null };
 }
@@ -170,8 +169,8 @@ export function parseNewThreadLink(
   describe: (error: PromptLinkError) => string = englishPromptLinkError,
 ): PromptLinkResult<NewThreadLink> {
   const params = new URLSearchParams(search);
-  const prompt = readPrompt(params, describe);
-  if (!prompt.ok) return prompt;
+  const prompt = readPrompt(params);
+  if (!prompt.ok) return { ok: false, error: describe(prompt.error) };
   const pr = params.get("pr");
   if (pr !== null) {
     const pullRequest = readPullRequest(pr, sourceControl);
@@ -202,7 +201,8 @@ export function parseThreadLinkPrompt(
   search: string,
   describe: (error: PromptLinkError) => string = englishPromptLinkError,
 ): PromptLinkResult<LinkedPrompt | null> {
-  return readPrompt(new URLSearchParams(search), describe);
+  const prompt = readPrompt(new URLSearchParams(search));
+  return prompt.ok ? prompt : { ok: false, error: describe(prompt.error) };
 }
 
 export function withoutPromptLinkParams(search: string): string {

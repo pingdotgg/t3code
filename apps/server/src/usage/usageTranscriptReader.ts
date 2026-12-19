@@ -79,9 +79,12 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
-/** Skips Grok logs without usage; preserves readdir order for first-seen deduplication. */
+/**
+ * Skips Grok logs without usage; preserves readdir order for first-seen deduplication.
+ * A source's roots are walked together so a link from one root into another is read once.
+ */
 export async function listTranscriptFiles(
-  root: string,
+  roots: readonly string[],
   sinceMs: number,
   options?: { readonly fileName?: string },
 ): Promise<{
@@ -93,8 +96,17 @@ export async function listTranscriptFiles(
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
+  const isMissing = (error: unknown) =>
+    error instanceof Error && "code" in error && error.code === "ENOENT";
+  // Real paths already walked, so a linked directory reached twice, or a link loop, is read once.
+  const walkedDirs = new Set<string>();
   // Sibling directories read together; each returns its own list so the result keeps readdir order.
-  const walk = async (dir: string): Promise<readonly string[]> => {
+  const walk = async (
+    dir: string,
+    realDir: string,
+  ): Promise<{ readonly files: readonly string[]; readonly links: readonly string[] }> => {
+    if (walkedDirs.has(realDir)) return { files: [], links: [] };
+    walkedDirs.add(realDir);
     if (reading < WALK_CONCURRENCY) reading += 1;
     else await new Promise<void>((resume) => waiting.push(resume));
     let entries;
@@ -102,7 +114,7 @@ export async function listTranscriptFiles(
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
       failedPaths += 1;
-      return [];
+      return { files: [], links: [] };
     } finally {
       // A waiting directory takes over this slot, so the count only drops when none waits.
       const next = waiting.shift();
@@ -110,21 +122,49 @@ export async function listTranscriptFiles(
       else next();
     }
     const found = await Promise.all(
-      entries.map((entry) => {
+      entries.map(async (entry) => {
         const child = NodePath.join(dir, entry.name);
-        if (entry.isDirectory()) return walk(child);
-        return (
+        if (entry.isDirectory()) return walk(child, NodePath.join(realDir, entry.name));
+        if (
           fileName !== undefined
             ? entry.name === fileName
             : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
-        )
-          ? [child]
-          : [];
+        ) {
+          return { files: [child], links: [] };
+        }
+        if (entry.isSymbolicLink()) {
+          try {
+            if ((await statFile(child)).isDirectory()) return { files: [], links: [child] };
+          } catch (error) {
+            if (!isMissing(error)) failedPaths += 1;
+          }
+        }
+        return { files: [], links: [] };
       }),
     );
-    return found.flat();
+    return {
+      files: found.flatMap((listing) => listing.files),
+      links: found.flatMap((listing) => listing.links),
+    };
   };
-  const candidates = await walk(root);
+  // Linked directories are walked one at a time after the roots, so which alias
+  // of a directory gets read, and the resulting file order, stay the same from scan to scan.
+  const candidates: string[] = [];
+  const pending = [...roots];
+  for (let index = 0; index < pending.length; index += 1) {
+    const dir = pending[index]!;
+    let realDir: string;
+    try {
+      realDir = await NodeFSP.realpath(dir);
+    } catch {
+      failedPaths += 1;
+      continue;
+    }
+    const listing = await walk(dir, realDir);
+    // A loop, not push(...files): spreading a large tree exceeds the engine's argument limit.
+    for (const file of listing.files) candidates.push(file);
+    for (const link of listing.links) pending.push(link);
+  }
 
   const found: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
   const queue = candidates.entries();
@@ -137,9 +177,7 @@ export async function listTranscriptFiles(
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          failedPaths += 1;
-        }
+        if (!isMissing(error)) failedPaths += 1;
       }
     }
   };
@@ -331,10 +369,67 @@ async function* readChunks(
   }
 }
 
+const QUOTE = 0x22;
+const UNDERSCORE = 0x5f;
+const PROBE_MIN_LINE_BYTES = 512;
+const PROBE_MIN_BUDGET = 12;
+const PROBE_MAX_BUDGET = 256;
+
+/**
+ * Four bytes straddling an interior underscore (`xx_y`) from each marker, when
+ * every marker starts with a quote and has one. Quote-leading Buffer.includes
+ * stalls on JSON quotes, while any real match must contain one of these words.
+ */
+function underscoreWords(needles: readonly Buffer[]): ReadonlySet<number> | undefined {
+  const words = new Set<number>();
+  for (const needle of needles) {
+    const underscore = needle.indexOf(UNDERSCORE, 2);
+    if (needle[0] !== QUOTE || underscore === -1 || underscore + 2 > needle.length) {
+      return undefined;
+    }
+    words.add(needle.readInt32LE(underscore - 2));
+  }
+  return words;
+}
+
+function exactLineGate(needles: readonly Buffer[]): (line: Buffer) => boolean {
+  if (needles.length === 1) {
+    const needle = needles[0]!;
+    return (line: Buffer) => line.includes(needle);
+  }
+  return (line: Buffer) => {
+    for (let index = 0; index < needles.length; index += 1) {
+      if (line.includes(needles[index]!)) return true;
+    }
+    return false;
+  };
+}
+
 // Match ASCII markers as raw bytes: UTF-8 cannot false-match them mid-sequence, and no line string is allocated.
 function transcriptLineGate(markers: readonly [string, ...string[]]) {
   const needles = markers.map((marker) => Buffer.from(marker));
-  return (line: Buffer) => needles.some((needle) => line.includes(needle));
+  const exact = exactLineGate(needles);
+  const words = underscoreWords(needles);
+  if (words === undefined) return exact;
+  return (line: Buffer) => {
+    if (line.length < PROBE_MIN_LINE_BYTES) return exact(line);
+    // Underscore-dense output (such as snake_case code) would exhaust the probe budget anyway.
+    const middle = line.length >>> 1;
+    const sampled = line.indexOf(UNDERSCORE, middle);
+    if (sampled !== -1) {
+      const quote = line.indexOf(QUOTE, middle);
+      if (quote === -1 || sampled < quote) return exact(line);
+    }
+    // Only exact search can accept, so probing can only reject lines missing every marker word.
+    const budget = Math.min(PROBE_MAX_BUDGET, Math.max(PROBE_MIN_BUDGET, line.length >>> 9));
+    let underscore = 1;
+    for (let probes = 0; probes < budget; probes += 1) {
+      underscore = line.indexOf(UNDERSCORE, underscore + 1);
+      if (underscore === -1 || underscore + 2 > line.length) return false;
+      if (words.has(line.readInt32LE(underscore - 2))) return exact(line);
+    }
+    return exact(line);
+  };
 }
 
 interface CompiledFormatHelpers<State = unknown> {

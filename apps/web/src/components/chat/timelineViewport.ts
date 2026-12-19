@@ -8,7 +8,11 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
+import {
+  createUpwardScrollDetector,
+  isHorizontalWheel,
+  isTimelineScrollTarget,
+} from "./timelineScrollTarget";
 
 /**
  * Which thread the mounted timeline list opened on. LegendList's
@@ -81,6 +85,8 @@ const SPACE_ACTIVATED_SELECTOR = [
 ].join(",");
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
+// Native scrolling can start several frames after a passive wheel listener runs.
+const WHEEL_SCROLL_WINDOW_MS = 150;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -101,9 +107,16 @@ export function attachTimelineViewport(
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+  let lastDiagonalWheel = -Infinity;
   const handleWheel = (event: WheelEvent) => {
-    if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
+    lastDiagonalWheel = -Infinity;
+    if (event.ctrlKey || event.shiftKey) return;
+    // A sideways swipe can scroll a table or move the timeline up. Wait for the native scroll.
+    if (event.deltaY < 0 && isHorizontalWheel(event.deltaY, event)) {
+      lastDiagonalWheel = event.timeStamp;
       return;
+    }
+    if (!isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)) return;
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });
@@ -169,19 +182,19 @@ export function attachTimelineViewport(
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
-  // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
-  // the reader's: the browser clamps scrollTop when content briefly shrinks.
   const frameHasInput = () =>
     scrollNode.querySelector("iframe:hover") !== null ||
     (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
-  const handleScroll = () => {
+  const handleScroll = (event: Event) => {
     if (
       scrolledUp({
         top: scrollNode.scrollTop,
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-      (selectingText() || frameHasInput()) &&
+      (event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
+        selectingText() ||
+        frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
         contentLength: scrollNode.scrollHeight,

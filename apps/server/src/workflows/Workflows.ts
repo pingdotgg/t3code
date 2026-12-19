@@ -11,7 +11,6 @@ import {
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -256,7 +255,6 @@ export const disabled = Workflows.of({
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
   sweep: Effect.void,
 });
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>

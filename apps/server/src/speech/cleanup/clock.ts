@@ -177,7 +177,8 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       (RANGE_WORDS.includes(norm(next)) &&
         /^[0-9]{4}$/.test(norm(following)) &&
         timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
-    const meeting = norm(beforeLead) === "meet" && norm(lead) === "at" && next === "";
+    const meeting =
+      norm(beforeLead) === "meet" && norm(lead) === "at" && (next === "" || CLOCK_DOT.test(word));
     if (
       !anchored &&
       !meeting &&

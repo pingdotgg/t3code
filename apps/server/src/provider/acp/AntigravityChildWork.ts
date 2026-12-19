@@ -21,6 +21,8 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { protoFields } from "./AntigravityConfig.ts";
+export { protoFields };
 import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
@@ -139,38 +141,6 @@ export function describeAntigravitySubagentLaunches(
         title: launches.map((launch) => launch.role).join(", "),
         prompt: launches.map((launch) => `${launch.role}\n${launch.prompt}`).join("\n\n"),
       };
-}
-
-/** Length-delimited fields only; varints and fixed values are skipped. */
-export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
-  const fields: Array<readonly [number, Uint8Array]> = [];
-  let offset = 0;
-  const varint = () => {
-    let value = 0;
-    for (let shift = 0; shift < 64; shift += 7) {
-      const byte = bytes[offset++];
-      if (byte === undefined) throw new Error("Truncated varint");
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-    throw new Error("Overlong varint");
-  };
-  while (offset < bytes.length) {
-    const key = varint();
-    const wire = key % 8;
-    const field = Math.floor(key / 8);
-    if (wire === 0) varint();
-    else if (wire === 1) offset += 8;
-    else if (wire === 5) offset += 4;
-    else if (wire === 2) {
-      const length = varint();
-      if (offset + length > bytes.length) throw new Error("Truncated field");
-      fields.push([field, bytes.subarray(offset, offset + length)]);
-      offset += length;
-    } else throw new Error("Unsupported wire type");
-  }
-  if (offset > bytes.length) throw new Error("Truncated field");
-  return fields;
 }
 
 // Keep a leading byte order mark: T3 stores launch text with it.
@@ -747,6 +717,28 @@ function transcriptToolCallToAcpState(input: {
 }
 
 /**
+ * Index of the last step of the runtime's opening system messages that end with the launch prompt
+ * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
+ * runtime orders its task and brief differently from the launch text, so each part must appear.
+ */
+function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
+  if (steps[0]?.step_index !== 0) return -1;
+  if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
+  const parts = launchPrompt
+    .split("\n\n")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index]!;
+    if (step.type === "CHECKPOINT") continue;
+    if (step.type !== "SYSTEM_MESSAGE") return -1;
+    const content = step.content ?? "";
+    if (parts.every((part) => content.includes(part))) return index;
+  }
+  return -1;
+}
+
+/**
  * Projects an Antigravity child conversation's `transcript.jsonl` into standard ACP subagent
  * timeline entries (thinking, typed tool calls paired with their results, follow-up user messages,
  * assistant messages, and errors).
@@ -772,8 +764,9 @@ export function transcriptToSubagentEntries(
   const launchPrompt = options.prompt.trim();
   const entries: Array<AcpSubagentTranscriptEntry> = [];
   let headCutOff = options.truncated === true;
+  const openingEnd = openingEnvelopeEnd(steps, launchPrompt);
 
-  for (let index = 0; index < steps.length; index += 1) {
+  for (let index = openingEnd + 1; index < steps.length; index += 1) {
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
@@ -785,12 +778,6 @@ export function transcriptToSubagentEntries(
     headCutOff = false;
 
     if (step.type === "SYSTEM_MESSAGE") {
-      if (
-        step.step_index === 0 &&
-        (launchPrompt === "" || step.content?.includes(launchPrompt) === true)
-      ) {
-        continue;
-      }
       const delivered = extractDeliveredSystemMessage(step.content);
       if (delivered !== undefined) {
         entries.push({
@@ -1397,18 +1384,26 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 
-/** A reported child is at work again once the parent writes to it (e.g. `send_message`) after its report. */
+function parentInboxReader(profileRoot: string, rootSessionId: string) {
+  let inbox: Promise<ParentInbox | null> | undefined;
+  return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
+}
+
+/**
+ * A reported child is at work again once its parent, or any agent above it, writes to it
+ * (e.g. `send_message`) after its report.
+ */
 function instructedSinceReport(
   reported: ReadonlyMap<string | undefined, number>,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
-  rootSessionId: string,
+  ancestorIds: ReadonlyArray<string>,
 ) {
   const lastReport = reported.get(childId);
   if (lastReport === undefined) return true;
   return childInbox.some(
     (message) =>
-      message.sender === rootSessionId &&
+      ancestorIds.includes(message.sender) &&
       messageTime(message, Number.NEGATIVE_INFINITY) > lastReport,
   );
 }
@@ -1421,10 +1416,12 @@ const MAX_DESCENDANT_DEPTH = 4;
  */
 async function hasDescendantAtWork(
   profileRoot: string,
-  parentId: string,
+  ancestorIds: ReadonlyArray<string>,
   depth = 0,
 ): Promise<boolean> {
   if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const parentId = ancestorIds.at(-1);
+  if (parentId === undefined) return false;
   const childIds = await listDetachedChildIds(profileRoot, parentId);
   if (childIds === undefined || childIds.length === 0) return false;
   let parent: ParentInbox | undefined;
@@ -1436,8 +1433,8 @@ async function hasDescendantAtWork(
     const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
     if (childInbox === undefined) continue;
     const working =
-      instructedSinceReport(parent.reported, childId, childInbox, parentId) ||
-      (await hasDescendantAtWork(profileRoot, childId, depth + 1));
+      instructedSinceReport(parent.reported, childId, childInbox, ancestorIds) ||
+      (await hasDescendantAtWork(profileRoot, [...ancestorIds, childId], depth + 1));
     if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
       return true;
     }
@@ -1792,6 +1789,7 @@ async function stoppedByNotice(
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
+  knownStep?: TranscriptStep,
 ): Promise<boolean> {
   if (stoppedAt === undefined) return false;
   const stoppedSecond = Math.floor(stoppedAt / 1000) * 1000;
@@ -1802,7 +1800,8 @@ async function stoppedByNotice(
       messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
   );
   if (wokenSince) return false;
-  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const lastStep =
+    knownStep ?? (await readLastTranscriptLine(profileRoot, childId).catch(() => undefined));
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   if (lastStep === undefined || stepAt === undefined) return false;
   if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
@@ -1817,6 +1816,22 @@ async function stoppedByNotice(
     stepAfterInbox.type === lastStep.type &&
     stepAfterInbox.status === lastStep.status
   );
+}
+
+// A restart can leave a canceled worker marked working. Board messages alone cannot
+// disprove that roster entry, so require a stop notice and check for a later wake.
+async function stoppedSwarmWorker(
+  profileRoot: string,
+  childId: string,
+  getParent: () => Promise<ParentInbox | null>,
+  childInbox?: ReadonlyArray<ChildMessage>,
+) {
+  const step = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  if (step?.type !== "PLANNER_RESPONSE" || step.status !== "CANCELED") return false;
+  const stoppedAt = (await getParent())?.stoppedAt;
+  if (stoppedAt === undefined) return false;
+  const messages = childInbox ?? (await readInbox(profileRoot, childId).catch(() => undefined));
+  return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
 }
 
 /**
@@ -1999,18 +2014,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       for (const convId of detachedChildIds ?? []) {
         childIds.add(convId);
       }
-      let parent: ParentInbox | null | undefined;
-      const getParent = async (): Promise<ParentInbox | null> => {
-        if (parent === undefined) {
-          try {
-            parent = await readParentInbox(profileRoot, input.rootSessionId);
-          } catch {
-            // Fail closed for classic children without discarding confirmed roster matches.
-            parent = null;
-          }
-        }
-        return parent;
-      };
+      const getParent = parentInboxReader(profileRoot, input.rootSessionId);
       const atWork = new Set<string>();
       const parked = new Set<string>();
       for (const childId of childIds) {
@@ -2020,7 +2024,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         const matched = swarmMember?.parked === true ? parked : atWork;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-        if (subagent?.state === "SUBAGENT_STATE_KILLED") {
+        if (
+          subagent?.state === "SUBAGENT_STATE_KILLED" ||
+          (swarmMember?.working && (await stoppedSwarmWorker(profileRoot, childId, getParent)))
+        ) {
           await markEnded(childId);
           continue;
         }
@@ -2043,8 +2050,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               continue;
             }
             if (
-              !instructedSinceReport(reported, childId, childMessages, input.rootSessionId) &&
-              !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+              !instructedSinceReport(reported, childId, childMessages, [input.rootSessionId]) &&
+              !(await hasDescendantAtWork(profileRoot, [input.rootSessionId, childId]).catch(
+                () => false,
+              ))
             ) {
               continue;
             }
@@ -2130,7 +2139,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       input.rootSessionId,
     );
     const launchIds = new Map<string, (typeof children)[number]>();
-    let parent: ParentInbox | undefined;
+    const getParent = parentInboxReader(profileRoot, input.rootSessionId);
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
@@ -2141,13 +2150,21 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers.
       if (swarmMember === undefined) {
-        parent ??= await readParentInbox(profileRoot, input.rootSessionId);
+        const parent = await getParent();
+        if (parent === null) continue;
         if (
-          !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
-          !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+          !instructedSinceReport(parent.reported, childId, childInbox, [input.rootSessionId]) &&
+          !(await hasDescendantAtWork(profileRoot, [input.rootSessionId, childId]).catch(
+            () => false,
+          ))
         )
           continue;
         if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
+      } else if (
+        swarmMember.working &&
+        (await stoppedSwarmWorker(profileRoot, childId, getParent, childInbox))
+      ) {
+        continue;
       }
       const launchName = swarmMember === undefined ? "invoke_subagent" : "swarm";
       const launchMessage = childInbox.find(

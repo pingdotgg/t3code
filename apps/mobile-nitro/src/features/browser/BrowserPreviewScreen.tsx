@@ -80,6 +80,7 @@ export function BrowserPreviewScreen(props?: {
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
+    if (inspector === undefined) navigation.setParams({ tabId: next });
   };
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;

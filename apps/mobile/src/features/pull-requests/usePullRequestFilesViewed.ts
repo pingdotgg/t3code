@@ -3,7 +3,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 import { use, useState } from "react";
 import {
   composerPullRequests,
@@ -15,9 +15,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
-import { m } from "../../i18n/messages";
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
+  const m = useMessages();
   const registry = use(RegistryContext);
   const target = pullRequestTarget(params);
   const scopeKey = pullRequestReviewKey(params);

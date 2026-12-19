@@ -115,10 +115,19 @@ export const McpGatewayServer = Schema.Struct({
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 
+/** With `projectId`, that project's own servers rather than the environment's. */
+export const McpGatewayServersInput = Schema.Struct({ projectId: Schema.optionalKey(ProjectId) });
+export type McpGatewayServersInput = typeof McpGatewayServersInput.Type;
+
 export const McpGatewayServers = Schema.Struct({
   /** The MCP gateway Labs setting. */
   enabled: Schema.Boolean,
   servers: Schema.Array(McpGatewayServer),
+  /**
+   * The project whose own servers these are. An older server ignores the request's `projectId`
+   * and lists the environment's, so a client shows a project's rows only when this names it.
+   */
+  projectId: Schema.optionalKey(ProjectId),
 });
 export type McpGatewayServers = typeof McpGatewayServers.Type;
 
@@ -128,11 +137,15 @@ export const McpServerIcons = Schema.Struct({
 });
 export type McpServerIcons = typeof McpServerIcons.Type;
 
-export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
+/** One of the environment's servers, or with `projectId` one of that project's own. */
+export const McpGatewayServerInput = Schema.Struct({
+  server: McpServerName,
+  projectId: Schema.optionalKey(ProjectId),
+});
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
 export const McpGatewaySignOutInput = Schema.Struct({
-  server: McpServerName,
+  ...McpGatewayServerInput.fields,
   /** When removing a config, keep grants shared with other configs. Null means the environment. */
   removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
 });
@@ -142,7 +155,7 @@ export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: Sig
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
 
 export const McpGatewaySignInCompleteInput = Schema.Struct({
-  server: McpServerName,
+  ...McpGatewayServerInput.fields,
   /** The address the browser was sent to after approving, usually a localhost page. */
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });

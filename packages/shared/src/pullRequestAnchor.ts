@@ -204,11 +204,14 @@ export function resolvePullRequestReviewAnchor(
   reviewThreads: ReadonlyArray<{ readonly comments: ReadonlyArray<AnchoredComment> }>,
 ): string {
   if (!/^pullrequestreview-\d+$/i.test(anchor)) return anchor;
-  if (comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))) return anchor;
+  const target = normalizePullRequestCommentAnchor(anchor);
+  const matches = (url: string | null | undefined) =>
+    normalizePullRequestCommentAnchor(pullRequestUrlHash(url)) === target;
+  if (comments.some((comment) => matches(comment.url))) return anchor;
   // The earliest comment the review posted; `toSorted` is missing from Hermes.
   let posted: AnchoredComment | undefined;
   for (const comment of reviewThreads.flatMap((thread) => thread.comments)) {
-    if (comment.url === null || !pullRequestAnchorMatchesUrl(anchor, comment.reviewUrl)) continue;
+    if (comment.url === null || !matches(comment.reviewUrl)) continue;
     if (posted === undefined || comment.createdAt < posted.createdAt) posted = comment;
   }
   const own = posted ? normalizePullRequestCommentAnchor(pullRequestUrlHash(posted.url)) : "";
@@ -229,7 +232,7 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
+      : /\/(?:pulls?|pull-requests)\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
     return commit && COMMIT_ID.test(commit) ? commit.toLowerCase() : null;
   } catch {
     return null;

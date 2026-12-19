@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  preAggregateFileRecords,
+  resolveModelAliases,
+  UsageAggregator,
+} from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -192,5 +196,19 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
+  });
+
+  it("keeps sessions when a file switches model and then returns", () => {
+    const rows = [
+      record(),
+      record({ sessionId: "s2" }),
+      record({ model: "other" }),
+      record({ sessionId: "s3" }),
+    ];
+    const { buckets } = preAggregateFileRecords(rows, { rates, timeZone: "UTC" });
+    expect(buckets.map((b) => [b.model, b.records, b.sessionIds])).toEqual([
+      ["claude-fable-5", 3, ["session-a", "s2", "s3"]],
+      ["other", 1, ["session-a"]],
+    ]);
   });
 });

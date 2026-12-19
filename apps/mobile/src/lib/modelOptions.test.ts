@@ -119,6 +119,25 @@ describe("mobile model options", () => {
     );
   });
 
+  it("names two accounts of one provider apart when the server gives both the driver's name", () => {
+    const config = {
+      providers: ["antigravity", "antigravity_2"].map((instanceId) => ({
+        instanceId,
+        driver: "antigravity",
+        displayName: "Antigravity",
+        enabled: true,
+        installed: true,
+        availability: "available",
+        auth: { status: "authenticated" },
+        models: [{ slug: "gemini", name: "Gemini", capabilities: null }],
+      })),
+    } as unknown as ServerConfig;
+    const groups = groupByProvider(buildModelOptions(config, null, undefined, null));
+
+    expect(groups.map((group) => group.providerLabel)).toEqual(["Antigravity", "Antigravity 2"]);
+    expect(groups.map((group) => group.models[0]?.providerBadge?.showBadge)).toEqual([true, true]);
+  });
+
   it("keeps accounts in the continuation group and excludes other providers", () => {
     const config = {
       providers: [

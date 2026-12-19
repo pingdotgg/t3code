@@ -30,7 +30,7 @@ vi.mock("~/state/entities", () => ({
     ) ?? null,
   readProjects: () => entities.projects,
   useProjects: () => entities.projects,
-  useQuietThreadShell: () => null,
+  useThreadWorkspace: () => null,
 }));
 vi.mock("./hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");

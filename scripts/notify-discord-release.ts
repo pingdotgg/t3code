@@ -138,7 +138,12 @@ const escapeLinkLabel = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
 /** GitHub links `(#123)` on the release page; Discord needs the link written out. */
 function linkPullRequestNumbers(notes: string, releaseUrl: URL) {
   const repositoryUrl = releaseUrl.href.split("/releases/")[0];
-  return notes.replace(/#(\d+)\b/g, `[#$1](${repositoryUrl}/pull/$1)`);
+  // Existing inline links match whole and stay as written; only bare references get linked.
+  return notes.replace(
+    /\[[^\]]*\]\([^)]*\)|(^|[\s(])#(\d+)\b/g,
+    (match, prefix: string, number: string | undefined) =>
+      number === undefined ? match : `${prefix}[#${number}](${repositoryUrl}/pull/${number})`,
+  );
 }
 
 function formatReleaseNotes(notes: string) {

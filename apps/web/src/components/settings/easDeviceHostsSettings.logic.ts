@@ -3,15 +3,15 @@ import {
   type EasDeviceHostConfig as EasDeviceHostConfigType,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const parseEasDeviceHostDraft = Schema.decodeUnknownOption(EasDeviceHostConfig);
 
 export const newEasDeviceHost = (
   id: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): EasDeviceHostConfigType => ({
   kind: "eas",
   id,
@@ -49,7 +49,10 @@ export function easDeviceHostRemoved(
   return lists.length > 0 && !lists.some((hosts) => hosts.some((host) => host.id === id));
 }
 
-export function easSessionLimits(host: EasDeviceHostConfigType, resolve: MessageResolver = m) {
+export function easSessionLimits(
+  host: EasDeviceHostConfigType,
+  resolve: MessageResolver = mSource,
+) {
   return resolve(
     msg`Up to ${plural(
       { sessions: host.maxConcurrentSessions },

@@ -1,6 +1,7 @@
 import type { BrowserImportSourceId, BrowserImportSourceProfile } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -433,7 +434,10 @@ const listSafariProfiles = Effect.fnUntraced(function* (
   }
   // With readable metadata, avoid resurrecting deleted profiles left on disk.
   if (declared.length === 0) {
-    const entries = yield* fileSystem.readDirectory(stores).pipe(Effect.orElseSucceed(() => []));
+    const entries = yield* fileSystem.readDirectoryEntries(stores).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed(() => []),
+    );
     for (const entry of entries.filter(isSafariProfileUuid).sort()) {
       const directory = context.path.join(stores, entry, "Cookies");
       if (yield* databaseFileExists(context.path.join(directory, "Cookies.binarycookies"))) {
@@ -477,9 +481,10 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
 
     const fallbackDirectory =
       context.platform === "linux" ? root : context.path.join(root, "Profiles");
-    const scanned = yield* fileSystem
-      .readDirectory(fallbackDirectory)
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    const scanned = yield* fileSystem.readDirectoryEntries(fallbackDirectory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
     const found = yield* Effect.forEach(scanned, (entry) => {
       const directory = context.platform === "linux" ? entry : context.path.join("Profiles", entry);
       return resolveCookieDatabase(definition, context, directory).pipe(
@@ -505,9 +510,10 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   );
   if (declared.length > 0) return yield* withCookieCounts(definition, context, declared);
 
-  const entries = yield* fileSystem
-    .readDirectory(root)
-    .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+  const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+  );
   const found = yield* Effect.forEach(entries.filter(isSafeProfileDirectory), (directory) =>
     resolveCookieDatabase(definition, context, directory).pipe(
       Effect.map((database) =>

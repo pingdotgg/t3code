@@ -609,7 +609,7 @@ export function createSteadyShellAtoms<E>(input: {
   /** Whether the environment shows rows that this connection has not refreshed yet. */
   const staleRows = (get: Atom.AtomContext, environmentId: EnvironmentId): boolean => {
     const shell = get(stateAtom).shells.get(environmentId);
-    if (shell === undefined || shell.shown === null) return false;
+    if (!shell?.shown?.threads.length) return false;
     const { status, error } = get(input.shellStateAtom(environmentId));
     // `cached` without an error: the rows came from the device cache or a dropped socket, and
     // this connection has not synchronized them yet, as on a cold start or a missed probe.
@@ -669,7 +669,14 @@ export function createSteadyShellAtoms<E>(input: {
   );
   const syncingEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
     "steady-shells-syncing-environments",
-    (get, environmentId) => get(checkingInAtom(environmentId)) && staleRows(get, environmentId),
+    (get, environmentId) => {
+      if (!get(checkingInAtom(environmentId)) || !staleRows(get, environmentId)) return false;
+      // Keep a sleeping machine's cached rows dim without holding the whole list's sync status.
+      return activeConnection(
+        get(connectionAtom(environmentId)),
+        get(alwaysOnAtom(environmentId)) !== false,
+      );
+    },
   );
 
   const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>

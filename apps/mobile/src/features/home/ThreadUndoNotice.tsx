@@ -57,7 +57,7 @@ export function ThreadUndoNotice(props: {
   const workspacePadding =
     useDuoBottomBarInset() === undefined
       ? deviceType === "phone" && keyboardHeight === 0
-        ? 32
+        ? Math.min(32, insets.bottom)
         : 16
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.

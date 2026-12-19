@@ -15,16 +15,9 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
-
-function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
-  const taskList = taskIds.join(", ");
-  return taskIds.length === 1
-    ? `Delegated task ${taskList} reached a terminal state. Use task_status with taskId ${taskList} to read the result.`
-    : `Delegated tasks ${taskList} reached terminal states. Use task_status with each taskId to read the results.`;
-}
 
 function currentDelegatedCompletionDelivery(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,
@@ -65,6 +58,7 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const delayedRetryKeys = yield* Ref.make(new Set<string>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
@@ -161,13 +155,39 @@ export const layer = Layer.effectDiscard(
           return;
         }
         if (request.delegatedCompletion !== undefined) {
-          const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
-          const delivery = currentDelegatedCompletionDelivery(
-            projection,
-            request.delegatedCompletion,
-          );
+          const completion = request.delegatedCompletion;
+          const retryKey = delegatedCompletionRetryKey(request, completion);
+          const delivery = currentDelegatedCompletionDelivery(projection, completion);
           if (delivery === undefined) {
             yield* clearRetryAttempt(retryKey);
+            return;
+          }
+          const delayMs = request.delayMs;
+          if (delayMs !== undefined && delayMs > 0) {
+            const scheduled = yield* Ref.modify(delayedRetryKeys, (current) => {
+              if (current.has(retryKey)) return [false, current] as const;
+              const updated = new Set(current);
+              updated.add(retryKey);
+              return [true, updated] as const;
+            });
+            if (!scheduled) return;
+            const { delayMs: _delay, ...readyRequest } = request;
+            const clearDelayedRetry = Ref.update(delayedRetryKeys, (current) => {
+              if (!current.has(retryKey)) return current;
+              const updated = new Set(current);
+              updated.delete(retryKey);
+              return updated;
+            });
+            // dispatchContinuation re-checks the delivery when the request comes back.
+            yield* Effect.sleep(`${delayMs} millis`).pipe(
+              Effect.andThen(clearDelayedRetry),
+              Effect.andThen(requests.offer(readyRequest)),
+              Effect.ensuring(clearDelayedRetry),
+              Effect.forkScoped,
+            );
+            return;
+          }
+          if ((yield* Ref.get(delayedRetryKeys)).has(retryKey)) {
             return;
           }
           const commandId = yield* ids.allocate.command({

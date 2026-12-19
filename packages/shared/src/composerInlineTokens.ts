@@ -3,6 +3,21 @@ import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
+// A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
+export function resolveComposerChipRange(
+  original: string,
+  current: string,
+  { source, start, end }: { readonly source: string; readonly start: number; readonly end: number },
+) {
+  if (original.slice(start, end) !== source) return null;
+  if (current === original) return { current, start, end };
+  const before = current.startsWith(original.slice(0, end));
+  const after = current.endsWith(original.slice(start));
+  if (before === after) return null;
+  const offset = after ? current.length - original.length : 0;
+  return { current, start: start + offset, end: end + offset };
+}
+
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
   text: string,
@@ -103,6 +118,7 @@ function stripTrailingMentionPunctuation(path: string): string {
 // to the same `)` or whitespace from every mark. A destination that failed there fails the same
 // way for each later link whose destination starts before it, so those are skipped.
 function* fileLinkMatches(text: string) {
+  if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
   let failedThrough = -1;
   for (let match = open.exec(text); match; match = open.exec(text)) {
@@ -165,32 +181,34 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     });
   }
 
-  for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const quotedPath = match[2];
-    const rawPath = match[3] ?? "";
-    const path =
-      quotedPath !== undefined
-        ? quotedPath.replace(/\\(["\\])/g, "$1")
-        : stripTrailingMentionPunctuation(rawPath);
-    if (
-      !path ||
-      (quotedPath === undefined &&
-        (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
-    ) {
-      continue;
+  if (text.includes("@")) {
+    for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const quotedPath = match[2];
+      const rawPath = match[3] ?? "";
+      const path =
+        quotedPath !== undefined
+          ? quotedPath.replace(/\\(["\\])/g, "$1")
+          : stripTrailingMentionPunctuation(rawPath);
+      if (
+        !path ||
+        (quotedPath === undefined &&
+          (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
+      ) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+      const end = start + fullMatch.length - prefix.length - trimmed;
+      matches.push({
+        type: "mention",
+        value: path,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
-    const end = start + fullMatch.length - prefix.length - trimmed;
-    matches.push({
-      type: "mention",
-      value: path,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   return matches;
@@ -297,22 +315,24 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const value = match[2] ?? "";
-    if (!value) {
-      continue;
+  if (/\p{Sc}/u.test(text)) {
+    for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      if (!value) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const end = start + fullMatch.length - prefix.length;
+      matches.push({
+        type: "skill",
+        value,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
-    matches.push({
-      type: "skill",
-      value,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   for (const token of options.preserveTrailingFrom ?? []) {

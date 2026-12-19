@@ -347,11 +347,17 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   const permissionFailure = (status: number) =>
     Effect.fail(
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      }),
+      status === 401 || status === 403
+        ? new BitbucketApi.BitbucketAuthenticationError({
+            operation: "request",
+            status,
+            credentialed: true,
+          })
+        : new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status,
+            responseBodyLength: 0,
+          }),
     );
 
   it.effect.each([403])(
@@ -408,6 +414,129 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       expect(call.url).toBe("/repositories/acme/web/pullrequests/7");
       expect(JSON.parse(call.body ?? "")).toEqual({
         reviewers: [{ uuid: "{octocat}" }, { uuid: "{hubot}" }],
+      });
+    }),
+  );
+
+  const headSha = "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93";
+  const pipelineCheck = (name: string, buildNumber: number) => ({
+    name,
+    url: `https://bitbucket.org/acme/web/pipelines/results/${buildNumber}`,
+    nativeId: headSha,
+  });
+  const pullRequestTarget = {
+    type: "pipeline_pullrequest_target",
+    source: "feat/page",
+    destination: "master",
+    destination_commit: { hash: "0d4e5f939f3a" },
+    commit: { hash: headSha },
+    pullrequest: { id: 7 },
+    selector: { type: "pull-requests", pattern: "**" },
+  };
+  const pipelineJson = (commit = headSha) =>
+    JSON.stringify({
+      uuid: "{pipe}",
+      state: { name: "COMPLETED" },
+      target: { ...pullRequestTarget, commit: { hash: commit } },
+    });
+  /** Checks are read side by side, so a URL is answered by its body or the status it fails with. */
+  const replyByUrl = (replies: Record<string, string | number>) =>
+    mockedRequest.mockImplementation((input) => {
+      const reply = replies[input.url] ?? 404;
+      return typeof reply === "number" ? permissionFailure(reply) : Effect.succeed(response(reply));
+    });
+
+  it.effect("reads the logs of a pipeline's failed steps, and says why a check has none", () =>
+    Effect.gen(function* () {
+      const steps = "/repositories/acme/web/pipelines/%7Bpipe%7D/steps";
+      const step = (name: string, result: string) => ({
+        uuid: `{${name}}`,
+        name,
+        started_on: "2026-06-16T05:04:32+00:00",
+        state: { result: { name: result } },
+      });
+      replyByUrl({
+        "/repositories/acme/web/pipelines/183": pipelineJson(),
+        "/repositories/acme/web/pipelines/184": pipelineJson("0d4e5f939f3a"),
+        "/repositories/acme/web/pipelines/185": 403,
+        "/repositories/acme/web/pipelines/186": 429,
+        [`${steps}?pagelen=100`]: valuePage([
+          step("Changes", "SKIPPED"),
+          step("Build", "SUCCESSFUL"),
+          step("Lint", "FAILED"),
+          step("Test", "FAILED"),
+          step("Types", "FAILED"),
+          step("Deploy", "NOT_RUN"),
+        ]),
+        [`${steps}/%7BLint%7D/log`]: "+ vp lint\n2 problems\n\n",
+        [`${steps}/%7BTest%7D/log`]: "+ vp test\n1 failed\n\n",
+      });
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+      const elsewhere = {
+        ...pipelineCheck("Elsewhere", 183),
+        url: "https://bitbucket.org/acme/other/pipelines/results/183",
+      };
+      const read = (checks: ReadonlyArray<typeof elsewhere>) =>
+        api.readCheckLogs({ repository: "acme/web", checks, tailLines: 2 });
+
+      const logs = yield* read([
+        pipelineCheck("Pipeline", 183),
+        elsewhere,
+        pipelineCheck("Stale", 184),
+        pipelineCheck("Denied", 185),
+      ]);
+      const limited = yield* Effect.flip(read([pipelineCheck("Limited", 186)]));
+
+      expect(logs.map(({ name, log, detail }) => [name, log, detail])).toEqual([
+        [
+          "Pipeline",
+          "Step: Lint\n2 problems\n\nStep: Test\n1 failed",
+          "Failed steps not shown: Types.",
+        ],
+        ["Elsewhere", null, expect.stringContaining("does not link")],
+        ["Stale", null, expect.stringContaining("built another commit")],
+        ["Denied", null, expect.stringContaining("read:pipeline:bitbucket")],
+      ]);
+      assert.strictEqual(limited._tag, "BitbucketResponseError");
+    }),
+  );
+
+  it.effect("re-runs a pull request's pipeline once, however many checks link to it", () =>
+    Effect.gen(function* () {
+      replyByUrl({
+        "/repositories/acme/web/pipelines/183": pipelineJson(),
+        "/repositories/acme/web/pipelines/": "{}",
+      });
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const reruns = yield* api.rerunChecks({
+        repository: "acme/web",
+        checks: [
+          pipelineCheck("Pipeline", 183),
+          {
+            ...pipelineCheck("Pipeline, by its older link", 183),
+            url: "https://bitbucket.org/acme/web/addon/pipelines/home#!/results/183",
+          },
+          {
+            name: "Preview",
+            url: "https://ci.example.com/acme/web/pipelines/results/183",
+            nativeId: headSha,
+          },
+        ],
+      });
+
+      expect(reruns.map(({ name, rerun }) => [name, rerun])).toEqual([
+        ["Pipeline", true],
+        ["Pipeline, by its older link", true],
+        ["Preview", false],
+      ]);
+      const posts = mockedRequest.mock.calls.flatMap(([call]) =>
+        call.method === "POST" ? [call] : [],
+      );
+      assert.strictEqual(posts.length, 1);
+      expect(posts[0]?.url).toBe("/repositories/acme/web/pipelines/");
+      expect(JSON.parse(posts[0]?.body ?? "")).toEqual({
+        target: { ...pullRequestTarget, pullrequest: { id: "7" } },
       });
     }),
   );

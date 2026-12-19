@@ -1,10 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import {
-  type ModelSelection,
-  ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+import { type ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,7 +17,6 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilities,
   makeAcpAdapter,
   type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
@@ -58,37 +53,7 @@ const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
-
-const KiroProviderCapabilities = {
-  ...AcpProviderCapabilities,
-  sessions: {
-    ...AcpProviderCapabilities.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  // Kiro 2.27 and later fork at a turn's prompt (`_meta.kiro.messageId`); see kiroForkFromTurn.
-  threads: {
-    ...AcpProviderCapabilities.threads,
-    canForkThread: true,
-    canForkFromTurn: true,
-  },
-  // `_session/steer` waits for the running tool, then Kiro reads the message at its next step.
-  turns: {
-    ...AcpProviderCapabilities.turns,
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    // `_session/steer` takes a string, so a message with images restarts the turn.
-    activeSteeringAcceptsAttachments: false,
-  },
-  tools: {
-    ...AcpProviderCapabilities.tools,
-    supportsMcpTools: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilities.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+import { KiroProviderCapabilities } from "./constants.ts";
 
 const KiroCompactResult = Schema.Struct({ success: Schema.Boolean });
 const decodeKiroCompactResult = Schema.decodeUnknownOption(KiroCompactResult);

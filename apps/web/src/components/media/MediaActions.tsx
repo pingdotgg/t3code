@@ -1,4 +1,3 @@
-import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
@@ -10,6 +9,7 @@ import {
   type MediaReference,
 } from "@t3tools/client-runtime/media-reference";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { previewFileMimeType } from "@t3tools/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
@@ -21,7 +21,7 @@ import {
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -30,7 +30,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
-import { m } from "../../i18n/messages";
+
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -64,6 +64,7 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 }
 
 export function useMediaActions(source: MediaActionSource) {
+  const m = useMessages();
   const hostEnvironmentId =
     source.asset &&
     (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
@@ -126,12 +127,12 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());
-    const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
-    const sniffedType =
-      source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
-        ? imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
-        : null;
-    return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
+    const type = previewFileMimeType({
+      kind: source.kind,
+      reportedType: blob.type,
+      head: new Uint8Array(await blob.slice(0, 12).arrayBuffer()),
+    });
+    return new File([blob], mediaFileName(source), { type });
   };
   return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
@@ -145,6 +146,7 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
+  const m = useMessages();
   const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);

@@ -122,6 +122,11 @@ layer("McpAppModelContext", (it) => {
         )
       `;
       assert.deepEqual(yield* texts(clearThreadId), []);
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = 'run-clear'
+      `;
+      assert.deepEqual(yield* texts(clearThreadId), ["kept-before-clear"]);
     }),
   );
 

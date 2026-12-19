@@ -94,9 +94,10 @@ const sections = [
               coding agents can send us reports about problems with T3 Code. A report you approve
               contains what the agent expected, what happened, any workaround, an outline of the
               turn without its text, and, only if you choose to include it, up to 16 KB of the
-              conversation. In Automatic mode, reports sent without your review contain only the
-              kind of problem and the tool or command name. File paths, usernames, hostnames, git
-              remotes, and secret-like strings are removed before a report is saved.
+              conversation. In Automatic mode, reports sent without your review include the kind
+              of problem and the tool or command name. They can also include an error code,
+              provider, and model, but no report or conversation text. File paths, usernames,
+              hostnames, git remotes, and secret-like strings are removed before a report is saved.
             </li>
             <li>
               <strong>Held webhooks.</strong> If you turn on holding webhooks while your environment

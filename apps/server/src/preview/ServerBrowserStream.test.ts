@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -6,60 +7,84 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
-  AuthSessionId,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
 
 const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
-const makeAuth = (
-  scopes: ReadonlyArray<AuthEnvironmentScope>,
-  error?: EnvironmentAuth.ServerAuthCredentialError,
-  awaitInvalidation: SessionStore.SessionStore["Service"]["awaitInvalidation"] = () => Effect.never,
-) => {
-  const requests: string[] = [];
-  const layer = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-    authenticateWebSocketUpgrade: (request) => {
-      requests.push(request.url);
-      return error
-        ? Effect.fail(error)
-        : Effect.succeed({
-            sessionId: AuthSessionId.make("stream-test"),
-            subject: "stream-test",
-            method: "bearer-access-token",
-            scopes,
-          });
-    },
-  });
-  return {
-    layer: Layer.merge(
-      layer,
-      Layer.mock(SessionStore.SessionStore, {
-        cookieName: "test",
-        legacyCookieName: undefined,
-        awaitInvalidation,
-      }),
-    ),
-    requests,
-  };
+const makeRealAuthLayer = () => {
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-preview-stream-auth-",
+  }).pipe(Layer.provide(layerNode));
+  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerSecretStore = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(layerNode),
+  );
+  return EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(layerSecretStore),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(layerConfig),
+    Layer.provideMerge(layerDatabase),
+    Layer.provide(layerNode),
+  );
 };
+
+const issueMediaTicket = (
+  auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+) =>
+  Effect.gen(function* () {
+    const session = yield* auth.issueSession({ scopes });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+    return { sessionId: session.sessionId, ticket: Redacted.value(ticket) };
+  });
+
+const makeWebHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const authContext = yield* Layer.build(makeRealAuthLayer());
+    const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          routeLayer.pipe(
+            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(platformLayer),
+            Layer.provideMerge(Layer.succeedContext(authContext)),
+            Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      ({ dispose }) => Effect.promise(dispose),
+    );
+    return { auth, handler };
+  });
 
 const mutations = [
   { type: "resize", width: 390, height: 844 },
@@ -88,7 +113,6 @@ it.effect.each([
     const scopes = hasOperateScope
       ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
       : [AuthOrchestrationReadScope];
-    const auth = makeAuth(scopes);
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
     const delivered = Promise.withResolvers<void>();
@@ -125,11 +149,13 @@ it.effect.each([
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
-      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provide(auth.layer)),
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
     );
     const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { ticket } = yield* issueMediaTicket(auth, scopes);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
+    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => new WebSocket(`${origin}${resource}`)),
@@ -173,7 +199,6 @@ it.effect.each([
         canOperate,
       },
     ]);
-    expect(auth.requests).toEqual([resource]);
   }),
 );
 
@@ -181,7 +206,6 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
   Effect.gen(function* () {
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     const released: number[] = [];
-    const invalidated = yield* Deferred.make<void>();
     const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
@@ -222,15 +246,11 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
-      ).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(
-          makeAuth([AuthOrchestrationReadScope], undefined, () => Deferred.await(invalidated))
-            .layer,
-        ),
-      ),
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
     );
     const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { sessionId, ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const received: Array<number | string> = [];
     let next = Promise.withResolvers<void>();
@@ -238,7 +258,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}`,
           ),
       ),
       (socket) => Effect.sync(() => socket.close()),
@@ -309,17 +329,16 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     const closed = new Promise<void>((resolve) =>
       socket.addEventListener("close", () => resolve(), { once: true }),
     );
-    yield* Deferred.succeed(invalidated, undefined);
+    yield* auth.revokeSession(sessionId);
     yield* Effect.promise(() => closed);
   }),
 );
 
 it.effect.each([
-  { scopes: [], error: undefined, status: 403 },
-  { scopes: [], error: new EnvironmentAuth.ServerAuthMissingCredentialError({}), status: 401 },
+  { authenticated: true, status: 403 },
+  { authenticated: false, status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {
-    const auth = makeAuth(testCase.scopes, testCase.error);
     let attachments = 0;
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
@@ -331,24 +350,18 @@ it.effect.each([
         return Effect.die("unauthorized viewer must not attach");
       },
     });
-    const handler = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          routeLayer.pipe(
-            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-            Layer.provide(platformLayer),
-            Layer.provideMerge(auth.layer),
-          ),
-          { disableLogger: true },
-        ),
-      ),
-      ({ dispose }) => Effect.promise(dispose),
-    );
+    const { auth, handler } = yield* makeWebHandler(browser);
+    const ticketParam = testCase.authenticated
+      ? `&wsTicket=${(yield* issueMediaTicket(auth, [])).ticket}`
+      : "";
     const response = yield* Effect.promise(() =>
-      handler.handler(
-        new Request("http://t3.test/api/preview-stream/ws?threadId=thread&tabId=tab", {
-          headers: { upgrade: "websocket" },
-        }),
+      handler(
+        new Request(
+          `http://t3.test/api/preview-stream/ws?threadId=thread&tabId=tab${ticketParam}`,
+          {
+            headers: { upgrade: "websocket" },
+          },
+        ),
       ),
     );
     expect(response.status).toBe(testCase.status);
@@ -375,22 +388,11 @@ it.effect("serves a tab's download only to an authorized session", () =>
       answerFileChooser: () => Effect.succeed(false),
       attachViewer: () => Effect.die("unused"),
     });
+    const { auth, handler } = yield* makeWebHandler(browser);
     const serve = (scopes: ReadonlyArray<AuthEnvironmentScope>, url: string) =>
       Effect.gen(function* () {
-        const handler = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            HttpRouter.toWebHandler(
-              routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-                Layer.provide(platformLayer),
-                Layer.provideMerge(makeAuth(scopes, undefined).layer),
-              ),
-              { disableLogger: true },
-            ),
-          ),
-          ({ dispose }) => Effect.promise(dispose),
-        );
-        return yield* Effect.promise(() => handler.handler(new Request(url)));
+        const { ticket } = yield* issueMediaTicket(auth, scopes);
+        return yield* Effect.promise(() => handler(new Request(`${url}&wsTicket=${ticket}`)));
       });
     const base = "http://t3.test/api/preview-stream/download?threadId=thread&tabId=tab";
     const denied = yield* serve([], `${base}&id=download-1`);
@@ -431,31 +433,20 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
         }),
       attachViewer: () => Effect.die("unused"),
     });
+    const { auth, handler } = yield* makeWebHandler(browser);
     const upload = (
       scopes: ReadonlyArray<AuthEnvironmentScope>,
       chooser: string,
       files: ReadonlyArray<File> = [new File(["hello"], "notes.txt", { type: "text/plain" })],
     ) =>
       Effect.gen(function* () {
-        const handler = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            HttpRouter.toWebHandler(
-              routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-                Layer.provide(platformLayer),
-                Layer.provideMerge(makeAuth(scopes, undefined).layer),
-              ),
-              { disableLogger: true },
-            ),
-          ),
-          ({ dispose }) => Effect.promise(dispose),
-        );
+        const { ticket } = yield* issueMediaTicket(auth, scopes);
         const body = new FormData();
         for (const file of files) body.append("file", file);
         return yield* Effect.promise(() =>
-          handler.handler(
+          handler(
             new Request(
-              `http://t3.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}`,
+              `http://t3.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}&wsTicket=${ticket}`,
               { method: "POST", body },
             ),
           ),
@@ -525,19 +516,18 @@ it.effect.each([
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
-      ).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
-      ),
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
     );
     const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const closed = Promise.withResolvers<{ code: number; reason: string }>();
     const messages: string[] = [];
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new WebSocket(
-          `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
+          `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}`,
         );
         socket.addEventListener("message", (event) => messages.push(String(event.data)));
         socket.addEventListener("close", (event) =>
@@ -598,12 +588,11 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
-      ).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
-      ),
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
     );
     const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const { ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const receivedFrames: number[] = [];
     const receivedControl: string[] = [];
@@ -612,7 +601,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&paused=true&wsTicket=one-use-ticket`,
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&paused=true&wsTicket=${ticket}`,
           ),
       ),
       (socket) => Effect.sync(() => socket.close()),

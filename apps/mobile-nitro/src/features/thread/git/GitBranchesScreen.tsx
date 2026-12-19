@@ -106,7 +106,7 @@ export function GitBranchesScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Branches & worktrees")) }} />
-      <ScrollPage gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         <View key="branch" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New branch"))}>
             <FieldRow placeholder="feature/mobile-polish" defaultValue="" onChange={setNewBranch} />

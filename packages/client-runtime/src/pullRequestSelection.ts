@@ -2,7 +2,7 @@ import {
   PULL_REQUEST_CHANGE_BATCH_LIMIT,
   type PullRequestLabelCandidate,
 } from "@t3tools/contracts";
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<
@@ -61,9 +61,9 @@ export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<Readonl
 export function matchingPullRequestLabels<
   T extends Pick<PullRequestLabelCandidate, "name" | "description">,
 >(labels: ReadonlyArray<T>, query: string): ReadonlyArray<T> {
-  const needle = foldSearchText(query.trim());
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return labels;
   return labels.filter((label) =>
-    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
   );
 }

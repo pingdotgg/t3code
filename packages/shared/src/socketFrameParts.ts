@@ -32,10 +32,22 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
+const LONG_ASCII_RUN = 16;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
 const PART_RECEIVED_FRAME = '{"_tag":"Pong"}';
+
+// Hand-scans a little further first, so a run that ends soon after the
+// threshold never pays for a regex call that would skip nothing.
+function asciiRunEnd(frame: string, index: number, nonAscii: RegExp): number {
+  const scanEnd = Math.min(frame.length, index + LONG_ASCII_RUN);
+  let end = index + 1;
+  while (end < scanEnd && frame.charCodeAt(end) < 0x80) end++;
+  if (end < scanEnd || end === frame.length) return end;
+  nonAscii.lastIndex = end;
+  return nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+}
 
 /** Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair. */
 export function splitSocketFrame(
@@ -46,18 +58,48 @@ export function splitSocketFrame(
   if (frame.length * 3 <= partBytes) return [frame];
   const parts: Array<string> = [];
   let start = 0;
+  let index = 0;
+  const payload = partBytes - PART_PREFIX.length;
+  const nonAscii = Number.isInteger(payload) && payload > 0 ? /[^\0-\x7f]/g : null;
+  // Short ASCII runs stay in the byte loop, so dense non-Latin text never pays for a
+  // regex call. 0 (never reached by the counter) disables the skip; Infinity would
+  // turn the hot comparison into a float one.
+  const longRun = nonAscii === null ? 0 : LONG_ASCII_RUN;
   let bytes = PART_PREFIX.length;
-  for (let index = 0; index < frame.length;) {
-    const code = frame.charCodeAt(index);
-    const pair = isSurrogatePairAt(frame, index, code);
-    const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    if (bytes + size > partBytes) {
-      parts.push(PART_PREFIX + frame.slice(start, index));
-      start = index;
-      bytes = PART_PREFIX.length;
+  while (index < frame.length) {
+    let run = 0;
+    while (index < frame.length) {
+      const code = frame.charCodeAt(index);
+      let size = 1;
+      if (code < 0x80) {
+        if (++run === longRun) break;
+      } else {
+        run = 0;
+        size = isSurrogatePairAt(frame, index, code) ? 4 : code < 0x800 ? 2 : 3;
+      }
+      if (bytes + size > partBytes) {
+        parts.push(PART_PREFIX + frame.slice(start, index));
+        start = index;
+        bytes = PART_PREFIX.length;
+      }
+      bytes += size;
+      index += size === 4 ? 2 : 1;
     }
-    bytes += size;
-    index += pair ? 2 : 1;
+    if (nonAscii === null || index >= frame.length) break;
+    const runStart = index;
+    index = asciiRunEnd(frame, index, nonAscii);
+    const splitAt = runStart + Math.max(0, partBytes - bytes);
+    if (splitAt >= index) {
+      bytes += index - runStart;
+      continue;
+    }
+    parts.push(PART_PREFIX + frame.slice(start, splitAt));
+    start = splitAt;
+    while (start + payload < index) {
+      parts.push(PART_PREFIX + frame.slice(start, start + payload));
+      start += payload;
+    }
+    bytes = PART_PREFIX.length + (index - start);
   }
   return Arr.append(parts, frame.slice(start));
 }

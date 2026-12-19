@@ -113,6 +113,19 @@ interface EncodedRow {
 }
 
 /**
+ * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
+ * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
+ * the first match is that field. A record with no readable sequence is not older: a reader
+ * discards it.
+ */
+export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
+  return stored !== null && Number(stored[1]) < sequence;
+}
+
+/**
  * Thread saves yield while encoding, so they can finish after a later save, a
  * removal, or an environment clear. Those supersede any save still in flight
  * for the thread or environment; only in-flight saves are tracked.

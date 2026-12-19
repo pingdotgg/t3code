@@ -66,9 +66,8 @@ function PillButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.disabled !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         minHeight: 36,
         justifyContent: "center",

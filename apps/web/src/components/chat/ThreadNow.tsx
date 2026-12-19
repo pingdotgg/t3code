@@ -1,10 +1,35 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
 
 import { observeResize } from "~/lib/observeResize";
-import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
+import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
+
+interface ThreadNowDisclosureState {
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly panelId: string;
+}
+
+const ThreadNowDisclosureContext = createContext<ThreadNowDisclosureState | null>(null);
+
+export function useThreadNowDisclosure(): ThreadNowDisclosureState {
+  const ctx = use(ThreadNowDisclosureContext);
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  const fallbackPanelId = useId();
+  return ctx ?? { open: fallbackOpen, setOpen: setFallbackOpen, panelId: fallbackPanelId };
+}
 
 /** A line of thread state for the end of the timeline. */
 export interface ThreadNowItem {
@@ -13,6 +38,7 @@ export interface ThreadNowItem {
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  readonly details?: ReactNode;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -32,6 +58,8 @@ function ThreadNowLine({
   /** Announces the line when it appears; only for something that needs the user. */
   readonly announce?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
   const textRef = useRef<HTMLSpanElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
   useLayoutEffect(() => {
@@ -43,29 +71,37 @@ function ThreadNowLine({
     return observeResize(text, measure);
   });
   return (
-    <div
-      role={announce ? "alert" : undefined}
-      className={cn(lineClassName, "items-baseline")}
-      data-thread-now-line="true"
-    >
-      <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
-        {item.icon}
-      </span>
-      <span ref={textRef} className="min-w-0 truncate">
-        {item.title}
-        {item.description ? (
-          <>
-            {" "}
-            <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
-              {item.description}
-            </span>
-          </>
-        ) : null}
-      </span>
-      {item.actions ? (
-        <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
-      ) : null}
-    </div>
+    <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
+      <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+        <div
+          role={announce ? "alert" : undefined}
+          className={cn(lineClassName, "items-baseline", open && item.details && "pb-0.5")}
+          data-thread-now-line="true"
+        >
+          <span
+            aria-hidden
+            className="flex size-3.5 shrink-0 self-center items-center justify-center"
+          >
+            {item.icon}
+          </span>
+          <span ref={textRef} className="min-w-0 truncate">
+            {item.title}
+            {item.description ? (
+              <>
+                {" "}
+                <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
+                  {item.description}
+                </span>
+              </>
+            ) : null}
+          </span>
+          {item.actions ? (
+            <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
+          ) : null}
+        </div>
+        {item.details}
+      </div>
+    </ThreadNowDisclosureContext>
   );
 }
 

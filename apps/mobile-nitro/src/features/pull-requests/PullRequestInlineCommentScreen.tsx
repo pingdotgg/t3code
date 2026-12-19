@@ -110,6 +110,7 @@ export function PullRequestInlineCommentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -137,7 +138,7 @@ export function PullRequestInlineCommentScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
-            {...completions.inputProps}
+            {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
             multiline
             defaultValue={body}
             placeholder={m(msg("Write feedback on this line…"))}

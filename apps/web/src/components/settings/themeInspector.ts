@@ -355,7 +355,7 @@ const THEME_VARIANT_PREFIX =
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
 // Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
 const THEME_NON_ROLE_COLOR =
-  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[[^\d\]][^\]]*\]|\([^)]*\))(?:\/.*)?$/;
+  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[(?!(?:calc|clamp|min|max|url)\()[^\d\]][^\]]*\]|\(--.*\))(?:\/.*)?$/;
 
 function isColorUtility(className: string, prefix: string): boolean {
   if (!className.startsWith(prefix)) return false;
@@ -403,8 +403,11 @@ function themeRoleFromUtilities(element: Element): ThemeColorRole | "unknown" | 
       const roles = new Set<ThemeColorRole | undefined>();
       for (const className of variantColors.length > 0 ? variantColors : base) {
         if (!isColorUtility(className, prefix)) continue;
-        const role = THEME_UTILITY_ROLES[className.slice(prefix.length).split("/", 1)[0] ?? ""];
-        roles.add(role);
+        const value = className.slice(prefix.length);
+        // CSS variables may resolve to a theme token, so probe computed styles instead.
+        const end = value.startsWith("[") ? value.indexOf("]") : 0;
+        if (value.startsWith("(") || value.slice(0, end).includes("var(--")) return "unknown";
+        roles.add(THEME_UTILITY_ROLES[value.split("/", 1)[0] ?? ""]);
       }
       if (roles.size > 1) return "unknown";
       const [onlyRole] = roles;

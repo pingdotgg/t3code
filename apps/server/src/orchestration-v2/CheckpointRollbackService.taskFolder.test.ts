@@ -664,3 +664,73 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
     }),
   ),
 );
+
+it.live("a second rewind does not name a repository the first rewind already restored", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      yield* thread.rewind(0, CommandId.make("command:rewind:first"));
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(0, CommandId.make("command:rewind:second"));
+
+      assert.deepEqual(
+        yield* Effect.all([
+          read(path.join(folders.api, "a.txt")),
+          read(path.join(folders.web, "a.txt")),
+        ]),
+        [null, null],
+      );
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+    }),
+  ),
+);
+
+it.live("a rewind marks a discarded turn's failed repository snapshot stale", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      // web's snapshot of turn 2 failed to capture.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const web = checkpointScopes.find((scope) => scope.label === "web")!;
+      const ran = checkpoints.find(
+        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId !== null,
+      )!;
+      yield* thread.apply({
+        type: "checkpoint.captured",
+        nodeId: ran.nodeId,
+        payload: { ...ran, status: "error" },
+      });
+
+      yield* thread.rewind(1);
+
+      assert.equal((yield* thread.recorded).checkpoints.web?.[2], "stale");
+    }),
+  ),
+);
+
+it.live("a rewind marks a linked project folder's discarded root checkpoints stale", () =>
+  withThread({ projectIsRepository: false }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(1);
+
+      assert.deepEqual((yield* thread.recorded).checkpoints.shop, {
+        0: "missing",
+        1: "missing",
+        2: "stale",
+        3: "stale",
+      });
+    }),
+  ),
+);

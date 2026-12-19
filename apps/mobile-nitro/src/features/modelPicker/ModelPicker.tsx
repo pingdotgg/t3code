@@ -37,7 +37,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -766,39 +766,41 @@ function ModelPickerContent() {
     };
   });
 
-  const [railDataSource] = useState(() =>
-    createListDataSource<RailRowMap>({
-      isContentEqualByType: {
-        rail: (left, right) =>
-          left.data.id === right.data.id &&
-          left.data.driver === right.data.driver &&
-          left.data.selected === right.data.selected,
-      },
-    }),
+  const [railDataSource] = useState(
+    () =>
+      new ListDataSource<RailRowMap>({
+        isContentEqualByType: {
+          rail: (left, right) =>
+            left.data.id === right.data.id &&
+            left.data.driver === right.data.driver &&
+            left.data.selected === right.data.selected,
+        },
+      }),
   );
 
-  const [mainDataSource] = useState(() =>
-    createListDataSource<MainRowMap>({
-      isContentEqualByType: {
-        header: (left, right) =>
-          left.data.title === right.data.title &&
-          left.data.driver === right.data.driver &&
-          left.data.icon === right.data.icon,
-        model: (left, right) =>
-          left.data.option.key === right.data.option.key &&
-          left.data.option.label === right.data.option.label &&
-          left.data.option.isDefault === right.data.option.isDefault &&
-          left.data.option.isLegacy === right.data.option.isLegacy &&
-          left.data.selected === right.data.selected &&
-          left.data.favorite === right.data.favorite &&
-          left.data.showProvider === right.data.showProvider,
-        legacyToggle: (left, right) =>
-          left.data.providerKey === right.data.providerKey &&
-          left.data.expanded === right.data.expanded,
-        empty: (left, right) => left.data.message === right.data.message,
-        options: (left, right) => left.data.signature === right.data.signature,
-      },
-    }),
+  const [mainDataSource] = useState(
+    () =>
+      new ListDataSource<MainRowMap>({
+        isContentEqualByType: {
+          header: (left, right) =>
+            left.data.title === right.data.title &&
+            left.data.driver === right.data.driver &&
+            left.data.icon === right.data.icon,
+          model: (left, right) =>
+            left.data.option.key === right.data.option.key &&
+            left.data.option.label === right.data.option.label &&
+            left.data.option.isDefault === right.data.option.isDefault &&
+            left.data.option.isLegacy === right.data.option.isLegacy &&
+            left.data.selected === right.data.selected &&
+            left.data.favorite === right.data.favorite &&
+            left.data.showProvider === right.data.showProvider,
+          legacyToggle: (left, right) =>
+            left.data.providerKey === right.data.providerKey &&
+            left.data.expanded === right.data.expanded,
+          empty: (left, right) => left.data.message === right.data.message,
+          options: (left, right) => left.data.signature === right.data.signature,
+        },
+      }),
   );
 
   const activeGroup =

@@ -4,6 +4,7 @@ import {
   chunkLoadState,
   handleChunkLoadErrors,
   isChunkLoadError,
+  loadOptionalChunk,
   preloadChunk,
   reloadOnceForChunkLoadError,
   trackRequiredChunkLoad,
@@ -68,6 +69,25 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     page.dispatchEvent(event);
     return event;
   }
+
+  it("leaves a failed language switch to the caller without reloading the editor", async () => {
+    vi.useFakeTimers();
+    const { page, reload } = stubWindowWithGuard();
+    try {
+      const error = new TypeError("Failed to fetch dynamically imported module: fr.js");
+      const catalog = loadOptionalChunk(async () => {
+        dispatchPreloadError(page, error);
+        throw error;
+      });
+      await expect(catalog).rejects.toBe(error);
+      await vi.runAllTimersAsync();
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      chunkLoadState.reloadScheduled = false;
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("suppresses vite:preloadError reload only for a failing speculative hover preload", async () => {
     vi.useFakeTimers();

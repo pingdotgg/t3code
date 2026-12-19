@@ -6,6 +6,11 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  findSearchTokenRanges,
+  splitSearchText,
+  type SearchTextPart,
+} from "@t3tools/shared/paletteSearch";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -113,6 +118,49 @@ const BADGE_PRESSABLE_LAYOUT = {
 };
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
+const HIGHLIGHTED_TITLE_LAYOUT = {
+  flexDirection: "row" as const,
+  overflow: "hidden" as const,
+  flexShrink: 1,
+  ...TITLE_TEXT_LAYOUT,
+};
+const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
+const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
+
+/** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
+export function searchTitleParts(title: string, query: string | undefined) {
+  if (query === undefined || query.trim() === "") return null;
+  const ranges = findSearchTokenRanges(title, query);
+  return ranges.length === 0 ? null : splitSearchText(title, ranges);
+}
+
+/** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
+export function HighlightedTitle(props: {
+  readonly parts: ReadonlyArray<SearchTextPart>;
+  readonly color: string;
+  readonly style?: { readonly opacity: number } | undefined;
+}) {
+  return (
+    <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+      {props.parts.map((part) => (
+        <Text
+          key={part.start}
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
+          fontWeight={part.highlighted ? "bold" : "regular"}
+          color={props.color}
+          numberOfLines={1}
+          // The parts meet at spaces, and core-text gives a trailing space no width.
+          iosRenderer="label"
+          layout={part.highlighted ? TITLE_PART_KEEP_LAYOUT : TITLE_PART_SHRINK_LAYOUT}
+          {...(props.style === undefined ? {} : { style: props.style })}
+        >
+          {part.text}
+        </Text>
+      ))}
+    </View>
+  );
+}
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
 export interface ThreadRowPrDisplay {
@@ -129,6 +177,8 @@ export interface ThreadRowItemContent {
   readonly title: string;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
+  /** The list's search; the title shows its matches bold. */
+  readonly searchQuery?: string;
   /** Draws the title at regular weight: the row is busy, or read with nothing new. */
   readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
@@ -204,7 +254,17 @@ export function renderThreadRowToken(
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
   switch (token.id) {
-    case "title":
+    case "title": {
+      const parts = searchTitleParts(content.title, content.searchQuery);
+      if (parts !== null) {
+        return (
+          <HighlightedTitle
+            parts={parts}
+            color={foreground}
+            style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+          />
+        );
+      }
       return (
         <Text
           fontSize={16}
@@ -219,6 +279,7 @@ export function renderThreadRowToken(
           {content.title}
         </Text>
       );
+    }
     case "projectIcon":
       return content.project === null ? null : (
         <ProjectFavicon

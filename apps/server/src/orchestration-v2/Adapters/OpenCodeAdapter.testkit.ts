@@ -7,7 +7,8 @@ import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { OpenCodeAdapterDriver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeAdapterDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server/driver";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -146,8 +147,18 @@ export class OpenCodeReplayController {
     this.transcript = transcript;
   }
 
-  async expectOutbound(actual: unknown): Promise<void> {
+  async expectOutbound(
+    actual: unknown,
+    options?: { readonly waitForInbound?: boolean },
+  ): Promise<void> {
     try {
+      if (options?.waitForInbound === true) {
+        while (this.transcript.entries[this.cursor]?.type === "emit_inbound") {
+          this.throwFailure();
+          await this.changed();
+        }
+        this.throwFailure();
+      }
       const entry = this.transcript.entries[this.cursor];
       const expectedFrame = entry?.type === "expect_outbound" ? frameRecord(entry.frame) : null;
       const actualFrame = frameRecord(actual);
@@ -402,7 +413,7 @@ function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
               detail: "OpenCode replay does not execute commands.",
             }),
           ),
-        createOpenCodeSdkClient: () => client,
+        createOpenCodeSdkClient: () => Effect.succeed(client),
         loadOpenCodeInventory: () =>
           Effect.fail(
             new OpenCodeRuntime.OpenCodeRuntimeError({

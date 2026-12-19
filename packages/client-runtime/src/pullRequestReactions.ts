@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
@@ -57,7 +57,7 @@ export function pullRequestReactionEmoji(content: PullRequestReactionContent): s
 
 export function pullRequestReactionName(
   content: PullRequestReactionContent,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(REACTION_NAME[content]);
 }
@@ -110,7 +110,7 @@ function reactedWith(content: PullRequestReactionContent, names: string, resolve
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;

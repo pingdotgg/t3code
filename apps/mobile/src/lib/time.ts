@@ -1,6 +1,7 @@
 import { relativeTime as sharedRelativeTime } from "@t3tools/client-runtime/state/thread-list";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 // Host timestamps may carry UTC offsets or mixed fractions, so text order is not time order.
 export function compareTimestamps(left: string, right: string): number {
@@ -17,7 +18,7 @@ export function byTimestamp(newestFirst: boolean) {
 export function relativeTime(
   input: string,
   nowMs: number = Date.now(),
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return sharedRelativeTime(input, nowMs, resolve);
 }

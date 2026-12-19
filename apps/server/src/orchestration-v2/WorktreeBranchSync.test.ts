@@ -8,9 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -19,74 +17,6 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
-function makeGitWorkflowLayer(branch: string) {
-  const unused = () => Effect.die("Unused GitWorkflowService call in WorktreeBranchSync.test.ts");
-  return Layer.succeed(
-    GitWorkflowService.GitWorkflowService,
-    GitWorkflowService.GitWorkflowService.of({
-      repositoryRoot: unused,
-      hasCommit: unused,
-      hasRefNamed: unused,
-      status: unused,
-      localStatus: unused,
-      currentBranch: () => Effect.succeed(branch),
-      upstreamDivergence: unused,
-      remoteStatus: unused,
-      invalidateLocalStatus: () => Effect.void,
-      invalidateRemoteStatus: () => Effect.void,
-      readStatusRefreshRefs: unused,
-      readStatusPoll: unused,
-      readRefSnapshot: unused,
-      invalidateStatus: () => Effect.void,
-      headPath: () => Effect.succeed(null),
-      pullCurrentBranch: unused,
-      autoPullDefaultBranch: unused,
-      runStackedAction: unused,
-      resolvePullRequest: unused,
-      preparePullRequestThread: unused,
-      listRefs: unused,
-      createWorktree: unused,
-      updateWorktreeSubmodules: unused,
-      listLocalBranchNames: unused,
-      fetchRemote: unused,
-      remoteExists: unused,
-      remoteBranchExists: unused,
-      resolvePrimaryRemoteName: unused,
-      resolvePublishedBranchRef: unused,
-      resolveRemoteTrackingCommit: unused,
-      resolveWorktreeBaseRemote: unused,
-      fetchWorktreeBaseCommit: unused,
-      resolveDefaultBranchName: unused,
-      removeWorktree: unused,
-      pruneWorktrees: unused,
-      deleteLocalBranch: unused,
-      createRef: unused,
-      switchRef: unused,
-      renameBranch: unused,
-    }),
-  );
-}
-
-function makeVcsBroadcasterLayer(
-  branchChanges: Stream.Stream<{ readonly cwd: string; readonly refName: string | null }>,
-) {
-  const unused = () => Effect.die("Unused VcsStatusBroadcaster call in WorktreeBranchSync.test.ts");
-  return Layer.succeed(
-    VcsStatusBroadcaster.VcsStatusBroadcaster,
-    VcsStatusBroadcaster.VcsStatusBroadcaster.of({
-      streamBranchStatus: () => Stream.empty,
-      refreshBranchStatus: unused,
-      streamBranchChanges: branchChanges,
-      getStatus: unused,
-      refreshLocalStatus: unused,
-      refreshAfterCheckout: () => Effect.void,
-      refreshStatus: unused,
-      refreshPullRequestStatus: unused,
-      streamStatus: () => Stream.empty,
-    }),
-  );
-}
-
 it.effect(
   "reconciles shared worktree branches without changing root checkouts or detached HEADs",
   () =>
@@ -94,6 +24,7 @@ it.effect(
       const reconciled = yield* Deferred.make<void>();
       const quiescence = Quiescence.makeController();
       const commands: OrchestrationV2ServerCommand[] = [];
+      let linkResolutions = 0;
       const now = yield* DateTime.now;
 
       const databaseLayer = SqlitePersistence.layerMemory;
@@ -132,15 +63,16 @@ it.effect(
         decoratedThreads,
         Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
         FileSystem.layerNoop({
-          realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
+          // The link is retargeted to /worktree after the first event resolves it.
+          realPath: (path) =>
+            Effect.succeed(
+              path === "/link/worktree"
+                ? linkResolutions++ === 0
+                  ? "/elsewhere"
+                  : "/worktree"
+                : path,
+            ),
         }),
-        makeVcsBroadcasterLayer(
-          Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
-            Stream.map((refName) => ({ cwd: "/worktree", refName })),
-            Stream.ensuring(Deferred.succeed(reconciled, undefined)),
-          ),
-        ),
-        makeGitWorkflowLayer("union"),
       );
 
       yield* Effect.gen(function* () {
@@ -149,6 +81,7 @@ it.effect(
           makeThread(ThreadId.make("generated"), now, {
             branch: "t3/unify-converter-branches",
             worktreePath: "/worktree",
+            updatedAt: DateTime.add(now, { minutes: 1 }),
           }),
           makeThread(ThreadId.make("shared"), now, {
             branch: "t3/bfc349ae",
@@ -176,7 +109,15 @@ it.effect(
           events: seeded.map((thread) => threadCreatedEvent(`seed:${thread.id}`, thread, now)),
         });
 
-        yield* Layer.build(WorktreeBranchSync.layer);
+        yield* Layer.build(
+          WorktreeBranchSync.layerWith({
+            currentBranch: () => Effect.succeed("union"),
+            branchChanges: Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
+              Stream.map((refName) => ({ cwd: "/worktree", refName })),
+              Stream.ensuring(Deferred.succeed(reconciled, undefined)),
+            ),
+          }),
+        );
         yield* Deferred.await(reconciled);
         yield* quiescence.awaitIdle;
         assert.deepEqual(
@@ -191,8 +132,8 @@ it.effect(
             ];
           }),
           [
-            ["generated", "union", "t3/unify-converter-branches", "/worktree"],
             ["shared", "union", "t3/bfc349ae", "/link/worktree"],
+            ["generated", "union", "t3/unify-converter-branches", "/worktree"],
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],
         );

@@ -38,6 +38,14 @@ export function UsageLimitRecoveryCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
 }) {
+  if (props.thread.runtime?.status !== "failed" || !props.thread.latestRun?.runId) return null;
+  return <UsageLimitRecoveryCardContent {...props} />;
+}
+
+function UsageLimitRecoveryCardContent(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentId: EnvironmentId;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
@@ -242,9 +250,8 @@ function RecoveryAction(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{ minHeight: 44, justifyContent: "center" }}
     >
       <Text fontSize={14} fontWeight="medium" color={props.disabled ? theme.muted : theme.primary}>

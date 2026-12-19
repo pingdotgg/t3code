@@ -70,7 +70,7 @@ import {
   SkeletonBar,
 } from "./PullRequestUI.tsx";
 
-export type Section = "overview" | "guide" | "activity";
+export type Section = "overview" | "artifacts" | "guide" | "activity";
 
 /** What every overview row shares, so the native list's rows stay plain data. */
 export type OverviewContextValue = {
@@ -83,6 +83,7 @@ export type OverviewContextValue = {
   readonly selectSection: (section: Section) => void;
   /** The server writes review guides, so the Guide tab shows. */
   readonly guidesEnabled: boolean;
+  readonly artifactsEnabled: boolean;
   readonly stack: PullRequestStackState;
   readonly expanded: ReadonlySet<string>;
   readonly toggleExpanded: (key: string) => void;
@@ -194,7 +195,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { section, selectSection, guidesEnabled } = useOverview();
+  const { section, selectSection, guidesEnabled, artifactsEnabled } = useOverview();
   const { pr } = props;
   const isDetail = "capabilities" in pr;
   const hasStats =
@@ -257,6 +258,9 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
         compact
         options={[
           { value: "overview" as const, label: m(msg("Overview")) },
+          ...(artifactsEnabled
+            ? [{ value: "artifacts" as const, label: m(msg("Artifacts")) }]
+            : []),
           ...(guidesEnabled
             ? [
                 {

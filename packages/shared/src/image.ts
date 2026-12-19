@@ -35,6 +35,7 @@ export function imageMimeType(attachment: {
   readonly mimeType: string;
 }): string | null {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType === "image/jpg") return "image/jpeg";
   if (SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) return mimeType;
   if (mimeType.startsWith("image/")) return null;
   // Infer from filenames only for missing or generic MIME types; extensions must not override a definite type.

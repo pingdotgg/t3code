@@ -48,8 +48,12 @@ const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
  * opens the sign-in sheet, until the server is signed in or turned off. Null for any other row.
  */
 export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2TurnItem) {
-  const canSignIn = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const notice = item.type === "system_notice" && item.mcpSignIn !== undefined ? item : null;
+  const canSignIn = useAtomValue(
+    notice === null
+      ? NOT_SIGNED_IN
+      : threadEnvironment.mcpSignInStart.permissionAtom(environmentId),
+  );
   const signedIn = useAtomValue(
     notice === null || notice.mcpSignIn === undefined
       ? NOT_SIGNED_IN
@@ -216,6 +220,7 @@ function McpSignIn(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={20}
       paddingTop={20}
       paddingBottom={20}

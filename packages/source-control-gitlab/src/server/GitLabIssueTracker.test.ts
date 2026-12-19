@@ -246,6 +246,36 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps issue label changes from later resource event pages", () =>
+    Effect.gen(function* () {
+      const visited: Array<string> = [];
+      const api = yield* tracker((args) => {
+        const path = args[1]!;
+        if (!path.includes("/resource_label_events?")) return answer(path);
+        visited.push(path);
+        const next = path.endsWith("&page=1") ? "2" : "";
+        const body = next
+          ? answer(path)
+          : encode([
+              { id: 7, action: "add", created_at: "2026-07-04T00:00:00Z", label: { name: "p1" } },
+            ]);
+        return args.includes("--include")
+          ? `HTTP/2 200\r\nX-Next-Page: ${next}\r\n\r\n${body}`
+          : body;
+      });
+      const issue = yield* api.getIssue({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        key: "42",
+      });
+      expect(issue.events).toContainEqual(
+        expect.objectContaining({ kind: "labeled", detail: "p1" }),
+      );
+      expect(visited.map((path) => path.split("&page=")[1])).toEqual(["1", "2"]);
+    }),
+  );
+
   it.effect("keeps issue state transitions from later resource event pages", () =>
     Effect.gen(function* () {
       const visited: Array<string> = [];

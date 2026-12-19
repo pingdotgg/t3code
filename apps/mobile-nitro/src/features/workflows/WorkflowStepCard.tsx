@@ -4,7 +4,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
@@ -34,7 +34,7 @@ import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { environmentSession } from "../../state/server.ts";
@@ -45,7 +45,7 @@ import { showAlert } from "../../ui/uikit.ts";
 /** apps/mobile's reportFailure: a failed command's error in an alert; interruptions stay quiet. */
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  void showAlert(title, String(squashAtomCommandFailure(result)));
+  void showAlert(title, atomCommandFailureMessage(result, mNow));
 }
 
 /** apps/mobile's formatEnvironmentQueryError: what a failed read says. */

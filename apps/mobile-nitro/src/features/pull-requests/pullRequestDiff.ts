@@ -6,7 +6,13 @@ import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  filesViewedReadsFamily,
+  filesViewedReadsKey,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
@@ -71,6 +77,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const refresh = useCallback(() => {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
+    // The viewed marks shown beside these files may predate the change being reloaded.
+    appAtomRegistry.refresh(pullRequests.filesViewed(target));
   }, [key, target]);
   return useMemo(
     () => ({
@@ -87,6 +95,18 @@ export function usePullRequestDiff(params: PullRequestParams) {
   );
 }
 
+interface ViewedPress {
+  readonly viewed: boolean;
+  /** Completed reads when the write landed; unset while the write is in flight. */
+  readonly readsAtWrite: number | undefined;
+}
+
+interface ViewedState {
+  readonly key: string;
+  readonly presses: ReadonlyMap<string, ViewedPress>;
+  readonly error: string | null;
+}
+
 /** The host's viewed marks, with this screen's presses shown until the next read has them. */
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
   const target = useMemo(() => pullRequestTarget(params), [params]);
@@ -94,37 +114,49 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const allowed = useAtomValue(pullRequests.setFilesViewed.permissionAtom(target.environmentId));
   const result = useAtomValue(pullRequests.filesViewed(target));
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
-  const [presses, setPresses] = useState<Readonly<Record<string, boolean>>>({});
-  const [error, setError] = useState<string | null>(null);
+  const key = filesViewedReadsKey(target);
+  const reads = useAtomValue(filesViewedReadsFamily(key));
+  const [state, setState] = useState<ViewedState>({ key, presses: new Map(), error: null });
+  const presses = state.key === key ? state.presses : null;
+  const error = state.key === key ? state.error : null;
   const isViewed = useCallback(
-    (path: string) =>
-      presses[path] ??
-      server?.files.some((file) => file.path === path && file.state === "viewed") ??
-      false,
-    [presses, server],
+    (path: string) => {
+      const press = presses?.get(path);
+      // A read completed by the time the write lands may predate it; the next one is the host's word.
+      if (press && (press.readsAtWrite === undefined || press.readsAtWrite === reads))
+        return press.viewed;
+      return server?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
+    },
+    [presses, reads, server],
   );
   const toggle = useCallback(
     async (path: string) => {
       if (!supported || !allowed || server === null) return;
-      const viewed = !isViewed(path);
-      setPresses((current) => ({ ...current, [path]: viewed }));
-      setError(null);
+      const press: ViewedPress = { viewed: !isViewed(path), readsAtWrite: undefined };
+      setState((current) => ({
+        key,
+        presses: new Map(current.key === key ? current.presses : []).set(path, press),
+        error: null,
+      }));
       const response = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setFilesViewed,
-        { ...target, input: { ...target.input, files: [{ path, viewed }] } },
+        { ...target, input: { ...target.input, files: [{ path, viewed: press.viewed }] } },
         { reportFailure: false },
       );
       const failure = commandError(response);
-      if (failure !== null) {
-        setPresses((current) => {
-          const { [path]: _, ...rest } = current;
-          return rest;
-        });
-        setError(failure);
-      }
+      const readsAtWrite = appAtomRegistry.get(filesViewedReadsFamily(key));
+      setState((current) => {
+        // A newer press on this file owns its state; this reply is for an older one.
+        if (current.key !== key || current.presses.get(path) !== press) return current;
+        const next = new Map(current.presses);
+        if (failure === null) next.set(path, { ...press, readsAtWrite });
+        else next.delete(path);
+        return { ...current, presses: next, error: failure ?? current.error };
+      });
+      appAtomRegistry.refresh(pullRequests.filesViewed(target));
     },
-    [allowed, isViewed, server, supported, target],
+    [allowed, isViewed, key, server, supported, target],
   );
   return useMemo(
     () => ({ supported: supported && allowed, isViewed, toggle, error }),

@@ -109,6 +109,10 @@ export function PdfFilePreview(props: { readonly url: string | null }) {
           <FilePasswordPrompt
             incorrect={passwordPrompt.incorrect}
             onSubmit={(submitted) => {
+              if (submitted === password) {
+                setPasswordPrompt({ incorrect: true });
+                return;
+              }
               setPassword(submitted);
               setPasswordPrompt(null);
               setLoading(true);

@@ -28,11 +28,9 @@ export function countLineBreaks(text: string, prevCr = false): number {
     for (let i = prevCr ? 1 : 0; (i = text.indexOf("\n", i)) !== -1; i++) lines++;
     return lines;
   }
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code === 13 || (code === 10 && !prevCr)) lines += 1;
-    prevCr = code === 13;
-  }
+  const breaks = /\r\n?|\n/g;
+  if (prevCr && text.startsWith("\n")) breaks.lastIndex = 1;
+  while (breaks.test(text)) lines++;
   return lines;
 }
 

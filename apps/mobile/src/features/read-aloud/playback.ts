@@ -1,4 +1,3 @@
-import { m } from "../../i18n/messages";
 import {
   createEnvironmentReadAloud,
   createReadAloudController,
@@ -8,7 +7,7 @@ import {
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
-import { getLocale } from "gt-react-native";
+import { getLocale, getMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { createAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
@@ -291,6 +290,6 @@ export const readAloudController = createReadAloudController(
       levels: (listener) => timedWords().followLevels(listener),
     };
   },
-  m,
+  getMessages,
   prepareReadAloudMath,
 );

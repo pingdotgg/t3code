@@ -84,19 +84,15 @@ export function scoreModelPickerSearch(
   let score = 0;
 
   for (const token of tokens) {
-    const tokenScores: Array<number> = [];
+    let best = Number.POSITIVE_INFINITY;
     for (const [field, fieldBase] of fields) {
+      // A field never scores below its base and bases ascend, so no later field can win.
+      if (fieldBase >= best) break;
       const fieldScore = scoreModelPickerSearchToken(field, token, fieldBase);
-      if (fieldScore !== null) {
-        tokenScores.push(fieldScore);
-      }
+      if (fieldScore !== null) best = Math.min(best, fieldScore);
     }
-
-    if (tokenScores.length === 0) {
-      return null;
-    }
-
-    score += Math.min(...tokenScores);
+    if (best === Number.POSITIVE_INFINITY) return null;
+    score += best;
   }
 
   return model.isFavorite ? score - MODEL_PICKER_FAVORITE_SCORE_BOOST : score;

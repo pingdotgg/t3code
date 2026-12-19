@@ -6,7 +6,7 @@ import {
 import type { SpeechPcm } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
@@ -19,7 +19,7 @@ export function createEnvironmentTranscriber(input: {
     if (!input.canSend()) {
       throw new VoiceTranscriptionError({
         code: "cancelled",
-        message: m(msg("Your transcription choice changed.")),
+        ...translatableMessage(msg("Your transcription choice changed.")),
       });
     }
   }
@@ -49,7 +49,7 @@ export function createEnvironmentTranscriber(input: {
           if (!decoded.length || decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
-              message: m(msg("This recording couldn’t be read. Try recording again.")),
+              ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
           const text = await input.upload({ s16le: decoded }, transcribeSignal);

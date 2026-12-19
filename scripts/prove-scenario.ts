@@ -150,11 +150,14 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
           : `Not proven: the scenario fails on base ${baseSha} and still fails on head ${headSha}.`;
 
   const labels = [...new Set([...base.captures, ...head.captures].map(captureLabel))];
-  const cell = (side: string, result: SideResult, label: string) => {
-    const capture = result.captures.find((path) => captureLabel(path) === label);
-    return capture === undefined
-      ? ""
-      : `![${side} ${short(result.sha)}: ${label}](${link(capture)})`;
+  // A scenario can capture the same step more than once; pair the nth shot on each side.
+  const capturesFor = (result: SideResult, label: string) =>
+    result.captures.filter((path) => captureLabel(path) === label);
+  const cell = (side: string, result: SideResult, label: string, capture: string | undefined) => {
+    if (capture === undefined) return "";
+    const destination = link(capture).replace(/[<>|\r\n]/gu, encodeURIComponent);
+    const markdownUrl = /[()\s]/u.test(destination) ? `<${destination}>` : destination;
+    return `![${side} ${short(result.sha)}: ${label}](${markdownUrl})`;
   };
   const outcome = (result: SideResult) =>
     result.status === "passed"
@@ -168,9 +171,15 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
     `|  | Base ${baseSha} | Head ${headSha} |`,
     "| --- | --- | --- |",
     `| Result | ${outcome(base)} | ${outcome(head)} |`,
-    ...labels.map(
-      (label) => `| ${label} | ${cell("Base", base, label)} | ${cell("Head", head, label)} |`,
-    ),
+    ...labels.flatMap((label) => {
+      const left = capturesFor(base, label);
+      const right = capturesFor(head, label);
+      return Array.from(
+        { length: Math.max(left.length, right.length) },
+        (_, index) =>
+          `| ${label} | ${cell("Base", base, label, left[index])} | ${cell("Head", head, label, right[index])} |`,
+      );
+    }),
     "",
   ].join("\n");
   return {
@@ -284,7 +293,7 @@ const upload = Effect.fn("prove.upload")(function* (
   const [command = "", ...args] = uploadCommand.split(/\s+/).filter(Boolean);
   if (captures.length === 0) return new Map<string, string>();
   return yield* run(command, [...args, ...captures]).pipe(
-    Effect.map((result) => result.stdout.trim().split("\n")),
+    Effect.map((result) => result.stdout.trim().split(/\r?\n/)),
     // Lines pair with captures by position, so a different count would mislabel every image.
     Effect.filterOrFail(
       (urls) => urls.length === captures.length,
@@ -325,7 +334,9 @@ const prove = Effect.fn("prove")(function* (input: {
   const proof = buildProof(
     base,
     head,
-    (capture) => links.get(capture) ?? path.relative(proveDir, capture),
+    (capture) =>
+      links.get(capture) ??
+      path.relative(proveDir, capture).split(path.sep).map(encodeURIComponent).join("/"),
   );
   const json = yield* encodeProof(proof);
   yield* fs.writeFileString(path.join(proveDir, "proof.md"), proof.markdown);

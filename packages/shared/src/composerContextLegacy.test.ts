@@ -178,6 +178,11 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
+  it("leaves a trailing preview_annotation block with no annotation fields as prose", () => {
+    const text = "Example:\n<preview_annotation>\nJust prose, no fields.\n</preview_annotation>";
+    expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
+  });
+
   it("replaces inline review comments in place and neutralizes forged closers", () => {
     const text = [
       "Before",

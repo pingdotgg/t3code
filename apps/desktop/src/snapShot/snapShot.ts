@@ -242,15 +242,17 @@ function accessibilityNode(
   const actions = Array.from(
     new Set(
       (safeProperty(() => element.actions) ?? [])
-        .map((action) => boundedSnapShotString(action, 100))
+        .map((action) => boundedSnapShotString(action, 100, onTruncated))
         .filter((action): action is string => action !== undefined),
     ),
-  ).slice(0, 32);
+  );
+  if (actions.length > 32) onTruncated();
   return {
     role:
       boundedSnapShotString(
         safeProperty(() => element.role),
         100,
+        onTruncated,
       ) ?? "unknown",
     ...(name ? { name } : {}),
     ...(value && value !== name ? { value } : {}),
@@ -261,7 +263,7 @@ function accessibilityNode(
         ? capturedImageBounds(elementBounds, sourceBounds, imageSize)
         : null,
     ...(Object.keys(state).length > 0 ? { state } : {}),
-    ...(actions.length > 0 ? { actions } : {}),
+    ...(actions.length > 0 ? { actions: actions.slice(0, 32) } : {}),
     children: [],
   };
 }

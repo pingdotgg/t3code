@@ -11,18 +11,21 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentProject,
+  shellSnapshotSequence,
+} from "@t3tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import {
   ActionRow,
@@ -59,7 +62,7 @@ export function ProjectsScreen() {
     />
   );
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <GroupedSection key="add">
         <GroupedRow
           icon="plus"
@@ -102,7 +105,7 @@ export function ProjectScreen() {
   const group = useAtomValue(projectGroupsAtom).find((entry) => entry.key === groupKey);
   if (group === undefined) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>{m(msg("This project is no longer on a connected environment."))}</Note>
       </SettingsPage>
     );
@@ -164,15 +167,6 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         input: { projectId: member.id, ...input },
       }),
     );
-  const remove = (targets: ReadonlyArray<EnvironmentProject>) =>
-    void runAll(targets, (member) =>
-      runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
-        environmentId: member.environmentId,
-        input: { projectId: member.id, force: true },
-      }),
-    ).then((removed) => {
-      if (removed && targets.length === members.length) navigation.goBack();
-    });
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
     planProjectRemoval(
       {
@@ -181,13 +175,38 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         hasOtherMembers: false,
         displayName,
         threads,
+        unloadedThreadCount: readUnloadedThreadCount(targets, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
       },
       m,
     );
+  // The plan each row was armed with: later renders may hold threads its prompt never counted.
+  const armedRemovals = useRef(new Map<string, ReturnType<typeof plan>>());
+  const removalRow = (key: string, targets: ReadonlyArray<EnvironmentProject>) => {
+    const removal = plan(targets);
+    return {
+      confirmTitle: removal.confirmationMessage,
+      onArm: () => armedRemovals.current.set(key, removal),
+      onConfirm: () => {
+        const armed = armedRemovals.current.get(key) ?? removal;
+        void runAll(targets, (member) =>
+          runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+            environmentId: member.environmentId,
+            input: { projectId: member.id, force: true, ...armed.confirmedThreads(member) },
+          }),
+        ).then((removed) => {
+          if (removed && targets.length === members.length) navigation.goBack();
+        });
+      },
+    };
+  };
   const trimmed = name.trim();
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
         <FieldRow
           placeholder={m(msg("Project name"))}
@@ -236,10 +255,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
                   key={`${member.environmentId}:${member.id}:remove`}
                   icon="minus.circle"
                   title={m(msg("Remove checkout"))}
-                  confirmTitle={plan([member]).confirmationMessage}
                   destructive
                   disabled={pending || !connected(member)}
-                  onConfirm={() => remove([member])}
+                  {...removalRow(`${member.environmentId}:${member.id}`, [member])}
                 />,
               ]
             : []),
@@ -260,10 +278,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         <ConfirmRow
           icon="trash"
           title={m(msg("Remove project"))}
-          confirmTitle={plan(members).confirmationMessage}
           destructive
           disabled={pending || !members.every(connected)}
-          onConfirm={() => remove(members)}
+          {...removalRow("project", members)}
         />
       </GroupedSection>
       {error === null ? null : <Note tone="danger">{error}</Note>}

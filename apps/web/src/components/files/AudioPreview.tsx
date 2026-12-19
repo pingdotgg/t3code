@@ -194,7 +194,7 @@ function AudioChip(props: AudioPreviewProps) {
             ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
             : remove
               ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
-              : "w-full min-w-48 max-w-72 text-info-foreground",
+              : "w-full min-w-48 max-w-72",
         )}
       >
         {player}

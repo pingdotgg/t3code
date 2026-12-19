@@ -1,9 +1,9 @@
 import type { ProjectScript } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** @public */
-export function projectScriptMenuLabel(script: ProjectScript, resolve: M = mFallback): string {
+export function projectScriptMenuLabel(script: ProjectScript, resolve: M = mSource): string {
   const name = script.name;
   if (script.runOnWorktreeCreate && script.runOnSettle) {
     return resolve(msg`${{ name }} (setup, on settle)`);
