@@ -34,6 +34,14 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
 
   const updateState = (next: ShortcutModifierState) => {
     if (areShortcutModifierStatesEqual(state, next)) return;
+    if (ignoreEditable && next.shiftKey !== state.shiftKey) {
+      if (next.shiftKey) {
+        window.addEventListener("pointermove", onPointer, true);
+        window.addEventListener("pointerdown", onPointer, true);
+      } else {
+        stopTrackingPointer();
+      }
+    }
     state = next;
     for (const listener of listeners) listener();
   };
@@ -47,6 +55,14 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
   // Dictation tools can omit Meta keyup after synthetic paste, leaving jump hints stuck.
   const onResetEvent = () => {
     updateState(EMPTY_SHORTCUT_MODIFIER_STATE);
+  };
+  // A missed Shift release can leave immediate PR actions visible until the next key.
+  const onPointer = (event: PointerEvent) => {
+    if (!event.shiftKey) updateState({ ...state, shiftKey: false });
+  };
+  const stopTrackingPointer = () => {
+    window.removeEventListener("pointermove", onPointer, true);
+    window.removeEventListener("pointerdown", onPointer, true);
   };
   const onFocus = (event: FocusEvent) => {
     if (ignoreEditable && isEditableFocused(event.target)) onResetEvent();
@@ -63,6 +79,7 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
       window.removeEventListener("keyup", onKeyboardEvent, true);
       window.removeEventListener("paste", onResetEvent, true);
       window.removeEventListener("blur", onResetEvent);
+      stopTrackingPointer();
       state = EMPTY_SHORTCUT_MODIFIER_STATE;
     };
   };
