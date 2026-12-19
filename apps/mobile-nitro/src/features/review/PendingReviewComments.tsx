@@ -10,10 +10,20 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
-/** apps/mobile's review comment chips in the draft: each opens review, or comes out of the draft. */
+const LABEL_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  flexShrink: 1,
+  minWidth: 0,
+  alignSelf: "stretch",
+  paddingLeft: 12,
+} as const;
+
+/** apps/mobile's review comment chips in the draft: each opens review when provided, or comes out of the draft. */
 export function PendingReviewComments(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onOpenReview: () => void;
+  readonly onOpenReview?: () => void;
 }) {
   const theme = useTheme();
   const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
@@ -21,16 +31,9 @@ export function PendingReviewComments(props: {
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {comments.map(({ record }) => (
-        <GlassSurface
-          key={record.contextId}
-          cornerRadius={18}
-          layout={{ flexDirection: "row", alignItems: "center", height: 36 }}
-        >
-          <Pressable
-            onPress={props.onOpenReview}
-            layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12 }}
-          >
+      {comments.map(({ record }) => {
+        const label = (
+          <>
             <Icon
               name={isFileQuoteReviewComment(record) ? quoteIcon : "text.bubble"}
               size={12}
@@ -41,19 +44,42 @@ export function PendingReviewComments(props: {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
+              ellipsizeMode="tail"
               iosRenderer="label"
+              layout={{ flexShrink: 1 }}
             >
               {record.label}
             </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => removeReviewComment(props.threadRef, record.contextId)}
-            layout={{ width: 32, height: 36, alignItems: "center", justifyContent: "center" }}
+          </>
+        );
+        return (
+          <GlassSurface
+            key={record.contextId}
+            cornerRadius={18}
+            layout={{ flexDirection: "row", alignItems: "center", height: 36, maxWidth: "100%" }}
           >
-            <Icon name="xmark" size={10} color={theme.secondary} />
-          </Pressable>
-        </GlassSurface>
-      ))}
+            {props.onOpenReview === undefined ? (
+              <View layout={LABEL_LAYOUT}>{label}</View>
+            ) : (
+              <Pressable onPress={props.onOpenReview} layout={LABEL_LAYOUT}>
+                {label}
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => removeReviewComment(props.threadRef, record.contextId)}
+              layout={{
+                width: 32,
+                alignSelf: "stretch",
+                flexShrink: 0,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="xmark" size={10} color={theme.secondary} />
+            </Pressable>
+          </GlassSurface>
+        );
+      })}
     </View>
   );
 }

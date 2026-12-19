@@ -40,7 +40,11 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import {
+  clearReviewComments,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
@@ -250,10 +254,13 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
   const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  // Pull requests and file quotes belong to the project they were opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
+  if (!sameProject && current.environmentId !== null) {
+    clearReviewComments({ environmentId: current.environmentId, threadId: current.threadId });
+  }
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
