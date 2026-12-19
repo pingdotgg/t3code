@@ -121,6 +121,7 @@ import {
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  composerPathReplacement,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
@@ -2606,7 +2607,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!trigger) return;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)} `;
+      const replacement = composerPathReplacement(item);
+      if (
+        item.openQuery &&
+        composerEditorRef.current?.replaceTextBeforeCaret(
+          snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          replacement,
+        )
+      ) {
+        setComposerHighlightedItemId(null);
+        return;
+      }
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
