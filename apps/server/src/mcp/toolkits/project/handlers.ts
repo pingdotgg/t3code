@@ -36,6 +36,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as TaskFolderStore from "../../../workspace/TaskFolderStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -116,20 +117,35 @@ function worktreeCheckHint(
 
 /**
  * Require project worktrees so launches cannot target arbitrary host directories. Returns the
- * path Git registered, so the thread stays bound to that worktree.
+ * path Git or the project's task folder registered, so the thread stays bound to that checkout.
  */
 const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
-  workspaceRoot: string,
+  project: Pick<ProjectRecord, "id" | "workspaceRoot">,
   worktreePath: string,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
-  const registered = yield* git
-    .listWorktreePaths(workspaceRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const worktreesOf = (repository: string) =>
+    git.listWorktreePaths(repository).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  // A project folder that is not a repository has no worktrees of its own, only task folders:
+  // their project path, and the tracked repositories' worktrees as Git still lists them.
+  const taskFolder = yield* TaskFolderStore.TaskFolderStore.pipe(
+    Effect.flatMap((store) => store.findContaining(worktreePath)),
+    Effect.orElseSucceed(() => null),
+  );
+  const ownTaskFolder = taskFolder?.projectId === project.id ? taskFolder : null;
+  const candidates = [
+    ...(yield* worktreesOf(project.workspaceRoot)),
+    ...(ownTaskFolder === null || ownTaskFolder.projectIsWorktree
+      ? []
+      : [ownTaskFolder.projectPath]),
+    ...(yield* Effect.forEach(ownTaskFolder?.repositories ?? [], (repository) =>
+      worktreesOf(repository.repositoryPath),
+    )).flat(),
+  ];
   const requested = yield* real(worktreePath);
-  for (const candidate of registered) {
+  for (const candidate of candidates) {
     if (requested !== null && (yield* real(candidate)) === requested) return candidate;
   }
   return yield* new OrchestratorMcpFailure({
@@ -439,10 +455,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
           ...input.workspaceStrategy,
-          worktreePath: yield* projectWorktreePath(
-            project.workspaceRoot,
-            input.workspaceStrategy.worktreePath,
-          ),
+          worktreePath: yield* projectWorktreePath(project, input.workspaceStrategy.worktreePath),
         };
       } else if (input.workspaceStrategy?.type === "worktree") {
         if (input.workspaceStrategy.baseRef !== undefined) {
@@ -810,7 +823,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const worktreePath =
           input.worktreePath === undefined
             ? undefined
-            : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+            : yield* projectWorktreePath(project, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;
