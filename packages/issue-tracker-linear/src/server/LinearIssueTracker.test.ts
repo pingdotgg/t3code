@@ -141,6 +141,49 @@ function fakeLinear(
 const target = { cwd: "/w/web", host: "linear.app", scope: "ENG" };
 
 describe("LinearIssueTracker", () => {
+  it.effect("matches an issue number only in the team it names", () =>
+    Effect.gen(function* () {
+      const searches: Array<{ number: number | undefined; text: boolean }> = [];
+      const { tracker } = fakeLinear({
+        T3Issues: (variables) => {
+          const filter = variables.filter as {
+            number?: { eq: number };
+            or?: ReadonlyArray<{ number?: { eq: number } }>;
+          };
+          searches.push({
+            number: (filter.number ?? filter.or?.find((clause) => clause.number)?.number)?.eq,
+            text: filter.or !== undefined,
+          });
+          return { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } };
+        },
+      });
+      const api = yield* tracker;
+      for (const [scope, query] of [
+        [" eng ", "eng-42"],
+        ["OTHER", "ENG-42"],
+        ["OTHER", "42"],
+        ["OTHER", "#42"],
+      ] as const) {
+        yield* api.listIssues({
+          ...target,
+          scope,
+          query,
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 50,
+        });
+      }
+      // An identifier names one issue, so descriptions that mention it must not match too.
+      expect(searches).toEqual([
+        { number: 42, text: false },
+        { number: undefined, text: true },
+        { number: 42, text: true },
+        { number: 42, text: false },
+      ]);
+    }),
+  );
+
   it.effect("parses Linear issue links with their workspace and team", () =>
     Effect.gen(function* () {
       const api = yield* fakeLinear({}).tracker;
