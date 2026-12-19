@@ -54,8 +54,11 @@ export type FloatingBotBubble =
     }
   | {
       readonly kind: "error";
+      /** The first of the merged errors, so a repeat updates the bubble in place. */
       readonly id: string;
       readonly message: string;
+      /** How many times in a row the error came, with no other bubble in between. */
+      readonly count: number;
     };
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
@@ -166,7 +169,8 @@ export function deriveFloatingBotBubbles(input: {
       if (!isWrittenByUser(item)) continue;
       bubbles.push({
         kind: "user",
-        id: item.id,
+        // The message's own id, as while it was pending: the bubble stays the same one once sent.
+        id: item.messageId,
         messageId: item.messageId,
         // A message of attachments alone is stored with a placeholder prompt for the model.
         text: resolveUserMessagePresentation({ ...item, role: "user" }).text,
@@ -210,11 +214,13 @@ export function deriveFloatingBotBubbles(input: {
         createdAt,
       });
     } else if (item.type === "error") {
-      bubbles.push({
-        kind: "error",
-        id: item.id,
-        message: item.failure.message || m(msg("Turn failed")),
-      });
+      const message = item.failure.message || m(msg("Turn failed"));
+      const previous = bubbles.at(-1);
+      if (previous?.kind === "error" && previous.message === message) {
+        bubbles[bubbles.length - 1] = { ...previous, count: previous.count + 1 };
+      } else {
+        bubbles.push({ kind: "error", id: item.id, message, count: 1 });
+      }
     }
   }
 
@@ -222,7 +228,7 @@ export function deriveFloatingBotBubbles(input: {
     if (committedMessageIds.has(optimistic.id)) continue;
     bubbles.push({
       kind: "user",
-      id: `optimistic:${optimistic.id}`,
+      id: optimistic.id,
       messageId: optimistic.id,
       text: optimistic.text,
       attachments: optimistic.attachments,
