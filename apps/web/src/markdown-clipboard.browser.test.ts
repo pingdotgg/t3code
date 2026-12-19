@@ -4,9 +4,12 @@ import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "./markdown-clipboard";
-import { markdownTree } from "./markdown/wordsHast";
+} from "@t3tools/shared/markdownClipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -63,6 +66,27 @@ describe("restoring pasted Markdown links", () => {
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
+  });
+});
+
+describe("copying tables with raised and lowered numbers", () => {
+  it("keeps 10<sup>9</sup> and H<sub>2</sub>O apart from plain digits in every table copy", () => {
+    const root = document.createElement("div");
+    const markdown = "| Value | Formula |\n| --- | --- |\n| 10<sup>9</sup> | H<sub>2</sub>O |";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    const table = root.querySelector("table")!;
+    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
+    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
+    expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
+    expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
   });
 });
 

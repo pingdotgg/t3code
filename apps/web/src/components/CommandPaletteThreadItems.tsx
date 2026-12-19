@@ -1,7 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
-  claimThreadOpen,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -45,6 +44,7 @@ import {
   ThreadRowTrailingStatus,
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
+import { threadOpens } from "~/state/threadOpens";
 
 type PaletteProviderEntry = Pick<
   ProviderInstanceEntry,
@@ -158,7 +158,7 @@ function useThreadActionItems(input: {
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
   );
-  const { projectByKey } = useProjectLookups();
+  const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
   return buildThreadActionItems(
     {
       threads,
@@ -179,6 +179,7 @@ function useThreadActionItems(input: {
         </>
       ),
       renderDescription: (thread, { projectTitle }) => {
+        const projectKey = `${thread.environmentId}:${thread.projectId}`;
         const modelInstanceId =
           thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
         const providerEntry =
@@ -187,7 +188,8 @@ function useThreadActionItems(input: {
           ) ?? null;
         return (
           <ThreadCommandSubtitle
-            project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+            project={projectByKey.get(projectKey) ?? null}
+            projectIconFallbacks={projectIconFallbacksByKey.get(projectKey) ?? []}
             projectTitle={projectTitle ?? null}
             environmentLabel={
               projectEnvironmentLocationById.get(thread.environmentId)?.label ??
@@ -238,7 +240,7 @@ export function useCommandPaletteThreadItems(input: {
     const isOpen =
       activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
     if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
-      claimThreadOpen(thread.environmentId, thread.id, Date.now());
+      threadOpens.claim(thread.environmentId, thread.id, Date.now());
     }
     if (
       threadSearchQuery.trim().length > 0 &&

@@ -191,6 +191,44 @@ describe("compressed transcripts", () => {
   );
 });
 
+describe("usage marker gate", () => {
+  it("admits exactly the lines holding a marker across gate branches", async () => {
+    const markers = TEST_FORMATS.codex.usageMarkers;
+    const dense = JSON.stringify({ output: '{"a":"b","c":"d"}'.repeat(64) });
+    const lines = [
+      Buffer.from(dense),
+      Buffer.from('{"near":"token_coun","turn_contex":"xyz_meta"}'.repeat(32)),
+      Buffer.from(`${"a_b ".repeat(20)}${dense}"turn_context"`),
+      Buffer.from(`${dense}"session_meta"\r`),
+      Buffer.from(`"token_usage_record"${dense}`),
+      Buffer.from(`x_${dense}"token_count"`),
+      Buffer.from(`${"_".repeat(600)}"token_count"`),
+      Buffer.concat([Buffer.from(`${dense}日本語`), Buffer.from([0xff, 0xc3]), Buffer.from('"_')]),
+      Buffer.from('short "token_count"'),
+      Buffer.from('short "token_coun'),
+      Buffer.from(codexUsageLine(9, 5).trimEnd().replace("{", `{"pad":${dense},`)),
+    ];
+    const admitted: string[] = [];
+    const format = {
+      ...TEST_FORMATS.codex,
+      parseLine: (line: string, state: unknown) => {
+        admitted.push(line);
+        return TEST_FORMATS.codex.parseLine(line, state);
+      },
+    };
+    const path = NodePath.join(dir, "gate.jsonl");
+    await NodeFSP.writeFile(
+      path,
+      Buffer.concat(lines.flatMap((line) => [line, Buffer.from("\n")])),
+    );
+    await readTranscriptRecords(path, format);
+    const expected = lines
+      .filter((line) => markers.some((marker) => line.includes(Buffer.from(marker))))
+      .map((line) => line.toString("utf8").replace(/\r$/, ""));
+    assert.deepStrictEqual(admitted, expected);
+  });
+});
+
 describe("readTranscriptRecords resume", () => {
   it("parses only appended lines when resuming a grown file", async () => {
     const path = NodePath.join(dir, "claude.jsonl");
