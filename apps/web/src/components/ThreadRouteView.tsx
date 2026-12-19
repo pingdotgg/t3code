@@ -15,10 +15,12 @@ import { useEffect, useState } from "react";
 import { usePendingThread } from "../threadSwitch";
 import { ThreadDeck } from "./ThreadDeck";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -237,7 +239,12 @@ export function ThreadRouteView({
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
   } else if (poppedOut) {
-    view = <PoppedOutThreadState threadRef={target.threadRef} />;
+    view = (
+      <>
+        {isElectron ? <WorkspacePageHeader electron /> : null}
+        <PoppedOutThreadState threadRef={target.threadRef} />
+      </>
+    );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ThreadDeck
