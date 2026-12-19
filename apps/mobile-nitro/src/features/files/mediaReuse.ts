@@ -19,17 +19,32 @@ let cleared: Promise<void> | undefined;
 let sequence = 0;
 
 /**
- * Mints the URL again, as each action must, and for a host media file the key its bytes are kept
- * under: its revision is the file's stat identity, so it changes whenever the bytes may have.
+ * Mints the URL of a host media file again, as each action must, and the key its bytes are kept
+ * under: its revision is the file's stat identity, so it changes whenever the bytes may have. Null
+ * for any other resource, whose caller keeps using the URL it shows.
  */
 export async function remintForReuse(source: MediaReuseSource) {
-  const state = await refreshAssetUrlState(source.environmentId, source.resource);
+  if (source.resource._tag !== "media-file") return null;
+  // A download mint is its own URL query, so the URL a player or image shows stays as it is.
+  const state = await refreshAssetUrlState(source.environmentId, {
+    ...source.resource,
+    disposition: "attachment",
+  });
   if (state === null) return null;
   const key =
-    source.resource._tag === "media-file" && state.fileRevision !== undefined
-      ? `${source.environmentId}\n${state.fileRevision}`
-      : undefined;
+    state.fileRevision === undefined ? undefined : `${source.environmentId}\n${state.fileRevision}`;
   return { url: state.url, key };
+}
+
+/** Bodies too large to keep, so Save streams them without first starting a download it drops. */
+const tooLarge = new Set<string>();
+
+export function isTooLargeToKeep(key: string): boolean {
+  return tooLarge.has(key);
+}
+
+export function markTooLargeToKeep(key: string): void {
+  tooLarge.add(key);
 }
 
 function touch(key: string) {
@@ -54,9 +69,10 @@ export function keptMediaUri(key: string): string | undefined {
   return touch(key)?.uri;
 }
 
-export async function keptMediaBytes(key: string): Promise<Uint8Array | null> {
+/** The bytes kept for `key`, or null when there are none or they exceed `maxBytes`. */
+export async function keptMediaBytes(key: string, maxBytes: number): Promise<Uint8Array | null> {
   const entry = touch(key);
-  if (entry === undefined) return null;
+  if (entry === undefined || entry.size > maxBytes) return null;
   try {
     return new Uint8Array(await t3Platform().readCacheFileBytes(entry.path));
   } catch {

@@ -656,7 +656,7 @@ function runLinkMenuAction(
         .then(async (minted) => {
           if (minted === null) return;
           const { url, key } = minted;
-          const kept = key === undefined ? null : await keptMediaBytes(key);
+          const kept = key === undefined ? null : await keptMediaBytes(key, MAX_SHARED_FILE_BYTES);
           if (kept !== null) {
             await shareFile(kept, fileBasename(fullPath));
             return;

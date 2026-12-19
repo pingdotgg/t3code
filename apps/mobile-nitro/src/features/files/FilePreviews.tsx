@@ -10,9 +10,11 @@ import { View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import {
+  isTooLargeToKeep,
   keepMediaBytes,
   keptMediaBytes,
   keptMediaUri,
+  markTooLargeToKeep,
   type MediaReuseSource,
   remintForReuse,
 } from "./mediaReuse.ts";
@@ -177,7 +179,9 @@ export async function saveMediaUrlToLibrary(
         minted.key === undefined
           ? minted.url
           : (keptMediaUri(minted.key) ??
-            (await downloadAndKeep(minted.url, minted.key, fileName)) ??
+            (isTooLargeToKeep(minted.key)
+              ? undefined
+              : await downloadAndKeep(minted.url, minted.key, fileName)) ??
             minted.url);
     }
     await saveToMediaLibrary(source, mimeType, fileName, toastMessage);
@@ -216,14 +220,17 @@ async function downloadAndKeep(
   try {
     const response = await platformFetch(url, { signal: controller.signal });
     const contentLength = Number(response.headers.get("content-length") ?? "0");
-    if (!response.ok || (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES)) {
+    const oversized = Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES;
+    if (!response.ok || oversized) {
       controller.abort();
       void response.body?.cancel?.().catch(() => {});
+      if (oversized) markTooLargeToKeep(key);
       return undefined;
     }
     const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
       controller.abort(),
     );
+    if (bytes === null) markTooLargeToKeep(key);
     return bytes === null ? undefined : await keepMediaBytes(key, bytes, fileName);
   } catch {
     return undefined;
@@ -329,7 +336,7 @@ export async function shareMediaUrl(
     const minted = media.reuse === undefined ? null : await remintForReuse(media.reuse);
     const target = minted?.url ?? url;
     const bytes =
-      (minted?.key === undefined ? null : await keptMediaBytes(minted.key)) ??
+      (minted?.key === undefined ? null : await keptMediaBytes(minted.key, SHARE_FILE_MAX_BYTES)) ??
       (await downloadForShare(target, controller, resolve));
     if (bytes === null) return;
     if (minted?.key !== undefined) void keepMediaBytes(minted.key, bytes, fileName);
@@ -422,7 +429,11 @@ function AssetImagePreview(props: {
   readonly resource: AssetResource;
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview
+      title={props.title}
+      url={useAssetUrl(props.environmentId, props.resource)}
+      reuse={{ environmentId: props.environmentId, resource: props.resource }}
+    />
   );
 }
 
@@ -463,7 +474,11 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  readonly reuse?: MediaReuseSource;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { url } = params;
@@ -476,6 +491,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
           items: urlMenuItems(url, m, {
             name: params.title,
             mimeType: inferredImageMimeType(params.title, url),
+            reuse: params.reuse,
           }),
         }}
       />
@@ -551,6 +567,10 @@ function GalleryPreview(props: {
               ? {
                   name: currentItem.title,
                   mimeType: inferredImageMimeType(currentItem.title, currentUrl),
+                  reuse:
+                    "resource" in currentItem
+                      ? { environmentId: props.environmentId, resource: currentItem.resource }
+                      : undefined,
                 }
               : undefined,
           ),

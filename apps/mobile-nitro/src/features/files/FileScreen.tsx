@@ -242,7 +242,15 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const url = useAssetUrl(props.threadRef.environmentId, resource);
   const media = {
     name: props.title,
-    reuse: { environmentId: props.threadRef.environmentId, resource },
+    // An image inside the workspace is shown as a workspace file, which carries no revision.
+    reuse: {
+      environmentId: props.threadRef.environmentId,
+      resource: {
+        _tag: "media-file" as const,
+        threadId: props.threadRef.threadId,
+        path: resolveWorkspaceFilePath(props.path, props.cwd),
+      },
+    },
   };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
