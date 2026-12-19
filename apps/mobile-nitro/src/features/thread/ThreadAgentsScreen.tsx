@@ -617,13 +617,15 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
+  readonly hasSubagents: boolean;
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const agents = resolveSubagentPillSegment(turn, m);
+  // The turn still names an archived child; the agents screen leaves it out.
+  const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
