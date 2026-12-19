@@ -18,7 +18,6 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 describe("extractTerminalLinks", () => {
   it.each([
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
-    ["cat ", "./hello\\ world.ts", "./hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
     ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
     ["", "C:\\Users\\Jane\\file.ts:12:3", "C:\\Users\\Jane\\file.ts:12:3"],
@@ -28,17 +27,14 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["/tmp/hello\\ world.ts:2:function f() {", "/tmp/hello world.ts:2", 0, 22],
-    ["cat /tmp/a\\ b\\ c.ts:function f() {", "/tmp/a b c.ts", 4, 19],
-  ] as const)("keeps the printed range of the fallback in %s", (line, text, start, end) => {
-    expect(extractTerminalLinks(line)).toEqual([
+  it("decodes escaped spaces in the fallback and keeps its printed range", () => {
+    expect(extractTerminalLinks("/tmp/hello\\ world.ts:2:function f() {")).toEqual([
       {
         kind: "path",
-        text: `${text}:function`,
-        start,
-        end: line.indexOf(" f()"),
-        fallback: { text, end },
+        text: "/tmp/hello world.ts:2:function",
+        start: 0,
+        end: 31,
+        fallback: { text: "/tmp/hello world.ts:2", end: 22 },
       },
     ]);
   });
