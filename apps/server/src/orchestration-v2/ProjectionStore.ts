@@ -468,6 +468,12 @@ export interface ProjectionCheckpointCaptureContext {
   readonly repositoryScopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
   /** Repository scopes whose baseline for this run a runless baseline must not overwrite. */
   readonly repositoryScopesWithBaseline: ReadonlyArray<CheckpointScopeId>;
+  /** Distinct turn-item types recorded for the target run. */
+  readonly runTurnItemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+  /** Distinct types of the thread's other items still live or updated since the run was requested. */
+  readonly concurrentTurnItemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+  /** True when the root scope's baseline checkpoint for this run was already recorded as missing. */
+  readonly baselineRootMissing: boolean;
 }
 
 const RollbackTargetAttempts = Schema.Array(
@@ -8602,6 +8608,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? undefined
                 : yield* decodeRunPayload(runRows[0].payload_json);
             const preservedCheckpoint = sql`(status = 'ready' OR (status IN ('missing', 'error') AND run_id IS NOT NULL))`;
+            const baselineOrdinal = Math.max(0, (run?.ordinal ?? 0) - 1);
             const [
               nodeRows,
               scopeRows,
@@ -8609,6 +8616,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               preservedRows,
               repositoryScopeRows,
               repositoryBaselineRows,
+              runTurnItemTypeRows,
+              concurrentTurnItemTypeRows,
             ] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND node_id = ${run?.rootNodeId ?? null}`,
@@ -8619,13 +8628,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND (thread_id = ${threadId}
                 OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
-              sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
+              sql<{
+                readonly ordinal: number;
+                readonly status: string;
+              }>`SELECT ordinal_within_scope AS ordinal, status
             FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
               AND ${preservedCheckpoint}
               ${
                 options?.preservedCheckpoints === "baselines"
-                  ? sql`AND ordinal_within_scope IN (0, ${run === undefined ? null : Math.max(0, run.ordinal - 1)})`
+                  ? sql`AND ordinal_within_scope IN (0, ${run === undefined ? null : baselineOrdinal})`
                   : sql``
               }`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
@@ -8633,10 +8645,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql<{ readonly scope_id: CheckpointScopeId }>`SELECT scope_id
             FROM orchestration_v2_projection_checkpoints
             WHERE +thread_id = ${threadId}
-              AND ordinal_within_scope = ${Math.max(0, (run?.ordinal ?? 0) - 1)}
+              AND ordinal_within_scope = ${baselineOrdinal}
               AND scope_id IN (SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
                 WHERE thread_id = ${threadId} AND kind = 'manual')
               AND ${preservedCheckpoint}`,
+              sql<{ readonly type: OrchestrationV2TurnItem["type"] }>`SELECT DISTINCT type
+            FROM orchestration_v2_projection_turn_items
+            WHERE run_id = ${target.runId}`,
+              sql<{ readonly type: OrchestrationV2TurnItem["type"] }>`SELECT DISTINCT type
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND run_id IS NOT ${target.runId}
+              AND (status IN ('pending', 'running', 'waiting')
+                OR julianday(updated_at) >= julianday(${run === undefined ? null : DateTime.formatIso(run.requestedAt)}))`,
             ]);
             return {
               run,
@@ -8663,6 +8683,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 threadId,
               )(repositoryScopeRows),
               repositoryScopesWithBaseline: repositoryBaselineRows.map((row) => row.scope_id),
+              runTurnItemTypes: runTurnItemTypeRows.map(({ type }) => type),
+              concurrentTurnItemTypes: concurrentTurnItemTypeRows.map(({ type }) => type),
+              baselineRootMissing: preservedRows.some(
+                (row) => row.ordinal === baselineOrdinal && row.status === "missing",
+              ),
             };
           }),
         )

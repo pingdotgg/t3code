@@ -5,8 +5,10 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  EventId,
   MessageId,
   NodeId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   ProjectId,
@@ -664,7 +666,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           readonly files?: ReadonlyArray<string>;
         }>
       >;
+      readonly seedRun: (
+        ordinal: number,
+        status?: "waiting" | "completed",
+      ) => Effect.Effect<void, ProjectionStore.ProjectionStoreV2Error>;
       readonly capture: (ordinal: number) => Effect.Effect<void>;
+      readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
+      readonly providerThreadId: ProviderThreadId;
       readonly commits: Ref.Ref<number>;
       readonly threadId: ThreadId;
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
@@ -801,7 +809,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) => {
+        const seedRun = (ordinal: number, status: "waiting" | "completed" = "waiting") => {
           const runId = RunId.make(`run:${name}:${ordinal}`);
           const nodeId = NodeId.make(`node:${name}:${ordinal}`);
           return Effect.forEach(
@@ -815,7 +823,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   modelSelection,
                   providerThreadId: repositoryProviderThreadId,
                   rootNodeId: nodeId,
-                  status: "waiting",
+                  status,
                 }),
                 now,
               ),
@@ -879,7 +887,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           initRepository,
           write,
           turn,
+          seedRun,
           capture: captureRun,
+          projections: projectionStore,
+          providerThreadId: repositoryProviderThreadId,
           commits,
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,
@@ -1157,6 +1168,90 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             { ordinal: 1, status: "ready", files: ["README.md"] },
           ],
         );
+      }),
+    ),
+  );
+
+  it.effect("skips tracked repository git probes on turns that only talked", () =>
+    withTrackedRepositories("capture-non-mutating-turn", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        const now = yield* DateTime.now;
+        const repoPath = `${root}/sub`;
+        yield* thread.initRepository(repoPath);
+        yield* Ref.set(thread.folders, [{ name: "sub", path: repoPath, isGitRepository: true }]);
+        const completedRun = (
+          ordinal: number,
+          item:
+            | { readonly type: "assistant_message" }
+            | { readonly type: "command_execution"; readonly status: "running" | "completed" },
+        ) =>
+          Effect.gen(function* () {
+            const runId = RunId.make(`run:capture-non-mutating-turn:${ordinal}`);
+            const nodeId = NodeId.make(`node:capture-non-mutating-turn:${ordinal}`);
+            yield* thread.seedRun(ordinal, "completed");
+            const base = {
+              id: TurnItemId.make(`turn-item:capture-non-mutating-turn:${ordinal}`),
+              threadId: thread.threadId,
+              runId,
+              nodeId,
+              providerThreadId: thread.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            };
+            yield* thread.projections.apply({
+              id: EventId.make(`event:capture-non-mutating-turn:item:${ordinal}`),
+              type: "turn-item.updated",
+              threadId: thread.threadId,
+              runId,
+              nodeId,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload:
+                item.type === "assistant_message"
+                  ? {
+                      ...base,
+                      status: "completed",
+                      type: "assistant_message",
+                      messageId: MessageId.make(`message:capture-non-mutating-turn:${ordinal}`),
+                      text: "Nothing to change.",
+                      streaming: false,
+                    }
+                  : {
+                      ...base,
+                      status: item.status,
+                      type: "command_execution",
+                      input: "./watch.sh",
+                      output: "",
+                    },
+            });
+          });
+
+        yield* thread.turn(1, thread.write(`${repoPath}/README.md`, "# one\n"));
+        yield* thread.takeGitCommands;
+
+        yield* completedRun(2, { type: "assistant_message" });
+        yield* thread.capture(2);
+        assert.deepEqual(yield* thread.takeGitCommands, []);
+
+        // A command this turn, still running in the background once it completes.
+        yield* completedRun(3, { type: "command_execution", status: "running" });
+        yield* thread.write(`${repoPath}/README.md`, "# three\n");
+        yield* thread.capture(3);
+        assert.isNotEmpty(yield* thread.takeGitCommands);
+
+        // Only talk, but the background command may still be writing.
+        yield* completedRun(4, { type: "assistant_message" });
+        yield* thread.write(`${repoPath}/README.md`, "# four\n");
+        yield* thread.capture(4);
+        assert.isNotEmpty(yield* thread.takeGitCommands);
       }),
     ),
   );
