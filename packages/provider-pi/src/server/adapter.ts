@@ -2351,14 +2351,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
           const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
           const message = turn.turnInput.message;
-          // Extensions can consume plain input without adding anything to the conversation.
+          // A buffered wake can emit agent activity even when an extension handles the prompt locally.
           if (
             !interrupted &&
-            turn.sawAgentActivity &&
             sessionFile != null &&
             !(message.createdBy === "agent" && message.creationSource === "provider") &&
             !isDelegatedAppThread(turn.turnInput.appThread) &&
-            !message.text.trim().startsWith("/")
+            !turn.promptMayBeCommandOnly
           ) {
             yield* runPromptSampler(
               turn.turnInput.threadId,
