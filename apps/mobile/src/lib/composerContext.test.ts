@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  collectComposerModelTokens,
   composerContextEditorTokens,
   composerSkillLabels,
   composerContextSendBlockReason,
@@ -261,5 +262,19 @@ describe("host context compatibility", () => {
       `src/${"[long file]".repeat(500)}.ts`,
     );
     expect(composerContextSendBlockReason({ version: 1, records: [large] })).toBeNull();
+  });
+});
+
+describe("collectComposerModelTokens", () => {
+  it("chips known model mentions followed by punctuation and whitespace, not unfinished ones", () => {
+    const known = new Set(["model:codex/gpt-5.4", "model:codex/gpt-6.1"]);
+    const sources = (text: string) =>
+      collectComposerModelTokens(text, known).map((token) => token.source);
+
+    expect(sources("Use model:codex/gpt-5.4, then ask (model:codex/gpt-6.1). Next")).toEqual([
+      "model:codex/gpt-5.4",
+      "model:codex/gpt-6.1",
+    ]);
+    expect(sources("Use model:codex/gpt-5.4,")).toEqual([]);
   });
 });
