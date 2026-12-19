@@ -9,6 +9,7 @@ describe("normalizeSearchText", () => {
     expect(normalizeSearchText("ΛΌΓΟΣ λόγος")).toBe("λογοσ λογοσ");
     expect(normalizeSearchText("קָטָן")).toBe("קטן");
     expect(normalizeSearchText("⚠️")).toBe("⚠");
+    expect(normalizeSearchText("أحمد")).toBe(normalizeSearchText("احمد"));
     // Vowel signs spell different words, so they are not folded away like accents.
     expect(normalizeSearchText("किताब")).not.toBe(normalizeSearchText("कताब"));
     expect(normalizeSearchText("นิด")).not.toBe(normalizeSearchText("นัด"));
