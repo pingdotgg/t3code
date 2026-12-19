@@ -64,9 +64,44 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+const decodeTokenPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id_token_email: Schema.optional(Schema.String),
+      email: Schema.optional(Schema.String),
+      id_token: Schema.optional(Schema.String),
+      refresh_token: Schema.optional(Schema.String),
+      token: Schema.optional(
+        Schema.Struct({
+          id_token: Schema.optional(Schema.String),
+          refresh_token: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
 );
+const decodeJwtEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ email: Schema.optional(Schema.String) })),
+);
+
+function decodeBase64UrlUtf8(segment: string): string | undefined {
+  const normalized = segment.replaceAll("-", "+").replaceAll("_", "/");
+  const padding = (4 - (normalized.length % 4)) % 4;
+  try {
+    return Buffer.from(`${normalized}${"=".repeat(padding)}`, "base64").toString("utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+function emailFromIdToken(jwt: string | undefined): string | undefined {
+  const payload = jwt?.split(".")[1];
+  if (!payload) return undefined;
+  const decoded = decodeBase64UrlUtf8(payload);
+  if (!decoded) return undefined;
+  const email = Option.getOrUndefined(decodeJwtEmail(decoded))?.email?.trim();
+  return email && email.includes("@") ? email : undefined;
+}
 
 const WINDOWS: Record<
   string,
@@ -166,9 +201,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const fingerprint = Hex.encode(
       yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
     );
+    const parsed = Option.getOrUndefined(decodeTokenPayload(text));
     const email =
-      Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
-    return { email, fingerprint };
+      parsed?.id_token_email?.trim() ||
+      parsed?.email?.trim() ||
+      emailFromIdToken(parsed?.id_token ?? parsed?.token?.id_token) ||
+      undefined;
+    // Hash the stable refresh token when present so access_token rotation keeps one account fingerprint.
+    const refreshToken = (parsed?.token?.refresh_token ?? parsed?.refresh_token)?.trim();
+    const credentialSeed = refreshToken
+      ? `antigravity-refresh\0${refreshToken}`
+      : `antigravity-token\0${text}`;
+    const credentialFingerprint = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(credentialSeed)),
+    );
+    return { email, fingerprint, credentialFingerprint };
   });
   let lastRead:
     | {
@@ -266,7 +313,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
         )?.[1] ?? stored.email;
       lastRead = { token, fingerprint: stored.fingerprint, email };
-      return { ...limits, cliEmail: email };
+      return {
+        ...limits,
+        credentialFingerprint: stored.credentialFingerprint,
+        cliEmail: email,
+      };
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;

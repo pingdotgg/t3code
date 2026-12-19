@@ -566,45 +566,47 @@ type ChatViewProps =
 
 function EmbeddedUsage({
   environmentId,
-  providers,
+  cwd = null,
   usage,
   workers,
 }: {
   environmentId: EnvironmentId;
-  providers: ReadonlyArray<ServerProvider>;
+  cwd?: string | null;
   usage: ThreadDetailsUsageInput;
   workers: ReadonlyMap<string, string | null>;
 }) {
   const gt = useGT();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
+  // Read live providers here (only mounted while the popover is open) so fresher usageLimits.checkedAt
+  // updates pick the latest snapshot without triggering ChatView re-renders on every health check.
+  const providers = resolveProvidersForCwd(
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_PROVIDERS,
+    cwd,
+  );
   // The Hub has its own explicit trigger, independent of the optional thread details block.
   const instances = usageLimitInstances(
     providers,
     usage.sources,
     usage.providerInstanceId,
     workers,
+    usage.model,
   );
   return (
     <>
       {instances.length === 0 ? (
         <div className="px-4 py-3 text-xs text-muted-foreground">{gt`Unavailable`}</div>
       ) : null}
-      {instances.map(({ instanceId, displayName }) => (
+      {instances.map((entry) => (
         <ThreadDetailsUsage
-          key={instanceId}
+          key={entry.key}
+          collapseKey={entry.key}
           environmentId={environmentId}
+          cwd={cwd}
           sources={usage.sources}
-          providerInstanceId={instanceId}
-          model={
-            instanceId === usage.providerInstanceId
-              ? usage.model
-              : (workers.get(instanceId) ?? null)
-          }
-          instanceLabel={
-            displayName && displayName !== instanceId
-              ? displayName + " (" + instanceId + ")"
-              : instanceId
-          }
+          providerInstanceId={entry.provider.instanceId}
+          model={entry.model}
+          instanceLabel={entry.instanceLabel}
+          mergedAccountLabel={entry.coveredProviders.length > 1 ? (entry.email ?? "") : undefined}
         />
       ))}
       {visible.context && usage.contextWindow ? (
@@ -4337,7 +4339,7 @@ export default function ChatView(props: ChatViewProps) {
             <PopoverPopup align="end" width="md" padding="none" aria-label={gt`Usage limits`}>
               <EmbeddedUsage
                 environmentId={environmentId}
-                providers={providerStatuses}
+                cwd={gitCwd}
                 usage={threadUsage}
                 workers={props.embeddedUsage.workers}
               />

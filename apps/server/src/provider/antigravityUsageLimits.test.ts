@@ -349,11 +349,81 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "reports a stable credentialFingerprint across access_token rotation without leaking secrets",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const makeInstance = (tokenJson: Record<string, unknown>) =>
+            Effect.gen(function* () {
+              const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-fp-" });
+              const profileDirectory = path.join(root, "profile");
+              yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+                recursive: true,
+              });
+              yield* fs.writeFileString(
+                path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+                JSON.stringify(tokenJson),
+              );
+              const executablePath = path.join(root, "agy");
+              yield* fs.writeFileString(
+                executablePath,
+                `#!/bin/sh\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+              );
+              yield* fs.chmod(executablePath, 0o755);
+              return yield* makeAntigravityUsageProbe({
+                profileDirectory,
+                authMethod: "oauth-personal",
+                environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+                executable: Effect.succeed({ executablePath, version: "1.5.22" }),
+              });
+            });
+          const first = yield* makeInstance({
+            token: { access_token: "access-1", refresh_token: "shared-refresh-secret" },
+          });
+          const rotated = yield* makeInstance({
+            token: { access_token: "access-2", refresh_token: "shared-refresh-secret" },
+          });
+          const other = yield* makeInstance({
+            token: { access_token: "access-3", refresh_token: "other-refresh-secret" },
+          });
+          const [firstLimits, rotatedLimits, otherLimits] = yield* Effect.all([
+            first.probe,
+            rotated.probe,
+            other.probe,
+          ]);
+          expect(firstLimits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/u);
+          expect(firstLimits.credentialFingerprint).toBe(rotatedLimits.credentialFingerprint);
+          expect(firstLimits.credentialFingerprint).not.toBe(otherLimits.credentialFingerprint);
+          expect(firstLimits.credentialFingerprint).not.toContain("shared-refresh-secret");
+        }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "the token file's account",
         token: JSON.stringify({ token: { access_token: "a" }, id_token_email: " person@x.com " }),
         expected: "person@x.com",
+      },
+      {
+        name: "the top-level email field when id_token_email is absent",
+        token: JSON.stringify({ email: " fallback@x.com " }),
+        expected: "fallback@x.com",
+      },
+      {
+        name: "the JWT id_token email claim when id_token_email is absent",
+        token: JSON.stringify({
+          token: {
+            id_token: [
+              Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+              Buffer.from(JSON.stringify({ email: "jwt@x.com" })).toString("base64url"),
+              "sig",
+            ].join("."),
+          },
+        }),
+        expected: "jwt@x.com",
       },
       {
         name: "nothing for an API key",

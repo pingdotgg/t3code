@@ -93,10 +93,15 @@ export function ThreadDetailsUsage({
   sources,
   cwd = null,
   instanceLabel,
+  collapseKey,
+  mergedAccountLabel,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd?: string | null;
   readonly instanceLabel?: string;
+  readonly collapseKey?: string | undefined;
+  /** Non-undefined when multiple instances share one account card; empty string when no email is known. */
+  readonly mergedAccountLabel?: string | undefined;
 }) {
   const headingId = useId();
   const gt = useGT();
@@ -145,7 +150,7 @@ export function ThreadDetailsUsage({
     return { key, group, limits, weeklyLimits };
   });
   const [saved, setCollapsed] = useLocalStorage(
-    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, collapseKey ?? providerInstanceId])}`,
     {},
     CollapsedLimitGroups,
   );
@@ -195,9 +200,17 @@ export function ThreadDetailsUsage({
         {groups.map(({ key, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
+          const isMergedGroup = mergedAccountLabel !== undefined;
           const label =
-            (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
+            (driver === provider?.driver &&
+              !pool &&
+              !isMergedGroup &&
+              provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
+          const mergedEmail =
+            isMergedGroup && !pool && !accountLabel && mergedAccountLabel.trim().length > 0
+              ? mergedAccountLabel.trim()
+              : undefined;
           const count = pool?.columns.length ?? 1;
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
@@ -229,6 +242,10 @@ export function ThreadDetailsUsage({
                   {accountLabel ? (
                     <span className="truncate text-xs font-normal text-muted-foreground">
                       {accountLabel}
+                    </span>
+                  ) : mergedEmail ? (
+                    <span className="hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline">
+                      {mergedEmail}
                     </span>
                   ) : count > 1 ? (
                     <span className="hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline">
