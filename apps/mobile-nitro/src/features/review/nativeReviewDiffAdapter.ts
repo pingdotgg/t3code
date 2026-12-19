@@ -261,11 +261,11 @@ export function createNativeReviewDiffTheme(theme: Theme, dark: boolean): Native
   const nativeColor = (color: string) => opaqueNativeHexColor(color, background);
   return {
     background,
-    text: nativeColor(theme.foreground),
-    mutedText: nativeColor(theme.secondary),
+    text: nativeColor(theme.variables["--color-md-code-text"]),
+    mutedText: nativeColor(theme.muted),
     headerBackground: background,
     border: nativeColor(theme.border),
-    hunkBackground: nativeColor(theme.subtle),
+    hunkBackground: nativeColor(theme.subtleStrong),
     hunkText: nativeColor(theme.foreground),
     addBackground: dark ? "#0d2f28" : "#e5f8f5",
     deleteBackground: dark ? "#391415" : "#ffe6e7",
