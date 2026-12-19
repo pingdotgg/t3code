@@ -42,6 +42,7 @@ import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 
@@ -432,7 +433,7 @@ export function runCli() {
             ),
       );
 
-  // runMain treats SIGTERM like Ctrl-C and exits 130; a supervisor's stop is a clean exit.
+  // runMain treats SIGTERM like Ctrl-C and exits 130; a supervisor stopping the server is a clean exit.
   let terminated = false;
   const onSigterm = () => {
     terminated = true;
@@ -463,7 +464,12 @@ export function runCli() {
       disableErrorReporting: true,
       teardown: (exit, onExit) => {
         process.removeListener("SIGTERM", onSigterm);
-        if (terminated && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+        if (
+          terminated &&
+          isServerRunning() &&
+          Exit.isFailure(exit) &&
+          Cause.hasInterruptsOnly(exit.cause)
+        ) {
           return onExit(0);
         }
         return Runtime.defaultTeardown(exit, onExit);
