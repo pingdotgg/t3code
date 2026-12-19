@@ -32,6 +32,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CompletionInfo
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
@@ -93,9 +95,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
   private var autoCorrect = true
   private var spellCheck = true
-  private var nativeEventCount = 0
-  private var dictationId = 0
-  private var lastPasteEventCount = 0
+  private val revisionGate = ComposerRevisionGate()
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -121,16 +121,21 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
     }
     editor.pasteImagesListener = { uris ->
-      onComposerPasteImages(mapOf("uris" to uris))
+      onComposerPasteImages(
+        mapOf(
+          "uris" to uris,
+          "resetGeneration" to revisionGate.resetGeneration,
+        ),
+      )
     }
     editor.pasteContextListener = { payload ->
-      nativeEventCount += 1
-      lastPasteEventCount = nativeEventCount
+      val eventCount = revisionGate.nextPasteEventCount()
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
-          "dictationId" to dictationId,
-          "eventCount" to nativeEventCount,
+          "dictationId" to revisionGate.dictationId,
+          "eventCount" to eventCount,
+          "resetGeneration" to revisionGate.resetGeneration,
           "selection" to currentSelectionPayload(),
         )
       )
@@ -171,13 +176,13 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       false
     }
     editor.pasteTextListener = { text, start, end ->
-      nativeEventCount += 1
-      lastPasteEventCount = nativeEventCount
+      val eventCount = revisionGate.nextPasteEventCount()
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
-          "dictationId" to dictationId,
-          "eventCount" to nativeEventCount,
+          "dictationId" to revisionGate.dictationId,
+          "eventCount" to eventCount,
+          "resetGeneration" to revisionGate.resetGeneration,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),
         ),
@@ -208,13 +213,14 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           if (applyingNativeValue) return
           val nextValue = editable.toString()
           val selection = currentSelectionPayload()
-          nativeEventCount += 1
+          val eventCount = revisionGate.nextEventCount()
           onComposerChange(
             mapOf(
               "value" to nextValue,
-              "dictationId" to dictationId,
+              "dictationId" to revisionGate.dictationId,
               "selection" to selection,
-              "eventCount" to nativeEventCount,
+              "eventCount" to eventCount,
+              "resetGeneration" to revisionGate.resetGeneration,
             ),
           )
           emitContentSizeIfNeeded()
@@ -238,22 +244,31 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     } catch (_: Exception) {
       return
     }
-    val mostRecentEventCount = document.optInt("mostRecentEventCount", -1)
-    if (mostRecentEventCount < nativeEventCount) return
-
     val value = document.optString("value")
-    if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    val currentText = editor.text.toString()
+    val isReset = revisionGate.acceptControlledDocument(
+      ControlledDocumentUpdate(
+        mostRecentEventCount = document.optInt("mostRecentEventCount", -1),
+        incomingResetGeneration = document.optInt("resetGeneration", 0),
+        incomingDictationId = document.optInt("dictationId", 0),
+        isNativeEcho = document.optBoolean("isNativeEcho"),
+        currentText = currentText,
+        nextValue = value,
+      ),
+    ) ?: return
 
-    dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
     val nextTokens = if (nextTokensJson == tokensJson) tokens else parseTokens(nextTokensJson)
     val requestedSelection = document.optJSONObject("selection")
     val previousSelectionStart = editor.selectionStart.coerceAtLeast(0)
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
-    val valueChanged = editor.text.toString() != value
+    val valueChanged = currentText != value
 
     applyingNativeValue = true
     try {
+      if (isReset) {
+        editor.text?.let(BaseInputConnection::removeComposingSpans)
+      }
       if (valueChanged) {
         editor.setText(value)
       }
@@ -268,10 +283,22 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       } else if (valueChanged) {
         applySelection(previousSelectionStart, previousSelectionEnd)
       }
+      if (isReset) {
+        endComposition()
+      }
     } finally {
       applyingNativeValue = false
     }
     emitContentSizeIfNeeded()
+  }
+
+  // The keyboard can still commit the sent text through its old connection; cut it off and restart.
+  private fun endComposition() {
+    editor.invalidateInputConnection()
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    if (imm != null && (editor.hasFocus() || imm.isActive(editor))) {
+      imm.restartInput(editor)
+    }
   }
 
   fun setThemeJson(themeJson: String) {
@@ -408,10 +435,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   fun readState(): Map<String, Any> =
     mapOf(
       "value" to editor.text.toString(),
-      "dictationId" to dictationId,
+      "dictationId" to revisionGate.dictationId,
       "selection" to currentSelectionPayload(),
-      "eventCount" to nativeEventCount,
-      "pasteEventCount" to lastPasteEventCount,
+      "eventCount" to revisionGate.nativeEventCount,
+      "resetGeneration" to revisionGate.resetGeneration,
+      "pasteEventCount" to revisionGate.lastPasteEventCount,
     )
 
   fun setSelection(start: Int, end: Int) {
@@ -475,13 +503,14 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // Caret moves advance the revision counter like text edits do: a
     // controlled payload computed before this move is stale and must fail the
     // revision guard instead of yanking the caret back mid-typing.
-    nativeEventCount += 1
+    val eventCount = revisionGate.nextEventCount()
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
-        "dictationId" to dictationId,
+        "dictationId" to revisionGate.dictationId,
         "selection" to currentSelectionPayload(start, end),
-        "eventCount" to nativeEventCount,
+        "eventCount" to eventCount,
+        "resetGeneration" to revisionGate.resetGeneration,
       ),
     )
   }
@@ -581,6 +610,57 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 internal fun singleLineContentWidth(layout: Layout?): Int =
   if (layout?.lineCount == 1) ceil(layout.getLineMax(0)).toInt() else 0
 
+internal data class ControlledDocumentUpdate(
+  val mostRecentEventCount: Int,
+  val incomingResetGeneration: Int,
+  val incomingDictationId: Int,
+  val isNativeEcho: Boolean,
+  val currentText: String,
+  val nextValue: String
+)
+
+internal class ComposerRevisionGate {
+  var nativeEventCount = 0
+    private set
+  var resetGeneration = 0
+    private set
+  var dictationId = 0
+    private set
+  var lastPasteEventCount = 0
+    private set
+
+  fun nextEventCount(): Int {
+    nativeEventCount += 1
+    return nativeEventCount
+  }
+
+  fun nextPasteEventCount(): Int {
+    nativeEventCount += 1
+    lastPasteEventCount = nativeEventCount
+    return nativeEventCount
+  }
+
+  /** Returns null when the update is stale, otherwise whether it is a parent reset. */
+  @Suppress("ReturnCount") // Stale revision and mismatched echo each reject the update.
+  fun acceptControlledDocument(update: ControlledDocumentUpdate): Boolean? {
+    // A parent reset (a send clear) wins over native IME edits it could not see; JS drops
+    // their callbacks by generation, so the revision restarts where JS last acknowledged.
+    val isReset = update.incomingResetGeneration > resetGeneration
+    if (!isReset && update.mostRecentEventCount < nativeEventCount) return null
+
+    if (isReset) {
+      resetGeneration = update.incomingResetGeneration
+      // JS drops a paste from before the reset by generation, so flush must not wait for it.
+      lastPasteEventCount = 0
+    }
+    nativeEventCount = update.mostRecentEventCount.coerceAtLeast(0)
+    if (update.isNativeEcho && !isReset && update.currentText != update.nextValue) return null
+
+    dictationId = update.incomingDictationId
+    return isReset
+  }
+}
+
 private fun Int.withAlpha(alpha: Int): Int = (this and 0x00FFFFFF) or (alpha shl 24)
 
 private fun Context.resolveThemeColor(attribute: Int, fallback: Int): Int {
@@ -675,9 +755,14 @@ internal class SelectionAwareEditText(
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
+  private var activeInputConnectionId = 0
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
+
+  fun invalidateInputConnection() {
+    activeInputConnectionId += 1
+  }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -814,43 +899,119 @@ internal class SelectionAwareEditText(
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val connection = super.onCreateInputConnection(outAttrs) ?: return null
-    return object : InputConnectionWrapper(connection, false) {
-      override fun deleteSurroundingText(
-        beforeLength: Int,
-        afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
+    val connectionId = ++activeInputConnectionId
+    return GuardedInputConnection(connection, connectionId)
+  }
+
+  private inner class GuardedInputConnection(
+    target: InputConnection,
+    private val connectionId: Int
+  ) : InputConnectionWrapper(target, false) {
+    private fun isStale(): Boolean = connectionId != activeInputConnectionId
+
+    override fun deleteSurroundingText(
+      beforeLength: Int,
+      afterLength: Int
+    ): Boolean {
+      if (isStale()) return false
+      return deleteAdjacentChip(beforeLength, afterLength) ||
         super.deleteSurroundingText(beforeLength, afterLength)
+    }
 
-      override fun deleteSurroundingTextInCodePoints(
-        beforeLength: Int,
-        afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
+    override fun deleteSurroundingTextInCodePoints(
+      beforeLength: Int,
+      afterLength: Int
+    ): Boolean {
+      if (isStale()) return false
+      return deleteAdjacentChip(beforeLength, afterLength) ||
         super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+    }
 
-      override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
-        commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      if (isStale()) return false
+      return super.setComposingText(text, newCursorPosition)
+    }
 
-      // InputConnectionWrapper sends this overload straight to its target, not through the
-      // two-argument commitText.
-      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-      override fun commitText(
-        text: CharSequence,
-        newCursorPosition: Int,
-        textAttribute: TextAttribute?
-      ): Boolean = commitUnlessPasted(text) {
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun setComposingText(
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      if (isStale()) return false
+      return super.setComposingText(text, newCursorPosition, textAttribute)
+    }
+
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+      if (isStale()) return false
+      return super.setComposingRegion(start, end)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun setComposingRegion(
+      start: Int,
+      end: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      if (isStale()) return false
+      return super.setComposingRegion(start, end, textAttribute)
+    }
+
+    override fun finishComposingText(): Boolean {
+      if (isStale()) return false
+      return super.finishComposingText()
+    }
+
+    override fun commitCorrection(correctionInfo: CorrectionInfo?): Boolean {
+      if (isStale()) return false
+      return super.commitCorrection(correctionInfo)
+    }
+
+    override fun commitCompletion(text: CompletionInfo?): Boolean {
+      if (isStale()) return false
+      return super.commitCompletion(text)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun replaceText(
+      start: Int,
+      end: Int,
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      if (isStale()) return false
+      return super.replaceText(start, end, text, newCursorPosition, textAttribute)
+    }
+
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      if (isStale()) return false
+      return commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
+    }
+
+    // InputConnectionWrapper sends this overload straight to its target, not through the
+    // two-argument commitText.
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun commitText(
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      if (isStale()) return false
+      return commitUnlessPasted(text) {
         super.commitText(text, newCursorPosition, textAttribute)
       }
-
-      private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
-        if (interceptKeyboardPaste(text)) {
-          // The keyboard now treats its composing text as replaced; a span left behind would
-          // let its next word overwrite text the paste did not remove.
-          finishComposingText()
-          true
-        } else {
-          commit()
-        }
     }
+
+    private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
+      if (interceptKeyboardPaste(text)) {
+        // The keyboard now treats its composing text as replaced; a span left behind would
+        // let its next word overwrite text the paste did not remove.
+        finishComposingText()
+        true
+      } else {
+        commit()
+      }
   }
 
   // IME clipboard inserts replace the composing range, just like native commitText.

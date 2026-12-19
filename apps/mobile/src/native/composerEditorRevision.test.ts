@@ -105,4 +105,9 @@ describe("acknowledgeComposerNativeEvent", () => {
     expect(acknowledgeComposerNativeEvent(76, 77)).toBe(77);
     expect(acknowledgeComposerNativeEvent(77, 77)).toBeNull();
   });
+
+  it("drops pre-reset native events and accepts events stamped with the active reset generation", () => {
+    expect(acknowledgeComposerNativeEvent(1, 2, 1, 0)).toBeNull();
+    expect(acknowledgeComposerNativeEvent(1, 2, 1, 1)).toBe(2);
+  });
 });
