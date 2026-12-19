@@ -710,9 +710,12 @@ describe("AcpAdapter", () => {
         retryable: true,
       } as const;
       const promptTexts: Array<string> = [];
+      let promptCount = 0;
       let checks = 0;
       const watchedChecks: Array<unknown> = [];
       const turnStarts: Array<unknown> = [];
+      const warning = (label: string) =>
+        `⚠ NOT_FOUND (code 404): Requested entity was not found. ${label}`;
       const acp = yield* openAcpHarness({
         flavor: {
           steersWithPrompt: () => true,
@@ -733,24 +736,71 @@ describe("AcpAdapter", () => {
             }),
         },
         runtime: {
-          onPrompt: (payload) =>
-            Effect.sync(() => {
-              promptTexts.push(promptText(payload));
-              return END_TURN;
-            }),
+          onPrompt: Effect.fn("resumableOutcome.onPrompt")(function* (payload, _options, ctrl) {
+            promptTexts.push(promptText(payload));
+            switch (++promptCount) {
+              case 1:
+                yield* ctrl.emitSessionUpdate(u.msg(warning("first"), "warning-1"));
+                break;
+              case 2:
+                yield* ctrl.emitSessionUpdate(u.msg("Recovered answer.", "answer-1"));
+                break;
+              case 3:
+                yield* ctrl.emitSessionUpdate(u.msg(warning("second"), "warning-2"));
+                break;
+              case 4:
+                yield* ctrl.emitSessionUpdate(u.msg(warning("third"), "warning-3"));
+                break;
+            }
+            return END_TURN;
+          }),
         },
       });
+      const latestAssistants = () => {
+        const byId = new Map<
+          string,
+          Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>
+        >();
+        for (const item of acp.items()) {
+          if (item.type === "assistant_message") byId.set(String(item.id), item);
+        }
+        return [...byId.values()];
+      };
       assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
       assert.deepEqual(promptTexts.slice(1), ["continue"]);
       assert.deepEqual(
         acp.items().flatMap((i) => (i.type === "error" && i.retry !== undefined ? [i.title] : [])),
         ["Provider retry", "Provider recovered"],
       );
+      const recoveredAssistants = latestAssistants();
+      const firstWarning = recoveredAssistants.find((item) => item.text.includes("first"));
+      assert.equal(firstWarning?.phase, "commentary");
+      assert.equal(firstWarning?.status, "completed");
+      assert.equal(
+        recoveredAssistants.find((item) => item.text === "Recovered answer.")?.phase,
+        undefined,
+      );
+      assert.isTrue(
+        acp
+          .eventsOf("message.updated")
+          .some((event) => event.message.text.includes("Requested entity was not found. first")),
+        "the raw warning stays in persisted message history",
+      );
       const t2 = yield* acp.thread.turn("turn 2");
       assert.equal(t2.terminal.status, "failed");
       assert.deepEqual(t2.terminal.failure, notFound);
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
+      const failedAssistants = latestAssistants();
+      assert.equal(
+        failedAssistants.find((item) => item.text.includes("second"))?.phase,
+        "commentary",
+      );
+      assert.equal(
+        failedAssistants.find((item) => item.text.includes("third"))?.phase,
+        undefined,
+        "the unrecovered failure's warning stays visible",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

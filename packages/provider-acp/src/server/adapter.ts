@@ -2018,6 +2018,7 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  commentary?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4562,7 +4563,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       completedAt: completed ? now : null,
                       updatedAt: now,
                       type: "assistant_message",
-                      ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
+                      ...(segment.commentary === true
+                        ? { phase: "commentary" as const }
+                        : segment.finalAnswer === true
+                          ? { phase: "final_answer" as const }
+                          : {}),
                       messageId,
                       text,
                       streaming: !completed,
@@ -4644,10 +4649,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
-          if (segment.finalAnswer === true) return;
+          if (segment.finalAnswer === true || segment.commentary === true) return;
           segment.finalAnswer = true;
           yield* textEmissionPermit.withPermit(
             writeTextSegment(context, "assistant", segment, true),
+          );
+        });
+
+        // A transient outcome failure's warning streams as the reply; fold it into the retry.
+        const markLastAssistantReplyCommentary = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+        ) {
+          const current = context.assistant.current;
+          if (current !== null && current.text.trim().length > 0) {
+            current.commentary = true;
+            yield* closeTextStream(context, "assistant");
+            return;
+          }
+          const closing = context.closingAssistantSegments.findLast(
+            (segment) => segment.text.trim().length > 0,
+          );
+          if (closing === undefined) return;
+          closing.commentary = true;
+          yield* textEmissionPermit.withPermit(
+            writeTextSegment(context, "assistant", closing, true),
           );
         });
 
@@ -4665,7 +4690,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           segment: ActiveTextSegment,
         ) {
           const hasText = segment.text.trim().length > 0;
-          if (hasText && context.assistant.current === segment) {
+          if (hasText && context.assistant.current === segment && segment.commentary !== true) {
             segment.finalAnswer = true;
           }
           yield* closeTextStreams(context);
@@ -4814,7 +4839,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+            if (segment.finalAnswer === true || segment.commentary === true) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
             if (
@@ -12673,6 +12698,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
+                    yield* markLastAssistantReplyCommentary(context);
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
