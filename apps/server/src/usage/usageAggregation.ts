@@ -55,29 +55,25 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
     const offsetMs = Date.UTC(year, month - 1, day, hour, minute, second) - timestampMs;
     return { year, month, day, offsetMs };
   };
-  // Fills every slot of the local day containing the slot. Labels are contiguous in time, so equal
-  // labels at both ends prove the whole guessed interval; a wrong guess only falls back to the slot check.
+  // Fills every slot of the local day containing the slot when the UTC offset is the same at the
+  // day's first second, the slot and its last second. Any offset change (DST, a rollback that
+  // re-enters the previous date) falls back to the exact slot check for that day.
+  let unverifiedDay = { start: 0, end: 0 };
   const fillLocalDay = (slot: number): string | undefined => {
     const slotStart = slot * slotMs;
+    if (unverifiedDay.start <= slotStart && slotStart < unverifiedDay.end) return undefined;
     const { year, month, day, offsetMs } = offsetAt(slotStart);
-    const startWall = Date.UTC(year, month - 1, day);
-    const endWall = Date.UTC(year, month - 1, day + 1);
-    let start = startWall - offsetMs;
-    let end = endWall - offsetMs;
-    for (let attempt = 0; ; attempt++) {
-      if (!(start >= -MAX_DATE_MS && end <= MAX_DATE_MS)) return undefined;
-      if (start <= slotStart && slotStart + slotMs <= end) {
-        const label = format.format(new Date(start));
-        if (label === format.format(new Date(end - 1))) {
-          for (let s = Math.ceil(start / slotMs); (s + 1) * slotMs <= end; s++) days.set(s, label);
-          return label;
-        }
-      }
-      if (attempt === 1) return undefined;
-      // A DST change inside the day moves one edge; re-read the offset at each edge once.
-      start = startWall - offsetAt(start).offsetMs;
-      end = endWall - offsetAt(end).offsetMs;
+    const start = Date.UTC(year, month - 1, day) - offsetMs;
+    const end = Date.UTC(year, month - 1, day + 1) - offsetMs;
+    if (!(start >= -MAX_DATE_MS && end <= MAX_DATE_MS && slotStart + slotMs <= end))
+      return undefined;
+    if (offsetAt(start).offsetMs !== offsetMs || offsetAt(end - 1000).offsetMs !== offsetMs) {
+      unverifiedDay = { start, end };
+      return undefined;
     }
+    const label = format.format(new Date(start));
+    for (let s = Math.ceil(start / slotMs); (s + 1) * slotMs <= end; s++) days.set(s, label);
+    return label;
   };
   return (timestampMs) => {
     if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {

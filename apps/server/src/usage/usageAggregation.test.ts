@@ -237,4 +237,12 @@ describe("makeUsageDayFormatter", () => {
       if (format) Object.defineProperty(proto, "format", format);
     }
   });
+
+  it("keeps exact labels when a clock rollback crosses back over midnight", () => {
+    // St. John's fell back from 00:01 to 23:01 on 2010-11-07, re-entering November 6.
+    const toDay = makeUsageDayFormatter("America/St_Johns");
+    expect(toDay(Date.parse("2010-11-07T02:35:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:00:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
+  });
 });
