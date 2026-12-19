@@ -26,6 +26,11 @@ const Config = Schema.Struct({
     Schema.Struct({
       organizationUuid: Schema.optional(Schema.String),
       accountUuid: Schema.optional(Schema.Unknown),
+      emailAddress: Schema.optional(Schema.Unknown),
+      organizationType: Schema.optional(Schema.Unknown),
+      organizationRateLimitTier: Schema.optional(Schema.Unknown),
+      userRateLimitTier: Schema.optional(Schema.Unknown),
+      planDisplayName: Schema.optional(Schema.Unknown),
     }),
   ),
 });
@@ -235,10 +240,7 @@ export const readClaudeOauthAccount = (accountConfigPath: string) =>
     Effect.orElseSucceed(() => undefined),
   );
 
-export const readClaudeOrganizationId = (accountConfigPath: string) =>
-  readClaudeOauthAccount(accountConfigPath).pipe(
-    Effect.map((account) => account?.organizationUuid?.trim() || undefined),
-  );
+export type ClaudeOauthAccount = NonNullable<typeof Config.Type.oauthAccount>;
 
 export const claudeAccountConfigPath = Effect.fn("claudeAccountConfigPath")(function* (
   configDir: string | undefined,
