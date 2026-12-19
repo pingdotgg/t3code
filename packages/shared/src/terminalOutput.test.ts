@@ -63,6 +63,15 @@ describe("appendTerminalOutput", () => {
     expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
   });
 
+  it("shifts the rest of the line left when the command deletes characters", () => {
+    expect(feed(["deploy: NOT READY\r\u001b[8C\u001b[4P"]).text).toBe("deploy: READY");
+    expect(feed(["abcdef\r\u001b[2C\u001b[2PX"]).text).toBe("abXf");
+    // Deletes between cursor moves apply together, each at the column the earlier ones left.
+    const edits = ["abcdefgh\r", "\u001b[P\u001b[C", "\u001b[P\u001b[C", "\u001b[2P", "\rX"];
+    expect(feed([edits.join("")]).text).toBe("Xdgh");
+    expect(feed(edits).text).toBe("Xdgh");
+  });
+
   it("inserts cells without overwriting the rest of command output", () => {
     expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
     expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");

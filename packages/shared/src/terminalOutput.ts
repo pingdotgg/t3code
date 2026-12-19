@@ -311,6 +311,81 @@ function eraseLine(line: Line, col: number, mode: number): Line {
   return mode === 2 ? [] : line;
 }
 
+/**
+ * Marks the cells that delete-character edits remove, given as `[col, count]` pairs in the order
+ * they arrived. Each edit counts columns on the line the earlier ones left, so a tree of live-cell
+ * counts maps its column back to an original cell without rebuilding the line per edit.
+ */
+function deletedCells(width: number, deletions: ReadonlyArray<number>): Uint8Array {
+  const deleted = new Uint8Array(width);
+  if (deletions.length === 2) return deleted.fill(1, deletions[0], deletions[0]! + deletions[1]!);
+  const live = new Int32Array(width + 1);
+  for (let node = 1; node <= width; node += 1) live[node] = node & -node;
+  let top = 1;
+  while (top * 2 <= width) top *= 2;
+  let remaining = width;
+  for (let edit = 0; edit < deletions.length; edit += 2) {
+    const col = deletions[edit]!;
+    for (let left = Math.min(deletions[edit + 1]!, remaining - col); left > 0; left -= 1) {
+      let cell = 0;
+      let before = col;
+      for (let step = top; step > 0; step >>= 1) {
+        const next = cell + step;
+        if (next <= width && live[next]! <= before) {
+          cell = next;
+          before -= live[next]!;
+        }
+      }
+      deleted[cell] = 1;
+      for (let node = cell + 1; node <= width; node += node & -node) live[node]! -= 1;
+      remaining -= 1;
+    }
+  }
+  return deleted;
+}
+
+/** Delete character: removes cells and closes the gaps, in one pass over the line. */
+function deleteCells(line: Line, deletions: ReadonlyArray<number>): Line {
+  const deleted = deletedCells(lineWidth(line), deletions);
+  const runs: Array<Run> = [];
+  let col = 0;
+  let width = 0;
+  // Marks go with their glyph; ones before any glyph have no cell to delete.
+  let baseKept = true;
+  for (const run of line) {
+    let text = "";
+    if (ASCII.test(run.text)) {
+      const cells = deleted.subarray(col, col + run.text.length);
+      for (let at = 0; at !== -1;) {
+        const gap = cells.indexOf(1, at);
+        text += run.text.slice(at, gap === -1 ? undefined : gap);
+        at = gap === -1 ? -1 : cells.indexOf(0, gap);
+      }
+      col += cells.length;
+      width += text.length;
+      baseKept = cells.at(-1) === 0;
+    } else {
+      for (const character of run.text) {
+        const cells = characterWidth(character);
+        if (cells === 0) {
+          if (baseKept) text += character;
+          continue;
+        }
+        let kept = 0;
+        for (let cell = col; cell < col + cells; cell += 1) kept += 1 - deleted[cell]!;
+        baseKept = kept === cells;
+        // As with an overwrite, losing one half of a wide glyph blanks the other.
+        text += baseKept ? character : " ".repeat(kept);
+        col += cells;
+        width += kept;
+      }
+    }
+    pushRun(runs, { pen: run.pen, text });
+  }
+  lineWidths.set(runs, width);
+  return runs;
+}
+
 function serializeLine(line: Line): string {
   let out = "";
   let current = "";
@@ -561,6 +636,12 @@ class Terminal {
   private readonly owned = new WeakSet<Line>();
   /** A run of an owned line and its starting column, where the last overwrite began. */
   private runHint: { line: Line; index: number; col: number } | null = null;
+  /**
+   * Delete-character edits not yet applied to a line, as `[col, count]` pairs. A status redraw
+   * sends many between cursor moves, and applying each alone would rebuild the line every time.
+   * Read a row's content through `line()`, which applies them.
+   */
+  private readonly deletions = new WeakMap<Line, Array<number>>();
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -572,11 +653,42 @@ class Terminal {
     this.saved = screen.saved;
   }
 
+  private line(row: number): Line {
+    const line = this.lines[row]!;
+    const deletions = this.deletions.get(line);
+    if (deletions === undefined) return line;
+    this.deletions.delete(line);
+    // A lone delete on a line this feed built costs what an overwrite there does.
+    if (
+      deletions.length === 2 &&
+      this.owned.has(line) &&
+      this.overwrite(line as Array<Run>, deletions[0]!, "", 0, deletions[1]!)
+    ) {
+      return line;
+    }
+    const runs = deleteCells(line, deletions);
+    this.owned.add(runs);
+    this.lines[row] = runs;
+    return runs;
+  }
+
   write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
-    const length = lineWidth(line);
     const width = textWidth(text);
-    if (this.col === length && this.owned.has(line)) {
+    const deleting = this.deletions.get(line);
+    // A delete and a write at the same column are one overwrite of the wider span.
+    const merged =
+      !insert &&
+      deleting?.length === 2 &&
+      deleting[0] === this.col &&
+      this.owned.has(line) &&
+      this.overwrite(line as Array<Run>, this.col, text, width, width + deleting[1]!);
+    if (merged) this.deletions.delete(line);
+    else line = this.line(this.row);
+    const length = lineWidth(line);
+    if (merged) {
+      // Already written.
+    } else if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
       pushRun(line as Array<Run>, { pen: this.pen, text });
       lineWidths.set(line, length + width);
@@ -585,7 +697,7 @@ class Terminal {
       insert ||
       this.col > length ||
       !this.owned.has(line) ||
-      !this.overwrite(line as Array<Run>, text, width)
+      !this.overwrite(line as Array<Run>, this.col, text, width)
     ) {
       line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
@@ -622,11 +734,19 @@ class Terminal {
   /**
    * Overwrites an owned line in place, replacing only the runs the text covers, so a redraw that
    * changes colour every cell stays linear. Matches `writeLine` run for run on merged lines.
+   * `span` is how many cells the text replaces: its own width, or more to delete the rest.
    */
-  private overwrite(runs: Array<Run>, text: string, width: number): boolean {
+  private overwrite(
+    runs: Array<Run>,
+    col: number,
+    text: string,
+    width: number,
+    span = width,
+  ): boolean {
     // A flatten can leave its plain run unmerged with the next; only `writeLine` re-merges that.
     if (runs.length > 1 && runs[0]!.pen === runs[1]!.pen) return false;
-    const col = this.col;
+    const length = lineWidth(runs);
+    span = Math.min(span, Math.max(width, length - col));
     let index = 0;
     let start = 0;
     if (this.runHint?.line === runs && this.runHint.col <= col) {
@@ -643,7 +763,7 @@ class Terminal {
     while (last < runs.length) {
       const next = runs[last]!.text;
       if (
-        end >= col + width &&
+        end >= col + span &&
         next !== "" &&
         characterWidth(String.fromCodePoint(next.codePointAt(0)!)) > 0
       )
@@ -657,7 +777,7 @@ class Terminal {
     const replacement: Array<Run> = index > 0 ? [runs[index - 1]!] : [];
     for (const run of sliceLine(covered, 0, col - start, true)) pushRun(replacement, run);
     pushRun(replacement, { pen: this.pen, text });
-    for (const run of sliceLine(covered, col + width - start, end - start, false)) {
+    for (const run of sliceLine(covered, col + span - start, end - start, false)) {
       pushRun(replacement, run);
     }
     if (last < runs.length) pushRun(replacement, runs[last]!);
@@ -670,19 +790,18 @@ class Terminal {
       (index > 0 ? runWidth(runs[index - 1]!) : 0) +
       (col - start) +
       width +
-      Math.max(0, end - col - width) +
+      Math.max(0, end - col - span) +
       (last < runs.length ? runWidth(runs[last]!) : 0);
     for (let i = 0; i < replacement.length; i += 1) {
       if (i !== longest) rest -= runWidth(replacement[i]!);
     }
-    runWidths.set(replacement[longest]!, rest);
+    if (replacement.length > 0) runWidths.set(replacement[longest]!, rest);
     let units = lineLength(runs);
     for (let i = from; i < to; i += 1) units -= runs[i]!.text.length;
     for (const run of replacement) units += run.text.length;
-    const length = lineWidth(runs);
     this.runHint = { line: runs, index: from, col: index > 0 ? start - runWidth(runs[from]!) : 0 };
     runs.splice(from, to - from, ...replacement);
-    lineWidths.set(runs, Math.max(length, col + width));
+    lineWidths.set(runs, Math.max(length, col + span) - span + width);
     lineLengths.set(runs, units);
     return true;
   }
@@ -695,7 +814,8 @@ class Terminal {
   }
 
   scrollOut(): number {
-    const line = this.lines.shift()!;
+    const line = this.line(0);
+    this.lines.shift();
     this.settle(serializeLine(line));
     this.row -= 1;
     if (this.saved !== null) this.saved = { ...this.saved, row: Math.max(0, this.saved.row - 1) };
@@ -739,7 +859,7 @@ class Terminal {
     const count = Math.max(1, numbers[0] || 1);
     switch (final) {
       case "@":
-        if (this.col < lineWidth(this.lines[this.row]!))
+        if (this.col < lineWidth(this.line(this.row)))
           this.write(" ".repeat(Math.min(count, this.maxChars)), true);
         return;
       case "A":
@@ -780,7 +900,7 @@ class Terminal {
         // REP repeats the cell left of the cursor (two columns for a wide glyph). A cell may hold many
         // combining marks, so the copies are capped at about maxChars UTF-16 units, like ICH.
         const cell = (start: number) =>
-          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+          sliceLine(this.line(this.row), Math.max(0, start), this.col)
             .map((run) => run.text)
             .join("");
         const wide = cell(this.col - 2);
@@ -789,15 +909,22 @@ class Terminal {
         if (character !== "") this.write(character.repeat(copies));
         return;
       }
-      case "X": {
+      case "P": {
         const line = this.lines[this.row]!;
+        const waiting = this.deletions.get(line);
+        if (waiting !== undefined) waiting.push(this.col, count);
+        else if (this.col < lineWidth(line)) this.deletions.set(line, [this.col, count]);
+        return;
+      }
+      case "X": {
+        const line = this.line(this.row);
         const width = Math.min(count, lineWidth(line) - this.col);
         if (width > 0)
           this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
       case "K":
-        this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
+        this.lines[this.row] = eraseLine(this.line(this.row), this.col, numbers[0] ?? 0);
         return;
       case "M": {
         // Rows below move up and blank rows refill the bottom, keeping the window's height.
@@ -809,11 +936,11 @@ class Terminal {
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 0);
+          this.lines[this.row] = eraseLine(this.line(this.row), this.col, 0);
           this.lines.length = this.row + 1;
         } else if (mode === 1) {
           for (let row = 0; row < this.row; row += 1) this.lines[row] = [];
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 1);
+          this.lines[this.row] = eraseLine(this.line(this.row), this.col, 1);
         } else if (mode === 3) {
           if (this.settledHead !== "" || this.settledTail !== "") this.dropped = true;
           this.settledHead = "";
@@ -837,7 +964,7 @@ class Terminal {
         }
         // Blanks below the cursor need not materialize. Neither scroll moves the cursor or
         // appends the displaced rows to scrollback.
-        while (this.lines.length > this.row + 1 && this.lines.at(-1)!.length === 0)
+        while (this.lines.length > this.row + 1 && this.line(this.lines.length - 1).length === 0)
           this.lines.pop();
         this.moveTo(this.row, this.col);
         return;
@@ -885,7 +1012,8 @@ class Terminal {
         // At the top edge, reverse index scrolls the live rows down and keeps the cursor; the
         // bottom row falls off when the window is full or it is blank, so the height holds.
         this.lines.unshift([]);
-        if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
+        if (this.lines.length > LIVE_LINES || this.line(this.lines.length - 1).length === 0)
+          this.lines.pop();
       }
     } else if (sequence === `${ESC}E`) {
       this.newline();
@@ -927,6 +1055,12 @@ class Terminal {
 
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    const pending = this.parse(input);
+    for (let row = 0; row < this.lines.length; row += 1) this.line(row);
+    return pending;
+  }
+
+  private parse(input: string): string {
     if (
       this.pen === "" &&
       this.saved === null &&
