@@ -355,7 +355,12 @@ function ManagedCodexSetup({
           return;
         }
         receivingCallback.current = authorizationUrl;
-        const callbackUrl = await receive(authorizationUrl);
+        const listening = receive(authorizationUrl);
+        // A listener that closed without the redirect catches nothing, so the next attempt starts one.
+        void listening.catch(() => {
+          if (receivingCallback.current === authorizationUrl) receivingCallback.current = null;
+        });
+        const callbackUrl = await listening;
         if (receivingCallback.current !== authorizationUrl) return;
         receivingCallback.current = null;
         await run(() =>
