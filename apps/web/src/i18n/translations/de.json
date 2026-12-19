@@ -23237,6 +23237,44 @@
     " ",
     "served from prompt cache"
   ],
+  "a815fda3eecea7c8": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "Subagenten im ganzen Jahr gestartet · bis zu",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        "×"
+      ]
+    },
+    " ",
+    "aus einem einzigen Prompt."
+  ],
+  "be19cff6f01c5a83": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "Subagenten im ganzen Jahr gestartet."
+  ],
   "675a93222d6d5596": [
     {
       "t": "b",
@@ -23260,37 +23298,6 @@
     " ",
     "subagents in parallel."
   ],
-  "fd677f8560e96966": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " threads"
-      ]
-    },
-    " ",
-    "·",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        {
-          "i": 4,
-          "v": "v"
-        },
-        " subagents"
-      ]
-    },
-    " ",
-    "running in parallel"
-  ],
-  "57501fa823a1a366": "Subagents spawned all year",
-  "340e830efd4af47a": "Most from a single prompt",
   "b1a10c2f5d147cbc": [
     "of agent work in ",
     {
@@ -23357,6 +23364,7 @@
     "of a day"
   ],
   "0bace9dccb575fd0": "Median prompt time",
+  "2b651b96a6a64c2c": "Dein meistgenutztes Modell.",
   "e0da46cce788c287": [
     "You passed work across providers",
     " ",

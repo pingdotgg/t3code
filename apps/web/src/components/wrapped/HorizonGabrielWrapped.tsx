@@ -1123,18 +1123,20 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const groups = buildFleetGroups(peakThreads, peakSubagents, 6);
   const rule = portrait ? 4 : 5;
   const hasCrewMeta = model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2;
-  const crewStatNum = clamp(28, Math.min(w * 0.044, vp.h * 0.078), 68);
-  const crewLabelSize = clamp(11.5, w * 0.0098, 14.5);
   const fleetHero = portrait ? hero : Math.round(hero * 0.88);
+  const hasSecondaryLine = hasCrewMeta || peakSubagents > 0;
   const copyBottom =
-    top + fleetHero + statement * (portrait ? 2.1 : 1.15) + (peakSubagents > 0 ? 30 : 10);
-  const lanesTop = Math.round(copyBottom + (portrait ? 48 : 42));
-  const lanesBottom = hy - 22;
+    top +
+    fleetHero +
+    statement * (portrait ? 2.2 : 1.4) +
+    (hasSecondaryLine ? (portrait ? 40 : 42) : 12);
+  const lanesTop = Math.round(copyBottom + (portrait ? 56 : 58));
+  const lanesBottom = hy - 24;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
   const totalSlots = Math.max(4, groups.reduce((acc, c) => acc + c + 1, 0) + groups.length);
   const pitch = (lanesBottom - lanesTop) / totalSlots;
-  const scanTop = lanesTop - 14;
+  const scanTop = lanesTop - 18;
   const peakAxis = derivePeakAxis(model, px, w, copy);
   const visibleAxis = peakAxis.ticks.filter(([x, , peak], idx) => {
     if (peak) return true;
@@ -1148,126 +1150,57 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   return (
     <>
       <div className="hz-copy">
-        {portrait ? (
-          <>
-            <div className="hz-hero" style={inkInset(String(peakAgents))}>
-              <Mask ms={140}>
-                <Count to={peakAgents} ms={200} dur={800} />
-              </Mask>
-            </div>
-            <p className="hz-statement hz-fade" style={{ marginTop: 4, ...d(300) }}>
-              <b>{agentsLine}</b>
-              {peakSubagents > 0 ? (
-                <>
-                  <br />
-                  <span style={{ opacity: 0.85, fontSize: "0.78em" }}>
-                    <T>
-                      <b>
-                        <Var>{peakThreads}</Var>
-                      </b>{" "}
-                      threads ·{" "}
-                      <b style={{ color: SKY }}>
-                        <Var>{peakSubagents}</Var>
-                      </b>{" "}
-                      subagents in parallel.
-                    </T>
-                  </span>
-                </>
-              ) : null}
-            </p>
-          </>
-        ) : (
-          <>
-            <div
-              className="hz-hero"
-              style={{ fontSize: fleetHero, ...inkInset(String(peakAgents)) }}
-            >
-              <Mask ms={140}>
-                <Count to={peakAgents} ms={200} dur={800} />
-              </Mask>
-            </div>
-            <p className="hz-statement hz-fade" style={{ marginTop: 6, ...d(340) }}>
-              <b>{agentsLine}</b>
-            </p>
-            {peakSubagents > 0 ? (
-              <div
-                className="hz-mono hz-fade"
-                style={{
-                  marginTop: 6,
-                  fontSize: crewLabelSize,
-                  color: "rgba(255,255,255,0.82)",
-                  ...d(440),
-                }}
-              >
-                <T>
-                  <b style={{ color: "#FFFFFF" }}>
-                    <Var>{peakThreads}</Var> threads
-                  </b>{" "}
-                  ·{" "}
-                  <b style={{ color: SKY }}>
-                    <Var>{peakSubagents}</Var> subagents
-                  </b>{" "}
-                  running in parallel
-                </T>
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
-
-      {!portrait && hasCrewMeta ? (
         <div
-          className="hz-abs hz-fade"
-          style={{
-            right: m,
-            top: top + Math.round(fleetHero * 0.22),
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-end",
-            gap: "clamp(16px, 2.4cqh, 28px)",
-            textAlign: "right",
-            ...d(520),
-          }}
+          className="hz-hero"
+          style={{ ...(portrait ? {} : { fontSize: fleetHero }), ...inkInset(String(peakAgents)) }}
         >
-          {model.subagentsSpawned > 0 ? (
-            <div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: crewStatNum,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                }}
-              >
-                {model.subagentsSpawned.toLocaleString("en-US")}
-              </div>
-              <div className="hz-mono" style={{ marginTop: 6, fontSize: crewLabelSize }}>
-                <T>Subagents spawned all year</T>
-              </div>
-            </div>
-          ) : null}
-          {model.maxSubagentFanOut >= 2 ? (
-            <div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: crewStatNum,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                  color: SKY,
-                }}
-              >
-                {model.maxSubagentFanOut}×
-              </div>
-              <div className="hz-mono" style={{ marginTop: 6, fontSize: crewLabelSize }}>
-                <T>Most from a single prompt</T>
-              </div>
-            </div>
-          ) : null}
+          <Mask ms={140}>
+            <Count to={peakAgents} ms={200} dur={800} />
+          </Mask>
         </div>
-      ) : null}
+        <p className="hz-statement hz-fade" style={{ marginTop: portrait ? 4 : 8, ...d(300) }}>
+          <b>{agentsLine}</b>
+          {model.subagentsSpawned > 0 && model.maxSubagentFanOut >= 2 ? (
+            <>
+              <br />
+              <T>
+                <b>
+                  <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                subagents spawned all year · up to{" "}
+                <b style={{ color: SKY }}>
+                  <Var>{model.maxSubagentFanOut}</Var>×
+                </b>{" "}
+                from a single prompt.
+              </T>
+            </>
+          ) : model.subagentsSpawned > 0 ? (
+            <>
+              <br />
+              <T>
+                <b>
+                  <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                subagents spawned all year.
+              </T>
+            </>
+          ) : peakSubagents > 0 ? (
+            <>
+              <br />
+              <T>
+                <b>
+                  <Var>{peakThreads}</Var>
+                </b>{" "}
+                threads ·{" "}
+                <b style={{ color: SKY }}>
+                  <Var>{peakSubagents}</Var>
+                </b>{" "}
+                subagents in parallel.
+              </T>
+            </>
+          ) : null}
+        </p>
+      </div>
 
       <svg
         className="hz-abs"
@@ -1375,7 +1308,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
         className="hz-abs hz-fade"
         style={{
           left: clamp(m, px - pillW / 2, w - m - pillW),
-          top: scanTop - 32,
+          top: scanTop - 42,
           width: pillW,
           display: "flex",
           justifyContent: "center",
@@ -2153,17 +2086,23 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
                 </Mask>
               </div>
             </div>
-            {conduit && handoffs > 0 ? (
-              <p className="hz-statement hz-gap hz-fade" style={d(360)}>
-                <T>
-                  You passed work across providers{" "}
-                  <b>
-                    <Var>{handoffs.toLocaleString("en-US")}</Var> times
-                  </b>{" "}
-                  (<Var>{conduit.label}</Var>).
-                </T>
-              </p>
-            ) : null}
+            <p className="hz-statement hz-gap hz-fade" style={d(340)}>
+              <b>
+                <T>Your most used model.</T>
+              </b>
+              {conduit && handoffs > 0 ? (
+                <>
+                  {" "}
+                  <T>
+                    You passed work across providers{" "}
+                    <b>
+                      <Var>{handoffs.toLocaleString("en-US")}</Var> times
+                    </b>{" "}
+                    (<Var>{conduit.label}</Var>).
+                  </T>
+                </>
+              ) : null}
+            </p>
           </>
         ) : (
           <div>
