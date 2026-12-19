@@ -143,6 +143,14 @@ describe("thread links", () => {
     expect(relabelThreadLinks(nested.join("\n"), local, () => "New")).toBe(
       [...nested.slice(0, 3), "> > [New](t3-thread://v2/local/t1)"].join("\n"),
     );
+    // The list item's end closes its fence; inside an HTML block a fence-like line is not a fence.
+    for (const listed of [
+      "- ```text\n  <t3-thread://v2/local/demo>\n\nafter <t3-thread://v2/local/prose>",
+      "- item\n<div>\n```\n<t3-thread://v2/local/prose>",
+      "- item\n\n```\n<t3-thread://v2/local/demo>\n- item\n```\n<t3-thread://v2/local/prose>",
+    ]) {
+      expect(threadLinkRefs(listed, local)).toEqual([ref("local", "prose")]);
+    }
     const deepNested = "> > > > > ```\n> > > > > <t3-thread://v2/local/t1> ```";
     expect(relabelThreadLinks(deepNested, local, () => "New")).toBe(deepNested);
     const labels: Array<string | undefined> = [];

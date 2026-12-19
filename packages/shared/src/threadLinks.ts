@@ -436,6 +436,10 @@ let markdownParser: ReturnType<typeof createMarkdownParser> | undefined;
 let commonMarkParser: ReturnType<typeof createCommonMarkParser> | undefined;
 const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
+// A fence opened at column 0 belongs to the document, so no list item can end it early.
+const NESTED_FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]+(?:`{3}|~{3})/m;
+// A line that may open an HTML block, where a fence-like line is not a fence. Autolinks never match.
+const HTML_BLOCK_LIKE_LINE = /^[ \t>*+\-\d.)]*<(?:[!?/]|[A-Za-z][A-Za-z0-9-]*(?:[ \t/>]|\r?$))/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
 
 function mayHaveComplexLabel(markdown: string) {
@@ -517,7 +521,9 @@ function parsedLinkSource(markdown: string) {
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
-    (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
+    (LIST_ITEM_LINE.test(markdown) &&
+      (NESTED_FENCE_LIKE_LINE.test(markdown) ||
+        (FENCE_LIKE_LINE.test(markdown) && HTML_BLOCK_LIKE_LINE.test(markdown))));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
