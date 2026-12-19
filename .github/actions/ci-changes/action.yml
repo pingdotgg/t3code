@@ -9,6 +9,8 @@ outputs:
     value: ${{ steps.detect.outputs.test }}
   test_packages:
     value: ${{ steps.detect.outputs.test_packages }}
+  test_desktop:
+    value: ${{ steps.detect.outputs.test_desktop }}
   test_web:
     value: ${{ steps.detect.outputs.test_web }}
   test_server:

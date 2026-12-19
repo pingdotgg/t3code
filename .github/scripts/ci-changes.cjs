@@ -196,6 +196,7 @@ function decide(files, packages, full) {
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
+      test_desktop: has("@t3tools/desktop"),
       test_web: has("@t3tools/web"),
       test_server: has("t3"),
       rust: everything || rust,
