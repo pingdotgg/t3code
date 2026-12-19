@@ -124,6 +124,15 @@ describe("appendTerminalOutput", () => {
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
+  it("scrolls command output without moving the cursor on a redraw", () => {
+    const rows = "compile: FAIL\nunit: PASS\nlint: PASS\u001b[2;1H";
+    const down = feed([rows, "\u001b[", "T"]);
+    expect(feed([rows, "\u001b[0S"]).text).toBe("unit: PASS\nlint: PASS");
+    expect(feed([terminalOutputResumeText(down), "all: PASS\u001b[K"]).text).toBe(
+      "\nall: PASS\nunit: PASS\nlint: PASS",
+    );
+  });
+
   it("reverse-index at the top scrolls output down without moving the cursor column", () => {
     const lines = "first line\r\nsecond line";
     const start = `${lines}\u001b[1;3H`;
@@ -250,6 +259,18 @@ describe("appendTerminalOutput under adversarial output", () => {
     const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
     expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
     expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
+  });
+
+  it("moves forward one tab stop per forward tab count, as saved output does", () => {
+    // `tput -T ansi ht` writes CSI I instead of a literal tab.
+    expect(feed(["lint:   FAIL\r\u001b[", "IPASS"]).text).toBe("lint:   PASS");
+    for (const [line, expected] of [
+      ["0123456789abcdefghij\r\u001b[2IX", "0123456789abcdefXhij"],
+      ["12345678\u009bIX", "12345678        X"],
+    ] as const) {
+      expect(feed([line]).text).toBe(expected);
+      expect(terminalOutputReplayLineEdits(line)).toBe(expected);
+    }
   });
 });
 

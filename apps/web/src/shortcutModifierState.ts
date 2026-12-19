@@ -35,6 +35,14 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
 
   const updateState = (next: ShortcutModifierState) => {
     if (areShortcutModifierStatesEqual(state, next)) return;
+    if (ignoreEditable && next.shiftKey !== state.shiftKey) {
+      if (next.shiftKey) {
+        window.addEventListener("pointermove", onPointer, true);
+        window.addEventListener("pointerdown", onPointer, true);
+      } else {
+        stopTrackingPointer();
+      }
+    }
     state = next;
     for (const listener of listeners) listener();
   };
@@ -42,6 +50,14 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
   const onResetEvent = () => {
     heldModifierCodes.clear();
     updateState(EMPTY_SHORTCUT_MODIFIER_STATE);
+  };
+  // A missed Shift release can leave immediate PR actions visible until the next key.
+  const onPointer = (event: PointerEvent) => {
+    if (!event.shiftKey) syncModifiers(event, null);
+  };
+  const stopTrackingPointer = () => {
+    window.removeEventListener("pointermove", onPointer, true);
+    window.removeEventListener("pointerdown", onPointer, true);
   };
   const onKeyboardEvent = (event: KeyboardEvent) => {
     const modifier = normalizeModifierKey(event.key);
@@ -53,7 +69,12 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
       if (event.type === "keydown") heldModifierCodes.set(code, modifier);
       else heldModifierCodes.delete(code);
     }
-
+    syncModifiers(event, modifier);
+  };
+  const syncModifiers = (
+    event: KeyboardEvent | PointerEvent,
+    modifier: keyof ShortcutModifierState | null,
+  ) => {
     // Releasing one Shift can report both up. Trust the physical keys for the
     // modifier that changed, and use other flags only to clear missed releases.
     const next = { ...EMPTY_SHORTCUT_MODIFIER_STATE };
@@ -78,6 +99,7 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
       window.removeEventListener("keyup", onKeyboardEvent, true);
       window.removeEventListener("paste", onResetEvent, true);
       window.removeEventListener("blur", onResetEvent);
+      stopTrackingPointer();
       heldModifierCodes.clear();
       state = EMPTY_SHORTCUT_MODIFIER_STATE;
     };
