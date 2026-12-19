@@ -533,6 +533,26 @@ describe("pull request detail decoding", () => {
     expect(detail.checksState).toBe("pending");
   });
 
+  it("waits for a stale check until a later run passes", () => {
+    const lint = check({ name: "lint", conclusion: "SUCCESS" });
+    const build = { name: "build", isRequired: true };
+    const stale = check({ ...build, conclusion: "STALE", completedAt: "2026-10-15T10:00:00Z" });
+    const success = check({ ...build, conclusion: "SUCCESS", completedAt: "2026-10-16T10:00:00Z" });
+
+    const expired = detailOf([lint, stale]);
+    expect(expired.checks.map((check) => [check.name, check.status])).toEqual([
+      ["lint", "success"],
+      ["build", "pending"],
+    ]);
+    expect(expired.checksState).toBe("pending");
+    for (const checks of [
+      [stale, success],
+      [success, stale],
+    ]) {
+      expect(detailOf(checks).checksState).toBe("passing");
+    }
+  });
+
   it("keeps a check pending while another run of it on the same commit is still going", () => {
     const finished = {
       name: "check",

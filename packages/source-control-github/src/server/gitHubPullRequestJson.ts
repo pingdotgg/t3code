@@ -658,6 +658,7 @@ function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
       return "cancelled";
     case "SKIPPED":
       return "skipped";
+    case "STALE":
     case "PENDING":
     case "EXPECTED":
       return "pending";
@@ -726,8 +727,9 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),
+        // A stale run is pending for the gate, but finished for ordering against a retry.
         at:
-          status === "pending"
+          status === "pending" && check.status?.trim().toUpperCase() !== "COMPLETED"
             ? STILL_RUNNING
             : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
       },
