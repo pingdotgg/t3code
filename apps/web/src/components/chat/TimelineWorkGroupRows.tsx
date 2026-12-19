@@ -4,7 +4,13 @@ import {
   toolGroupSummaryIconName,
   workEntryIconName,
 } from "@t3tools/client-runtime/work-log/entry-icon";
-import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
+import {
+  WorkLogBranch,
+  WorkLogBranchStem,
+  WorkLogButton,
+  WorkLogList,
+  WorkLogRow,
+} from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
@@ -286,10 +292,20 @@ function ExpandedWorkGroupEntries({
     return observeResize(content ? [element, content] : element, updateLayout);
   }, [updateScrollFades]);
 
-  const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
-    <div className="min-h-7">
-      <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
-    </div>
+  const renderEntry = ({
+    item,
+    index,
+    data,
+  }: {
+    item: TimelineWorkEntry;
+    index: number;
+    data: readonly TimelineWorkEntry[];
+  }) => (
+    <WorkLogBranch last={index === data.length - 1}>
+      <div className="min-h-7">
+        <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
+      </div>
+    </WorkLogBranch>
   );
 
   const updateExpandedContentHeight = () => {
@@ -314,7 +330,8 @@ function ExpandedWorkGroupEntries({
         <LegendList
           ref={listRef}
           data={entries}
-          extraData={workspaceRoot}
+          // An append changes which row is last; without this the old last row keeps its ╰.
+          extraData={`${workspaceRoot ?? ""}:${entries.length}`}
           keyExtractor={workEntryKey}
           renderItem={renderEntry}
           estimatedItemSize={groupedWorkEntryHeight}
@@ -539,11 +556,12 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="group/live-work relative flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
       {activity}
+      {row.expanded === true ? <WorkLogBranchStem /> : null}
     </button>
   );
 }
@@ -702,7 +720,7 @@ export function LiveWorkEntryTimelineRow({
     <button
       type="button"
       className={cn(
-        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        "group/live-work relative flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
       )}
       aria-label={
@@ -770,6 +788,7 @@ export function LiveWorkEntryTimelineRow({
         failed={failed}
         active={row.active}
       />
+      {row.expanded ? <WorkLogBranchStem /> : null}
     </button>
   );
 }
@@ -807,22 +826,28 @@ function WorkGroupHeader(props: {
 }) {
   const gt = useGT();
   return (
-    <WorkLogButton
-      aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
-      aria-expanded={props.expanded}
-      onClick={props.onToggle}
-      icon={
-        <ToolActivityIconView
-          icon={props.toolIcon}
-          fallbackName={props.iconName}
-          className="size-4 shrink-0 stroke-2 text-icon-muted"
-          muted
-        />
-      }
-      label={<span className="block truncate">{props.label}</span>}
-      trailing={
-        <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
-      }
-    />
+    <div className="relative">
+      <WorkLogButton
+        aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
+        aria-expanded={props.expanded}
+        onClick={props.onToggle}
+        icon={
+          <ToolActivityIconView
+            icon={props.toolIcon}
+            fallbackName={props.iconName}
+            className="size-4 shrink-0 stroke-2 text-icon-muted"
+            muted
+          />
+        }
+        label={<span className="block truncate">{props.label}</span>}
+        trailing={
+          <TimelineRowTimestamp
+            createdAt={props.createdAt}
+            timestampFormat={props.timestampFormat}
+          />
+        }
+      />
+      {props.expanded ? <WorkLogBranchStem /> : null}
+    </div>
   );
 }
