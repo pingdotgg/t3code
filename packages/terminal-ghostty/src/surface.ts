@@ -239,6 +239,23 @@ function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
   return line;
 }
 
+/** Text of the logical line under the cursor, joining soft-wrapped rows. */
+function accessibleCursorLine(snapshot: GhosttySnapshot): string {
+  const rows = snapshot.rowData;
+  if (snapshot.cursorY < 0 || snapshot.cursorY >= rows.length) return "";
+  let start = snapshot.cursorY;
+  while (start > 0 && rows[start - 1]!.wrapsToNext) start -= 1;
+  let end = snapshot.cursorY;
+  while (end < rows.length - 1 && rows[end]!.wrapsToNext) end += 1;
+  return rows
+    .slice(start, end + 1)
+    .map(accessibleRowText)
+    .join("")
+    .trim();
+}
+
+let accessibleLineIds = 0;
+
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
   const text = row.cells.map(terminalCellText).join("");
   return trimRight ? text.trimEnd() : text;
@@ -658,6 +675,7 @@ export class GhosttyTerminalSurface {
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
   private compositionInputToSuppress: string | null = null;
+  private announceLineChange = false;
   private compositionSuppressionTimer: number | null = null;
   private cursorOn = true;
   private renderedCursorY: number | null = null;
@@ -749,6 +767,8 @@ export class GhosttyTerminalSurface {
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
     private readonly accessibleOutput: HTMLPreElement,
+    private readonly accessibleLine: HTMLSpanElement,
+    private readonly lineAnnouncement: HTMLSpanElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -823,7 +843,23 @@ export class GhosttyTerminalSurface {
     // Keep output available in browse mode without announcing every streaming write.
     const accessibleOutput = document.createElement("pre");
     accessibleOutput.className = "sr-only";
-    mount.replaceChildren(canvas, accessibleOutput, input, scrollbar);
+    // The textarea is emptied after every keystroke, so it describes itself with the
+    // line under the cursor and announces lines recalled by Up/Down (shell history).
+    const accessibleLine = document.createElement("span");
+    accessibleLine.className = "sr-only";
+    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
+    input.setAttribute("aria-describedby", accessibleLine.id);
+    const lineAnnouncement = document.createElement("span");
+    lineAnnouncement.className = "sr-only";
+    lineAnnouncement.setAttribute("aria-live", "polite");
+    mount.replaceChildren(
+      canvas,
+      accessibleOutput,
+      accessibleLine,
+      lineAnnouncement,
+      input,
+      scrollbar,
+    );
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -863,6 +899,8 @@ export class GhosttyTerminalSurface {
         canvas,
         input,
         accessibleOutput,
+        accessibleLine,
+        lineAnnouncement,
         scrollbar,
         scrollbarThumb,
         context,
@@ -1317,6 +1355,8 @@ export class GhosttyTerminalSurface {
     ) {
       this.canvas.remove();
       this.accessibleOutput.remove();
+      this.accessibleLine.remove();
+      this.lineAnnouncement.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1465,6 +1505,9 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
+    // Typed text is echoed by the screen reader itself; a recalled line is not.
+    this.announceLineChange = event.key === "ArrowUp" || event.key === "ArrowDown";
+    if (this.announceLineChange) this.lineAnnouncement.textContent = "";
     this.options.onData(data);
   };
 
@@ -2404,6 +2447,14 @@ export class GhosttyTerminalSurface {
     this.snapshot = this.core.snapshot();
     const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
     if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
+    const line = accessibleCursorLine(this.snapshot);
+    if (this.accessibleLine.textContent !== line) {
+      if (this.announceLineChange) {
+        this.announceLineChange = false;
+        this.lineAnnouncement.textContent = line;
+      }
+      this.accessibleLine.textContent = line;
+    }
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;

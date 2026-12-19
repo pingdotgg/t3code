@@ -306,6 +306,29 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(output?.textContent).toBe(wrapped);
   });
 
+  it("describes the input with the cursor line and announces lines recalled by Up/Down", async () => {
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const [, line, announcement] = harness.mount.children.filter(
+      (child) => child.className === "sr-only",
+    );
+    surface.write("out\r\n$ echo typing-now");
+    harness.flushFrame();
+    expect(line?.textContent).toBe("$ echo typing-now");
+    expect(announcement?.textContent).toBe("");
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\r\x1b[K$ echo second");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("$ echo second");
+
+    key(surface, "x", "KeyX");
+    surface.write("x");
+    harness.flushFrame();
+    expect(line?.textContent).toBe("$ echo secondx");
+    expect(announcement?.textContent).toBe("$ echo second");
+  });
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
