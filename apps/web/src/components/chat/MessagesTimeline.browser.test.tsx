@@ -2778,6 +2778,35 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
   });
 });
 
+it("lets the browser scroll the timeline for a wheel over the minimap", async () => {
+  setup();
+  const props = baseProps();
+  const entries = Array.from({ length: 16 }, (_, index) => [
+    message(`Question ${index}`, {}, `user-${index}`),
+    message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+  ]).flat();
+  await using screen = await renderTimeline(entries, props);
+  const viewport = props.listRef.current!.getScrollableNode()!;
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+  const start = viewport.scrollTop;
+  const reached: WheelEvent[] = [];
+  const record = (event: WheelEvent) => reached.push(event);
+  viewport.addEventListener("wheel", record);
+  using _listener = { [Symbol.dispose]: () => viewport.removeEventListener("wheel", record) };
+
+  await userEvent.wheel(screen.button(/^Jump to message/), { delta: { y: -100 } });
+
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start));
+  expect(
+    reached.map((event) => [
+      event.isTrusted,
+      event.target instanceof Element &&
+        event.target.closest('[data-testid="timeline-minimap"]') !== null,
+      event.defaultPrevented,
+    ]),
+  ).toEqual([[true, true, false]]);
+});
+
 it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
   const onSelect = vi.fn();
   const items = Array.from({ length: 4 }, (_, index) => ({
@@ -2791,7 +2820,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     setAtEnd(atEnd: boolean): void;
     step(direction: "previous" | "next"): boolean;
   }>();
-  await using screen = await render(
+  await using _screen = await render(
     <div style={{ position: "relative", height: "240px", width: "200px" }}>
       <TimelineMinimap
         ref={ref}
@@ -2799,13 +2828,13 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         hitStrip={{ left: 0, width: 24 }}
         items={items}
         stripMap={new Map()}
-        onWheel={() => {}}
+        scrollNode={document.body}
         onSelect={onSelect}
       />
     </div>,
     { router: false },
   );
-  const button = screen.container.querySelector<HTMLButtonElement>(
+  const button = document.querySelector<HTMLButtonElement>(
     'button[aria-label^="Jump to message"]',
   )!;
   await act(() => ref.current?.setCurrentIndex(2));
@@ -2844,7 +2873,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               hitStrip={{ left: 0, width: 24 }}
               items={items}
               stripMap={new Map()}
-              onWheel={vi.fn()}
+              scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />
           </div>

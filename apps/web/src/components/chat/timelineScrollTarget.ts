@@ -1,4 +1,4 @@
-export function isHorizontalWheel(
+function isHorizontalWheel(
   deltaY: number,
   wheel?: Pick<WheelEvent, "deltaX" | "shiftKey">,
 ): boolean {
