@@ -56,6 +56,7 @@ class PageKey extends Data.Class<{
   readonly page: number;
   readonly ownIssues: boolean;
   readonly ownPullRequests: boolean;
+  readonly mentionTeams: string;
 }> {}
 class CredentialKey extends Data.Class<{
   readonly accountId: string;
@@ -396,8 +397,14 @@ const make = Effect.gen(function* () {
       page,
       ownIssues,
       ownPullRequests,
+      mentionTeams,
     }: PageKey) {
-      const input = { page, ownIssues, ownPullRequests };
+      const input = {
+        page,
+        ownIssues,
+        ownPullRequests,
+        ...(mentionTeams && { mentionTeams: mentionTeams.split(",") }),
+      };
       const updates = yield* PubSub.subscribe(wake);
       let current: InboxListResult | undefined;
       let due = 0;
@@ -468,6 +475,7 @@ const make = Effect.gen(function* () {
               page: input.page ?? 1,
               ownIssues: input.ownIssues,
               ownPullRequests: input.ownPullRequests,
+              mentionTeams: [...new Set(input.mentionTeams ?? [])].sort().join(","),
             }),
           );
         }),

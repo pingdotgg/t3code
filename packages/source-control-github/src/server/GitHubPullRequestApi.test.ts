@@ -785,6 +785,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
     ...description,
     baseRefOid: "abc111",
     headRefOid: "abc123",
+    reviewRequests: { nodes: [] },
     pullActivity: { pageInfo: firstPage, nodes: [] },
   };
   const inboxThread = (number: number, type: string) => ({
@@ -1131,6 +1132,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
         if (call.operation === "getRoutingIdentity")
           return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
         const path = call.kind === "rest" ? call.path : "";
+        if (path.startsWith("user/teams")) {
+          return Effect.succeed(
+            output(encodeJson([{ slug: "reviewers", organization: { login: "octo-org" } }])),
+          );
+        }
         pages.push(path);
         const first = path.endsWith("page=1");
         return Effect.succeed(
@@ -1146,7 +1152,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ),
         );
       });
-      const expected = { repositories: ["me/app", "org/alpha", "org/zeta"] };
+      const expected = {
+        repositories: ["me/app", "org/alpha", "org/zeta"],
+        teams: ["octo-org/reviewers"],
+        teamsAccess: "granted",
+      };
       expect(yield* inbox.repositories()).toEqual(expected);
       expect(yield* inbox.repositories()).toEqual(expected);
       expect(pages).toHaveLength(2);
@@ -1727,6 +1737,110 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(byRepo(3)).toMatchObject({ state: "open" });
       expect(byRepo(3)).not.toHaveProperty("reviewDecision");
       expect(byRepo(4)).toMatchObject({ state: "closed" });
+    }),
+  );
+
+  it.effect("resolves mentioned and review-requested teams without per-item requests", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-teams" })),
+        ),
+      );
+      const inbox = yield* GitHubInbox.make;
+      route(
+        ["notifications?", [{ ...inboxThread(1, "PullRequest"), reason: "team_mention" }]],
+        [
+          "issueOrPullRequest",
+          {
+            data: {
+              _0_repository: {
+                issueOrPullRequest: {
+                  __typename: "PullRequest",
+                  ...pull,
+                  author: null,
+                  reviewRequests: {
+                    nodes: [
+                      {
+                        requestedReviewer: {
+                          __typename: "Team",
+                          combinedSlug: "octo-org/reviewers",
+                        },
+                      },
+                      { requestedReviewer: { __typename: "User" } },
+                      null,
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+        [
+          "user/teams",
+          [
+            { slug: "reviewers", organization: { login: "octo-org" } },
+            { slug: "other", organization: { login: "octo-org" } },
+          ],
+        ],
+        [
+          "team%3Aocto-org%2Freviewers",
+          {
+            items: [
+              {
+                number: 1,
+                title: "Title",
+                updated_at: description.createdAt,
+                repository_url: "https://api.github.com/repos/acme/web",
+              },
+            ],
+          },
+        ],
+        ["team%3Aocto-org%2Fother", { items: [] }],
+        ["user", { id: 42, login: "me" }],
+      );
+      const searches = () =>
+        mockedExecute.mock.calls.filter(
+          ([call]) => call.kind === "rest" && call.path.includes("search/issues"),
+        ).length;
+      const input = { ownIssues: false, ownPullRequests: false };
+      const [plain] = (yield* inbox.list(input)).entries;
+      expect(plain?.mentionedTeams).toBeUndefined();
+      expect(plain?.reviewRequestedTeams).toEqual(["octo-org/reviewers"]);
+      expect(searches()).toBe(0);
+      const asked = { ...input, mentionTeams: ["octo-org/reviewers"] };
+      const [entry] = (yield* inbox.list(asked)).entries;
+      expect(entry).toMatchObject({
+        mentionedTeams: ["octo-org/reviewers"],
+        reviewRequestedTeams: ["octo-org/reviewers"],
+      });
+      expect(searches()).toBe(1);
+      yield* inbox.list(asked);
+      expect(searches()).toBe(1);
+    }),
+  );
+
+  it.effect("reports missing team access when GitHub hides teams from the credential", () =>
+    Effect.gen(function* () {
+      const inbox = yield* GitHubInbox.make;
+      mockedExecute.mockImplementation((call) => {
+        if (call.operation === "getRoutingIdentity")
+          return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+        if (call.kind === "rest" && call.path.startsWith("user/teams"))
+          return Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: call.host,
+              operation: call.operation,
+              status: 403,
+            }),
+          );
+        return Effect.succeed(output(encodeJson([{ full_name: "org/alpha" }])));
+      });
+      expect(yield* inbox.repositories()).toEqual({
+        repositories: ["org/alpha"],
+        teams: [],
+        teamsAccess: "missing",
+      });
     }),
   );
 

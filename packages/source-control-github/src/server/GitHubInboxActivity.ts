@@ -21,6 +21,7 @@ export interface ActivityFields {
   authorAvatarUrl?: string;
   state?: NonNullable<InboxEntry["state"]>;
   reviewDecision?: NonNullable<InboxEntry["reviewDecision"]>;
+  reviewRequestedTeams?: string[];
   headOid?: string;
   baseOid?: string;
   lastCommentAt?: string;
@@ -147,6 +148,11 @@ export const makeInboxActivity = Effect.gen(function* () {
                   : "open";
           const decision = reviewDecisions[node.reviewDecision ?? ""];
           if (decision) fields.reviewDecision = decision;
+          const teams = (node.reviewRequests?.nodes ?? []).flatMap((request) => {
+            const reviewer = request?.requestedReviewer;
+            return reviewer?.__typename === "Team" ? [reviewer.combinedSlug] : [];
+          });
+          if (teams.length > 0) fields.reviewRequestedTeams = teams;
           fields.headOid = node.headRefOid;
           fields.baseOid = node.baseRefOid;
         }

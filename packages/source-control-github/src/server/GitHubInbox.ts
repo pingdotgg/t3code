@@ -35,6 +35,18 @@ const repositoriesTtlMs = 10 * 60 * 1000;
 const repositories = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ full_name: Schema.String }))),
 );
+const lastTeamPage = 5;
+// GitHub search allows 30 requests a minute; one query per team is cached for ten minutes.
+const maxMentionTeams = 20;
+const teamMentionsTtlMs = 10 * 60 * 1000;
+const teamMentionsFailureTtlMs = 2 * 60 * 1000;
+const userTeams = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ slug: Schema.String, organization: Schema.Struct({ login: Schema.String }) }),
+    ),
+  ),
+);
 const isNotificationThreadId = Schema.is(InboxDoneInput.fields.threadId);
 const notification = Schema.Struct({
   id: Schema.String,
@@ -357,6 +369,112 @@ export const make = Effect.gen(function* () {
     return current;
   });
 
+  // Without read:org GitHub hides teams, so the list is null and only "any team" can match.
+  const teamLists = new Map<
+    string,
+    { readonly expiresAt: number; readonly teams: string[] | null }
+  >();
+  const loadTeams = Effect.fn("GitHubInbox.loadTeams")(function* (key: string) {
+    const cached = teamLists.get(key);
+    if (cached && cached.expiresAt > (yield* Clock.currentTimeMillis)) return cached.teams;
+    const teams = new Set<string>();
+    let missing = false;
+    for (let page = 1; page <= lastTeamPage; page++) {
+      const response = yield* api
+        .rest({
+          host,
+          operation: "inboxTeams",
+          path: `user/teams?per_page=${repositoryPageSize}&page=${page}`,
+          allowReserve: false,
+        })
+        .pipe(
+          Effect.catchTags({
+            GitHubApiNotFoundError: () => Effect.succeed(null),
+            GitHubApiResponseError: (error) =>
+              GitHubRequestPolicy.isForbiddenResponse(error)
+                ? Effect.succeed(null)
+                : Effect.fail(error),
+          }),
+        );
+      if (!response) {
+        missing = true;
+        break;
+      }
+      for (const { slug, organization } of yield* userTeams(response.body)) {
+        teams.add(`${organization.login}/${slug}`);
+      }
+      if (!hasNext(response)) break;
+    }
+    const result = missing ? null : [...teams].sort((a, b) => a.localeCompare(b));
+    teamLists.set(key, {
+      expiresAt: (yield* Clock.currentTimeMillis) + repositoriesTtlMs,
+      teams: result,
+    });
+    if (teamLists.size > 4) teamLists.delete(teamLists.keys().next().value!);
+    return result;
+  });
+  const teamMentions = new Map<
+    string,
+    { readonly expiresAt: number; readonly items: Set<string> }
+  >();
+  const searchTeamMentions = Effect.fn("GitHubInbox.searchTeamMentions")(function* (
+    key: string,
+    team: string,
+  ) {
+    const cacheKey = `${key}\0${team}`;
+    const cached = teamMentions.get(cacheKey);
+    if (cached && cached.expiresAt > (yield* Clock.currentTimeMillis)) return cached.items;
+    const q = encodeURIComponent(`team:${team}`);
+    const items = new Set<string>();
+    const found = yield* api
+      .rest({
+        host,
+        operation: "inboxTeamMentions",
+        path: `search/issues?q=${q}&sort=updated&order=desc&per_page=${searchPageSize}`,
+        allowReserve: false,
+      })
+      .pipe(
+        Effect.flatMap((response) => authored(response.body)),
+        Effect.option,
+      );
+    if (found._tag === "Some") {
+      for (const row of found.value.items) {
+        const repository = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(
+          row.repository_url,
+        )?.[1];
+        if (repository) items.add(`${repository.toLowerCase()}#${row.number}`);
+      }
+    }
+    teamMentions.set(cacheKey, {
+      expiresAt:
+        (yield* Clock.currentTimeMillis) +
+        (found._tag === "Some" ? teamMentionsTtlMs : teamMentionsFailureTtlMs),
+      items,
+    });
+    if (teamMentions.size > 100) teamMentions.delete(teamMentions.keys().next().value!);
+    return items;
+  });
+  // GitHub names no team in a team_mention notification, so match it against per-team search results.
+  const withMentionedTeams = Effect.fn("GitHubInbox.withMentionedTeams")(function* (
+    key: string,
+    entries: ReadonlyArray<InboxEntry>,
+    requested: ReadonlyArray<string> | undefined,
+  ) {
+    const wanted = entries.filter((item) => item.reason === "team_mention" && item.number > 0);
+    if (wanted.length === 0 || !requested?.length) return entries;
+    const teams = [...new Set(requested.map((team) => team.toLowerCase()))];
+    const searched = yield* Effect.forEach(
+      teams.slice(0, maxMentionTeams),
+      (team) => searchTeamMentions(key, team).pipe(Effect.map((items) => [team, items] as const)),
+      { concurrency: 4 },
+    );
+    return entries.map((item) => {
+      if (item.reason !== "team_mention" || item.number === 0) return item;
+      const id = `${item.repository.toLowerCase()}#${item.number}`;
+      const mentioned = searched.filter(([, items]) => items.has(id)).map(([team]) => team);
+      return mentioned.length > 0 ? { ...item, mentionedTeams: mentioned } : item;
+    });
+  });
   const list = Effect.fn("GitHubInbox.list")(
     (input: InboxListInput, expectedCredential?: string) =>
       withFeed((feed, accountId, viewer, credentialFingerprint) =>
@@ -453,6 +571,14 @@ export const make = Effect.gen(function* () {
             },
             { concurrency: activityBatchSize },
           );
+          const withTeams =
+            activityError?.reason === "rate-limited" || paused
+              ? entries
+              : yield* withMentionedTeams(
+                  `${accountId}\0${credentialFingerprint}`,
+                  entries,
+                  input.mentionTeams,
+                );
           if (feed.activity.size > 5000) {
             for (const key of feed.activity.keys()) {
               feed.activity.delete(key);
@@ -472,7 +598,7 @@ export const make = Effect.gen(function* () {
           return {
             viewer,
             accountId,
-            entries,
+            entries: withTeams,
             hasMore: Boolean(pending?.hasMore || own?.hasMore),
             notificationsHaveMore: pending?.hasMore ?? false,
             pollAfterSeconds: pending
@@ -556,9 +682,18 @@ export const make = Effect.gen(function* () {
           credentialFingerprint,
         }) {
           const key = `${accountId}\0${credentialFingerprint}`;
+          // A transient failure leaves teams out rather than claiming read:org is missing.
+          const teams = yield* loadTeams(key).pipe(Effect.orElseSucceed(() => undefined));
+          const teamsResult =
+            teams === undefined
+              ? {}
+              : {
+                  teams: teams ?? [],
+                  teamsAccess: teams ? ("granted" as const) : ("missing" as const),
+                };
           const cached = accessible.get(key);
           if (cached && cached.expiresAt > (yield* Clock.currentTimeMillis)) {
-            return { repositories: cached.names };
+            return { repositories: cached.names, ...teamsResult };
           }
           const names = new Set<string>();
           for (let page = 1; page <= lastRepositoryPage; page++) {
@@ -579,7 +714,7 @@ export const make = Effect.gen(function* () {
             names: sorted,
           });
           if (accessible.size > 4) accessible.delete(accessible.keys().next().value!);
-          return { repositories: sorted };
+          return { repositories: sorted, ...teamsResult };
         }),
       ),
     Effect.mapError(inboxError),

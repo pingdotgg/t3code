@@ -13,6 +13,12 @@ export const InboxListInput = Schema.Struct({
   ownPullRequests: Schema.Boolean,
   ownIssues: Schema.Boolean,
   page: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(1000))),
+  /** Teams (`org/slug`) whose mentions saved conditions ask about; only these are searched. */
+  mentionTeams: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/))).check(
+      Schema.isMaxLength(20),
+    ),
+  ),
 });
 export type InboxListInput = typeof InboxListInput.Type;
 
@@ -28,6 +34,10 @@ export const InboxEntry = Schema.Struct({
   reviewDecision: Schema.optionalKey(
     Schema.Literals(["approved", "changesRequested", "reviewRequired"]),
   ),
+  /** Teams (`org/slug`) with a pending review request on this pull request. */
+  reviewRequestedTeams: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** The viewer's teams mentioned here; known only for team mention notifications and with read:org. */
+  mentionedTeams: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   mentionedAt: Schema.optionalKey(IsoDateTime),
   reviewRequestedAt: Schema.optionalKey(IsoDateTime),
   doneAt: Schema.optionalKey(IsoDateTime),
@@ -47,9 +57,12 @@ export const InboxEntry = Schema.Struct({
 export type InboxEntry = typeof InboxEntry.Type;
 
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/i));
-/** Every repository (`owner/name`) the account can access, for condition suggestions. */
+/** Repositories (`owner/name`) and teams (`org/slug`) the account can access, for condition suggestions. */
 export const InboxRepositoriesResult = Schema.Struct({
   repositories: Schema.Array(TrimmedNonEmptyString),
+  teams: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** "missing" means the credential cannot list teams; it needs the read:org scope. */
+  teamsAccess: Schema.optionalKey(Schema.Literals(["granted", "missing"])),
 });
 export type InboxRepositoriesResult = typeof InboxRepositoriesResult.Type;
 

@@ -62,12 +62,62 @@ export interface InboxItem extends Omit<InboxEntry, "projectId" | "doneAt"> {
   readonly later: boolean;
   readonly pings: readonly Ping[];
   readonly newPings: readonly Ping[];
+  /** A team mention notification names no team, so this stays true even when `mentionedTeams` is unknown. */
+  readonly teamMention: boolean;
+}
+
+/**
+ * A ping condition value is `<target>:<kind>` where target is `anyTeam` or `org/team`. A bare
+ * kind (`mention`, `reviewRequest`) is the original format and means the viewer personally.
+ */
+export function parsePingValue(value: string) {
+  const split = value.lastIndexOf(":");
+  const kind = split === -1 ? value : value.slice(split + 1);
+  if (kind !== "mention" && kind !== "reviewRequest") return null;
+  return { target: split === -1 ? "me" : value.slice(0, split), kind } as const;
+}
+
+/** Specific teams that saved ping conditions ask about; the server only searches these. */
+export function mentionedTeamTargets(settings: InboxSettings) {
+  const teams = new Set<string>();
+  for (const rule of settings.rules) {
+    for (const condition of rule.conditions) {
+      if (condition.kind !== "ping" && condition.kind !== "newPing") continue;
+      for (const value of condition.values) {
+        const ping = parsePingValue(value);
+        if (ping?.kind === "mention" && ping.target !== "me" && ping.target !== "anyTeam") {
+          teams.add(ping.target.toLowerCase());
+        }
+      }
+    }
+  }
+  return [...teams].sort().slice(0, 20);
+}
+
+function matchesPing(item: InboxItem, fresh: boolean, values: readonly string[]) {
+  const pings = fresh ? item.newPings : item.pings;
+  return values.some((value) => {
+    const ping = parsePingValue(value);
+    if (!ping) return false;
+    const { target, kind } = ping;
+    if (target === "me") {
+      // GitHub reports one reason, so a team mention without a direct @mention is not the viewer's.
+      return pings.includes(kind) && !(kind === "mention" && item.teamMention && !item.mentionedAt);
+    }
+    // Team data is only about the item's current state, so "new" also needs a fresh ping of this kind.
+    if (fresh && !item.newPings.includes(kind)) return false;
+    const named = (kind === "mention" ? item.mentionedTeams : item.reviewRequestedTeams) ?? [];
+    if (target === "anyTeam") {
+      return kind === "mention" ? item.teamMention || named.length > 0 : named.length > 0;
+    }
+    return named.some((team) => team.toLowerCase() === target.toLowerCase());
+  });
 }
 
 function matchesCondition(item: InboxItem, condition: InboxCondition) {
   const { kind, values } = condition;
   if (kind === "ping" || kind === "newPing") {
-    return (kind === "ping" ? item.pings : item.newPings).some((ping) => values.includes(ping));
+    return matchesPing(item, kind === "newPing", values);
   }
   if (kind === "state" || kind === "review") {
     const actual = kind === "state" ? item.state : item.reviewDecision;
@@ -138,6 +188,15 @@ export function undoInboxDone(history: InboxHistory, id: string, updatedAt: stri
   return { ...history, [id]: state.previous };
 }
 
+function union(
+  key: "mentionedTeams" | "reviewRequestedTeams",
+  current: InboxItem | undefined,
+  entry: InboxEntry,
+) {
+  const all = [...new Set([...(current?.[key] ?? []), ...(entry[key] ?? [])])];
+  return all.length > 0 ? { [key]: all } : {};
+}
+
 export function inboxItems(
   pages: ReadonlyArray<readonly [EnvironmentId, InboxListResult]>,
   history: InboxHistory,
@@ -196,6 +255,9 @@ export function inboxItems(
         later: previous?.laterAt === updatedAt,
         pings: [...new Set([...(current?.pings ?? previous?.pings ?? []), ...known, ...newPings])],
         newPings,
+        teamMention: current?.teamMention === true || entry.reason === "team_mention",
+        ...union("mentionedTeams", current, entry),
+        ...union("reviewRequestedTeams", current, entry),
       });
     }
   }
