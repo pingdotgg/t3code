@@ -77,6 +77,14 @@ vi.mock("expo-file-system", () => ({
       return entry.base64;
     }
 
+    async digest(algorithm: string): Promise<string> {
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) {
+        throw new Error("missing file");
+      }
+      return `${algorithm.toLowerCase().replace("-", "")}:${entry.base64}`;
+    }
+
     delete(): void {
       const entry = files.get(this.uri);
       if (entry) {
@@ -110,11 +118,6 @@ vi.mock("expo-file-system", () => ({
   },
   FileMode: { ReadOnly: "r", WriteOnly: "w" },
   Paths: { document: "file:///documents" },
-}));
-
-vi.mock("expo-crypto", () => ({
-  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
-  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
 }));
 
 vi.mock("./uuid", () => ({

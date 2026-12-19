@@ -41,7 +41,7 @@ export interface DraftComposerImageAttachment extends Omit<UploadChatImageAttach
   readonly previewUri: string;
   readonly fileUri?: string;
   readonly dataUrl?: string;
-  /** Every paste is stored under a new file name, so only this tells a repeated paste apart. */
+  /** Persisted images get a new file name on every attach, so this identifies repeats. */
   readonly contentDigest?: string;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;
@@ -263,12 +263,12 @@ async function ownedComposerImageAttachment(input: {
   readonly fileUri: string;
   readonly name: string;
   readonly mimeType: string;
-  readonly contentDigest?: string;
 }): Promise<DraftComposerImageAttachment> {
   const m = await getMessages();
   try {
     const { File } = await import("expo-file-system");
-    const sizeBytes = new File(input.fileUri).size;
+    const file = new File(input.fileUri);
+    const sizeBytes = file.size;
     if (sizeBytes === null || sizeBytes <= 0) {
       throw new Error(m(msg`'${{ name: input.name }}' is empty or could not be read.`));
     }
@@ -277,12 +277,14 @@ async function ownedComposerImageAttachment(input: {
         fileAttachmentTooLargeMessage(input.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m),
       );
     }
+    const contentDigest = await file.digest("SHA-256");
     return {
       ...input,
       id: uuidv4(),
       type: "image",
       sizeBytes,
       previewUri: input.fileUri,
+      contentDigest,
     };
   } catch (error) {
     await removePersistedComposerAttachmentFile(input.fileUri);
@@ -817,16 +819,12 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
       const fileUri = await persistComposerAttachmentFile(
         sourceUri,
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
-      );
+      attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
     } catch (cause) {
       console.warn("Failed to read pasted image", uri, cause);
       error = m(msg("Could not read a pasted image."));

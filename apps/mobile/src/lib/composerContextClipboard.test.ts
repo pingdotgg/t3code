@@ -25,6 +25,9 @@ vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-file-system", () => ({
   File: class {
     size = 42;
+    async digest() {
+      return "sha-256:imported";
+    }
   },
 }));
 vi.mock("../state/atom-registry", () => ({

@@ -99,6 +99,11 @@ async function readFileSize(uri: string): Promise<number | null> {
   return new File(uri).size ?? null;
 }
 
+async function readFileDigest(uri: string): Promise<string> {
+  const { File } = await import("expo-file-system");
+  return new File(uri).digest("SHA-256");
+}
+
 /** `persisted` marks a copy this app saved itself, which needs no ownership check. */
 async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
   if (!uri.startsWith("file:")) {
@@ -184,6 +189,7 @@ const incomingShareInbox = new IncomingShareInbox({
           return persistedUri;
         },
         readSize: readFileSize,
+        readDigest: readFileDigest,
         removeOwnedFile: (uri) => {
           cleanupUris.add(uri);
         },
