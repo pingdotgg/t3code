@@ -2570,6 +2570,76 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each([
+    { ends: "reports to the parent inbox", killed: false },
+    { ends: "is killed by the parent", killed: true },
+  ])("idles a detached subagent that $ends while the parent prompt is still open", ({ killed }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* makeAgyProfile("t3-ag-midturn-");
+      // Polls read real files; a few real reads per tick let each one finish before the next.
+      const elapse = (seconds: number) =>
+        Effect.gen(function* () {
+          for (let i = 0; i < seconds; i++) {
+            yield* TestClock.adjust("1 second");
+            for (let j = 0; j < 10; j++) yield* fileSystem.exists(profile.dir).pipe(Effect.orDie);
+          }
+        });
+      yield* profile.seedSubagent("child-1", { role: "Researcher", content: "Read it" });
+      const steps = [
+        tStep(0, "SYSTEM_MESSAGE", "Read it"),
+        tStep(1, "PLANNER_RESPONSE", undefined, {
+          tool_calls: [{ name: "read_file", args: { Path: '"/project/README.md"' } }],
+        }),
+      ];
+      yield* profile.writeTranscript("child-1", steps);
+
+      // agy keeps the parent's session/prompt open and sends no usage_update mid-turn.
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          detachedChild: true,
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      yield* agy.thread.startTurn("research");
+      yield* agy.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.status === "running",
+        "subagent running",
+      );
+      yield* elapse(1);
+      yield* profile.writeTranscript("child-1", [
+        ...steps,
+        tStep(2, "GENERIC", "1: hello"),
+        tStep(3, "PLANNER_RESPONSE", "README says hello."),
+      ]);
+      // The child's transcript is final and already read before the report or kill lands.
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "README says hello.",
+        "child reply",
+      );
+      yield* elapse(30);
+      assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+
+      if (killed) {
+        yield* profile.writeJson(SESSION_ID, "subagents", "child-1.json", {
+          conversationId: "child-1",
+          subagentDescriptor: { role: "Researcher" },
+          state: "SUBAGENT_STATE_KILLED",
+        });
+      } else {
+        yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+      }
+      yield* elapse(60);
+
+      assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "projects Antigravity subagent transcript thinking, typed tools, and assistant reply live and keeps them when Idle",
     () =>
