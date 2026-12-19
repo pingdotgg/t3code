@@ -44,7 +44,7 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
   };
   return (
     <View className="flex-1 items-center justify-center gap-5 p-6">
-      <Text className="text-foreground-muted">
+      <Text className="tabular-nums text-foreground-muted">
         {timestamp(status.currentTime)} / {timestamp(status.duration)}
       </Text>
       <View className="flex-row items-center gap-4">
