@@ -15,7 +15,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Pressable, type TextLayoutEvent, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -74,6 +74,13 @@ function CloudEnvironmentRowsContent(
   const gt = useGT();
   const controller = useConnectionController();
   const discoveryAvailable = props.discoveryAvailable ?? true;
+  const discoverOnOpen = discoveryAvailable && props.showcaseSignedIn === undefined;
+  const refresh = useEffectEvent(controller.refreshRelayEnvironments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a host can finish linking after the approval screen stops polling
+  useEffect(() => {
+    if (discoverOnOpen) void refresh();
+  }, [discoverOnOpen]);
+
   const availableCloudEnvironments = discoveryAvailable
     ? (props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments)
     : [];

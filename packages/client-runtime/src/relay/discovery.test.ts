@@ -217,54 +217,56 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
 });
 
 describe("RelayEnvironmentDiscovery", () => {
-  it.effect("fetches a fresh list after removal while an older refresh is checking statuses", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* Effect.gen(function* () {
-        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-        const atoms = createRelayEnvironmentDiscoveryAtoms(
-          Atom.runtime(
-            Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
-          ),
-        );
-        const registry = AtomRegistry.make();
-        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-
-        const refresh = yield* Effect.forkChild(
-          Effect.exit(atoms.refresh.run(registry, undefined)),
-          { startImmediately: true },
-        );
-        yield* SubscriptionRef.changes(discovery.state).pipe(
-          Stream.filter((state) => state.environments.size === environments.length),
-          Stream.runHead,
-        );
-        const coalescedRefresh = yield* Effect.forkChild(
-          Effect.exit(atoms.refresh.run(registry, undefined)),
-          { startImmediately: true },
-        );
-        yield* Ref.set(harness.listedEnvironments, [environments[1]!]);
-        const mutationRefresh = yield* Effect.forkChild(
-          Effect.exit(atoms.refreshAfterMutation.run(registry, undefined)),
-          { startImmediately: true },
-        );
-
-        const requests = yield* Ref.get(harness.statusRequests);
-        for (const environment of environments) {
-          yield* Deferred.succeed(
-            requests.get(environment.environmentId)!,
-            status(environment, "online"),
+  it.effect.each(["refreshAfterMutation", "refreshOnOpen"] as const)(
+    "fetches a fresh list for %s while an older refresh is checking statuses",
+    (command) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const atoms = createRelayEnvironmentDiscoveryAtoms(
+            Atom.runtime(
+              Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
+            ),
           );
-        }
-        const results = yield* Fiber.joinAll([refresh, coalescedRefresh, mutationRefresh]);
-        for (const result of results) {
-          expect(result._tag).toBe("Success");
-        }
-        expect(yield* Ref.get(harness.listCalls)).toBe(2);
-        const complete = yield* SubscriptionRef.get(discovery.state);
-        expect([...complete.environments.keys()]).toEqual([environments[1]!.environmentId]);
-        expect(complete.refreshing).toBe(false);
-      }).pipe(Effect.provide(harness.layer));
-    }),
+          const registry = AtomRegistry.make();
+          yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+          const refresh = yield* Effect.forkChild(
+            Effect.exit(atoms.refresh.run(registry, undefined)),
+            { startImmediately: true },
+          );
+          yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter((state) => state.environments.size === environments.length),
+            Stream.runHead,
+          );
+          const coalescedRefresh = yield* Effect.forkChild(
+            Effect.exit(atoms.refresh.run(registry, undefined)),
+            { startImmediately: true },
+          );
+          yield* Ref.set(harness.listedEnvironments, [environments[1]!]);
+          const queuedRefresh = yield* Effect.forkChild(
+            Effect.exit(atoms[command].run(registry, undefined)),
+            { startImmediately: true },
+          );
+
+          const requests = yield* Ref.get(harness.statusRequests);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              requests.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          const results = yield* Fiber.joinAll([refresh, coalescedRefresh, queuedRefresh]);
+          for (const result of results) {
+            expect(result._tag).toBe("Success");
+          }
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+          const complete = yield* SubscriptionRef.get(discovery.state);
+          expect([...complete.environments.keys()]).toEqual([environments[1]!.environmentId]);
+          expect(complete.refreshing).toBe(false);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("publishes each environment status as soon as that lookup completes", () =>
@@ -380,7 +382,7 @@ describe("RelayEnvironmentDiscovery", () => {
       }),
   );
 
-  it.effect("clears previously discovered rows when a refresh fails", () =>
+  it.effect("keeps rows on a failed opening only for the same account", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* Effect.gen(function* () {
@@ -392,9 +394,32 @@ describe("RelayEnvironmentDiscovery", () => {
             status(environment, "online"),
           );
         }
+        const tokenFor = (accountId: string) =>
+          `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub: accountId })).replaceAll("=", "")}.eA`;
+        yield* Ref.set(harness.clerkToken, tokenFor("account-1"));
         yield* discovery.refresh;
         expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
 
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("Relay request failed."),
+          }),
+        );
+        yield* discovery.refreshOnOpen;
+        const cached = yield* SubscriptionRef.get(discovery.state);
+        expect(cached.environments.size).toBe(2);
+        expect(cached.refreshing).toBe(false);
+        expect(Option.isSome(cached.error)).toBe(true);
+
+        yield* Ref.set(harness.clerkToken, tokenFor("account-2"));
+        yield* discovery.refreshOnOpen;
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(0);
+
+        yield* Ref.set(harness.listFailure, null);
+        yield* discovery.refreshOnOpen;
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
         yield* Ref.set(
           harness.listFailure,
           new ManagedRelay.ManagedRelayRequestFailedError({
