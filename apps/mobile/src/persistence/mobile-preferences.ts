@@ -195,6 +195,7 @@ export interface Preferences {
   readonly threadRowLayoutSetAt?: string;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
+  readonly boringSidebarSettledProjectFolders?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
@@ -313,6 +314,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowLayoutSetAt?: string;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
+    boringSidebarSettledProjectFolders?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
@@ -522,6 +524,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
+  }
+  if (typeof parsed.boringSidebarSettledProjectFolders === "boolean") {
+    preferences.boringSidebarSettledProjectFolders = parsed.boringSidebarSettledProjectFolders;
   }
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;

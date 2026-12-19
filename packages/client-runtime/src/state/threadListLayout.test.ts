@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -10,6 +10,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadSwipeButtons,
+  threadListRowsAreEqual,
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
@@ -178,5 +179,263 @@ describe("buildThreadListItems", () => {
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
+  });
+
+  it("groups settled threads by project folder, counts unloaded/orphans, and skips ThreadGroup outlines", () => {
+    const envId = settledOpen!.environmentId;
+    const projA = ProjectId.make("proj-a");
+    const projB = ProjectId.make("proj-b");
+    const projC = ProjectId.make("proj-c");
+    const projEmpty = ProjectId.make("proj-empty");
+    const projOrphan = ProjectId.make("proj-orphan");
+    const settledAt = (day: number) => `2026-05-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+    const makeSettled = (
+      id: string,
+      projectId: ProjectId,
+      day: number,
+      group: { id: string; name: string } | null = null,
+    ) => ({
+      ...settledOther!,
+      id: ThreadId.make(id),
+      projectId,
+      settledOverride: "settled" as const,
+      settledAt: settledAt(day),
+      group,
+    });
+
+    const threads = [
+      makeSettled("a-1", projA, 20, { id: "g-a", name: "Group A" }),
+      makeSettled("a-2", projA, 19, { id: "g-a", name: "Group A" }),
+      makeSettled("a-3-older-open", projA, 5),
+      makeSettled("b-1", projB, 18),
+      makeSettled("b-2-open", projB, 17),
+      makeSettled("orphan-1", projOrphan, 16),
+    ];
+
+    const settledProjectFolders = [
+      {
+        key: "folder-a",
+        memberProjectRefs: [{ environmentId: envId, projectId: projA }],
+        expanded: true,
+        visibleCount: 1,
+        unloadedCount: 2,
+        isListedSettled: (t: { id: ThreadId }) => t.id !== "a-3-older-open",
+      },
+      {
+        key: "folder-b",
+        memberProjectRefs: [{ environmentId: envId, projectId: projB }],
+        expanded: false,
+        visibleCount: 0,
+        unloadedCount: 1,
+      },
+      {
+        key: "folder-c",
+        memberProjectRefs: [{ environmentId: envId, projectId: projC }],
+        expanded: true,
+        visibleCount: 25,
+        unloadedCount: 8,
+        loading: true,
+      },
+      {
+        key: "folder-empty",
+        memberProjectRefs: [{ environmentId: envId, projectId: projEmpty }],
+        expanded: false,
+        visibleCount: 0,
+        unloadedCount: 0,
+      },
+    ];
+
+    const closed = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: false,
+      selectedThreadKey: `${envId}:b-2-open`,
+      settledProjectFolders,
+    });
+    expect(closed).toMatchObject({
+      settledCount: 17,
+      hiddenSettledCount: 0,
+      listedSettledThreads: [],
+      settledProjectFolders: null,
+    });
+    expect(
+      closed.items.map((item) => [item.thread.id, item.variant, item.inProjectFolder]),
+    ).toEqual([["b-2-open", "slim", undefined]]);
+    const closedRows = buildThreadListRowItems({
+      ...closed,
+      pendingTasks: [],
+      settledShelfExpanded: false,
+    });
+    expect(closedRows.map((r) => r.key)).toEqual([
+      "list-settled-shelf",
+      `list-thread:${envId}:b-2-open`,
+    ]);
+
+    const expanded = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+      selectedThreadKey: `${envId}:a-3-older-open`,
+      settledProjectFolders,
+    });
+    expect(expanded).toMatchObject({
+      settledCount: 17,
+      hiddenSettledCount: 0,
+      listedSettledThreads: [],
+      groupHeadings: [],
+    });
+    expect(expanded.settledProjectFolders).toEqual([
+      {
+        key: "folder-a",
+        expanded: true,
+        startIndex: 0,
+        rowCount: 2,
+        totalCount: 5,
+        listedCount: 2,
+        hiddenCount: 3,
+        loading: false,
+        failed: false,
+      },
+      {
+        key: "folder-b",
+        expanded: false,
+        startIndex: 2,
+        rowCount: 0,
+        totalCount: 3,
+        listedCount: 2,
+        hiddenCount: 3,
+        loading: false,
+        failed: false,
+      },
+      {
+        key: "folder-c",
+        expanded: true,
+        startIndex: 2,
+        rowCount: 0,
+        totalCount: 8,
+        listedCount: 0,
+        hiddenCount: 8,
+        loading: true,
+        failed: false,
+      },
+    ]);
+    expect(
+      expanded.items.map((item) => [
+        item.thread.id,
+        item.variant,
+        item.inProjectFolder,
+        item.outline,
+      ]),
+    ).toEqual([
+      ["a-1", "slim", true, undefined],
+      ["a-3-older-open", "slim", true, undefined],
+      ["orphan-1", "slim", undefined, undefined],
+    ]);
+
+    const expandedRows = buildThreadListRowItems({
+      ...expanded,
+      pendingTasks: [],
+      settledShelfExpanded: true,
+    });
+    expect(expandedRows.map((row) => row.key)).toEqual([
+      "list-settled-shelf",
+      "list-settled-project-folder:folder-a",
+      `list-thread:${envId}:a-1`,
+      `list-thread:${envId}:a-3-older-open`,
+      "list-settled-project-folder-more:folder-a",
+      "list-settled-project-folder:folder-b",
+      "list-settled-project-folder:folder-c",
+      "list-settled-project-folder-more:folder-c",
+      `list-thread:${envId}:orphan-1`,
+    ]);
+
+    const bOpenLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+      selectedThreadKey: `${envId}:b-2-open`,
+      settledProjectFolders: [
+        {
+          key: "folder-b",
+          memberProjectRefs: [{ environmentId: envId, projectId: projB }],
+          expanded: false,
+          visibleCount: 0,
+          unloadedCount: 0,
+        },
+      ],
+    });
+    const bOpenRows = buildThreadListRowItems({
+      ...bOpenLayout,
+      pendingTasks: [],
+      settledShelfExpanded: true,
+    });
+    expect(bOpenRows.map((row) => row.key)).toEqual([
+      "list-settled-shelf",
+      "list-settled-project-folder:folder-b",
+      `list-thread:${envId}:b-2-open`,
+      `list-thread:${envId}:a-1`,
+      `list-thread:${envId}:a-2`,
+      `list-thread:${envId}:orphan-1`,
+      `list-thread:${envId}:a-3-older-open`,
+    ]);
+  });
+
+  it("compares settled project folder rows and inProjectFolder flag in threadListRowsAreEqual", () => {
+    const folderA = {
+      type: "list-settled-project-folder" as const,
+      key: "list-settled-project-folder:a",
+      folderKey: "a",
+      expanded: false,
+      totalCount: 5,
+      hiddenCount: 5,
+      disabled: false,
+    };
+    expect(threadListRowsAreEqual(folderA, { ...folderA })).toBe(true);
+    expect(threadListRowsAreEqual(folderA, { ...folderA, expanded: true })).toBe(false);
+    expect(threadListRowsAreEqual(folderA, { ...folderA, totalCount: 6 })).toBe(false);
+
+    const moreA = {
+      type: "list-settled-project-folder-more" as const,
+      key: "list-settled-project-folder-more:a",
+      folderKey: "a",
+      hiddenCount: 4,
+      loading: false,
+      failed: false,
+    };
+    expect(threadListRowsAreEqual(moreA, { ...moreA })).toBe(true);
+    expect(threadListRowsAreEqual(moreA, { ...moreA, loading: true })).toBe(false);
+    expect(threadListRowsAreEqual(moreA, { ...moreA, failed: true })).toBe(false);
+
+    const rowBase = {
+      type: "list-thread" as const,
+      key: `list-thread:${settledOpen!.environmentId}:${settledOpen!.id}`,
+      item: {
+        thread: settledOpen!,
+        variant: "slim" as const,
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: true,
+      },
+      snoozeWakeLabelText: undefined,
+      timeLabel: "1m",
+      snoozePresetMinute: undefined,
+      showTrailingDivider: false,
+      hasQueuedMessages: false,
+      canMoveUp: false,
+      canMoveDown: false,
+    };
+    expect(
+      threadListRowsAreEqual(rowBase, {
+        ...rowBase,
+        item: { ...rowBase.item, inProjectFolder: true },
+      }),
+    ).toBe(false);
   });
 });

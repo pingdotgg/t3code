@@ -517,6 +517,232 @@ describe("buildThreadListItems", () => {
 
     expect(items.map((item) => item.thread.id)).toEqual(["local", "remote"]);
   });
+
+  it("groups settled threads by project folder, counts unloaded, omits zero-settled, keeps route thread, and skips ThreadGroup outlines", () => {
+    const projA = ProjectId.make("proj-a");
+    const projB = ProjectId.make("proj-b");
+    const projC = ProjectId.make("proj-c");
+    const projEmpty = ProjectId.make("proj-empty");
+    const settledAt = (day: number) => `2026-05-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+    const settled = (
+      id: string,
+      projectId: ProjectId,
+      day: number,
+      group: { id: string; name: string } | null = null,
+    ) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        projectId,
+        settledOverride: "settled",
+        settledAt: settledAt(day),
+        group,
+      });
+
+    const threads = [
+      settled("a-1", projA, 20, { id: "g-a", name: "Group A" }),
+      settled("a-2", projA, 19, { id: "g-a", name: "Group A" }),
+      settled("a-3-older-open", projA, 5),
+      settled("b-1", projB, 18),
+      settled("b-2-open", projB, 17),
+    ];
+
+    const settledProjectFolders = [
+      {
+        key: "folder-a",
+        memberProjectRefs: [{ environmentId, projectId: projA }],
+        expanded: true,
+        visibleCount: 1,
+        unloadedCount: 2,
+        isListedSettled: (t: { id: ThreadId }) => t.id !== "a-3-older-open",
+      },
+      {
+        key: "folder-b",
+        memberProjectRefs: [{ environmentId, projectId: projB }],
+        expanded: false,
+        visibleCount: 0,
+        unloadedCount: 1,
+      },
+      {
+        key: "folder-c",
+        memberProjectRefs: [{ environmentId, projectId: projC }],
+        expanded: true,
+        visibleCount: 25,
+        unloadedCount: 8,
+        loading: true,
+      },
+      {
+        key: "folder-empty",
+        memberProjectRefs: [{ environmentId, projectId: projEmpty }],
+        expanded: false,
+        visibleCount: 0,
+        unloadedCount: 0,
+      },
+    ];
+
+    const closed = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:b-2-open`,
+      settledProjectFolders,
+    });
+    expect(closed).toMatchObject({
+      settledCount: 16,
+      hiddenSettledCount: 0,
+      settledProjectFolders: null,
+    });
+    expect(
+      closed.items.map((item) => [item.thread.id, item.variant, item.inProjectFolder]),
+    ).toEqual([["b-2-open", "slim", undefined]]);
+
+    const expanded = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+      selectedThreadKey: `${environmentId}:b-2-open`,
+      settledProjectFolders,
+    });
+    expect(expanded).toMatchObject({
+      settledCount: 16,
+      hiddenSettledCount: 0,
+      groupHeadings: [],
+    });
+    expect(expanded.settledProjectFolders).toEqual([
+      {
+        key: "folder-a",
+        expanded: true,
+        startIndex: 0,
+        rowCount: 1,
+        totalCount: 5,
+        listedCount: 2,
+        hiddenCount: 4,
+        loading: false,
+        failed: false,
+      },
+      {
+        key: "folder-b",
+        expanded: false,
+        startIndex: 1,
+        rowCount: 1,
+        totalCount: 3,
+        listedCount: 2,
+        hiddenCount: 2,
+        loading: false,
+        failed: false,
+      },
+      {
+        key: "folder-c",
+        expanded: true,
+        startIndex: 2,
+        rowCount: 0,
+        totalCount: 8,
+        listedCount: 0,
+        hiddenCount: 8,
+        loading: true,
+        failed: false,
+      },
+    ]);
+    expect(
+      expanded.items.map((item) => [
+        item.thread.id,
+        item.variant,
+        item.inProjectFolder,
+        item.outline,
+      ]),
+    ).toEqual([
+      ["a-1", "slim", true, undefined],
+      ["b-2-open", "slim", true, undefined],
+    ]);
+
+    const rows = buildThreadListRowItems({
+      ...expanded,
+      pendingTasks: [],
+      settledShelfExpanded: true,
+    });
+    expect(rows.map((row) => row.key)).toEqual([
+      "list-settled-shelf",
+      "list-settled-project-folder:folder-a",
+      `list-thread:${environmentId}:a-1`,
+      "list-settled-project-folder-more:folder-a",
+      "list-settled-project-folder:folder-b",
+      `list-thread:${environmentId}:b-2-open`,
+      "list-settled-project-folder:folder-c",
+      "list-settled-project-folder-more:folder-c",
+    ]);
+
+    // Search bypasses settled project folders.
+    const searched = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "b-1",
+      now: NOW,
+      settledShelfExpanded: true,
+      settledProjectFolders,
+    });
+    expect(searched.settledProjectFolders).toBeUndefined();
+    expect(searched.items.map((item) => [item.thread.id, item.inProjectFolder])).toEqual([
+      ["b-1", undefined],
+    ]);
+  });
+
+  it("compares settled project folder rows and inProjectFolder flag in threadListRowsAreEqual", () => {
+    const folderA = {
+      type: "list-settled-project-folder" as const,
+      key: "list-settled-project-folder:a",
+      folderKey: "a",
+      expanded: false,
+      totalCount: 5,
+      hiddenCount: 5,
+      disabled: false,
+    };
+    expect(threadListRowsAreEqual(folderA, { ...folderA })).toBe(true);
+    expect(threadListRowsAreEqual(folderA, { ...folderA, expanded: true })).toBe(false);
+    expect(threadListRowsAreEqual(folderA, { ...folderA, totalCount: 6 })).toBe(false);
+
+    const moreA = {
+      type: "list-settled-project-folder-more" as const,
+      key: "list-settled-project-folder-more:a",
+      folderKey: "a",
+      hiddenCount: 4,
+      loading: false,
+      failed: false,
+    };
+    expect(threadListRowsAreEqual(moreA, { ...moreA })).toBe(true);
+    expect(threadListRowsAreEqual(moreA, { ...moreA, loading: true })).toBe(false);
+    expect(threadListRowsAreEqual(moreA, { ...moreA, failed: true })).toBe(false);
+
+    const [rowBase] = buildThreadListRowItems({
+      items: [
+        {
+          thread: makeThread({
+            id: ThreadId.make("s-1"),
+            title: "s-1",
+            settledOverride: "settled",
+          }),
+          variant: "slim",
+          snoozed: false,
+          pinned: false,
+          wokeAt: null,
+          isLast: true,
+        },
+      ],
+      pendingTasks: [],
+    });
+    expect(rowBase?.type).toBe("list-thread");
+    if (rowBase?.type === "list-thread") {
+      expect(
+        threadListRowsAreEqual(rowBase, {
+          ...rowBase,
+          item: { ...rowBase.item, inProjectFolder: true },
+        }),
+      ).toBe(false);
+    }
+  });
 });
 
 describe("buildThreadListItems settled paging", () => {

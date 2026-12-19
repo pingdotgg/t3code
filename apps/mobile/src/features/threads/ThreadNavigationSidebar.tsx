@@ -85,6 +85,7 @@ import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColu
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
+  renderThreadListSettledProjectFolderRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
   ThreadListRow,
@@ -325,6 +326,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarSettledProjectFolders,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -373,6 +375,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
+    toggleSettledProjectFolder,
+    showMoreSettledProjectFolder,
   } = useThreadList({
     threads: launchingThreads,
     pendingTasks,
@@ -396,6 +400,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    boringSidebarSettledProjectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -604,6 +609,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
+            inProjectFolder={item.item.inProjectFolder}
             outline={item.item.outline}
             groupEnd={item.item.groupEnd}
             groupActive={item.item.groupActive}
@@ -709,6 +715,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          pane: "sidebar",
+        });
+      case "list-settled-project-folder":
+      case "list-settled-project-folder-more":
+        return renderThreadListSettledProjectFolderRow({
+          item,
+          scopeByKey: folderScopeByKey,
+          onToggle: toggleSettledProjectFolder,
+          onShowMore: showMoreSettledProjectFolder,
           pane: "sidebar",
         });
       case "list-working-shelf":
@@ -849,7 +864,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? item.item.inProjectFolder
+                      ? `list-thread:${item.item.variant}:folder`
+                      : `list-thread:${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
@@ -918,7 +937,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? item.item.inProjectFolder
+                      ? `list-thread:${item.item.variant}:folder`
+                      : `list-thread:${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}

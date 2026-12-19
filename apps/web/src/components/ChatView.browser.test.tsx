@@ -518,7 +518,7 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
-it("Enter on an empty prompt resumes an interrupted thread", async () => {
+it("empty Enter does not resume; dedicated button above Send resumes or continues and hides while typing", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
@@ -535,14 +535,63 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
+  const resumeButton = page.getByRole("button", { name: "Resume thread" });
+  const sendButton = page.getByRole("button", { name: "Submit message" });
+  await expect.element(resumeButton).toBeVisible();
+  await expect.element(sendButton).toBeDisabled();
+  expect(resumeButton.element().closest('[data-slot="composer-banner-attachment"]')).not.toBeNull();
+  const resumeRect = resumeButton.element().getBoundingClientRect();
+  const sendRect = sendButton.element().getBoundingClientRect();
+  expect(resumeRect.bottom).toBeLessThanOrEqual(sendRect.top);
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+
+  await insertText("Draft");
+  await expect.element(resumeButton).not.toBeInTheDocument();
+  await expect.element(sendButton).toBeEnabled();
+
+  await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}");
+  await expect.element(resumeButton).toBeVisible();
+  await resumeButton.click();
 
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
+    ),
+  );
+});
+
+it("dedicated continue button sends the continue prompt on an idle completed thread", async () => {
+  const thread = threadWithHistory("completed", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const continueButton = page.getByRole("button", { name: "Continue where you left off" });
+  await expect.element(continueButton).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeDisabled();
+
+  await continueButton.click();
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        dispatchMode: { type: "start_immediately" },
+        text: "Continue where you left off.",
+      }),
     ),
   );
 });

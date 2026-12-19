@@ -28,6 +28,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  hasContinuableThreadHistory,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
@@ -455,8 +456,16 @@ export function useThreadComposerState(input: {
   const resumableRunId = selectedThreadProjection
     ? deriveResumableRunId(selectedThreadProjection.projection, selectedThreadRuntime)
     : null;
+  const hasExecutedRun = selectedThreadProjection
+    ? hasContinuableThreadHistory(selectedThreadProjection.projection)
+    : false;
   const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+    ? canResumeThread(
+        selectedThreadProjection.projection,
+        resumableRunId,
+        queueHeld,
+        selectedThreadRuntime,
+      )
     : queueHeld;
 
   const runlessWorkStartedAt = selectedThreadProjection
@@ -1134,6 +1143,7 @@ export function useThreadComposerState(input: {
     canSteerActiveTurn,
     queueHeld,
     resumableRunId,
+    hasExecutedRun,
     canResume,
     queuedRunEdit,
     isSavingQueuedEdit,

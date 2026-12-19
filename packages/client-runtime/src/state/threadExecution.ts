@@ -488,17 +488,40 @@ function runProviderSession(
     : projection.providerSessions.find((session) => session.id === sessionId);
 }
 
+export const CONTINUE_PROMPT_TEXT = "Continue where you left off.";
+
+/** Whether the thread has at least one executed run that can be continued with a follow-up turn. */
+export function hasContinuableThreadHistory(projection: Pick<ThreadStructure, "runs">): boolean {
+  return latestExecutedRun(projection.runs) !== null;
+}
+
 /**
- * Whether Resume can start: the run's continuation, else the held queue. The server refuses that
- * continuation while any request is pending, so the queue must not be released in its place.
+ * Whether Resume can start: a native continuation, a held queue, or a fallback continue turn
+ * on an idle, non-archived, non-deleted thread with no pending runtime requests.
  */
 export function canResumeThread(
-  projection: Pick<ThreadStructure, "runtimeRequests">,
+  projection: Pick<ThreadStructure, "runs" | "runtimeRequests" | "thread">,
   resumableRunId: RunId | null,
   queueHeld: boolean,
+  runtime?: ThreadStructureRuntime | null,
 ): boolean {
-  if (resumableRunId === null) return queueHeld;
-  return !projection.runtimeRequests.some((request) => request.status === "pending");
+  if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+    return false;
+  }
+  if (projection.runtimeRequests.some((request) => request.status === "pending")) {
+    return false;
+  }
+  if (
+    runtime !== undefined
+      ? threadRuntimeIsActive(runtime)
+      : projection.runs.some(
+          (run) =>
+            ACTIVITY_RUN_STATUSES.has(run.status) || (run.status === "queued" && !run.queueHeld),
+        )
+  ) {
+    return false;
+  }
+  return resumableRunId !== null || queueHeld || hasContinuableThreadHistory(projection);
 }
 
 export function deriveThreadRuntime(

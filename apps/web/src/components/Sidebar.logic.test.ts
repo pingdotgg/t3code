@@ -15,6 +15,8 @@ import {
 import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
+  buildSidebarSettledProjectFolders,
+  resolveBoringSettledFolderGroups,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
@@ -1111,5 +1113,182 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("resolveBoringSettledFolderGroups", () => {
+  const groups = [{ projectKey: "a" }, { projectKey: "b" }] as const;
+
+  it.each([
+    {
+      name: "enabled with All projects",
+      boringSidebarEnabled: true,
+      boringSidebarSettledProjectFolders: true,
+      scopedProjectCount: 0,
+      expected: groups,
+    },
+    {
+      name: "enabled with 2+ scoped projects",
+      boringSidebarEnabled: true,
+      boringSidebarSettledProjectFolders: true,
+      scopedProjectCount: 2,
+      expected: groups,
+    },
+    {
+      name: "flattened when narrowed to 1 project",
+      boringSidebarEnabled: true,
+      boringSidebarSettledProjectFolders: true,
+      scopedProjectCount: 1,
+      expected: null,
+    },
+    {
+      name: "off when sub-toggle is false",
+      boringSidebarEnabled: true,
+      boringSidebarSettledProjectFolders: false,
+      scopedProjectCount: 0,
+      expected: null,
+    },
+    {
+      name: "off when boring sidebar is false",
+      boringSidebarEnabled: false,
+      boringSidebarSettledProjectFolders: true,
+      scopedProjectCount: 0,
+      expected: null,
+    },
+  ])("$name", ({ expected, ...input }) => {
+    expect(
+      resolveBoringSettledFolderGroups({
+        ...input,
+        folderGroups: groups,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe("buildSidebarSettledProjectFolders", () => {
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const projectEmpty = ProjectId.make("project-empty");
+  const projectUnloadedOnly = ProjectId.make("project-unloaded-only");
+  const orphanProject = ProjectId.make("project-orphan");
+  const makeSettled = (id: string, projectId: ProjectId) =>
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make(id),
+      projectId,
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+
+  const groupA = {
+    projectKey: "a",
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectA }],
+  };
+  const groupEmpty = {
+    projectKey: "empty",
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectEmpty }],
+  };
+  const groupUnloadedOnly = {
+    projectKey: "unloaded-only",
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectUnloadedOnly }],
+  };
+  const groupB = {
+    projectKey: "b",
+    memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: projectB }],
+  };
+
+  it("omits zero-settled folders, keeps unloaded-only folders, and exposes route thread when collapsed", () => {
+    const a1 = makeSettled("a-1", projectA);
+    const a2 = makeSettled("a-2", projectA);
+    const b1 = makeSettled("b-1", projectB);
+    const orphan = makeSettled("orphan-1", orphanProject);
+    const selectedKey = scopedThreadKey(scopeThreadRef(localEnvironmentId, a2.id));
+
+    const result = buildSidebarSettledProjectFolders({
+      folders: [
+        {
+          group: groupA,
+          expanded: false,
+          visibleCount: 0,
+          unloadedCount: 4,
+          loading: false,
+          failed: false,
+        },
+        {
+          group: groupEmpty,
+          expanded: false,
+          visibleCount: 0,
+          unloadedCount: 0,
+          loading: false,
+          failed: false,
+        },
+        {
+          group: groupUnloadedOnly,
+          expanded: false,
+          visibleCount: 0,
+          unloadedCount: 7,
+          loading: false,
+          failed: false,
+        },
+        {
+          group: groupB,
+          expanded: true,
+          visibleCount: 25,
+          unloadedCount: 0,
+          loading: false,
+          failed: false,
+        },
+      ],
+      settledThreads: [a1, a2, b1, orphan],
+      settledShelfExpanded: true,
+      selectedThreadKey: selectedKey,
+    });
+
+    expect(result.folders.map((folder) => folder.group.projectKey)).toEqual([
+      "a",
+      "unloaded-only",
+      "b",
+    ]);
+    expect(result.folders.map((folder) => folder.totalCount)).toEqual([6, 7, 1]);
+    expect(result.folders[0]?.threads.map((thread) => thread.id)).toEqual([a2.id]);
+    expect(result.folders[1]?.threads).toEqual([]);
+    expect(result.folders[2]?.threads.map((thread) => thread.id)).toEqual([b1.id]);
+    expect(result.orphans.map((thread) => thread.id)).toEqual([orphan.id]);
+    expect(result.totalCount).toBe(15);
+  });
+
+  it("keeps only the route settled thread and preserves full settledCount when shelf is collapsed", () => {
+    const a1 = makeSettled("a-1", projectA);
+    const b1 = makeSettled("b-1", projectB);
+    const orphan = makeSettled("orphan-1", orphanProject);
+    const selectedKey = scopedThreadKey(scopeThreadRef(localEnvironmentId, orphan.id));
+
+    const result = buildSidebarSettledProjectFolders({
+      folders: [
+        {
+          group: groupA,
+          expanded: true,
+          visibleCount: 25,
+          unloadedCount: 3,
+          loading: false,
+          failed: false,
+        },
+        {
+          group: groupB,
+          expanded: false,
+          visibleCount: 0,
+          unloadedCount: 0,
+          loading: false,
+          failed: false,
+        },
+      ],
+      settledThreads: [a1, b1, orphan],
+      settledShelfExpanded: false,
+      selectedThreadKey: selectedKey,
+    });
+
+    expect(result.folders.every((folder) => !folder.expanded)).toBe(true);
+    expect(result.renderedSettledThreads.map((thread) => thread.id)).toEqual([orphan.id]);
+    expect(result.totalCount).toBe(6);
   });
 });

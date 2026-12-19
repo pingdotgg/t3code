@@ -64,7 +64,11 @@ import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
-  return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
+  return {
+    ...actual,
+    useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf),
+    useOlderSettledFolderShelves: vi.fn(actual.useOlderSettledFolderShelves),
+  };
 });
 vi.mock("../state/assets", { spy: true });
 vi.mock("../state/entities", { spy: true });
@@ -1449,5 +1453,475 @@ describe("sidebar thread hover card", () => {
         (element) => element.textContent === machineName,
       );
     await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
+  });
+});
+
+describe("boring sidebar settled project folders", () => {
+  function setupSettledFolderScope(options?: { multiline?: boolean; scopeKeys?: string[] }) {
+    const stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousUiState = useUiStateStore.getState();
+    for (const key of ["t3code:sidebar:settled-expanded", "t3code:sidebar:collapsed-groups"]) {
+      const previous = window.localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null
+          ? window.localStorage.removeItem(key)
+          : window.localStorage.setItem(key, previous),
+      );
+    }
+    window.localStorage.removeItem("t3code:sidebar:settled-expanded");
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.setState(previousUiState, true));
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarSettledProjectFolders: true,
+      boringSidebarMultilineRows: options?.multiline ?? false,
+    });
+    useUiStateStore.setState({
+      ...previousUiState,
+      projectExpandedById: {},
+      sidebarProjectScopeKeys: options?.scopeKeys ?? [],
+    });
+    return stack;
+  }
+
+  function settledThreadFixture(
+    proj: Project,
+    id: string,
+    overrides?: Partial<EnvironmentThreadShell>,
+  ): EnvironmentThreadShell {
+    return makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make(id),
+      title: id,
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    });
+  }
+
+  it("shows unloaded-only folders collapsed with true counts, 0 fetches, independent Active state, and visible route thread", async () => {
+    using _stack = setupSettledFolderScope();
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const gamma = project("gamma");
+    const activeAlpha = threadShell(alpha.id, 1);
+    const settledAlpha1 = settledThreadFixture(alpha, "settled-alpha-1");
+    const settledAlpha2 = settledThreadFixture(alpha, "settled-alpha-2");
+    const folderCalls: Array<
+      ReadonlyArray<{ key: string; expanded: boolean; visibleCount: number }>
+    > = [];
+    const originalFolderShelves = vi
+      .mocked(shelfHooks.useOlderSettledFolderShelves)
+      .getMockImplementation()!;
+    using _shelves = vi
+      .spyOn(shelfHooks, "useOlderSettledFolderShelves")
+      .mockImplementation((input) => {
+        folderCalls.push(
+          input.folders.map((folder) => ({
+            key: folder.key,
+            expanded: folder.expanded,
+            visibleCount: folder.visibleCount,
+          })),
+        );
+        const real = originalFolderShelves(input);
+        return {
+          ...real,
+          folders: real.folders.map((folder) => ({
+            ...folder,
+            unloadedCount: () =>
+              folder.key.endsWith("alpha") ? 3 : folder.key.endsWith("beta") ? 4 : 0,
+          })),
+          byKey: new Map(
+            real.folders.map((folder) => [
+              folder.key,
+              {
+                ...folder,
+                unloadedCount: () =>
+                  folder.key.endsWith("alpha") ? 3 : folder.key.endsWith("beta") ? 4 : 0,
+              },
+            ]),
+          ),
+        };
+      });
+
+    const routeRef: ScopedThreadRef = {
+      environmentId: alpha.environmentId,
+      threadId: settledAlpha2.id,
+    };
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, gamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeAlpha, settledAlpha1, settledAlpha2]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { environmentId: alpha.environmentId, capabilities: {} },
+          } as never,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: routeRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const settledHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    // Collapsed Settled shelf keeps the true total across all folders (2 local + 3 + 4 unloaded = 9).
+    expect(settledHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(settledHeader.textContent).toContain("9");
+    // Only the open settled route thread is rendered directly under Settled; no folder headers yet.
+    expect(screen.container.querySelectorAll('[data-sidebar-row^="settled-folder:"]').length).toBe(
+      0,
+    );
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row="local:settled-alpha-2"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBe("shelf:settled");
+    expect(screen.container.querySelector('[data-sidebar-row="local:settled-alpha-1"]')).toBeNull();
+
+    // Expand Settled shelf; folders start collapsed with 0 page fetches.
+    await act(() => settledHeader.click());
+    expect(settledHeader.getAttribute("aria-expanded")).toBe("true");
+    const alphaSettledHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="alpha"]',
+    )!;
+    const betaSettledHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="beta"]',
+    )!;
+    const gammaSettledHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="gamma"]',
+    );
+    expect(alphaSettledHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(betaSettledHeader.getAttribute("aria-expanded")).toBe("false");
+    // Zero-settled project gamma is omitted; unloaded-only project beta appears with count 4.
+    expect(gammaSettledHeader).toBeNull();
+    expect(alphaSettledHeader.textContent).toContain("5");
+    expect(betaSettledHeader.textContent).toContain("4");
+    // No new-thread "+" button on Settled folders.
+    expect(
+      screen.container.querySelector('[data-sidebar-action-for^="settled-folder:"]'),
+    ).toBeNull();
+    // Open settled route thread remains visible under its collapsed Settled folder.
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row="local:settled-alpha-2"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBe(alphaSettledHeader.dataset.sidebarRow);
+    expect(screen.container.querySelector('[data-sidebar-row="local:settled-alpha-1"]')).toBeNull();
+    expect(
+      folderCalls.every((call) =>
+        call.every((entry) => !entry.expanded && entry.visibleCount === 0),
+      ),
+    ).toBe(true);
+
+    // Toggling the Settled folder leaves the Active folder unchanged.
+    const alphaActiveHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row^="folder:"][data-project-folder$="alpha"]',
+    )!;
+    expect(alphaActiveHeader.getAttribute("aria-expanded")).toBe("true");
+    await act(() => alphaSettledHeader.click());
+    expect(alphaSettledHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(alphaActiveHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.container.querySelector('[data-sidebar-row="local:settled-alpha-1"]'),
+    ).not.toBeNull();
+  });
+
+  it("expands one Settled folder with single-line rows, no group outlines, per-folder Show more and Retry", async () => {
+    using _stack = setupSettledFolderScope({ multiline: true });
+    window.localStorage.setItem("t3code:sidebar:settled-expanded", "true");
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const group = { id: "g-alpha", name: "Alpha Group" };
+    const alphaThreads = Array.from({ length: 60 }, (_, index) =>
+      settledThreadFixture(alpha, `alpha-settled-${String(index).padStart(2, "0")}`, {
+        group: index < 2 ? group : null,
+      }),
+    );
+    const betaThreads = [settledThreadFixture(beta, "beta-settled-0")];
+
+    let loadedAlpha = 0;
+    let failingAlpha = false;
+    const requestedScopes: Array<{ key: string; projectIds: ReadonlyArray<ProjectId> | null }> = [];
+    const originalFolderShelves = vi
+      .mocked(shelfHooks.useOlderSettledFolderShelves)
+      .getMockImplementation()!;
+    using _shelves = vi
+      .spyOn(shelfHooks, "useOlderSettledFolderShelves")
+      .mockImplementation((input) => {
+        const [, setVersion] = useState(0);
+        for (const folder of input.folders) {
+          if (folder.expanded) {
+            for (const scope of folder.scopes) {
+              requestedScopes.push({ key: folder.key, projectIds: scope.projectIds });
+            }
+          }
+          if (folder.key.endsWith("alpha") && folder.expanded && !failingAlpha) {
+            loadedAlpha = Math.max(loadedAlpha, folder.visibleCount);
+          }
+        }
+        const real = originalFolderShelves(input);
+        return {
+          ...real,
+          folders: real.folders.map((folder) => ({
+            ...folder,
+            isListed: (thread) =>
+              folder.key.endsWith("alpha")
+                ? Number(thread.id.split("-").at(-1)) < loadedAlpha
+                : true,
+            failed: folder.key.endsWith("alpha") ? folder.visibleCount > loadedAlpha : false,
+            retry: () => {
+              if (!folder.key.endsWith("alpha") || folder.visibleCount <= loadedAlpha) return;
+              failingAlpha = false;
+              setVersion((v) => v + 1);
+            },
+          })),
+          byKey: new Map(
+            real.folders.map((folder) => [
+              folder.key,
+              {
+                ...folder,
+                isListed: (thread) =>
+                  folder.key.endsWith("alpha")
+                    ? Number(thread.id.split("-").at(-1)) < loadedAlpha
+                    : true,
+                failed: folder.key.endsWith("alpha") ? folder.visibleCount > loadedAlpha : false,
+                retry: () => {
+                  if (!folder.key.endsWith("alpha") || folder.visibleCount <= loadedAlpha) return;
+                  failingAlpha = false;
+                  setVersion((v) => v + 1);
+                },
+              },
+            ]),
+          ),
+        };
+      });
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...alphaThreads, ...betaThreads]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { environmentId: alpha.environmentId, capabilities: {} },
+          } as never,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const alphaHeader = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="alpha"]',
+    )!;
+    const alphaRowId = alphaHeader.dataset.sidebarRow!;
+    await act(() => alphaHeader.click());
+
+    // Only alpha's projectId was requested when alpha expanded.
+    expect(requestedScopes.length).toBeGreaterThan(0);
+    expect(requestedScopes.every((entry) => entry.key === alphaHeader.dataset.projectFolder)).toBe(
+      true,
+    );
+    expect(requestedScopes[0]?.projectIds).toEqual([alpha.id]);
+
+    const alphaRows = () =>
+      screen.container.querySelectorAll(
+        `[data-sidebar-parent="${alphaRowId}"][data-sidebar-row]:not([data-sidebar-row$=":more"])`,
+      );
+    expect(alphaRows().length).toBe(25);
+    // Single-line folder rows even with multiline setting on, and no ThreadGroup outline.
+    expect(alphaRows()[0]?.getAttribute("data-testid")).toBe("sidebar-row-folder");
+    expect(screen.container.querySelector('[data-testid="sidebar-row-outline"]')).toBeNull();
+    // Beta remains collapsed.
+    expect(screen.container.querySelector('[data-sidebar-row="local:beta-settled-0"]')).toBeNull();
+
+    const moreButton = () =>
+      screen.container.querySelector<HTMLButtonElement>(`[data-sidebar-row="${alphaRowId}:more"]`)!;
+    expect(moreButton().textContent).toBe("Show 25 more");
+
+    // Simulate page failure on Show more -> Retry recovers without skipping ahead.
+    failingAlpha = true;
+    await act(() => moreButton().click());
+    expect(moreButton().textContent).toBe("Could not load older threads. Retry");
+    expect(alphaRows().length).toBe(25);
+    await act(() => moreButton().click());
+    expect(alphaRows().length).toBe(50);
+    expect(moreButton().textContent).toBe("Show 10 more");
+  });
+
+  it("flattens Settled on single-project filter, preserves folders on 2-project filter, and bypasses folders on search", async () => {
+    const stack = setupSettledFolderScope();
+    using _stack = stack;
+    window.localStorage.setItem("t3code:sidebar:settled-expanded", "true");
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const gamma = project("gamma");
+    const settledAlpha = settledThreadFixture(alpha, "settled-alpha-1");
+    const settledBeta = settledThreadFixture(beta, "settled-beta-1");
+    const settledGamma = settledThreadFixture(gamma, "settled-gamma-1");
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, gamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([settledAlpha, settledBeta, settledGamma]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { environmentId: alpha.environmentId, capabilities: {} },
+          } as never,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const alphaKey = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="alpha"]',
+    )!.dataset.projectFolder!;
+    const betaKey = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="settled-folder:"][data-project-folder$="beta"]',
+    )!.dataset.projectFolder!;
+
+    // 2-project filter: alpha + beta keep Settled project folders.
+    await act(() => {
+      useUiStateStore.getState().setSidebarProjectScopeKeys([alphaKey, betaKey]);
+    });
+    await expect
+      .poll(() => screen.container.querySelectorAll('[data-sidebar-row^="settled-folder:"]').length)
+      .toBe(2);
+
+    // Search bypasses Settled folders.
+    const searchInput = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.type(searchInput, "settled-alpha-1");
+    await expect
+      .element(screen.getByRole("listbox", { name: "Thread search results" }))
+      .toBeVisible();
+    expect(screen.container.querySelectorAll('[data-sidebar-row^="settled-folder:"]').length).toBe(
+      0,
+    );
+    await userEvent.clear(searchInput);
+
+    // Narrow to 1 project: Settled flattens directly under shelf:settled.
+    await act(() => {
+      useUiStateStore.getState().setSidebarProjectScopeKeys([alphaKey]);
+    });
+    await expect
+      .poll(() => screen.container.querySelectorAll('[data-sidebar-row^="settled-folder:"]').length)
+      .toBe(0);
+    await expect
+      .poll(() =>
+        screen.container
+          .querySelector('[data-sidebar-row="local:settled-alpha-1"]')
+          ?.getAttribute("data-sidebar-parent"),
+      )
+      .toBe("shelf:settled");
+  });
+
+  it("shows the Shift+click hint in SidebarProjectScopeMenu and supports single-click and Shift+click selection", async () => {
+    using _stack = setupSettledFolderScope();
+    const alpha = project("alpha");
+    const beta = project("beta");
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      threadShell(alpha.id, 1),
+      threadShell(beta.id, 2),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            environment: { environmentId: alpha.environmentId, capabilities: {} },
+          } as never,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const alphaKey = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="folder:"][data-project-folder$="alpha"]',
+    )!.dataset.projectFolder!;
+    const betaKey = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="folder:"][data-project-folder$="beta"]',
+    )!.dataset.projectFolder!;
+
+    await userEvent.click(screen.getByLabelText("Projects", { exact: true }));
+    await expect.element(page.getByText("Shift+click selects multiple projects")).toBeVisible();
+
+    await userEvent.click(page.getByRole("option", { name: "alpha" }), {
+      modifiers: ["Shift"],
+    });
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([alphaKey]);
+
+    await userEvent.click(page.getByRole("option", { name: "beta" }), {
+      modifiers: ["Shift"],
+    });
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([alphaKey, betaKey]);
+
+    await userEvent.click(page.getByRole("option", { name: "beta" }));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([betaKey]);
   });
 });

@@ -335,8 +335,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
-  const showResumeAction =
-    !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
   const handleResumeQueue = async () => {
     if (resumingQueue || onResumeQueue === null) return;
     setResumingQueue(true);
@@ -568,6 +566,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.state.phase === "post-processing";
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
+  const showResumeAction =
+    !hasContent &&
+    !showStopAction &&
+    queuedEdit === null &&
+    onResumeQueue !== null &&
+    !dictationOwnsSend &&
+    !props.redirectsApproval;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const showAttachmentStrip =
     isExpanded ||
@@ -981,6 +986,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {showResumeAction ? (
+          <View className="flex-row justify-end pb-1.5">
+            <ComposerActionButton
+              size={usesLargeControls ? "large" : "regular"}
+              accessibilityLabel={gt`Resume thread`}
+              icon="play"
+              disabled={!props.canOperateThread || resumingQueue}
+              onPress={() => void handleResumeQueue()}
+            />
+          </View>
+        ) : null}
+
         <ComposerSurface
           animateLayout={false}
           style={{
@@ -1232,14 +1249,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     variant="danger"
                     disabled={!props.canOperateThread}
                     onPress={props.onStopThread}
-                  />
-                ) : showResumeAction && !dictationOwnsSend ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt`Resume thread`}
-                    icon="play"
-                    disabled={!props.canOperateThread || resumingQueue}
-                    onPress={() => void handleResumeQueue()}
                   />
                 ) : (
                   <SendActionButton

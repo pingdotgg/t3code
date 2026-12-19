@@ -87,6 +87,8 @@ import type {
   ThreadListGroupHeading,
   ThreadListProjectFolderListItem,
   ThreadListProjectFolderMoreListItem,
+  ThreadListSettledProjectFolderListItem,
+  ThreadListSettledProjectFolderMoreListItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -579,7 +581,7 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
-  readonly hiddenCount: number;
+  readonly collapsedCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
@@ -635,9 +637,9 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         {props.dot ? (
           <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
         ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
+        {props.collapsed && props.collapsedCount > 0 ? (
           <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
-            {props.hiddenCount}
+            {props.collapsedCount}
           </Text>
         ) : null}
       </Pressable>
@@ -963,7 +965,7 @@ export function renderThreadListProjectFolderRow(input: {
     <ThreadListProjectFolderHeader
       scope={scope}
       collapsed={input.item.collapsed}
-      hiddenCount={input.item.hiddenCount}
+      collapsedCount={input.item.hiddenCount}
       dot={input.item.dot}
       disabled={input.item.disabled}
       onToggle={input.onToggle}
@@ -974,8 +976,49 @@ export function renderThreadListProjectFolderRow(input: {
   );
 }
 
+export function renderThreadListSettledProjectFolderRow(input: {
+  readonly item:
+    | ThreadListSettledProjectFolderListItem
+    | ThreadListSettledProjectFolderMoreListItem;
+  readonly scopeByKey: ReadonlyMap<string, HomeProjectScope>;
+  readonly onToggle: (folderKey: string) => void;
+  readonly onShowMore: (folderKey: string) => void;
+  readonly pane: "screen" | "sidebar";
+}) {
+  if (input.item.type === "list-settled-project-folder-more") {
+    const folderKey = input.item.folderKey;
+    return (
+      <ThreadListShowMoreRow
+        pane={input.pane}
+        indented
+        hiddenCount={input.item.hiddenCount}
+        {...(input.item.loading
+          ? { state: "loading" as const }
+          : input.item.failed
+            ? { state: "failed" as const }
+            : {})}
+        onPress={() => input.onShowMore(folderKey)}
+      />
+    );
+  }
+  const scope = input.scopeByKey.get(input.item.folderKey);
+  if (scope === undefined) return null;
+  return (
+    <ThreadListProjectFolderHeader
+      scope={scope}
+      collapsed={!input.item.expanded}
+      collapsedCount={input.item.totalCount}
+      dot={null}
+      disabled={input.item.disabled}
+      onToggle={input.onToggle}
+      pane={input.pane}
+    />
+  );
+}
+
 export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
+  readonly indented?: boolean;
   readonly hiddenCount: number;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed";
@@ -1007,7 +1050,16 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
       }
       disabled={props.state === "loading"}
       onPress={props.onPress}
-      className={cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
+      className={cn(
+        "min-h-9 flex-row items-center gap-2.5",
+        props.indented
+          ? sidebarPane
+            ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+            : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME
+          : sidebarPane
+            ? "px-3"
+            : "px-5",
+      )}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <SymbolView
@@ -1283,6 +1335,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly groupActive?: boolean;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
+  readonly inProjectFolder?: boolean | undefined;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -1385,7 +1438,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const inFolder = variant === "folder";
+  const activeFolder = variant === "folder";
+  const inFolder = activeFolder || props.inProjectFolder === true;
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const { providerStack, providerIconUrl } = useMemo(() => {
@@ -2367,15 +2421,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(showsSlimIssues && issueBadgeLabel && !props.preview
         ? [{ name: "openIssues", label: issueBadgeLabel }]
         : []),
-      ...(inFolder && showsWoke && !pendingSync && !props.preview
+      ...(activeFolder && showsWoke && !pendingSync && !props.preview
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
     [
+      activeFolder,
       gt,
       hostPressure,
-      inFolder,
       issueBadgeLabel,
       pendingSync,
       props.preview,
@@ -2533,9 +2587,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             <Text
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t3-medium",
-                inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+                activeFolder && !recede && "font-t3-medium",
+                activeFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
+                (isRegeneratingTitle || (activeFolder && fadeCard)) && "opacity-55",
               )}
               numberOfLines={1}
             >
@@ -2588,7 +2642,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {inFolder && statusNode ? (
+          {activeFolder && statusNode ? (
             fadeCard ? (
               <View className="opacity-55">{statusNode}</View>
             ) : (

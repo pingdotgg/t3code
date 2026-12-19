@@ -17,7 +17,13 @@ import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
 vi.mock("../../state/threads", () => ({
-  olderSettledThreads: { shelfAtom: vi.fn() },
+  olderSettledThreads: {
+    shelfAtom: vi.fn(),
+    folderShelvesAtom: vi.fn(),
+    retryPages: vi.fn(),
+    rowsKey: vi.fn(() => "rows-key"),
+    pageRowsAtom: vi.fn(() => Atom.make([])),
+  },
   threadFamilies: { mountRows: () => () => {} },
 }));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: undefined }));
@@ -731,4 +737,290 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
     isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
   ).toBe(false);
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
+});
+
+it("manages Settled project folders independently from Active folders with paging, retry, filtering, and search", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  const folderShelvesAtom = Atom.make<
+    ReadonlyMap<string, ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>
+  >(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  vi.mocked(olderSettledThreads.folderShelvesAtom).mockReturnValue(folderShelvesAtom);
+  vi.mocked(olderSettledThreads.retryPages).mockReset();
+
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
+  const envId = EnvironmentId.make("environment-1");
+  const projA = ProjectId.make("project-a");
+  const projB = ProjectId.make("project-b");
+  const projEmpty = ProjectId.make("project-empty");
+  const envIds = new Set([envId]);
+  const before = "2026-01-01T12:00:00.000Z";
+  const older = {
+    before,
+    beforeMs: Date.parse(before),
+    counts: new Map([
+      [projA, 2],
+      [projB, 5],
+      [projEmpty, 0],
+    ]),
+  };
+
+  const makeSettled = (id: string, projectId: ProjectId, index: number) =>
+    presentThreadShell(
+      envId,
+      makeRawThreadShell({
+        id: ThreadId.make(id),
+        projectId,
+        title: `Thread ${id}`,
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe(`2026-01-02T00:${String(index).padStart(2, "0")}:00.000Z`),
+      }),
+    );
+
+  // 30 local settled threads in projA (> 25 page size), 1 in projB, 1 active in projA, 0 settled in projEmpty.
+  const threads = [
+    presentThreadShell(
+      envId,
+      makeRawThreadShell({
+        id: ThreadId.make("active-a"),
+        projectId: projA,
+        title: "Active A",
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+    ...Array.from({ length: 30 }, (_, index) => makeSettled(`a-${index}`, projA, index)),
+    makeSettled("b-open", projB, 1),
+  ];
+
+  const folderGroups = [
+    { key: "folder-a", memberProjectRefs: [{ environmentId: envId, projectId: projA }] },
+    { key: "folder-empty", memberProjectRefs: [{ environmentId: envId, projectId: projEmpty }] },
+    { key: "folder-b", memberProjectRefs: [{ environmentId: envId, projectId: projB }] },
+  ];
+
+  const makeFolderShelves = (
+    statusB: "ready" | "pending" | "failed",
+    frontierB: { readonly settledAt: string } | null = { settledAt: before },
+  ): ReadonlyMap<string, ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>> =>
+    new Map([
+      [
+        "folder-a",
+        new Map<EnvironmentId, OlderSettledShelfEnvironment>([
+          [envId, { older, pages: { reads: [], frontier: null, status: "ready" } }],
+        ]),
+      ],
+      [
+        "folder-empty",
+        new Map<EnvironmentId, OlderSettledShelfEnvironment>([
+          [envId, { older, pages: { reads: [], frontier: null, status: "ready" } }],
+        ]),
+      ],
+      [
+        "folder-b",
+        new Map<EnvironmentId, OlderSettledShelfEnvironment>([
+          [
+            envId,
+            {
+              older,
+              pages: {
+                reads: [],
+                frontier: frontierB,
+                status: statusB,
+              },
+            },
+          ],
+        ]),
+      ],
+    ]);
+
+  const idleFolderShelvesAtom = Atom.make(makeFolderShelves("ready"));
+  const pendingFolderShelvesAtom = Atom.make(makeFolderShelves("pending"));
+  const failedFolderShelvesAtom = Atom.make(makeFolderShelves("failed"));
+  const folderShelvesMock = vi.mocked(olderSettledThreads.folderShelvesAtom);
+  let folderBAtom = pendingFolderShelvesAtom;
+  folderShelvesMock.mockImplementation((folders) => {
+    const folderB = folders.find((f) => f.key === "folder-b");
+    const pagesB = folderB?.scopes[0]?.pages ?? 0;
+    return pagesB === 0 ? idleFolderShelvesAtom : folderBAtom;
+  });
+
+  let latest: ReturnType<typeof useThreadList> | undefined;
+  function Probe(props: {
+    readonly collapsedActiveKeys?: ReadonlySet<string>;
+    readonly projectRefs?: Parameters<typeof useThreadList>[0]["projectRefs"];
+    readonly searchQuery?: string;
+    readonly selectedThreadKey?: string | null;
+  }) {
+    const result = useThreadList({
+      threads,
+      pendingTasks: [],
+      environmentId: null,
+      projectRefs: props.projectRefs ?? null,
+      searchQuery: props.searchQuery ?? "",
+      searchMatches: new Map(),
+      settlementEnvironmentIds: envIds,
+      snoozeEnvironmentIds: envIds,
+      pinReorderEnvironmentIds: envIds,
+      activeReorderEnvironmentIds: envIds,
+      queuedThreadKeys: new Set(),
+      settledLimit: 10,
+      now: "2026-01-03T00:00:00.000Z",
+      pendingOrder: null,
+      shelfPreferencesLoaded: true,
+      workingShelfEnabled: false,
+      workingShelfExpanded: false,
+      projectFolders: {
+        groups: folderGroups,
+        collapsedKeys: props.collapsedActiveKeys ?? new Set(),
+        showAllKeys: new Set(),
+      },
+      boringSidebarSettledProjectFolders: true,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: true,
+      selectedThreadKey: props.selectedThreadKey ?? `${envId}:b-open`,
+    });
+    useLayoutEffect(() => {
+      latest = result;
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe />
+      </RegistryContext>,
+    ),
+  );
+
+  // Settled folders start collapsed by default, omit zero-settled projects, preserve order & real counts, and keep open route thread visible.
+  expect(
+    latest!.items.map((item) =>
+      item.type === "list-settled-project-folder"
+        ? `settled-folder:${item.folderKey}:expanded=${item.expanded}:total=${item.totalCount}`
+        : item.type === "list-settled-project-folder-more"
+          ? `settled-more:${item.folderKey}:hidden=${item.hiddenCount}:failed=${item.failed}`
+          : item.type === "list-thread"
+            ? `thread:${item.item.thread.id}:folder=${item.item.inProjectFolder === true}`
+            : item.type,
+    ),
+  ).toEqual([
+    "list-project-folder",
+    "thread:active-a:folder=false",
+    "list-settled-shelf",
+    "settled-folder:folder-a:expanded=false:total=32",
+    "settled-folder:folder-b:expanded=false:total=6",
+    "thread:b-open:folder=true",
+  ]);
+
+  // Expand Settled folder-a: shows initial 25 rows + Show more, independent of Active folder collapse state.
+  await act(async () => latest!.toggleSettledProjectFolder("folder-a"));
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe collapsedActiveKeys={new Set(["folder-a"])} />
+      </RegistryContext>,
+    ),
+  );
+  const settledFolderAThreads = latest!.items.filter(
+    (item) =>
+      item.type === "list-thread" &&
+      item.item.variant === "slim" &&
+      item.item.thread.projectId === projA,
+  );
+  expect(settledFolderAThreads).toHaveLength(25);
+  expect(
+    latest!.items.find(
+      (item) => item.type === "list-settled-project-folder-more" && item.folderKey === "folder-a",
+    ),
+  ).toMatchObject({ hiddenCount: 7, failed: false });
+  expect(
+    latest!.items.find(
+      (item) => item.type === "list-project-folder" && item.folderKey === "folder-a",
+    ),
+  ).toMatchObject({ collapsed: true });
+
+  // Show more on folder-a reveals the remaining 5 local rows (25 -> 50 visible limit).
+  await act(async () => latest!.showMoreSettledProjectFolder("folder-a"));
+  const settledFolderAThreadsAfterMore = latest!.items.filter(
+    (item) =>
+      item.type === "list-thread" &&
+      item.item.variant === "slim" &&
+      item.item.thread.projectId === projA,
+  );
+  expect(settledFolderAThreadsAfterMore).toHaveLength(30);
+
+  // Expanding failed folder-b: starts ready (requests page 1), transitions to pending then failed, then Retry calls retryPages without bumping limit.
+  await act(async () => latest!.toggleSettledProjectFolder("folder-b"));
+  expect(folderShelvesMock.mock.calls.at(-1)?.[0]).toEqual([
+    {
+      key: "folder-a",
+      scopes: [{ scope: { environmentId: envId, projectIds: [projA] }, pages: 0 }],
+    },
+    {
+      key: "folder-b",
+      scopes: [{ scope: { environmentId: envId, projectIds: [projB] }, pages: 1 }],
+    },
+    {
+      key: "folder-empty",
+      scopes: [{ scope: { environmentId: envId, projectIds: [projEmpty] }, pages: 0 }],
+    },
+  ]);
+
+  folderBAtom = failedFolderShelvesAtom;
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe />
+      </RegistryContext>,
+    ),
+  );
+  expect(
+    latest!.items.find(
+      (item) => item.type === "list-settled-project-folder-more" && item.folderKey === "folder-b",
+    ),
+  ).toMatchObject({ failed: true });
+  await act(async () => latest!.showMoreSettledProjectFolder("folder-b"));
+  expect(olderSettledThreads.retryPages).toHaveBeenCalledWith(
+    undefined,
+    { environmentId: envId, projectIds: [projB] },
+    1,
+  );
+  expect(latest!.layout.settledProjectFolders?.find((f) => f.key === "folder-b")).toMatchObject({
+    expanded: true,
+    failed: true,
+  });
+
+  // Filtering to 1 project flattens Settled directly under list-settled-shelf.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe projectRefs={[{ environmentId: envId, projectId: projA }]} />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items.some((item) => item.type === "list-settled-project-folder")).toBe(false);
+  expect(latest!.items.some((item) => item.type === "list-settled-shelf")).toBe(true);
+
+  // Searching bypasses Settled project folders.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe searchQuery="b-open" />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items.map((item) => item.type)).toEqual(["list-thread"]);
+  expect(latest!.layout.settledProjectFolders).toBeUndefined();
+  expect(
+    latest!.items[0]?.type === "list-thread" ? latest!.items[0].item.inProjectFolder : null,
+  ).toBeUndefined();
 });

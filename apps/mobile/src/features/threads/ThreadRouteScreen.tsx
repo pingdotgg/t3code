@@ -1175,6 +1175,7 @@ function ThreadRouteContent(
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
+      hasExecutedRun: composer.hasExecutedRun,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,

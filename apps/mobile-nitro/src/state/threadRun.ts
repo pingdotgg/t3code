@@ -10,6 +10,7 @@ import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
+  hasContinuableThreadHistory,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
@@ -80,6 +81,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       projection,
       deriveResumableRunId(projection, runtime),
       workflow?.isHeld === true,
+      runtime,
     ),
     queuedCount,
   };
@@ -126,6 +128,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       interactionMode: projection.thread.interactionMode,
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
+    hasExecutedRun: hasContinuableThreadHistory(projection),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,

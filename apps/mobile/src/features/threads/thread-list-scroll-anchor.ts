@@ -31,7 +31,8 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type === "list-thread" &&
         (old.item.pinned !== item.item.pinned ||
           old.item.variant !== item.item.variant ||
-          old.item.snoozed !== item.item.snoozed)
+          old.item.snoozed !== item.item.snoozed ||
+          old.item.inProjectFolder !== item.item.inProjectFolder)
       ) {
         return false;
       }
@@ -46,6 +47,22 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         old.type === "list-project-folder-more" &&
         item.type === "list-project-folder-more" &&
         old.hiddenCount !== item.hiddenCount
+      ) {
+        return false;
+      }
+      if (
+        old.type === "list-settled-project-folder" &&
+        item.type === "list-settled-project-folder" &&
+        (old.totalCount !== item.totalCount || old.hiddenCount !== item.hiddenCount)
+      ) {
+        return false;
+      }
+      if (
+        old.type === "list-settled-project-folder-more" &&
+        item.type === "list-settled-project-folder-more" &&
+        (old.hiddenCount !== item.hiddenCount ||
+          old.loading !== item.loading ||
+          old.failed !== item.failed)
       ) {
         return false;
       }

@@ -353,12 +353,14 @@ export function ShowMoreRow(props: {
   readonly hiddenCount: number;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed" | undefined;
+  readonly indented?: boolean | undefined;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   return (
     <Pressable
@@ -368,10 +370,16 @@ export function ShowMoreRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
+        gap: props.indented ? 8 : 10,
         minHeight: 36,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingLeft: props.indented
+          ? sidebarPane
+            ? SIDEBAR_EDGE_INSET + 28
+            : 48
+          : sidebarPane
+            ? SIDEBAR_EDGE_INSET
+            : 20,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />

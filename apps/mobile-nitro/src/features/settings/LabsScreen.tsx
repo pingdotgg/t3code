@@ -172,6 +172,10 @@ function LabsWarningPoint(props: {
 function LabsSettings() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const boringSidebarSettledProjectFolders = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.boringSidebarSettledProjectFolders,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -194,10 +198,24 @@ function LabsSettings() {
         )}
       >
         <ToggleRow
+          key="boring-sidebar"
           title={m(msg("Boring sidebar (group by project)"))}
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
+        {boringSidebarEnabled ? (
+          <ToggleRow
+            key="boring-sidebar-settled-project-folders"
+            title={m(msg("Settled project folders"))}
+            description={m(
+              msg("Group settled threads into project folders inside the Settled section."),
+            )}
+            value={boringSidebarSettledProjectFolders}
+            onChange={(value) =>
+              void savePreferences({ boringSidebarSettledProjectFolders: value })
+            }
+          />
+        ) : null}
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection

@@ -158,6 +158,7 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
+          <BoringSidebarSettledProjectFoldersRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -228,6 +229,30 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function BoringSidebarSettledProjectFoldersRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("boring-sidebar-settled-project-folders")}
+      devicePreference
+      className="px-0 py-2 sm:px-0"
+      description={gt`Group settled threads into project folders inside the Settled section.`}
+      control={
+        <Switch
+          checked={settings.boringSidebarSettledProjectFolders}
+          onCheckedChange={(checked) =>
+            updateSettings({ boringSidebarSettledProjectFolders: Boolean(checked) })
+          }
+          aria-label={gt`Settled project folders`}
         />
       }
     />

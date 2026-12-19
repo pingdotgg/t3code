@@ -1,9 +1,10 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resumeThread } from "./resumeThread.ts";
+import { CONTINUE_PROMPT_TEXT } from "./threadExecution.ts";
 
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
@@ -76,8 +77,61 @@ describe("resumeThread", () => {
 
   it("resumes a held queue directly when no run needs continuing", async () => {
     const { calls, base } = setup();
-    await resumeThread({ ...base, resumableRunId: null, queueHeld: true });
+    await resumeThread({ ...base, resumableRunId: null, hasExecutedRun: false, queueHeld: true });
 
     expect(calls.map((call) => call.command)).toEqual(["resumeQueue"]);
+  });
+
+  it("sends the fallback continue prompt with switched model and modes and releases held queue", async () => {
+    const { calls, base } = setup();
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("provider-2"),
+      model: "claude-sonnet-4-6",
+    };
+    const result = await resumeThread({
+      ...base,
+      resumableRunId: null,
+      hasExecutedRun: true,
+      queueHeld: true,
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+      modelSelection,
+    });
+
+    expect(result._tag).toBe("Success");
+    expect(calls.map((call) => call.command)).toEqual([
+      "setRuntimeMode",
+      "setInteractionMode",
+      "startTurn",
+      "resumeQueue",
+    ]);
+    expect(calls[2]?.input).toEqual({
+      creationSource: "mobile",
+      threadId: base.thread.id,
+      modelSelection,
+      message: {
+        messageId: base.messageId,
+        role: "user",
+        text: CONTINUE_PROMPT_TEXT,
+        attachments: [],
+      },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+      dispatchMode: "start",
+    });
+    expect(calls[2]?.input).not.toHaveProperty("manualContinuationOfRunId");
+  });
+
+  it("does not resume the queue when the fallback continue turn fails", async () => {
+    const { calls, base } = setup({ startTurnFails: true });
+    const result = await resumeThread({
+      ...base,
+      resumableRunId: null,
+      hasExecutedRun: true,
+      queueHeld: true,
+    });
+
+    expect(result).toBe(failure);
+    expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });
 });

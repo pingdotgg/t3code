@@ -44,6 +44,9 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+  const boringSidebarSettledProjectFolders =
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.boringSidebarSettledProjectFolders === true;
 
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
@@ -113,6 +116,19 @@ export function SettingsLabsRouteScreen() {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
             />
+            {boringSidebarEnabled ? (
+              <View className="border-t border-border-subtle">
+                <SettingsSwitchRow
+                  icon="folder"
+                  label={gt`Settled project folders`}
+                  subtitle={gt`Group settled threads into project folders inside the Settled section.`}
+                  value={boringSidebarSettledProjectFolders}
+                  onValueChange={(value) => {
+                    void savePreferences({ boringSidebarSettledProjectFolders: value });
+                  }}
+                />
+              </View>
+            ) : null}
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}

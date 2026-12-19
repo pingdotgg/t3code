@@ -124,6 +124,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveLatestThreadRun,
+  hasContinuableThreadHistory,
   presentProviderStarting,
   pendingProviderStartup,
   deriveThreadStructureRuntime,
@@ -1083,9 +1084,13 @@ export default function ChatView(props: ChatViewProps) {
     !isServerThread || serverProjection === null
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
+  const hasExecutedRun =
+    isServerThread && serverProjection !== null && hasContinuableThreadHistory(serverProjection);
   const canResume =
+    isServerThread &&
     serverProjection !== null &&
-    canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+    canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns, serverRuntime);
+  const resumeKind = resumableRunId === null && hasExecutedRun ? "continue" : "resume";
   const parentSubagentThreadId =
     activeThread?.lineage.relationshipToParent === "subagent"
       ? activeThread.lineage.parentThreadId
@@ -3501,8 +3506,9 @@ export default function ChatView(props: ChatViewProps) {
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    hasExecutedRun,
     hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
+    canResume: canResume && canOperateThread && missingWorkspace === null,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -4404,7 +4410,10 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
+                                canResume={
+                                  canResume && canOperateThread && missingWorkspace === null
+                                }
+                                resumeKind={resumeKind}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread

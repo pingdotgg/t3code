@@ -22,7 +22,6 @@ function setup() {
     pendingAction: null,
     isRunning: true,
     canInterrupt: true,
-    canResume: false,
     isSendBusy: false,
     sendDisabledReason: null,
     isEnvironmentUnavailable: false,
@@ -30,12 +29,11 @@ function setup() {
     hasSendableContent: false,
     onPreviousPendingQuestion: vi.fn(),
     onInterrupt: vi.fn(),
-    onResume: vi.fn(),
     onSubmitMessage: vi.fn(),
   } satisfies ComponentProps<typeof ComposerPrimaryActions>;
 }
 
-it.each(["resume", "draft", "question"] as const)(
+it.each(["draft", "question"] as const)(
   "keeps repeat Stop clicks from reaching the action that replaces it (%s)",
   async (mode) => {
     const props = setup();
@@ -81,11 +79,10 @@ it.each(["resume", "draft", "question"] as const)(
       view({
         isRunning: false,
         canInterrupt: false,
-        canResume: true,
         hasSendableContent: mode === "draft",
       }),
     );
-    const action = { resume: "Resume thread", draft: "Submit message", question: "Submit" }[mode];
+    const action = { draft: "Submit message", question: "Submit" }[mode];
     expect(screen.getByRole("button", { name: "Stop generation" }).query()).toBeNull();
     expect(target()).toBe(screen.getByRole("button", { name: action, exact: true }).element());
     await act(() => {
@@ -93,14 +90,11 @@ it.each(["resume", "draft", "question"] as const)(
     });
     await act(() => vi.advanceTimersByTime(499));
     await act(() => target()?.click());
-    expect(props.onResume).not.toHaveBeenCalled();
     expect(props.onSubmitMessage).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTime(1));
     await act(() => target()?.click());
-    expect(
-      { resume: props.onResume, draft: props.onSubmitMessage, question: submit }[mode],
-    ).toHaveBeenCalledTimes(1);
+    expect({ draft: props.onSubmitMessage, question: submit }[mode]).toHaveBeenCalledTimes(1);
     await screen.rerender(view());
     expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
   },
@@ -124,13 +118,22 @@ it("allows retry after ten seconds and protects a late stop", async () => {
     ).click(),
   );
   await screen.rerender(
-    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
+    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} hasSendableContent />,
   );
   await act(() =>
-    (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
+    (screen.getByRole("button", { name: "Submit message" }).element() as HTMLButtonElement).click(),
   );
   expect(props.onInterrupt).toHaveBeenCalledTimes(2);
-  expect(props.onResume).not.toHaveBeenCalled();
+  expect(props.onSubmitMessage).not.toHaveBeenCalled();
+});
+
+it("keeps Submit message disabled in its default slot when idle with an empty draft", async () => {
+  const props = setup();
+  await using screen = await render(
+    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} />,
+  );
+  expect(screen.getByRole("button", { name: "Submit message" }).element()).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Resume thread" }).query()).toBeNull();
 });
 
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {

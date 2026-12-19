@@ -440,6 +440,9 @@ export function SidebarProjectScopeMenu({
             );
           }}
         />
+        <div className="shrink-0 border-t border-border/70 px-3 py-1.5 text-2xs text-muted-foreground">
+          <T>Shift+click selects multiple projects</T>
+        </div>
       </ComboboxPopup>
     </Combobox>
   );

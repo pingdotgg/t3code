@@ -1611,6 +1611,7 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
+  const indentedInFolder = inFolder || item.item.inProjectFolder === true;
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
@@ -1633,7 +1634,7 @@ function ThreadListRowView(props: ThreadRowData) {
         (["top", "middle", "bottom"] as const).some((line) =>
           context.rowLayout[line].some((token) => token.id === "projectIcon"),
         )
-      : !inFolder);
+      : !indentedInFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
   const cardLayout = grouped
     ? sidebarPane
@@ -1689,7 +1690,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : (
       <View
         layout={
-          inFolder
+          indentedInFolder
             ? sidebarPane
               ? SIDEBAR_FOLDER_ROW_LAYOUT
               : FOLDER_ROW_LAYOUT
@@ -1704,7 +1705,7 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null ? null : (
+            {indentedInFolder || project === null ? null : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}

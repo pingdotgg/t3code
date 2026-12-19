@@ -7,6 +7,7 @@ import {
   type RunId,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { CONTINUE_PROMPT_TEXT } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -30,6 +31,7 @@ interface ComposerResumeInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly resumableRunId: RunId | null;
+  readonly hasExecutedRun: boolean;
   readonly hasHeldQueuedRuns: boolean;
   readonly canResume: boolean;
   readonly isSendBusy: boolean;
@@ -52,7 +54,7 @@ interface ComposerResumeInput {
 }
 
 /**
- * Resumes an interrupted run and/or releases the turns held
+ * Resumes an interrupted run, sends a follow-up continue prompt, or releases the turns held
  * in its queue. Shares the per-route send lock with the composer's send paths.
  */
 export function useComposerResume(input: ComposerResumeInput) {
@@ -63,6 +65,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    hasExecutedRun,
     hasHeldQueuedRuns,
     canResume,
     isSendBusy,
@@ -108,7 +111,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     setThreadError(threadId, null);
     // Commands settle into a result, so this always runs.
     const resume = async () => {
-      if (resumableRunId === null) {
+      if (resumableRunId === null && !hasExecutedRun) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
@@ -129,12 +132,12 @@ export function useComposerResume(input: ComposerResumeInput) {
         environmentId,
         input: {
           threadId,
-          manualContinuationOfRunId: resumableRunId,
+          ...(resumableRunId !== null ? { manualContinuationOfRunId: resumableRunId } : {}),
           ...(modelSelection ? { modelSelection } : {}),
           message: {
             messageId: newMessageId(),
             role: "user",
-            text: "",
+            text: resumableRunId !== null ? "" : CONTINUE_PROMPT_TEXT,
             attachments: [],
           },
           runtimeMode,

@@ -23,7 +23,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
 
 // Rows per page of older settled threads: one "Show more" step of the Settled shelf.
-const OLDER_SETTLED_PAGE_SIZE = 25;
+export const OLDER_SETTLED_PAGE_SIZE = 25;
 // A burst of changes (a PR sync touching many old threads) costs one count read.
 const COUNT_REREAD_DELAY = "500 millis";
 
@@ -216,6 +216,79 @@ export function wantedOlderSettledPages(input: {
     next.set(environmentId, (input.requested.get(environmentId) ?? 0) + 1);
   }
   return next ?? input.requested;
+}
+
+export interface OlderSettledFolderShelfInput {
+  readonly key: string;
+  readonly scopes: ReadonlyArray<{
+    readonly scope: OlderSettledScope;
+    readonly pages: number;
+  }>;
+}
+
+const EMPTY_FOLDER_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
+
+/** Per-folder page growth over one or more Settled project folders. */
+export function wantedOlderSettledFolderPages(input: {
+  readonly requested: ReadonlyMap<string, ReadonlyMap<EnvironmentId, number>>;
+  readonly folders: ReadonlyArray<{
+    readonly key: string;
+    readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+    readonly listedCount: number;
+    readonly visibleCount: number;
+  }>;
+}): ReadonlyMap<string, ReadonlyMap<EnvironmentId, number>> {
+  let next: Map<string, ReadonlyMap<EnvironmentId, number>> | null = null;
+  for (const folder of input.folders) {
+    const current = input.requested.get(folder.key) ?? EMPTY_FOLDER_PAGES;
+    const wanted = wantedOlderSettledPages({
+      requested: current,
+      environments: folder.environments,
+      listedCount: folder.listedCount,
+      visibleCount: folder.visibleCount,
+    });
+    if (wanted !== current) {
+      next ??= new Map(input.requested);
+      next.set(folder.key, wanted);
+    }
+  }
+  return next ?? input.requested;
+}
+
+/** Derived frontier, unloaded count, and page status for one Settled project folder. */
+export function resolveOlderSettledFolderState(input: {
+  readonly scopes: ReadonlyArray<OlderSettledScope>;
+  readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  readonly pages: ReadonlyMap<EnvironmentId, number>;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly source: OlderSettledRow;
+  }>;
+}): {
+  readonly frontier: OrchestrationV2OlderSettledCursor | null;
+  readonly unloadedCount: number;
+  readonly loading: boolean;
+  readonly failed: boolean;
+} {
+  const frontier = settledShelfFrontier([...input.environments.values()]);
+  const unloadedCount = unloadedOlderSettledCount({
+    olderSettled: (environmentId) => input.environments.get(environmentId)?.older ?? null,
+    scopes: input.scopes,
+    threads: input.threads,
+  });
+  const loadedScopes = input.scopes.filter(
+    (scope) => (input.pages.get(scope.environmentId) ?? 0) > 0,
+  );
+  return {
+    frontier,
+    unloadedCount,
+    loading: loadedScopes.some(
+      (scope) => input.environments.get(scope.environmentId)?.pages.status === "pending",
+    ),
+    failed: loadedScopes.some(
+      (scope) => input.environments.get(scope.environmentId)?.pages.status === "failed",
+    ),
+  };
 }
 
 /**
@@ -424,6 +497,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled-search:${key}`));
   });
 
+  const shelfKeyOf = (
+    scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
+  ) =>
+    JSON.stringify(
+      scopes.map(({ scope, pages }) => [scope.environmentId, pagesKey(scope, pages)] as const),
+    );
+
   // One read for a shelf that spans environments: each one's cut, counts and pages.
   const shelfAtom = Atom.family((key: string) => {
     const entries = JSON.parse(key) as ReadonlyArray<readonly [string, string]>;
@@ -441,6 +521,28 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       if (changed) previous = shelf;
       return previous;
     }).pipe(Atom.withLabel(`environment-older-settled-shelf:${key}`));
+  });
+
+  // Independent per-folder shelves that share snapshot counts while isolating page cursors.
+  const folderShelvesAtom = Atom.family((key: string) => {
+    const entries = JSON.parse(key) as ReadonlyArray<readonly [string, string]>;
+    let previous: ReadonlyMap<
+      string,
+      ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>
+    > = new Map();
+    return Atom.make(
+      (get): ReadonlyMap<string, ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>> => {
+        const shelves = new Map<string, ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>();
+        let changed = previous.size !== entries.length;
+        for (const [folderKey, shelfKey] of entries) {
+          const shelf = get(shelfAtom(shelfKey));
+          if (previous.get(folderKey) !== shelf) changed = true;
+          shelves.set(folderKey, shelf);
+        }
+        if (changed) previous = shelves;
+        return previous;
+      },
+    ).pipe(Atom.withLabel(`environment-older-settled-folder-shelves:${key}`));
   });
 
   /** Reads a failed page again (a no-op when none failed); the pages after it follow. */
@@ -470,11 +572,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     /** Each scope's cut, counts and first `pages` pages. */
     shelfAtom: (
       scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
-    ) =>
-      shelfAtom(
-        JSON.stringify(
-          scopes.map(({ scope, pages }) => [scope.environmentId, pagesKey(scope, pages)] as const),
-        ),
+    ) => shelfAtom(shelfKeyOf(scopes)),
+    /** Independent shelves keyed by Settled project folder. */
+    folderShelvesAtom: (folders: ReadonlyArray<OlderSettledFolderShelfInput>) =>
+      folderShelvesAtom(
+        JSON.stringify(folders.map(({ key, scopes }) => [key, shelfKeyOf(scopes)] as const)),
       ),
     retryPages,
     /** The first `pages` pages below the cut for one scope, read in order. */

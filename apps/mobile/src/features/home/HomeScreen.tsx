@@ -85,6 +85,7 @@ import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout, useThreadSwipes } from "../threads/thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
+  renderThreadListSettledProjectFolderRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
   ThreadListRow,
@@ -480,6 +481,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarSettledProjectFolders,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -529,6 +531,8 @@ export function HomeScreen(props: HomeScreenProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
+    toggleSettledProjectFolder,
+    showMoreSettledProjectFolder,
   } = useThreadList({
     threads: props.threads,
     pendingTasks: props.pendingTasks,
@@ -552,6 +556,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    boringSidebarSettledProjectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -735,6 +740,18 @@ export function HomeScreen(props: HomeScreenProps) {
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }
+    if (
+      item.type === "list-settled-project-folder" ||
+      item.type === "list-settled-project-folder-more"
+    ) {
+      return renderThreadListSettledProjectFolderRow({
+        item,
+        scopeByKey: folderScopeByKey,
+        onToggle: toggleSettledProjectFolder,
+        onShowMore: showMoreSettledProjectFolder,
+        pane: sidebarSurface ? "sidebar" : "screen",
+      });
+    }
     if (item.type === "list-working-shelf") {
       return (
         <ThreadListWorkingShelfHeader
@@ -786,6 +803,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        inProjectFolder={item.item.inProjectFolder}
         outline={item.item.outline}
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}
@@ -1090,7 +1108,11 @@ export function HomeScreen(props: HomeScreenProps) {
                 renderItem={renderItem}
                 keyExtractor={keyExtractor}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? item.item.inProjectFolder
+                      ? `list-thread:${item.item.variant}:folder`
+                      : `list-thread:${item.item.variant}`
+                    : item.type
                 }
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}

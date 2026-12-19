@@ -5,6 +5,7 @@ import type {
   StartThreadTurnInput,
 } from "../operations/index.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import { CONTINUE_PROMPT_TEXT } from "./threadExecution.ts";
 import type {
   EnvironmentId,
   MessageId,
@@ -29,6 +30,7 @@ export async function resumeThread<E>(input: {
     readonly interactionMode: ProviderInteractionMode;
   };
   readonly resumableRunId: RunId | null;
+  readonly hasExecutedRun?: boolean;
   readonly queueHeld: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -43,7 +45,7 @@ export async function resumeThread<E>(input: {
   const { thread, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
-  if (input.resumableRunId !== null) {
+  if (input.resumableRunId !== null || input.hasExecutedRun === true) {
     // A turn on an existing thread runs with the thread's saved modes, not the turn's.
     if (runtimeMode !== thread.runtimeMode) {
       const saved = await input.setRuntimeMode({
@@ -64,12 +66,14 @@ export async function resumeThread<E>(input: {
       input: {
         creationSource: "mobile",
         threadId: thread.id,
-        manualContinuationOfRunId: input.resumableRunId,
+        ...(input.resumableRunId !== null
+          ? { manualContinuationOfRunId: input.resumableRunId }
+          : {}),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         message: {
           messageId: input.messageId,
           role: "user",
-          text: "",
+          text: input.resumableRunId !== null ? "" : CONTINUE_PROMPT_TEXT,
           attachments: [],
         },
         runtimeMode,

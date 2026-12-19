@@ -906,7 +906,14 @@ export function Composer(props: {
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    queuedEdit === null &&
+    controls?.canResume === true &&
+    !dictating &&
+    !redirectsApproval &&
+    !props.run?.userInput;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -1374,14 +1381,6 @@ export function Composer(props: {
           tone="danger"
           menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
         />
-      ) : showResume ? (
-        <RoundButton
-          icon="play"
-          onPress={() => void resume()}
-          filled
-          large={usesLargeControls}
-          enabled={!resuming}
-        />
       ) : (
         <SendButton
           presentation={presentation}
@@ -1532,6 +1531,17 @@ export function Composer(props: {
           {message}
         </Text>
       )}
+      {showResume ? (
+        <View layout={{ alignItems: "flex-end", paddingRight: rowPadding }}>
+          <RoundButton
+            icon="play"
+            onPress={() => void resume()}
+            filled
+            large={usesLargeControls}
+            enabled={!resuming && canOperate}
+          />
+        </View>
+      ) : null}
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>

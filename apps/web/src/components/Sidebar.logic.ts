@@ -3,10 +3,13 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
+  buildSettledProjectFolderSections,
   filterVisibleThreadListThreads,
+  routeThreadOnly,
   type ThreadListSection,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -1229,6 +1232,114 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+export interface SidebarSettledFolderInput<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  },
+> {
+  readonly group: TGroup;
+  readonly expanded: boolean;
+  readonly visibleCount: number;
+  readonly unloadedCount: number;
+  readonly isListedSettled?: ((thread: EnvironmentThreadShell) => boolean) | undefined;
+  readonly loading: boolean;
+  readonly failed: boolean;
+}
+
+export interface SidebarSettledProjectFolder<TGroup> {
+  readonly group: TGroup;
+  readonly expanded: boolean;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly totalCount: number;
+  readonly listedCount: number;
+  readonly hiddenCount: number;
+  readonly loading: boolean;
+  readonly failed: boolean;
+}
+
+/**
+ * Settled project folders apply only in boring mode when the sub-toggle is on and the sidebar is
+ * not narrowed to a single project.
+ */
+export function resolveBoringSettledFolderGroups<T>(input: {
+  readonly boringSidebarEnabled: boolean;
+  readonly boringSidebarSettledProjectFolders: boolean;
+  readonly folderGroups: readonly T[] | null;
+  readonly scopedProjectCount: number;
+}): readonly T[] | null {
+  return input.boringSidebarEnabled &&
+    input.boringSidebarSettledProjectFolders &&
+    input.scopedProjectCount !== 1
+    ? input.folderGroups
+    : null;
+}
+
+/**
+ * Groups settled threads by boring-mode project folder, omitting projects with 0 total settled
+ * threads (`local + unloaded`) and preserving an open route thread when collapsed.
+ */
+export function buildSidebarSettledProjectFolders<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  },
+>(input: {
+  readonly folders: ReadonlyArray<SidebarSettledFolderInput<TGroup>>;
+  readonly settledThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly settledShelfExpanded: boolean;
+  readonly selectedThreadKey: string | null;
+}): {
+  readonly folders: readonly SidebarSettledProjectFolder<TGroup>[];
+  readonly visibleThreads: readonly EnvironmentThreadShell[];
+  readonly orphans: readonly EnvironmentThreadShell[];
+  readonly renderedSettledThreads: readonly EnvironmentThreadShell[];
+  readonly totalCount: number;
+  readonly listedCountByKey: ReadonlyMap<string, number>;
+} {
+  const groupByKey = new Map(
+    input.folders.map((folder) => [folder.group.projectKey, folder.group]),
+  );
+  const built = buildSettledProjectFolderSections({
+    settledProjectFolders: input.folders.map((folder) => ({
+      key: folder.group.projectKey,
+      memberProjectRefs: folder.group.memberProjectRefs,
+      expanded: input.settledShelfExpanded && folder.expanded,
+      visibleCount: folder.visibleCount,
+      unloadedCount: folder.unloadedCount,
+      isListedSettled: folder.isListedSettled,
+      loading: folder.loading,
+      failed: folder.failed,
+    })),
+    settledThreads: input.settledThreads,
+    startIndex: 0,
+    selectedThreadKey: input.selectedThreadKey,
+  });
+  const folders = built.folders.map((folder) => ({
+    group: groupByKey.get(folder.key)!,
+    expanded: folder.expanded,
+    threads: built.visibleThreads.slice(folder.startIndex, folder.startIndex + folder.rowCount),
+    totalCount: folder.totalCount,
+    listedCount: folder.listedCount,
+    hiddenCount: folder.hiddenCount,
+    loading: folder.loading,
+    failed: folder.failed,
+  }));
+  const orphans = input.settledShelfExpanded
+    ? built.orphans
+    : routeThreadOnly(built.orphans, input.selectedThreadKey);
+  return {
+    folders,
+    visibleThreads: built.visibleThreads,
+    orphans,
+    renderedSettledThreads: [...built.visibleThreads, ...orphans],
+    totalCount: built.totalCount,
+    listedCountByKey: new Map(
+      folders.map((folder) => [folder.group.projectKey, folder.listedCount] as const),
+    ),
+  };
 }
 
 export type SidebarTopStatusKind =

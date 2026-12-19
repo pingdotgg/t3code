@@ -18,11 +18,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
+  CONTINUE_PROMPT_TEXT,
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  hasContinuableThreadHistory,
   isBackgroundWorkStopPending,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
@@ -322,38 +324,167 @@ describe("thread execution presentation", () => {
     expect(deriveThreadRuntime(onlyHeld)).toBeNull();
   });
 
+  it("exposes CONTINUE_PROMPT_TEXT and detects continuable thread history", () => {
+    expect(CONTINUE_PROMPT_TEXT).toBe("Continue where you left off.");
+    expect(hasContinuableThreadHistory({ runs: [] })).toBe(false);
+    expect(hasContinuableThreadHistory({ runs: [run("queued", 1, "queued")] })).toBe(false);
+    expect(
+      hasContinuableThreadHistory({
+        runs: [{ ...run("cancelled", 1, "cancelled"), startedAt: null }],
+      }),
+    ).toBe(false);
+    expect(hasContinuableThreadHistory({ runs: [run("done", 1, "completed")] })).toBe(true);
+  });
+
+  it("allows continuing a non-native-resume provider's interrupted run via fallback prompt", () => {
+    const providerThreadId = ProviderThreadId.make("stopped-thread");
+    const sessionId = ProviderSessionId.make("stopped-session");
+    const attemptId = RunAttemptId.make("stopped-attempt");
+    const stopped = { ...run("stopped", 1, "interrupted"), providerThreadId };
+    const projection = {
+      ...v2Projection,
+      runs: [stopped],
+      attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
+      providerTurns: [{ runAttemptId: attemptId }],
+      providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
+      providerSessions: [
+        { id: sessionId, capabilities: { turns: { supportsNativeResume: false } } },
+      ],
+    } as unknown as typeof v2Projection;
+    const runtime = deriveThreadRuntime(projection);
+    const resumableRunId = deriveResumableRunId(projection, runtime);
+    expect(resumableRunId).toBeNull();
+    expect(canResumeThread(projection, resumableRunId, false, runtime)).toBe(true);
+  });
+
   it.each([
-    { name: "no requests", requests: [], runId: "run-stopped", held: false, expected: true },
     {
-      name: "a pending request",
+      name: "a resumable run with no requests",
+      runs: [run("run-stopped", 1, "interrupted")],
+      requests: [],
+      runId: "run-stopped",
+      held: false,
+      expected: true,
+    },
+    {
+      name: "a completed run",
+      runs: [run("run-done", 1, "completed")],
+      requests: [],
+      runId: null,
+      held: false,
+      expected: true,
+    },
+    {
+      name: "a non-usage_limit failed run",
+      runs: [run("run-failed", 1, "failed")],
+      requests: [],
+      runId: null,
+      held: false,
+      expected: true,
+    },
+    {
+      name: "zero runs and no held queue",
+      runs: [],
+      requests: [],
+      runId: null,
+      held: false,
+      expected: false,
+    },
+    {
+      name: "zero runs with a held queue",
+      runs: [],
+      requests: [],
+      runId: null,
+      held: true,
+      expected: true,
+    },
+    {
+      name: "a pending request and a resumable run",
+      runs: [run("run-stopped", 1, "interrupted")],
       requests: [request("approval", "pending")],
       runId: "run-stopped",
       held: false,
       expected: false,
     },
     {
+      name: "a pending request and a held queue",
+      runs: [],
+      requests: [request("approval", "pending")],
+      runId: null,
+      held: true,
+      expected: false,
+    },
+    {
+      name: "a pending request and a completed run",
+      runs: [run("run-done", 1, "completed")],
+      requests: [request("approval", "pending")],
+      runId: null,
+      held: false,
+      expected: false,
+    },
+    {
       name: "only a resolved request",
+      runs: [run("run-stopped", 1, "interrupted")],
       requests: [request("approval", "resolved")],
       runId: "run-stopped",
       held: false,
       expected: true,
     },
     {
-      name: "a held queue with no run to continue",
-      requests: [request("approval", "pending")],
+      name: "an archived thread",
+      runs: [run("run-done", 1, "completed")],
+      requests: [],
       runId: null,
-      held: true,
-      expected: true,
+      held: false,
+      archivedAt: now,
+      expected: false,
     },
-  ])("decides whether Resume can start with $name", ({ requests, runId, held, expected }) => {
-    expect(
-      canResumeThread(
-        { runtimeRequests: requests },
-        runId === null ? null : RunId.make(runId),
-        held,
-      ),
-    ).toBe(expected);
-  });
+    {
+      name: "a deleted thread",
+      runs: [run("run-done", 1, "completed")],
+      requests: [],
+      runId: null,
+      held: false,
+      deletedAt: now,
+      expected: false,
+    },
+    {
+      name: "an actively running thread via runtime",
+      runs: [run("run-running", 1, "running")],
+      requests: [],
+      runId: null,
+      held: false,
+      passRuntime: true,
+      expected: false,
+    },
+    {
+      name: "an actively running thread without explicit runtime",
+      runs: [run("run-running", 1, "running")],
+      requests: [],
+      runId: null,
+      held: false,
+      passRuntime: false,
+      expected: false,
+    },
+  ])(
+    "decides whether Resume can start with $name",
+    ({ runs, requests, runId, held, archivedAt, deletedAt, passRuntime, expected }) => {
+      const projection = {
+        ...v2Projection,
+        runs,
+        runtimeRequests: requests,
+        thread: {
+          ...v2Projection.thread,
+          archivedAt: archivedAt ?? null,
+          deletedAt: deletedAt ?? null,
+        },
+      };
+      const runtime = passRuntime ? deriveThreadRuntime(projection) : undefined;
+      expect(
+        canResumeThread(projection, runId === null ? null : RunId.make(runId), held, runtime),
+      ).toBe(expected);
+    },
+  );
 
   it("does not expose a queued-only run as interruptible", () => {
     const queuedRun = run("run-queued", 1, "queued");

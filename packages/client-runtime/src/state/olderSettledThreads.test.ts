@@ -35,8 +35,10 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
+  resolveOlderSettledFolderState,
   settledShelfFrontier,
   unloadedOlderSettledCount,
+  wantedOlderSettledFolderPages,
   wantedOlderSettledPages,
   type OlderSettled,
   type OlderSettledPages,
@@ -417,5 +419,106 @@ describe("createOlderSettledThreadAtoms", () => {
       );
       expect(requests).toEqual([input, input]);
     }),
+  );
+
+  it.effect(
+    "keeps per-folder shelves isolated in one environment and fires zero RPCs while collapsed",
+    () =>
+      Effect.gen(function* () {
+        const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
+        const projectB = ProjectId.make("project-b");
+        const snapshot = Option.some({
+          schemaVersion: 1,
+          snapshotSequence: 3,
+          projects: [],
+          threads: [row("recent", { settledDay: 60 })],
+          archivedThreads: [],
+          olderSettled: {
+            before,
+            asOfSequence: 3,
+            counts: [
+              { projectId: project, count: 4 },
+              { projectId: projectB, count: 7 },
+            ],
+          },
+        } as unknown as OrchestrationV2ShellSnapshot);
+        setShell({ snapshot, generation: 1 });
+
+        const scopeA = { environmentId, projectIds: [project] };
+        const scopeB = { environmentId, projectIds: [projectB] };
+        const collapsed = atoms.folderShelvesAtom([
+          { key: "folder-a", scopes: [{ scope: scopeA, pages: 0 }] },
+          { key: "folder-b", scopes: [{ scope: scopeB, pages: 0 }] },
+        ]);
+        registry.mount(collapsed);
+        const initialShelves = registry.get(collapsed);
+        expect(requests).toEqual([]);
+        expect(
+          resolveOlderSettledFolderState({
+            scopes: [scopeA],
+            environments: initialShelves.get("folder-a")!,
+            pages: new Map(),
+            threads: [],
+          }).unloadedCount,
+        ).toBe(4);
+        expect(
+          resolveOlderSettledFolderState({
+            scopes: [scopeB],
+            environments: initialShelves.get("folder-b")!,
+            pages: new Map(),
+            threads: [],
+          }).unloadedCount,
+        ).toBe(7);
+
+        // Only expanded folders with listedCount < visibleCount request pages.
+        const wanted = wantedOlderSettledFolderPages({
+          requested: new Map(),
+          folders: [
+            {
+              key: "folder-a",
+              environments: initialShelves.get("folder-a")!,
+              listedCount: 0,
+              visibleCount: 0,
+            },
+            {
+              key: "folder-b",
+              environments: initialShelves.get("folder-b")!,
+              listedCount: 0,
+              visibleCount: 25,
+            },
+          ],
+        });
+        expect(wanted.get("folder-a")).toBeUndefined();
+        expect(wanted.get("folder-b")).toEqual(new Map([[environmentId, 1]]));
+
+        // Expanding folder B fetches only projectB while keeping folder A's map reference stable.
+        const expandedB = atoms.folderShelvesAtom([
+          { key: "folder-a", scopes: [{ scope: scopeA, pages: 0 }] },
+          { key: "folder-b", scopes: [{ scope: scopeB, pages: 1 }] },
+        ]);
+        registry.mount(expandedB);
+        yield* Queue.offer(
+          replies,
+          Effect.succeed({
+            snapshotSequence: 3,
+            threads: [{ ...row("b-old", { settledDay: 20 }), projectId: projectB }],
+            counts: [],
+          }),
+        );
+        const updated = yield* until(
+          expandedB,
+          (shelves) => shelves.get("folder-b")?.get(environmentId)?.pages.reads.length === 1,
+        );
+        expect(updated.get("folder-a")).toBe(initialShelves.get("folder-a"));
+        expect(requests).toEqual([
+          {
+            before: { settledAt: before },
+            projectIds: [projectB],
+            limit: 25,
+            compactShell: true,
+            compactIds: true,
+          },
+        ]);
+      }),
   );
 });
