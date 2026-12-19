@@ -27,6 +27,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  collectComposerContextReferences,
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -229,6 +230,7 @@ export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
+  /** Includes files whose chips the user deleted; read `keptQueuedEditAttachments` instead. */
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
@@ -281,6 +283,50 @@ function withoutAttachmentChips(
   return replaceComposerContextReferences(text, (reference) =>
     chipIds.has(reference.contextId) ? "" : reference.source,
   );
+}
+
+const EMPTY_ATTACHMENT_IDS: ReadonlySet<string> = new Set();
+
+function attachmentIdsInText(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+): ReadonlySet<string> {
+  if (context === undefined || context.records.length === 0) return EMPTY_ATTACHMENT_IDS;
+  const referenced = new Set(
+    collectComposerContextReferences(text).map((reference) => reference.contextId),
+  );
+  if (referenced.size === 0) return EMPTY_ATTACHMENT_IDS;
+  return new Set(
+    context.records.flatMap((record) =>
+      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
+    ),
+  );
+}
+
+// The composer reads the kept list on every keystroke; the edit's own text never changes.
+const startedChipIds = new WeakMap<QueuedRunEdit, ReadonlySet<string>>();
+
+/**
+ * A server file that had a chip in the original text is dropped while the draft holds no chip for
+ * it, and kept again once one is back. Images outlive their chips, as on web and in apps/mobile.
+ */
+export function keptQueuedEditAttachments(
+  edit: QueuedRunEdit,
+  text: string,
+): ReadonlyArray<ChatAttachment> {
+  let started = startedChipIds.get(edit);
+  if (started === undefined) {
+    started = attachmentIdsInText(edit.originalText, edit.context);
+    startedChipIds.set(edit, started);
+  }
+  if (started.size === 0) return edit.existingAttachments;
+  const live = attachmentIdsInText(text, edit.context);
+  const kept = edit.existingAttachments.filter(
+    (attachment) =>
+      attachment.type !== "file" || !started.has(attachment.id) || live.has(attachment.id),
+  );
+  // Keep the array identity while nothing is dropped so the strip sees no change.
+  return kept.length === edit.existingAttachments.length ? edit.existingAttachments : kept;
 }
 
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
@@ -420,7 +466,7 @@ export async function saveQueuedRunEdit(
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
   if (edit === null) return null;
-  const attachments = [...edit.existingAttachments, ...added];
+  const attachments = [...keptQueuedEditAttachments(edit, text), ...added];
   if (text.trim().length === 0 && attachments.length === 0) {
     return mNow(msg("A queued message cannot be left empty."));
   }
@@ -435,6 +481,8 @@ export async function saveQueuedRunEdit(
       !("attachmentId" in record) ||
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
+  const recordsChanged =
+    addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
@@ -447,9 +495,8 @@ export async function saveQueuedRunEdit(
       edit: {
         messageId: edit.messageId,
         attachments,
-        ...(addedRecords.length === 0
-          ? {}
-          : {
+        ...(recordsChanged
+          ? {
               context: {
                 version: 1,
                 records: [
@@ -460,7 +507,8 @@ export async function saveQueuedRunEdit(
                   ).values(),
                 ],
               },
-            }),
+            }
+          : {}),
       },
     },
   });
