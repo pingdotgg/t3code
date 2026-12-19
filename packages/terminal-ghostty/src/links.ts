@@ -104,6 +104,11 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
+// libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
+const XSLTPROC_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^(?:compilation|runtime) error: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+ element )`,
+  "u",
+);
 // hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
 const HADOLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?= (?:DL|SC)\d{4} )`,
@@ -131,6 +136,12 @@ const CPPLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: .*  \[[a-z]+\/[\w+]+\] \[[1-5]\]$)`,
   "u",
 );
+// Google Test, Catch2 and doctest name a C or C++ test source as compiled, and tcc a C file, e.g.
+// `a_test.cc:3: Failure`, `t.cpp:4: FAILED:`, Catch2's `t.cpp:2` and `bad.c:3: error: ...`.
+const C_SOURCE_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
+  "u",
+);
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
 // `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
 const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
@@ -149,6 +160,12 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )${BARE_CHAR}+(?= line \d+ \()`,
   "u",
 );
+// SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
+// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`.
+const SWIG_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
+  "u",
+);
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
 // `bad.c:2:  [5] (buffer) gets:`.
 const FLAWFINDER_LOCATION_PATTERN = new RegExp(
@@ -160,6 +177,11 @@ const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d
 // Graphviz names a graph file as given, e.g. `Error: g.dot: syntax error in line 3 near '->'`.
 const GRAPHVIZ_FILE_PATTERN = new RegExp(
   String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  "u",
+);
+// BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
+const BIBTEX_FILE_PATTERN = new RegExp(
+  String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
   "u",
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
@@ -286,6 +308,9 @@ function isBabelPrefix(before: string): boolean {
   const name = before.slice(open + "[plugin:".length, before.length - 2);
   return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
 }
+// The line that BibTeX (`---line 3 of file refs.bib`) and Octave (`error: parse error near line 3 of file /w/a.m`)
+// put before the file.
+const LINE_BEFORE_FILE_PATTERN = /(?:--|^error: parse error near )line (\d+) of file $/u;
 // The line that Graphviz puts after `Error: <path>`.
 const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
@@ -623,6 +648,7 @@ function collectMatches(
               (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
+              (before.endsWith(" of file ") ? LINE_BEFORE_FILE_PATTERN.exec(before) : null) ??
               (!continues && before === "Error: "
                 ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -835,17 +861,21 @@ function extractUnframedLinks(
     : null;
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
+  const xsltprocFile = XSLTPROC_FILE_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
   const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
+  const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
   const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -860,17 +890,21 @@ function extractUnframedLinks(
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
+      ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile ? [cpplintFile] : []),
+      ...(cSourceFile ? [cSourceFile] : []),
       ...(pydocstyleFile ? [pydocstyleFile] : []),
       ...(docutilsFile ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
+      ...(swigFile ? [swigFile] : []),
+      ...(bibtexFile ? [bibtexFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
