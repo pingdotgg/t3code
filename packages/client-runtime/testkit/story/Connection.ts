@@ -1,4 +1,8 @@
-import { ORCHESTRATION_PROTOCOL_VERSION, type ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type ServerConfigStreamEvent,
+} from "@t3tools/contracts";
 import { expect } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -714,7 +718,10 @@ export const Connection = {
         Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
           const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-          yield* session.probe.pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true }));
+          yield* session.client[WS_METHODS.serverGetConfig]({}).pipe(
+            Effect.ignore,
+            Effect.forkScoped({ startImmediately: true }),
+          );
         }),
       ),
     );

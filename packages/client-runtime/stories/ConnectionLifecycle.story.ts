@@ -232,6 +232,89 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "[#56826] fails over on stalled work during a foreground probe and returns to LAN",
+    () => {
+      const lan = "http://192.168.1.55:3773";
+      const relay = "https://relay-stall.example.test";
+      const box = Story.Host.define("env-stall", {
+        label: "Stalled LAN",
+        httpBaseUrl: lan,
+        aliasOrigins: [relay],
+      });
+      return Story.make({
+        name: "foreground-stall-and-recovery",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan-stall" }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        // A frame from the original session during relay setup cancels handover.
+        Connection.setEndpoint(box, { origin: relay, socketOpenDelay: "2 seconds" }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: true, httpSilent: true }),
+        Story.Network.wakeup("application-active"),
+        Story.advance("3 seconds"),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 1,
+          prepared: { httpBaseUrlContains: lan },
+        }),
+        Connection.sendPendingRpc(box),
+        Story.advance("1500 millis"),
+        Connection.expectTransport(box, { relayConnectCalls: 1 }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpSilent: false }),
+        Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
+        Story.advance("3 seconds"),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 1,
+          prepared: { httpBaseUrlContains: lan },
+        }),
+
+        Connection.setEndpoint(box, { origin: relay, socketOpenDelay: null }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: true, httpSilent: true }),
+        Connection.sendPendingRpc(box),
+        Story.advance("2 seconds"),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 2,
+          prepared: { targetTag: "RelayConnectionTarget" },
+        }),
+        // Let the first recovery check miss before the direct route returns.
+        Story.advance("9 seconds"),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpSilent: false }),
+        // Fire the next recovery check, then observe the completed handover.
+        Story.advance("7 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 3,
+          prepared: { httpBaseUrlContains: lan },
+        }),
+
+        // A failed relay dial must re-enable HTTP checks before the probe deadline.
+        Connection.setEndpoint(box, { origin: relay, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: true, httpSilent: true }),
+        Connection.sendPendingRpc(box),
+        Story.advance("2 seconds"),
+        Connection.expectTransport(box, { socketCount: 5 }),
+        Story.Client.expectConnected(box, { generation: 3 }),
+        // The lost probe stays unanswered. Only a fresh socket can synchronize.
+        Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpSilent: false }),
+        Story.advance("4 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 4,
+          prepared: { httpBaseUrlContains: lan },
+        }),
+        Connection.expectTransport(box, { socketCount: 6 }),
+      );
+    },
+  );
+
+  it.effect(
     "races LAN vs relay, tracks refused preferred routes, restores on auth recovery, and saves learned tailnet endpoints",
     () => {
       const box = Story.Host.define("env-routes", {
@@ -769,7 +852,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
         Connection.setEndpoint(mobileBox, { suppressPong: true }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
+        Connection.setEndpoint(mobileBox, { socketSilent: true }),
         Connection.sendPendingRpc(mobileBox),
+        Story.settle(2),
+        Connection.setEndpoint(mobileBox, { socketSilent: false }),
         Story.advance("4 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),

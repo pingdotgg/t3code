@@ -81,6 +81,8 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionConnectOptions {
+  /** Restrict speculative handover to eligible alternatives to the live socket. */
+  readonly allowedRouteIds?: ReadonlySet<string>;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -115,7 +117,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
 ) {
-  const allRoutes = usableRoutes(entry);
+  // Validate credentials against the complete catalog before narrowing the dial.
+  const usable = usableRoutes(entry);
+  const allowed = options?.allowedRouteIds;
+  const allRoutes = allowed
+    ? usable.filter((route) => allowed.has(connectionRouteId(route.target)))
+    : usable;
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.

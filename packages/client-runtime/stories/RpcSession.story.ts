@@ -162,9 +162,13 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       }),
       Rpc.probe(wireHost, { spanName: "test.caller", background: true }),
       Story.settle(2),
-      Rpc.expectSession(wireHost, "awaiting reply while probe in flight", ({ awaitingReply }) => {
-        expect(awaitingReply).toBe(true);
-      }),
+      Rpc.expectSession(
+        wireHost,
+        "a probe alone does not signal pending application work",
+        ({ awaitingReply }) => {
+          expect(awaitingReply).toBe(false);
+        },
+      ),
       Rpc.expectRequests(wireHost, WS_METHODS.serverProbe, "carries trace context", (reqs) => {
         const probeReq = reqs.at(-1)!;
         expect(typeof probeReq.traceId).toBe("string");
