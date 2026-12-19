@@ -80,10 +80,12 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
-- Shell and thread reads can start beside the configuration request on every client, including
-  [clients that need a socket ticket](./04_environment-auth.md). A replacement reads ahead
-  without taking ownership from the live socket. Only after publication may it deliver buffered
-  results, and only if the subscription input still matches. A cursor advanced by the live socket
-  or different flags from a downgraded server require a fresh subscription.
+- Shell and open-thread reads can start alongside config, even with socket tickets. The live
+  socket owns the subscriptions until the replacement is published. Use buffered results only
+  if the cursor and flags still match. Otherwise subscribe again.
+- [Background thread loads](../../packages/client-runtime/src/state/environmentThreads.ts) fetch a
+  bounded page over HTTP. A subscription would keep the provider session loaded.
+  Update only the saved copy, and only if absent or older at write time. Skip threads with a
+  reader or resume snapshot because that state seeds the next open and can overwrite the copy.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

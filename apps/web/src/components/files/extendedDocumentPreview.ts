@@ -1,9 +1,12 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import {
+  notebookOutputGroups,
+  notebookPlainText,
+  notebookStreamText,
+} from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
@@ -17,17 +20,13 @@ import {
   imageFits,
   parseXml,
   repeat,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
-const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
-const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 function base64ImageFits(base64: string) {
   if (
@@ -498,23 +497,23 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
   }
   return children ? { ...node, children } : node;
 }
-// Not markdownClipboard's scriptNumber: its import chain decodes entities through `document`, which workers lack.
-function odsScriptNumber(script: "sup" | "sub", value: string): string | undefined {
-  if (!/^[+−-]?\d+$/u.test(value)) return undefined;
-  const glyphs = script === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
-  return value
-    .replace("+", glyphs[10]!)
-    .replace(/[−-]/u, glyphs[11]!)
-    .replace(/\d/gu, (digit) => glyphs[+digit]!);
-}
 // Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
-function withOdsScriptNumbers(node: XmlNode, styles: Map<string, XmlNode>): XmlNode {
-  if (node.name === "text:span") {
-    const script = odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script;
-    const value = script && odsScriptNumber(script, text(node));
-    if (value) return { name: "#text", attrs: {}, children: [], text: value };
+// A nested span's own position, including baseline "0%", overrides its parent's.
+function withOdsScriptNumbers(
+  node: XmlNode,
+  styles: Map<string, XmlNode>,
+  script: "sup" | "sub" | null = null,
+): XmlNode {
+  if (node.name === "#text") {
+    const value = script && scriptNumber(script, node.text);
+    return value ? { ...node, text: value } : node;
   }
-  const children = node.children.map((child) => withOdsScriptNumbers(child, styles));
+  const own =
+    node.name === "text:span"
+      ? odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script
+      : undefined;
+  const childScript = own === undefined ? script : own;
+  const children = node.children.map((child) => withOdsScriptNumbers(child, styles, childScript));
   return children.some((child, index) => child !== node.children[index])
     ? { ...node, children }
     : node;
@@ -799,7 +798,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text, notebookPlainText),
+            text: notebookStreamText(group.text),
           };
         }
         const output = record(group.output);
@@ -826,9 +825,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             tracebackLines(output.traceback),
         );
         const text =
-          output.output_type === "stream"
-            ? notebookStreamText(raw, notebookPlainText)
-            : notebookPlainText(raw);
+          output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
