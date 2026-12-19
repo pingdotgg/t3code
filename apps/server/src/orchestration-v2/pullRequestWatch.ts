@@ -320,11 +320,11 @@ export function evaluatePullRequestWatch(
 // Lowercase only: `Promise<T>` is a type argument.
 const TAG_NAMES =
   "a|abbr|b|blockquote|br|caption|cite|code|dd|del|details|div|dl|dt|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var";
-// A code span comes first so its tags and comments stay literal; it cannot cross a blank line. A
-// tag stops at the next `<` and a comment at the next `<!--`, which keeps unclosed openers from
-// rescanning the rest of the body.
+// A code span comes first so its tags and comments stay literal; it cannot cross a blank line, and
+// a backslash-escaped backtick does not open one. A tag stops at the next `<` and a comment at the
+// next `<!--`, which keeps unclosed openers from rescanning the rest of the body.
 const PROSE_MARKUP = new RegExp(
-  "(?<!`)(?<ticks>`+)(?!`)(?:(?!\\n[ \\t\\r]*\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
+  "(?<![`\\\\])(?<ticks>`+)(?!`)(?:(?!\\n[ \\t\\r]*\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
     "|(?<comment><!--(?:(?!<!--)[\\s\\S])*?-->)" +
     `|<(?<closing>/?)(?<name>${TAG_NAMES})(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`,
   "g",
@@ -363,9 +363,12 @@ function withoutMarkup(body: string): string {
   let fence: string | undefined;
   let comment = false;
   let afterText = false;
-  const code = (line: string) => {
+  const flush = () => {
     if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
     prose = [];
+  };
+  const code = (line: string) => {
+    flush();
     parts.push(line);
     afterText = false;
   };
@@ -377,6 +380,7 @@ function withoutMarkup(body: string): string {
     if (comment) {
       comment = !line.includes("-->");
       prosePush(line);
+      if (!comment) flush();
       continue;
     }
     if (fence !== undefined) {
@@ -396,8 +400,11 @@ function withoutMarkup(body: string): string {
       fence = opener[1];
       code(line);
     } else if (/^ {0,3}<!--/.test(line)) {
+      // Its own segment, so a code span opened in the prose around it cannot swallow it.
+      flush();
       comment = !line.slice(line.indexOf("<!--") + 4).includes("-->");
       prosePush(line);
+      if (!comment) flush();
     } else if (!afterText && /^(?: {4}| {0,3}\t)\s*\S/.test(line)) {
       // Indented code needs a blank line before it; after text the indent is a continuation.
       code(line);
@@ -405,7 +412,7 @@ function withoutMarkup(body: string): string {
       prosePush(line);
     }
   }
-  if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
+  flush();
   return parts.join("\n");
 }
 

@@ -758,6 +758,16 @@ describe("evaluatePullRequestWatch", () => {
       "~~~html <!-- keep --> ~~~ <!-- keep too --> Done.",
     ],
     [
+      "an unclosed backtick before a hidden comment block",
+      "Run `make\n<!-- bot: `internal` -->\nDone.",
+      "Run `make Done.",
+    ],
+    [
+      "escaped backticks around an inline hidden comment",
+      "Use \\` <!-- internal --> or \\`.",
+      "Use \\` or \\`.",
+    ],
+    [
       "a bot's leading badge",
       '<a href="https://app.coderabbit.ai/change-stack/o/r/pull/1?cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://coderabbit.ai/badge-dark.svg"><img alt="Severity > `Minor`" src="https://coderabbit.ai/badge.svg"></picture></a>\r\n\r\n_⚠️ Potential issue_ | _🟠 Major_\r\n\r\n**Guard the empty list.**',
       "_⚠️ Potential issue_ | _🟠 Major_ **Guard the empty list.**",
