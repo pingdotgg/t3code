@@ -822,16 +822,14 @@ export const make = Effect.gen(function* () {
   const shiftShortcutWorkerPath = path.join(__dirname, "snapShot", "GlobalShiftShortcutWorker.cjs");
   const macModifierPairHelperPath = environment.isPackaged
     ? path.join(environment.resourcesPath, "mac-modifier-pair", "t3-mac-modifier-pair")
-    : environment.processArch
-      ? path.join(
-          environment.appRoot,
-          "native",
-          "mac-modifier-pair",
-          "build",
-          environment.processArch,
-          "t3-mac-modifier-pair",
-        )
-      : undefined;
+    : path.join(
+        environment.rootDir,
+        "native",
+        "mac-modifier-pair",
+        "build",
+        environment.processArch,
+        "t3-mac-modifier-pair",
+      );
   const shortcutConfig = new CaptureShortcutConfig(home);
   const accessibilityWorkerPath = path.join(
     __dirname,

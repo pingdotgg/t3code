@@ -39,8 +39,7 @@ function run(argv) {
   return "orphaned";
 }`;
 
-function hasExecutable(filePath: string | undefined): filePath is string {
-  if (!filePath) return false;
+function hasExecutable(filePath: string): boolean {
   try {
     NodeFS.accessSync(filePath, NodeFS.constants.X_OK);
     return true;
@@ -53,7 +52,7 @@ export function startMacModifierPairShortcutProcess(
   modifier: SnapShotModifier,
   onTrigger: () => void,
   onFailure: (error: Error) => void,
-  helperPath?: string,
+  helperPath: string,
 ): Promise<() => void> {
   const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
   const useNative = hasExecutable(helperPath);
