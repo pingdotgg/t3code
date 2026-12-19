@@ -3691,7 +3691,7 @@ function DisclosureRow(props: {
   return (
     <Animated.View
       collapsable={false}
-      {...(props.arriving ? { entering: ROW_ARRIVAL } : {})}
+      {...(props.arriving && layout === null ? { entering: ROW_ARRIVAL } : {})}
       style={
         layout
           ? {

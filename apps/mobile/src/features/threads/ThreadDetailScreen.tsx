@@ -204,10 +204,10 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  botCleanViewOf,
   buildThreadFeed,
   createThreadFeedCache,
   threadFeedEntryMatchesSource,
-  unfinishedRunIds,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
@@ -479,7 +479,6 @@ const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
-const NO_RUNS: ReadonlySet<RunId> = new Set();
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
@@ -515,7 +514,7 @@ function ThreadTimelineFeed(
   const botCleanViewOn = useAtomValue(botCleanViewAtom);
   const botCleanView =
     botCleanViewOn && isBotThreadId(feedProps.threadId)
-      ? { unfinishedRunIds: structure ? unfinishedRunIds(structure.projection) : NO_RUNS }
+      ? botCleanViewOf(structure?.projection ?? null)
       : undefined;
   const projectedMessages = structure?.projection.messages;
   const pendingCreation =

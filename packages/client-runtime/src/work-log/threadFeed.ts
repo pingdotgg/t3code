@@ -2441,7 +2441,11 @@ export interface ThreadFeedDisplay {
    * with the requests and errors the user has to see. A run's other text and steps show as the one
    * working row. It names the runs that did not complete: still going, stopped, or failed.
    */
-  readonly botCleanView?: { readonly unfinishedRunIds: ReadonlySet<RunId> } | undefined;
+  readonly botCleanView?: ThreadFeedBotCleanView | undefined;
+}
+
+export interface ThreadFeedBotCleanView {
+  readonly unfinishedRunIds: ReadonlySet<RunId>;
 }
 
 const SETTLING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
@@ -2451,24 +2455,32 @@ const SETTLING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
   "waiting",
 ]);
 
+type RunsProjection = Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">;
+
+const NO_RUNS_BOT_CLEAN_VIEW: ThreadFeedBotCleanView = { unfinishedRunIds: new Set() };
+const botCleanViews = new WeakMap<RunsProjection, ThreadFeedBotCleanView>();
+
 /**
- * The runs whose text is no reply, for `ThreadFeedDisplay.botCleanView`. A run whose provider turn
- * completed is done although the server still settles it: its reply shows when its working row
- * leaves, not a moment later.
+ * `ThreadFeedDisplay.botCleanView` for a thread, the same object for the same projection, so a
+ * memoized feed keeps its rows. A run whose provider turn completed is done although the server
+ * still settles it: its reply shows when its working row leaves, not a moment later.
  */
-export function unfinishedRunIds(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
-): ReadonlySet<RunId> {
-  const ids = new Set<RunId>();
+export function botCleanViewOf(projection: RunsProjection | null): ThreadFeedBotCleanView {
+  if (projection === null) return NO_RUNS_BOT_CLEAN_VIEW;
+  const cached = botCleanViews.get(projection);
+  if (cached !== undefined) return cached;
+  const unfinishedRunIds = new Set<RunId>();
   for (const run of projection.runs) {
     const done =
       run.status === "completed" ||
       (SETTLING_RUN_STATUSES.has(run.status) &&
         latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
           "completed");
-    if (!done) ids.add(run.id);
+    if (!done) unfinishedRunIds.add(run.id);
   }
-  return ids;
+  const view = { unfinishedRunIds };
+  botCleanViews.set(projection, view);
+  return view;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
