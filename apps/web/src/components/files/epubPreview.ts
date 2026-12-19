@@ -306,6 +306,16 @@ function navLabelText(node: XmlNode): string {
     const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
     if (base && number) return navLabelText(base) + number;
   }
+  // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
+  const group = (part: XmlNode[]) => {
+    const value = part.map(navLabelText).join("").trim();
+    return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
+  };
+  const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
+  const ruled = parseFloat(node.attrs.linethickness ?? "1") !== 0;
+  if (tag === "mfrac" && top && bottom && !extra && ruled)
+    return `${group([top])}/${group([bottom])}`;
+  if (tag === "msqrt") return `√${group(node.children)}`;
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
