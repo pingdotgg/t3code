@@ -102,7 +102,13 @@ async function recordingMicrophone() {
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
-  return { track, context: context!, onError, [Symbol.dispose]: () => resources.dispose() };
+  return {
+    track,
+    context: context!,
+    onError,
+    cancel: capture.cancelRecording,
+    [Symbol.dispose]: () => resources.dispose(),
+  };
 }
 
 it("reports a failure when the microphone track mutes mid-recording", async () => {
@@ -116,4 +122,12 @@ it("reports a failure when the audio context stops running mid-recording", async
   microphone.context.state = "suspended";
   microphone.context.dispatchEvent(new Event("statechange"));
   await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
+});
+
+it("stays quiet when its own cleanup closes the audio context", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.cancel();
+  microphone.context.state = "closed";
+  microphone.context.dispatchEvent(new Event("statechange"));
+  expect(microphone.onError).not.toHaveBeenCalled();
 });
