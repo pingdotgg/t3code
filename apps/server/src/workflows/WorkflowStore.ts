@@ -307,6 +307,8 @@ export class WorkflowStore extends Context.Service<
       name: string,
       kind: WorkflowStep["kind"],
     ) => Effect.Effect<number>;
+    /** Takes back the start of a step that something outside it cut off: it was no try. */
+    readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
     readonly stepEnded: (
       runId: string,
       name: string,
@@ -1112,6 +1114,15 @@ export const make = Effect.gen(function* () {
         Effect.uninterruptible,
       );
       return Number(rows[0]?.attempts ?? 1);
+    }),
+    stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
+      yield* write(
+        runId,
+        sql`
+          UPDATE workflow_steps SET attempts = attempts - 1
+          WHERE run_id = ${runId} AND name = ${name} AND status = 'running' AND attempts > 0
+        `,
+      );
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
       const at = yield* now;
