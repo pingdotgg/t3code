@@ -59,7 +59,9 @@ export interface ComposerModelMentionOccurrence {
 }
 
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
-const MODEL_MENTION_PATTERN = /(?<![^\s,(["'])model:([a-zA-Z][a-zA-Z0-9_-]*)\/([^\s,"']+)/gu;
+// ACP model IDs can be JSON string tuples. Quotes, commas and brackets inside them are data.
+const MODEL_MENTION_PATTERN =
+  /(?<![^\s,(["'])model:([a-zA-Z][a-zA-Z0-9_-]*)\/(?:(\["(?:\\.|[^"\\\r\n])*"(?:,[ \t]*"(?:\\.|[^"\\\r\n])*")*\])|([^\s,"']+))/gu;
 const SENTENCE_PUNCTUATION = ".;:!?";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
@@ -85,7 +87,7 @@ export function collectComposerModelMentions(
   const occurrences: ComposerModelMentionOccurrence[] = [];
   for (const match of text.matchAll(MODEL_MENTION_PATTERN)) {
     const instanceId = match[1]!;
-    const model = trimModelSlug(match[2]!);
+    const model = match[2] ?? trimModelSlug(match[3]!);
     if (model.length === 0) continue;
     const start = match.index;
     const end = start + "model:".length + instanceId.length + 1 + model.length;

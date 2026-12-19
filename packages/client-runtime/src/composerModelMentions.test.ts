@@ -94,6 +94,8 @@ describe("collectComposerModelMentions", () => {
   });
 
   it.each([
+    ['Use model:acp/["cloud","flash"] here', ['acp/["cloud","flash"]']],
+    ['(model:acp/["cloud","a)b"]).', ['acp/["cloud","a)b"]']],
     ["(model:codex/gpt-6.1).", ["codex/gpt-6.1"]],
     ["(model:codex/GPT-6.1-Sol[1m]).", ["codex/GPT-6.1-Sol[1m]"]],
     ["[model:codex/gpt-5.4](https://example.com)", ["codex/gpt-5.4"]],
