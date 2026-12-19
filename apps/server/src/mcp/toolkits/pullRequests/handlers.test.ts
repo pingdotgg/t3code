@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  EventId,
   GitRefName,
   ProjectId,
   ProviderInstanceId,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -158,6 +160,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly activeRunId?: RunId;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -207,6 +210,24 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
           cause: rejection,
         });
       yield* Ref.update(commands, (recorded) => [...recorded, command]);
+      if (command.type === "thread.pull-request.watch" && command.relinkRunId) {
+        return {
+          sequence: 1,
+          storedEvents: [
+            {
+              sequence: 1,
+              commandId: command.commandId,
+              event: {
+                id: EventId.make("event:relink"),
+                type: "thread.pull-request-link-updated" as const,
+                threadId: thread.id,
+                occurredAt: DateTime.makeUnsafe(thread.updatedAt),
+                payload: makeLink(command.number),
+              },
+            },
+          ],
+        };
+      }
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
@@ -216,12 +237,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         start: () => Effect.die("unused"),
         drain: Effect.void,
         requestSync: (key) => Ref.update(syncRequests, (recorded) => [...recorded, key.number]),
-      }),
-    ),
-    Layer.succeed(
-      PullRequestWatchService.PullRequestWatchService,
-      PullRequestWatchService.PullRequestWatchService.of({
-        setWatching: () => Effect.die("unused"),
       }),
     ),
     Layer.succeed(
@@ -255,7 +270,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Orchestrator.OrchestratorV2.of({
         ...realOrchestrator,
         getThreadShell: (id) =>
-          Effect.succeed(id === thread.id ? v2PullRequestThread(thread) : null),
+          Effect.succeed(
+            id === thread.id
+              ? { ...v2PullRequestThread(thread), activeRunId: options.activeRunId ?? null }
+              : null,
+          ),
         dispatch,
       }),
     ),
@@ -331,6 +350,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
+        Layer.provide(PullRequestWatchService.layer),
         Layer.provide(layerDependencies),
       ),
     ),
@@ -563,6 +583,60 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         expect(onGitHub.url).toBe("https://github.com/acme/web/pull/9");
       }),
+    );
+
+    it.effect(
+      "rechecks only the current thread's inherited merge waits on single and batch links",
+      () =>
+        Effect.gen(function* () {
+          const activeRunId = RunId.make("active");
+          const watch = {
+            startedAt: "2026-08-10T00:00:00.000Z",
+            headSha: "old",
+            failedChecks: [],
+            passed: true,
+            passedChecks: [],
+            remarksThrough: "2026-08-10T00:00:00.000Z",
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+          };
+          const a = makeLink(1, { watch: { ...watch, until: "merged" } });
+          const b = makeLink(2, { watch: { ...watch, until: "merged" } });
+          const c = makeLink(3, { watch });
+          const harness = yield* makeHarness({ thread: makeThread([a, b, c]), activeRunId });
+          yield* harness.call("link_pull_request", { url: a.url });
+          yield* harness.call("link_pull_requests", { urls: [b.url, c.url] });
+          expect(yield* Ref.get(harness.commands)).toMatchObject(
+            [1, 2].map((number) => ({
+              type: "thread.pull-request.watch",
+              number,
+              watching: true,
+              until: "checks",
+              relinkRunId: activeRunId,
+            })),
+          );
+          for (const second of [b, makeLink(4)]) {
+            const partial = yield* makeHarness({
+              thread: makeThread([a, b]),
+              activeRunId,
+              reject: (command) =>
+                (command.type === "thread.pull-request.watch" ||
+                  command.type === "thread.pull-request.link") &&
+                command.number === second.number
+                  ? "dispatch failed"
+                  : null,
+            });
+            const error = yield* partial
+              .call("link_pull_requests", { urls: [a.url, second.url] })
+              .pipe(Effect.flip);
+            expect(error).toMatchObject({
+              _tag: "PullRequestLinkFailedError",
+              message: expect.stringContaining(a.url),
+            });
+            expect(error).not.toMatchObject({ message: expect.stringContaining(second.url) });
+          }
+        }),
     );
 
     it.effect("treats a duplicate link as alreadyLinked and refreshes its state", () =>

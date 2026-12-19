@@ -110,7 +110,11 @@ import {
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import {
+  combinePullRequestWatchWakes,
+  withMergeWait,
+  type PullRequestWatchWake,
+} from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -1049,7 +1053,7 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  const watch = withUntil(command.watch, existing?.until ?? "checks", existing?.mergeWaitRunId);
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -1060,10 +1064,12 @@ function syncedPullRequestWatch(
 function withUntil(
   watch: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
+  mergeWaitRunId?: RunId,
 ): ThreadPullRequestWatch {
-  if (until === undefined || until === (watch.until ?? "checks")) return watch;
-  if (until === "merged") return { ...watch, until };
-  const { until: _checks, ...rest } = watch;
+  if (until === undefined) return watch;
+  if (until === "merged") return { ...watch, until, mergeWaitRunId };
+  if (watch.until === undefined) return watch;
+  const { until: _checks, mergeWaitRunId: _owner, ...rest } = watch;
   return rest;
 }
 
@@ -1413,28 +1419,47 @@ function isStalePullRequestWatchWake(
   );
 }
 
-/**
- * A queued wake covering several pull requests, rebuilt from the ones still current, or
- * undefined when it needs no change.
- */
+function renderWatchNews(stamps: ReadonlyArray<MonitorPullRequestStamp>) {
+  const wakes: PullRequestWatchWake[] = [];
+  for (const stamp of stamps) {
+    if (!stamp.section) return undefined;
+    const { text, outcome, summary } = stamp.section;
+    const news: PullRequestWatchWake = {
+      text,
+      notification: { source: { kind: "monitor" }, outcome, summary },
+    };
+    wakes.push(stamp.mergeWait ? withMergeWait(news, stamp.number) : news);
+  }
+  const [first, ...rest] = wakes;
+  return first && combinePullRequestWatchWakes([first, ...rest]);
+}
+
+/** Recheck both the surviving PRs and their merge assignments just before delivery. */
 function currentPullRequestWatchWake(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): OrchestrationV2ConversationMessage | undefined {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  if (!message || !stamps.length) return undefined;
+  const current = stamps
+    .filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp))
+    .map((stamp) => {
+      if (stamp.mergeWait === undefined) return stamp;
+      const watch = threadPullRequestsOf(projection.thread).find(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, stamp),
+      )?.watch;
+      const mergeWait = watch?.until === "merged" && watch.checksPending === false;
+      return mergeWait === stamp.mergeWait ? stamp : { ...stamp, mergeWait };
+    });
   const [first, ...rest] = current;
-  if (first === undefined || rest.length === stamps.length - 1) return undefined;
-  const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
-  if (sections.length !== current.length) return undefined;
-  const wake = combinePullRequestWatchWakes(
-    sections.map(({ text, outcome, summary }) => ({
-      text,
-      notification: { source: { kind: "monitor" }, outcome, summary },
-    })) as [PullRequestWatchWake, ...Array<PullRequestWatchWake>],
-  );
+  if (
+    !first ||
+    (current.length === stamps.length && current.every((stamp, i) => stamp === stamps[i]))
+  )
+    return undefined;
+  const wake = renderWatchNews(current);
+  if (!wake) return undefined;
   return {
     ...message,
     text: wake.text,
@@ -1442,7 +1467,8 @@ function currentPullRequestWatchWake(
       ...wake.notification,
       source: {
         kind: "monitor",
-        pullRequest: rest.length === 0 ? withoutSection(first) : first,
+        pullRequest:
+          rest.length === 0 && first.mergeWait === undefined ? withoutSection(first) : first,
         ...(rest.length === 0 ? {} : { otherPullRequests: rest }),
       },
     },
@@ -4941,24 +4967,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (wake === undefined || outdated[0]) return;
       const { sections, ...wakeMessage } = wake;
-      const stamps = entries.map(({ entry, key }, index) => ({
-        ...key,
-        watchStartedAt: entry.startedAt,
-        headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
-        ...(entry.watch === null ? { watchEnded: true } : {}),
-        ...(entries.length > 1 && sections?.[index] !== undefined
-          ? { section: sections[index] }
-          : {}),
-      }));
+      const stamps = entries.map(({ entry, key, link }, index) => {
+        const section =
+          entries.length === 1
+            ? {
+                text: wakeMessage.text,
+                outcome: wakeMessage.notification.outcome,
+                summary: wakeMessage.notification.summary,
+              }
+            : sections?.[index];
+        const synced = syncedPullRequestWatch(link?.watch, entry);
+        const settled = section !== undefined && synced?.checksPending === false;
+        return {
+          ...key,
+          watchStartedAt: entry.startedAt,
+          headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
+          ...(entry.watch === null ? { watchEnded: true } : {}),
+          ...(settled && { mergeWait: synced.until === "merged" }),
+          ...((entries.length > 1 || settled) && section && { section }),
+        };
+      });
+      const news = stamps.some((stamp) => stamp.mergeWait)
+        ? (renderWatchNews(stamps) ?? wakeMessage)
+        : wakeMessage;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: wakeMessage.messageId,
-          text: wakeMessage.text,
+          text: news.text,
           notification: {
-            ...wakeMessage.notification,
+            ...news.notification,
             source:
               wake.notification.source.kind === "monitor"
                 ? {
@@ -5166,6 +5206,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    // A re-link after a push in a new user task should wait for its checks. A monitor
+    // fixing feedback is still working on the original task, including its merge.
+    let mergeWaitRunId: RunId | undefined;
+    if (command.type === "thread.pull-request.watch" && command.relinkRunId !== undefined) {
+      const id = command.relinkRunId;
+      const watch = threadPullRequestsOf(thread).find(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, command),
+      )?.watch;
+      if (
+        !command.watching ||
+        command.until !== "checks" ||
+        watch?.until !== "merged" ||
+        watch.mergeWaitRunId === id
+      )
+        return;
+      // Live provider sessions share one credential across turns. The shell hides background
+      // tasks during a run, so check both native task sources under the thread lock.
+      const { runs, messages, providerThreads, turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["runs", "messages", "providerThreads", "turnItems"], {
+          runIds: [id],
+          messageRunIds: [id],
+          messageRoles: ["user"],
+          providerThreadsWithPendingBackgroundTasksOnly: true,
+          turnItemTypes: ["subagent"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        })
+        .pipe(mapDispatchError(command));
+      if (
+        providerThreads.some((provider) =>
+          provider.pendingBackgroundTasks?.some(
+            (task) => task.kind === "subagent" && task.runId !== id,
+          ),
+        ) ||
+        turnItems.some(
+          (item) => item.type === "subagent" && item.origin !== "app_owned" && item.runId !== id,
+        )
+      )
+        return;
+      const run = runs[0];
+      const message = messages.find((item) => item.id === run?.userMessageId);
+      if (
+        !run ||
+        !isLiveRun(run) ||
+        message?.createdBy !== "user" ||
+        (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+        message.notification !== undefined ||
+        message.scheduledTaskId !== undefined ||
+        isNativeMaintenanceCommand(message) ||
+        // A queued task can be requested before its predecessor takes on the merge.
+        // Only watches without a recorded owner need a time comparison.
+        (watch.mergeWaitRunId === undefined &&
+          DateTime.toEpochMillis(run.startedAt ?? run.requestedAt) <= Date.parse(watch.startedAt))
+      )
+        return;
+    }
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5179,6 +5274,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       const latest = latestExecutedRun(runs);
+      if (command.until === "merged") mergeWaitRunId = latest?.id;
       if (latest !== null && (yield* stopReachedRun(command, command.threadId, latest.id))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -6319,7 +6415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
-          const watch =
+          let watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
                 ? syncedPullRequestWatch(existing.watch, command)
@@ -6371,7 +6467,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    mergeWaitRunId,
                   );
+          // A remote push may have superseded the previous answer. An unread watch
+          // holds completion and triggers a fresh host read without restarting the watch.
+          if (
+            command.type === "thread.pull-request.watch" &&
+            command.relinkRunId !== undefined &&
+            watch
+          ) {
+            watch = withoutChecksAnswer(watch);
+          }
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
@@ -19093,6 +19199,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
+          // A re-link racing a stop or a renewed merge wait has nothing to release.
+          (command.type === "thread.pull-request.watch" && command.relinkRunId !== undefined) ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||

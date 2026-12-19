@@ -534,13 +534,20 @@ const make = Effect.gen(function* () {
   });
 
   const dispatchFailure =
-    (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
+    (
+      Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError,
+      released?: readonly string[],
+    ) =>
     <E>(
       cause: Cause.Cause<E>,
     ): Effect.Effect<never, PullRequestLinkFailedError | PullRequestUnlinkFailedError> =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause as Cause.Cause<never>)
-        : Effect.fail(new Failure({ cause }));
+        : Effect.fail(
+            Failure === PullRequestLinkFailedError && released?.length
+              ? new PullRequestLinkFailedError({ cause, next: relinkHint(released) })
+              : new Failure({ cause }),
+          );
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
@@ -1018,6 +1025,22 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const relinkWatched = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    targets: ReadonlyArray<ResolvedTarget>,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return [];
+    const released: string[] = [];
+    yield* watches
+      .relink(thread, targets, (url) => released.push(url))
+      .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError, released)));
+    return released;
+  });
+
+  const relinkHint = (urls: readonly string[]) =>
+    `Re-linking changed the wait to checks only for ${urls.join(", ")}. If you still own a merge, call watch_pull_request with until: "merged" for that PR.`;
+
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
     target: ResolvedTarget,
@@ -1057,9 +1080,14 @@ const make = Effect.gen(function* () {
           threadPullRequestKeysEqual(link, target),
         );
         if (existing && existing.source !== "stack-dismissed") {
+          const released = yield* relinkWatched(thread, [target]);
           // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
           yield* pullRequestSync.requestSync(target);
-          return { ...target, alreadyLinked: true, ...next };
+          return {
+            ...target,
+            alreadyLinked: true,
+            ...(released.length ? { next: relinkHint(released) } : next),
+          };
         }
         const alreadyLinked = yield* engine
           .dispatch({
@@ -1098,6 +1126,7 @@ const make = Effect.gen(function* () {
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
+        const released = yield* relinkWatched(thread, alreadyLinked);
         yield* Effect.forEach(fresh, (target) =>
           Effect.gen(function* () {
             yield* engine.dispatch({
@@ -1110,7 +1139,7 @@ const make = Effect.gen(function* () {
               url: target.url,
               source: "agent",
             });
-          }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
+          }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError, released))),
         );
         yield* Effect.forEach(alreadyLinked, pullRequestSync.requestSync, { discard: true });
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
@@ -1126,7 +1155,9 @@ const make = Effect.gen(function* () {
           ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+            : released.length
+              ? { next: relinkHint(released) }
+              : {}),
         };
       }),
     ),

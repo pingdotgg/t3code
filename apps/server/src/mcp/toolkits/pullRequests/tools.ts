@@ -100,10 +100,12 @@ export class PullRequestThreadRequiredError extends Schema.TaggedError<PullReque
 
 export class PullRequestLinkFailedError extends Schema.TaggedError<PullRequestLinkFailedError>()(
   "PullRequestLinkFailedError",
-  { cause: Schema.Defect() },
+  { cause: Schema.Defect(), next: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
-    return "Could not link the pull request.";
+    return this.next
+      ? `Could not link all pull requests. ${this.next}`
+      : "Could not link the pull request.";
   }
 }
 

@@ -1409,11 +1409,165 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("holds a wake queued before a push until the watch reads the new head", () =>
+  it.effect.each(["handoff", "renew", "monitor"] as const)(
+    "re-linking inherited PR watches in a later task: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { threadId, key } = yield* createWatchedThread(`relink-${mode}`);
+        const shell = orchestrator.getThreadShell(threadId);
+        const own = (number: number, stage: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${stage}-${number}`),
+            threadId,
+            ...key,
+            number,
+            watching: true,
+            until: "merged",
+            link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+          });
+        yield* own(7, "old");
+        yield* own(8, "old");
+        const original = (yield* shell)!.pullRequests!;
+        yield* TestClock.adjust("3 days");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          ...(mode === "monitor"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "server" as const,
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "updated" as const,
+                  summary: "Review",
+                },
+              }
+            : { createdBy: "user" as const, creationSource: "web" as const }),
+          commandId: CommandId.make(`${threadId}-task`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-message`),
+          text: "Resolve conflicts",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.at(-1)!;
+        // A remote push need not reopen checks locally. Both watches still say green.
+        for (const { number, watch } of original) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}-previous-${number}`),
+            threadId,
+            ...key,
+            number,
+            startedAt: watch!.startedAt,
+            watch: { ...watch!, headSha: "previous", passed: true, checksPending: false },
+          });
+        }
+        if (mode === "renew") yield* own(8, "renew");
+        const relink = (number: number, tag: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${tag}-${number}`),
+            threadId,
+            ...key,
+            number,
+            watching: true,
+            until: "checks",
+            relinkRunId: run.id,
+          });
+        if (mode === "handoff") {
+          const [provider] = (yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]))
+            .providerThreads;
+          const setBackground = Effect.fnUntraced(function* (pending: boolean) {
+            const now = yield* DateTime.now;
+            const key = `${threadId}-background-${pending}`;
+            yield* eventSink.commitCommand({
+              commandId: CommandId.make(key),
+              threadId,
+              commandType: "provider-runtime.reconcile",
+              acceptedAt: now,
+              effects: [],
+              events: [
+                {
+                  id: EventId.make(key),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    ...provider!,
+                    pendingBackgroundTasks: pending
+                      ? [{ kind: "subagent", taskId: "older-agent" }]
+                      : [],
+                  },
+                },
+              ],
+            });
+          });
+          yield* setBackground(true);
+          assert.isEmpty((yield* shell)!.pendingBackgroundTasks ?? []);
+          yield* relink(7, "ambiguous");
+          assert.equal(
+            (yield* shell)!.pullRequests!.find((link) => link.number === 7)?.watch?.until,
+            "merged",
+          );
+          yield* setBackground(false);
+        }
+        for (const { number } of original) yield* relink(number, "link");
+        for (const link of (yield* shell)!.pullRequests!) {
+          const retained = mode === "monitor" || (mode === "renew" && link.number === 8);
+          assert.equal(link.watch?.checksPending, retained ? false : undefined);
+        }
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make(`${threadId}-end`),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`${threadId}-end`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+        const held = Effect.map(
+          shell,
+          (s) => s?.pendingBackgroundTasks?.filter((task) => task.awaited).length,
+        );
+        assert.equal(yield* held, 2);
+        for (const { number, watch } of original) {
+          // An in-flight host read carries the old merge preference.
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}-green-${number}`),
+            threadId,
+            ...key,
+            number,
+            startedAt: watch!.startedAt,
+            watch: { ...watch!, headSha: "new", passed: true, checksPending: false },
+          });
+        }
+        const expected = mode === "handoff" ? 0 : mode === "renew" ? 1 : 2;
+        assert.equal(yield* held, expected);
+        assert.equal((yield* shell)?.pendingBackgroundTasks?.length, 2);
+        assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+        assert.equal(yield* held, expected);
+      }),
+  );
+
+  const queuedWake = (mode: "push" | "relink") =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const { threadId, key, watch } = yield* createWatchedThread("push-hold");
+      const { threadId, key, watch } = yield* createWatchedThread(`hold-${mode}`);
       const send = (name: string) =>
         orchestrator.dispatch({
           type: "message.dispatch",
@@ -1466,19 +1620,74 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             : {
                 wake: {
                   messageId: MessageId.make(`${threadId}-${wake}`),
-                  text: "Checks failed",
+                  text: "Checks passed",
                   notification: {
                     source: { kind: "monitor" as const },
-                    outcome: "updated" as const,
-                    summary: "#7: checks failed",
+                    outcome: "completed" as const,
+                    summary: "#7: checks passed",
                   },
                 },
               }),
         });
 
       yield* send("work");
+      if (mode === "relink") {
+        const setWait = (until: "merged" | "checks") =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${until}`),
+            threadId,
+            ...key,
+            watching: true,
+            until,
+          });
+        const notice = Effect.map(orchestrator.getThreadProjection(threadId), ({ messages }) =>
+          messages.find((message) => message.id === `${threadId}-wake`)!,
+        );
+        // The read started in checks mode, then the run took ownership before it arrived.
+        yield* setWait("merged");
+        yield* read("aaaaaaaaaa", "wake");
+        assert.include((yield* notice).text, "waiting until merge");
+        assert.equal((yield* notice).notification?.outcome, "updated");
+        yield* setWait("checks");
+        const wakeId = (yield* runOf("wake"))!.id;
+        const afterSequence = yield* eventSink.latestSequence({ threadId });
+        yield* end("work");
+        yield* eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === wakeId &&
+              event.payload.status !== "queued",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        const delivered = yield* notice;
+        assert.equal(delivered.text, "Checks passed");
+        assert.equal(delivered.notification?.outcome, "completed");
+        assert.equal(delivered.notification?.summary, "#7: checks passed");
+        return;
+      }
       yield* read("aaaaaaaaaa", "wake");
       yield* send("later");
+      // The next task is already queued when the current one takes on another merge.
+      yield* TestClock.adjust("1 second");
+      const other = { ...key, number: 8 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-own`),
+        threadId,
+        ...other,
+        watching: true,
+        until: "merged",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
+      });
+      const otherWatch = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (s) => s?.pullRequests?.find((link) => link.number === 8)?.watch,
+      );
+      assert.equal((yield* otherWatch)?.mergeWaitRunId, (yield* runOf("work"))!.id);
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
       yield* orchestrator.dispatch({
@@ -1504,13 +1713,28 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal((yield* runOf("wake"))?.status, "queued");
       assert.equal((yield* runOf("later"))?.status, "starting");
 
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-relink`),
+        threadId,
+        ...other,
+        watching: true,
+        until: "checks",
+        relinkRunId: laterId,
+      });
+      assert.isDefined(yield* otherWatch);
+      assert.isUndefined((yield* otherWatch)?.until);
       yield* end("later");
       // A read that started before the push reports the old head, so its wake never starts.
       yield* Effect.flip(read("aaaaaaaaaa", "raced", false));
       assert.equal(yield* runOf("raced"), undefined);
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
-    }),
+    });
+
+  it.effect.each(["push", "relink"] as const)(
+    "revalidates a queued watch wake after a %s",
+    queuedWake,
   );
 
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(

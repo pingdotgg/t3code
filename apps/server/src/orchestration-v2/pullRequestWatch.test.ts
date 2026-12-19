@@ -10,6 +10,8 @@ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptS
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  combinePullRequestWatchWakes,
+  withMergeWait,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -101,6 +103,52 @@ ${status}
 </dd>
 </dl>
 </details>`;
+
+it("keeps a merge wait visible when a new head passes checks alongside a checks-only watch", () => {
+  const green = (number: number, until?: "merged") => {
+    const report = evaluatePullRequestWatch(
+      watch({ headSha: "old", passed: true, ...(until && { until }) }),
+      detail({ checks: [check("test", "success")] }),
+      noRemarks,
+    );
+    return pullRequestWatchMessage({
+      number,
+      url: `https://github.com/o/r/pull/${number}`,
+      baseBranch: "main",
+      headSha: report.next.headSha,
+      report,
+    });
+  };
+  const handoff = green(1);
+  const merging = withMergeWait(green(2, "merged"), 2);
+  assert.equal(handoff.notification.outcome, "completed");
+  assert.equal(handoff.notification.summary, "#1: checks passed");
+  assert.equal(merging.notification.outcome, "updated");
+  assert.equal(merging.notification.summary, "#2: checks passed, waiting for merge");
+  const batch = combinePullRequestWatchWakes([handoff, merging]);
+  assert.equal(batch.notification.outcome, "updated");
+  assert.include(batch.text, "PR #2 keeps this thread waiting");
+  assert.notInclude(batch.text, "PR #1 keeps this thread waiting");
+  assert.include(batch.text, "unwatch_pull_request");
+});
+
+it("reports progress while advisory checks are still running", () => {
+  const report = evaluatePullRequestWatch(
+    watch({ until: "merged" }),
+    detail({ checks: [{ ...check("test", "success"), required: true }, check("lint", "pending")] }),
+    noRemarks,
+  );
+  const wake = pullRequestWatchMessage({
+    number: 3,
+    url: "https://github.com/o/r/pull/3",
+    baseBranch: "main",
+    headSha: report.next.headSha,
+    report,
+  });
+  assert.equal(wake.notification.outcome, "updated");
+  assert.equal(wake.notification.summary, "#3: checks passed, other checks pending");
+  assert.notInclude(wake.text, "PR #3 keeps this thread waiting");
+});
 
 describe("evaluatePullRequestWatch", () => {
   it.each(["pending"] as const)("reports a required rebase once with %s CI", (status) => {
