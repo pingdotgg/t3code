@@ -51,6 +51,37 @@ describe("AcpClientTerminals", () => {
     ),
   );
 
+  it.live("keeps inherited Git options but disables auto maintenance in terminal descendants", () =>
+    withTerminals((terminals) =>
+      Effect.gen(function* () {
+        const sessionId = "session";
+        const { terminalId } = yield* terminals.create({
+          sessionId,
+          command: process.execPath,
+          args: [
+            "-e",
+            `const git = (...args) => require("node:child_process").execFileSync("git", args, { encoding: "utf8" }).trim();
+             console.log(["maintenance.auto", "gc.auto", "safe.bareRepository"]
+               .map(key => git("config", "--get", key)).join("|"));`,
+          ],
+          env: [
+            { name: "GIT_CONFIG_COUNT", value: "3" },
+            { name: "GIT_CONFIG_KEY_0", value: "maintenance.auto" },
+            { name: "GIT_CONFIG_VALUE_0", value: "true" },
+            { name: "GIT_CONFIG_KEY_1", value: "gc.auto" },
+            { name: "GIT_CONFIG_VALUE_1", value: "6700" },
+            { name: "GIT_CONFIG_KEY_2", value: "safe.bareRepository" },
+            { name: "GIT_CONFIG_VALUE_2", value: "all" },
+          ],
+        });
+        const exit = yield* terminals.waitForExit({ sessionId, terminalId });
+        const output = yield* terminals.output({ sessionId, terminalId });
+        expect(exit.exitCode).toBe(0);
+        expect(output.output.trim()).toBe("false|0|all");
+      }),
+    ),
+  );
+
   it.live("resolves terminal environment from the requesting ACP session", () =>
     Effect.gen(function* () {
       const inheritedEnvironment = yield* HostProcess.Environment;

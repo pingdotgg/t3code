@@ -158,20 +158,43 @@ describe("VcsProcess.run", () => {
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
   });
 
-  it("appends server Git config after inherited entries and updates every count spelling", () => {
-    expect(
-      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
-    ).toEqual({
+  it("appends server Git config after inherited entries, follows Windows ASCII sort, and stays idempotent", () => {
+    const appended = VcsProcess.serverGitConfigEnv(
+      {
+        GIT_CONFIG_COUNT: "1",
+        Git_Config_Count: "0",
+        GIT_CONFIG_KEY_0: "user.name",
+        GIT_CONFIG_VALUE_0: "Ada",
+        Git_Config_Value_2: "true",
+        git_config_count: undefined,
+      },
+      "win32",
+    );
+    expect(appended).toEqual({
       GIT_CONFIG_COUNT: "4",
       Git_Config_Count: "4",
       GIT_CONFIG_KEY_1: "safe.bareRepository",
       GIT_CONFIG_VALUE_1: "explicit",
       GIT_CONFIG_KEY_2: "maintenance.auto",
       GIT_CONFIG_VALUE_2: "false",
+      Git_Config_Value_2: "false",
       GIT_CONFIG_KEY_3: "gc.auto",
       GIT_CONFIG_VALUE_3: "0",
     });
-    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+    expect(
+      VcsProcess.serverGitConfigEnv(
+        {
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "user.name",
+          GIT_CONFIG_VALUE_0: "Ada",
+          ...appended,
+        },
+        "win32",
+      ),
+    ).toEqual({});
+    for (const count of ["x", "-1", "2147483648", "99999999999999999999"]) {
+      expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: count }, "linux")).toEqual({});
+    }
   });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
