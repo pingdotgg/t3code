@@ -8,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
+
+import { nextPoolReset, poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -123,5 +125,44 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+});
+
+describe("nextPoolReset", () => {
+  // regression: #36178 accounts that reset together refill together
+  it("adds up every account that resets at the same moment", () => {
+    const now = Date.parse("2026-09-03T12:00:00.000Z");
+    const account = (key: string, usedPercent: number, resetsAt: string): LimitAccount => ({
+      key,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: key,
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: "Hub",
+      redeem: null,
+      limits: {
+        checkedAt: "2026-09-03T11:59:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent,
+            windowDurationMins: 300,
+            resetsAt,
+          },
+        ],
+      },
+    });
+    const [session] = collectLimitPools(
+      [
+        account("Claude 1", 20, "2026-09-03T15:58:00.000Z"),
+        account("Claude 2", 60, "2026-09-03T15:58:04.000Z"),
+      ],
+      now,
+    )[0]!.windows;
+    expect(nextPoolReset(session!, now)?.restoresPercent).toBe(40);
   });
 });
