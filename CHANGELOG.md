@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.73] - 2026-12-19
+
+- Hardened Thread Continuity (Retomadas) across `M1-R`, `P1`–`P5`, and Round 1 security-gate findings `R1`–`R9` and `R11` (keeping default `mode: "shadow"`):
+  - Opened digested working-tree files with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, failed closed above `256` dirty files, checked escaping symlinks across symlink chains, and added real Git inspection (`status --porcelain=v1 -z -uall --ignored=matching`, `ls-files -v -z` for `assume-unchanged`/`skip-worktree`, `git diff --name-only -z baseHeadSha..HEAD`, and ignored-entry baseline tracking) using verbatim Git path matching (`isGitPathWithinAllowedPaths`).
+  - Priced `otherUsage` and descendant thread turns under the same `rootThreadId`, failed closed on `partial`/unavailable/unattributed turns and unmetered subagents (`R1`), restricted optional Pilot support to Codex threads with sandboxed `runtimeMode` (`approval-required` read-only for `verify_only`, `auto-accept-edits`/`auto` for `edit_and_verify`; Claude excluded until native sandbox profile activation) (`R2`).
+  - Required readable Git baselines on contract save and failed closed on unreadable status (`R3`), routed `enforceActiveTimeouts` terminal completions through the same scope-verifying finalizer as `handleRunTerminal` (`R5`), retained bound leases until terminal stop (`P2`), avoided ignoring `bindLeaseRunId` errors and recovered `admitted_run_id` from decision rows without falling back to `shell.activeRunId` (`P3`, `R6`), scoped assistant message verification to `latestRunId` and broadened EN/PT-BR free-text decision detection (`P4`, `R7`, `R8`), and escalated stuck Pilot runs to `forceStopThread` after 5 interrupt sweeps (`R9`).
+
 ## [0.1.17-pr.16076.72] - 2026-12-19
 
 - Anchored the always-present `Continuity` sidebar utility icon immediately after `Usage` (before capability-gated items) in `SidebarChrome.tsx` so late capability arrival cannot shift it horizontally.
