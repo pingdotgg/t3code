@@ -216,10 +216,11 @@ export function skipHidden(
   selection: Selection,
   hidden: HiddenSpans,
   merges: ReadonlyArray<CellRange>,
+  bounds: CellAddr = LAST_CELL,
 ): Selection {
   const focus = {
-    row: clear(from.row, selection.focus.row, hidden.rows, LAST_CELL.row),
-    col: clear(from.col, selection.focus.col, hidden.columns, LAST_CELL.col),
+    row: clear(from.row, selection.focus.row, hidden.rows, bounds.row),
+    col: clear(from.col, selection.focus.col, hidden.columns, bounds.col),
   };
   if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;
   if (collapsed(selection)) {

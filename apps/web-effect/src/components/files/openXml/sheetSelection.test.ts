@@ -240,18 +240,20 @@ describe("Shift+Arrow ranges around merged cells", () => {
     } = {},
   ) =>
     keys.reduce((selection, key) => {
+      const limits = {
+        rows: Math.max((usedRange?.bottom ?? LAST_CELL.row) + 1, selection.focus.row + 1),
+        cols: Math.max((usedRange?.right ?? LAST_CELL.col) + 1, selection.focus.col + 1),
+        rowsPerPage: 10,
+      };
       const action = selectionKeyReducer(
         selection,
         { key, shiftKey, ctrlKey, metaKey: false },
-        {
-          rows: Math.max((usedRange?.bottom ?? LAST_CELL.row) + 1, selection.focus.row + 1),
-          cols: Math.max((usedRange?.right ?? LAST_CELL.col) + 1, selection.focus.col + 1),
-          rowsPerPage: 10,
-        },
+        limits,
       );
       if (action.type !== "move") throw new Error(`expected a move for ${key}`);
       const settled = settleMerges(selection, action.selection, merges, hidden, !ctrlKey);
-      return skipHidden(selection.focus, settled, hidden, merges);
+      const bounds = ctrlKey ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined;
+      return skipHidden(selection.focus, settled, hidden, merges, bounds);
     }, start);
   const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
 
@@ -309,6 +311,20 @@ describe("Shift+Arrow ranges around merged cells", () => {
     assert.deepStrictEqual(
       press(start, ["ArrowRight"], [box(0, LAST_CELL.col - 2, 0, LAST_CELL.col)]),
       start,
+    );
+  });
+
+  it("keeps a Ctrl+Arrow jump inside the used range when its last row or column is hidden, as apps/web (#59901)", () => {
+    const jump = { usedRange: { bottom: 2, right: 2 }, shiftKey: false, ctrlKey: true };
+    const lastHidden = [{ start: 2, end: 2 }];
+    const a1 = selectionAt(cell(0, 0));
+    assert.deepStrictEqual(
+      press(a1, ["ArrowRight"], [], { ...jump, hidden: { rows: [], columns: lastHidden } }),
+      selectionAt(cell(0, 1)),
+    );
+    assert.deepStrictEqual(
+      press(a1, ["ArrowDown"], [], { ...jump, hidden: { rows: lastHidden, columns: [] } }),
+      selectionAt(cell(1, 0)),
     );
   });
 
