@@ -1,6 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock and review copies need ctime, unavailable in Effect FileSystem
+// oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock, review copies need ctime, and checkout defaults read host CPU parallelism
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -125,6 +127,15 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
+// On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
+// per logical core and saturates the host on high-core Macs or concurrent worktree checkouts.
+const MACOS_DEFAULT_CHECKOUT_WORKERS_CAP = 6;
+export const defaultCheckoutWorkers = (
+  platform: NodeJS.Platform,
+  parallelism = NodeOS.availableParallelism(),
+) =>
+  platform === "darwin" ? String(Math.min(parallelism, MACOS_DEFAULT_CHECKOUT_WORKERS_CAP)) : "0";
+
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -1193,6 +1204,17 @@ const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
   }
 };
 
+const isUtf8Line = (line: Uint8Array, truncated: boolean): boolean => {
+  if (!truncated) return NodeBuffer.isUtf8(line);
+  // A cut inside the final code point is valid for a truncated preview.
+  try {
+    decodeStrictUtf8(line, true);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const decodeUtf8OrLegacy = (
   bytes: Uint8Array,
   truncated: boolean,
@@ -1247,6 +1269,10 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
     for (const [groupIndex, lines] of groups.entries()) {
       const isTruncated = (index: number) =>
         truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
+      if (lines.length === 1 && isUtf8Line(lines[0]!, isTruncated(0))) {
+        text += decodeStrictUtf8(lines[0]!, isTruncated(0));
+        continue;
+      }
       // The old and new file versions in a diff section may use different encodings.
       const isDiff = startsWithDiffFileHeader(lines[0]!);
       const sideOf = (line: Uint8Array) =>
@@ -1257,9 +1283,7 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
         new: createLegacyTextEncodingDetector(),
       };
       for (const [index, line] of lines.entries()) {
-        try {
-          decodeStrictUtf8(line, isTruncated(index));
-        } catch {
+        if (!isUtf8Line(line, isTruncated(index))) {
           const side = sideOf(line);
           if (side !== "new") detectors.old.push(line);
           if (side !== "old") detectors.new.push(line);
@@ -2543,6 +2567,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const fetchCwd =
         path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
       const gitDirArgs = ["--git-dir", gitCommonDir];
+      // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
+      const follow = yield* runGitStdout(
+        "GitVcsDriver.refreshRemoteHead",
+        fetchCwd,
+        [...gitDirArgs, "config", "--get", `remote.${remoteName}.followRemoteHEAD`],
+        true,
+      ).pipe(Effect.map(trimAsciiWhitespace));
+      if (follow === "never" || follow === "warn" || follow.startsWith("warn-if-not-")) return;
       const before = yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs);
       // `set-head --auto` rewrites `<remote>/HEAD` and appends to its reflog even when the
       // default is unchanged, so every poll would dirty the repository. Ask first.
@@ -4834,8 +4866,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (line.startsWith("# branch.head ")) {
         const value = trimAsciiWhitespace(line.slice("# branch.head ".length));
-        // `(unknown)` is printed while HEAD names no resolvable branch, e.g. mid-`git clone`.
-        refName = value === "(detached)" || value === "(unknown)" ? null : value;
+        if (value === "(detached)" || value === "(unknown)") {
+          // Git uses these markers for detached and not-yet-checked-out HEAD, but also accepts
+          // them as branch names. Only a symbolic HEAD naming the same branch disambiguates it.
+          const branch = yield* readCurrentBranch(
+            "GitVcsDriver.statusDetails.markerBranch",
+            cwd,
+          ).pipe(Effect.orElseSucceed(() => null));
+          refName = branch === value ? value : null;
+        } else {
+          refName = value;
+        }
         continue;
       }
       if (line.startsWith("# branch.upstream ")) {
@@ -10011,7 +10052,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ],
       { concurrency: "unbounded" },
     );
-    const checkoutWorkers = configuredCheckoutWorkers ?? "0";
+    const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
     // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
     const fastCheckout =
       checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
@@ -10127,7 +10168,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(
           Effect.andThen(sparseCheckout),
           Effect.andThen(
-            fastCheckout ? checkoutCache.schedule(worktreePath, cacheGeneration) : Effect.void,
+            fastCheckout
+              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
+              : Effect.void,
           ),
           Effect.andThen(
             onWorktreeClaimed

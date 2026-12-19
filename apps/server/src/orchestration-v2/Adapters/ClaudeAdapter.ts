@@ -4265,12 +4265,15 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
+    readonly environmentKey?: string;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
 ): string {
   return JSON.stringify({
     workspace,
+    environment: mcpOverrides.environmentKey ?? "[]",
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -5615,13 +5618,15 @@ function providerFailureFromResult(
           message.result.startsWith(
             "API Error: Request rejected (429) · All credentials for model ",
           )
-            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
                 message.result,
               ) ??
-                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
+                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
                   message.result,
                 ))
-            : /\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(message.result),
+            : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+                message.result,
+              ),
           receivedAt,
         )
       : undefined;
@@ -5800,6 +5805,8 @@ interface ActiveClaudeTurnContext {
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
+  // Loaded at turn start; a catalog refresh applies from the next turn.
+  readonly modelCatalog: ClaudeModelCatalog;
   readonly autoCompactWindow: string;
   readonly canPrepareCompaction: Deferred.Deferred<boolean>;
   nativeThreadId: string;
@@ -6537,11 +6544,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const modelLedgers = new Map<string, ClaudeModelLedger>();
   // Idle release closes the runtime, but the resumed Claude session retains the same context.
   const adoptedCompactions = new Map<string, { inputTokens?: number }>();
-  const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
-    resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
+  const claudeContextWindow = (
+    modelSelection: ModelSelection,
+    catalog = modelCatalog,
+  ): number | null =>
+    resolveClaudeCatalogContextWindowTokens(catalog, modelSelection) ??
     claudeReportedContextWindow(
       reportedContextWindows,
-      compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
+      compileClaudeModelSelection(modelSelection, catalog).apiModelId,
     ) ??
     null;
   const continuationRequests = adapterOptions.continuationRequests ?? {
@@ -7623,7 +7633,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Only message_start marks the request start; an assistant snapshot
           // arrives after generation, so it leaves the cache expiry unknown.
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
-          const maxTokens = claudeContextWindow(context.input.modelSelection);
+          const maxTokens = claudeContextWindow(context.input.modelSelection, context.modelCatalog);
           const tokenUsage =
             typeof usage === "number"
               ? {
@@ -15265,15 +15275,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
+            turnInput.runtimePolicy,
+          );
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            mcpOverrides,
+            { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
-          const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(
-            queryPolicy,
-            mcpOverrides,
-          );
+          const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(queryPolicy, {
+            ...mcpOverrides,
+            environmentKey,
+          });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -15520,7 +15533,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              adapterOptions.environment,
+              {
+                ...adapterOptions.environment,
+                ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+              },
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -15837,7 +15853,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
-            modelCatalog = yield* loadModelCatalog;
+            const turnCatalog = yield* loadModelCatalog;
+            modelCatalog = turnCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
@@ -15945,7 +15962,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             const promptText = applyClaudePromptEffortPrefix(
               turnInput.message.text,
-              compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
+              compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
             const delivered = deliveredAppContext.get(nativeThreadId);
@@ -16021,6 +16038,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         querySession.nativeThreadId,
                       ),
                     },
+              modelCatalog: turnCatalog,
               autoCompactWindow,
               canPrepareCompaction: yield* Deferred.make<boolean>(),
               queryPolicy: querySession.queryPolicy,
@@ -16565,7 +16583,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.message.text,
               (
                 liveSteerSelection ??
-                compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
+                compileClaudeModelSelection(
+                  currentTurn.input.modelSelection,
+                  currentTurn.modelCatalog,
+                )
               ).promptEffort,
             );
             const prompt = yield* makeClaudeUserMessageWithAttachments({
@@ -16734,7 +16755,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           let found = false;
           let unreadable = false;
           for (const project of directoryCandidateNames(
-            yield* fileSystem.readDirectoryEntries(projectsDir),
+            yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag === "NotFound",
+                () => Effect.succeed([]),
+              ),
+            ),
           )) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
             if (
@@ -16760,7 +16786,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             found = true;
           }
-          return found && !unreadable ? ("empty" as const) : ("missing" as const);
+          return unreadable
+            ? ("unreadable" as const)
+            : found
+              ? ("empty" as const)
+              : ("missing" as const);
         });
 
         // Untraced: the run's event stream calls this once per provider event.
@@ -17302,12 +17332,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
                 // An unreadable transcript leaves the resume to the CLI.
                 const transcript = yield* claudeTranscriptState(nativeThreadId).pipe(
-                  Effect.orElseSucceed(() => "missing" as const),
+                  Effect.orElseSucceed(() => "unreadable" as const),
                 );
-                // Opening a missing imported session would start an empty one under its id.
+                // This home (CLAUDE_CONFIG_DIR) has no such conversation, e.g. after a move to
+                // another instance; failing hands the thread's history to a fresh session.
                 if (
                   transcript === "empty" ||
-                  (transcript === "missing" && threadInput.importedNativeSession === true)
+                  transcript === "missing" ||
+                  (transcript === "unreadable" && threadInput.importedNativeSession === true)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,
