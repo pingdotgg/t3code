@@ -302,8 +302,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 title={gt`Previous question`}
                 aria-disabled={questionIndex === 0 || isResponding}
                 data-pending-user-input-previous
+                // Keeps focus in the answer box, so a tap doesn't close the phone keyboard.
+                onPointerDown={(event) => event.preventDefault()}
                 {...headerActionProps(() => {
-                  if (questionIndex > 0 && !isResponding) onPrevious();
+                  if (questionIndex === 0 || isResponding) return;
+                  setCollapsedQuestionId(null);
+                  onPrevious();
                 })}
               >
                 <ChevronLeftIcon className="size-3.5" />
