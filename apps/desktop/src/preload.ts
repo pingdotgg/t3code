@@ -166,6 +166,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_GESTURE_CHANNEL, gesture),
   getFloatingBotContentSize: () =>
     ipcRenderer.invoke(IpcChannels.GET_FLOATING_BOT_CONTENT_SIZE_CHANNEL),
+  onFloatingBotHeadroom: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, headroom: unknown) => {
+      if (typeof headroom === "number" && Number.isFinite(headroom)) listener(headroom);
+    };
+    ipcRenderer.on(IpcChannels.FLOATING_BOT_HEADROOM_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_HEADROOM_CHANNEL, handler);
+  },
   setFloatingBotShortcut: (accelerator) =>
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
   onBotShortcut: (listener) => {

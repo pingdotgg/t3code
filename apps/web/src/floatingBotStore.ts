@@ -16,6 +16,8 @@ import { setFocusedFloatingWindow } from "./threadPopoutStore";
 export interface FloatingBotSurface {
   readonly name: string;
   readonly window: Window;
+  /** The islands' box, below the headroom the desktop panel's window keeps above it. */
+  readonly box: HTMLElement;
   readonly root: HTMLElement;
   readonly popups: HTMLElement;
   readonly stopMirroringStyles: () => void;
@@ -74,6 +76,10 @@ export function focusedFloatingBotWindow(): Window | undefined {
   return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
+window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
+  const box = useFloatingBotStore.getState().surface?.box;
+  if (box) box.style.top = `${headroom}px`;
+});
 
 function mirrorFloatingBotStyles(child: Document): () => void {
   const copies = new Map<Node, Node>();
@@ -135,9 +141,9 @@ function makeNodesWithMainDocument(child: Document): void {
   });
 }
 
-function createContainer(child: Document): HTMLElement {
+function createContainer(parent: HTMLElement): HTMLElement {
   const container = document.createElement("div");
-  child.body.appendChild(container);
+  parent.appendChild(container);
   return container;
 }
 
@@ -184,11 +190,16 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
       stopMirroringStyles();
       return null;
     }
-    const root = createContainer(child.document);
-    const popups = createContainer(child.document);
+    // The box contains fixed positions and clips, so dialogs, menus and tooltips stay inside it,
+    // as in a window of its size.
+    const box = createContainer(child.document.body);
+    box.className = "fixed inset-0 overflow-hidden [contain:layout]";
+    const root = createContainer(box);
+    const popups = createContainer(box);
     const surface: FloatingBotSurface = {
       name,
       window: child,
+      box,
       root,
       popups,
       stopMirroringStyles,

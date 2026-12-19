@@ -336,6 +336,7 @@ function FloatingBotAirFloatShell({
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
 
+  const shellRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -480,7 +481,7 @@ function FloatingBotAirFloatShell({
       geometryRafIdRef.current = null;
     }
     lastFrameTimeRef.current = null;
-    if (desktopPanel && lastIgnoreMouseRef.current === true) {
+    if (desktopPanel && openSpringRef.current.target > 0 && lastIgnoreMouseRef.current === true) {
       lastIgnoreMouseRef.current = false;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
     }
@@ -699,13 +700,21 @@ function FloatingBotAirFloatShell({
       if (
         gestureRef.current !== null ||
         pointerSessionRef.current !== null ||
-        event.buttons !== 0 ||
-        rafIdRef.current !== null
+        event.buttons !== 0
       ) {
         setIgnoreMouse(false);
         return;
       }
       if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
+        setIgnoreMouse(false);
+        return;
+      }
+      // Nothing is drawn in the headroom the window keeps above the box.
+      if (event.clientY < (shellRef.current?.getBoundingClientRect().top ?? 0)) {
+        setIgnoreMouse(true);
+        return;
+      }
+      if (rafIdRef.current !== null) {
         setIgnoreMouse(false);
         return;
       }
@@ -930,10 +939,11 @@ function FloatingBotAirFloatShell({
 
   return (
     <div
+      ref={shellRef}
       className={cn(
         "relative select-none",
         desktopPanel
-          ? "h-dvh w-dvw overflow-hidden bg-transparent"
+          ? "absolute inset-0 overflow-hidden bg-transparent"
           : "pointer-events-none h-full w-full",
       )}
       inert={!open || undefined}

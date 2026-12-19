@@ -16,6 +16,7 @@ import {
   floatingBotFeedMaskLocations,
   floatingBotPanelSize,
   floatingBotPlacementArea,
+  floatingBotShownHeadroom,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   toAppKitViewRect,
@@ -158,6 +159,15 @@ describe("FloatingBotGlass", () => {
 
     // An edge stops at the display's border.
     expect(resize("e", 5000, 0).width).toBe(area.x + area.width - startBounds.x);
+  });
+
+  it("keeps room above a shown box for its top edge, but never most of the window", () => {
+    const box = computeFloatingBotPanelBounds(area, undefined, compact);
+    // Alone on its display the room reaches the placement area's top, where the top edge stops.
+    expect(floatingBotShownHeadroom(box, area, false)).toBe(box.y - area.y);
+    // With another display the box keeps most of the window wherever it is moved.
+    expect(floatingBotShownHeadroom(box, area, true)).toBe(box.height);
+    expect(floatingBotShownHeadroom({ ...box, y: area.y + 10 }, area, true)).toBe(10);
   });
 
   it("checks multi-rect Air-Float frames and interactive envelopes for click-through", () => {
