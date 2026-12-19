@@ -40,6 +40,7 @@ import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
+import { isDraftThreadRoute } from "../threads/thread-route-state";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
@@ -92,6 +93,11 @@ const isPullRequestRoute = (route: Route) =>
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
 
+const isNewTaskRoute = (route: Route) =>
+  route.name.startsWith("NewTask") ||
+  route.name.startsWith("AddProject") ||
+  isDraftThreadRoute(route);
+
 /** Beside the list, the first Settings page shows on one native screen that swaps its content. */
 const SETTINGS_DETAIL_SCREEN = "settings-detail";
 
@@ -99,6 +105,8 @@ function ColumnScreen(props: {
   readonly descriptor: Descriptor;
   readonly screenKey?: string;
   readonly primary?: boolean;
+  readonly compose?: ReturnType<typeof useWorkspaceCompose>;
+  readonly sidebarCompose?: boolean;
   readonly attached?: boolean;
   readonly animatesPush?: boolean;
   readonly selectedThreadKey?: string | null;
@@ -126,6 +134,7 @@ function ColumnScreen(props: {
   const primaryColumn = props.primary
     ? {
         presented,
+        sidebarCompose: props.sidebarCompose,
         selectedThreadKey: props.selectedThreadKey ?? null,
         selectedPullRequestKey: props.selectedPullRequestKey ?? null,
         selectedIssueKey: props.selectedIssueKey ?? null,
@@ -165,6 +174,7 @@ function ColumnScreen(props: {
               options={options}
               canGoBack={!props.primary}
               column={props.primary ? "primary" : "detail"}
+              compose={props.compose}
             />
             <ColumnContent
               primary={sidebar}
@@ -186,7 +196,7 @@ function ColumnScreen(props: {
   );
 }
 
-function EmptyDetailHeader() {
+function EmptyDetailHeader(props: { readonly compose: ReturnType<typeof useWorkspaceCompose> }) {
   const sidebarItem = useWorkspaceSidebarHeaderItem();
   return (
     <V5StackHeader
@@ -197,6 +207,7 @@ function EmptyDetailHeader() {
       }}
       canGoBack={false}
       column="detail"
+      compose={props.compose}
     />
   );
 }
@@ -256,8 +267,22 @@ function WorkspaceColumns(
   const selectedTab = workspaceTabs?.state.selectedTab;
   const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   const openNewTask = startNewTask;
-  // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
+  const metrics = useNativeLayoutMetrics();
+  const detail = props.detail.at(-1);
+  const duoCompose =
+    deviceType === "duo-unfolded" &&
+    metrics &&
+    metrics.verticalBarEdge !== "none" &&
+    !(detail && isNewTaskRoute(detail))
+      ? compose
+      : null;
+  // Review controls and pushed pages need the space above the fixed tabs for their own tools.
+  const sidebarCompose =
+    duoCompose !== null &&
+    detail !== undefined &&
+    (props.detail.length > 1 || isPullRequestRoute(detail));
+  const railCompose = sidebarCompose ? null : duoCompose;
   // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
@@ -270,7 +295,7 @@ function WorkspaceColumns(
   const hideInspector = () => {
     if (inspector.visible) toggleAuxiliaryPane();
   };
-  const activeDetailKey = props.detail.at(-1)?.key;
+  const activeDetailKey = detail?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
@@ -387,6 +412,7 @@ function WorkspaceColumns(
           <ColumnScreen
             descriptor={primary}
             primary
+            sidebarCompose={sidebarCompose}
             footer={deviceType === "pad" ? <WorkspaceTabDock placement="column" /> : undefined}
             selectedThreadKey={selectedThreadKey}
             selectedPullRequestKey={selectedPullRequestKey}
@@ -404,13 +430,13 @@ function WorkspaceColumns(
             activityMode={layout.usesSplitView && !activeDetailKey ? "attached" : "detached"}
           >
             <PaneContext value="content">
-              <EmptyDetailHeader />
+              <EmptyDetailHeader compose={railCompose} />
             </PaneContext>
             <ColumnContent column="empty-detail">
               <WorkspaceEmptyDetail
                 tab={settingsOpen ? "settings" : selectedTab}
                 onStartNewTask={
-                  // The Duo's sidebar carries compose; iPad also offers the empty-state action.
+                  // The Duo already has compose in the rail or the portrait tab dock.
                   deviceType === "duo-unfolded" && compose ? undefined : openNewTask
                 }
               />
@@ -425,6 +451,7 @@ function WorkspaceColumns(
                 key={screenKey}
                 screenKey={screenKey}
                 descriptor={descriptor}
+                compose={route.key === activeDetailKey ? railCompose : null}
                 attached={props.detail.some((current) => current.key === route.key)}
                 animatesPush={!shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}

@@ -16,16 +16,18 @@ import {
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { DuoComposeContext } from "../../navigation/splitView.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -441,6 +443,7 @@ function CenteredMessage(props: { readonly title: string; readonly detail: strin
 export function WorkflowRunScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const compose = useContext(DuoComposeContext);
   const params = useRoute().params as DetailRoutes["WorkflowRun"];
   const { environmentId, runId } = params;
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -471,6 +474,7 @@ export function WorkflowRunScreen() {
         ).find((candidate) => candidate.run.runId === runId);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {compose ? <NavigationBar /> : null}
       {snapshot === null ? (
         <CenteredMessage
           title={liveError === null ? m(msg("Loading the run…")) : m(msg("Could not load the run"))}

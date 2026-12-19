@@ -50,6 +50,7 @@ import {
   autoRevealInspectorVisibility,
   clearTabSplitLayout,
   closeInspectorVisibility,
+  DuoComposeContext,
   EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
   InspectorColumnSupportedContext,
@@ -554,12 +555,21 @@ function SheetSplitNavigator({
     });
   };
 
+  // Review controls and pushed pages need the rail for their own tools. Keep New chat
+  // in the sidebar there, and out of the new-chat flow itself.
+  const composing = focused?.name.startsWith("NewChat") || focused?.name.startsWith("AddProject");
+  const sidebarCompose =
+    focused?.name === "PullRequest" || (focused !== base[0] && focused !== base[1]);
   const baseScreens = base.map((route, index) => {
     const descriptor = descriptors[route.key];
     if (descriptor === undefined) {
       throw new Error(`Missing descriptor for ${route.name}`);
     }
     const role = index === 0 ? "sidebar" : "detail";
+    const compose =
+      posture === "duo-unfolded-landscape"
+        ? !composing && index === (sidebarCompose ? 0 : 1)
+        : undefined;
     return (
       <StackScreen
         key={route.key}
@@ -577,7 +587,11 @@ function SheetSplitNavigator({
         tabBarSFSymbol={undefined}
         tabBarBadge={undefined}
       >
-        <SplitRoleContext.Provider value={role}>{descriptor.render()}</SplitRoleContext.Provider>
+        <SplitRoleContext.Provider value={role}>
+          <DuoComposeContext.Provider value={compose}>
+            {descriptor.render()}
+          </DuoComposeContext.Provider>
+        </SplitRoleContext.Provider>
       </StackScreen>
     );
   });
