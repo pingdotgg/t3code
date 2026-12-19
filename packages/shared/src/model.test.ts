@@ -34,13 +34,13 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
-  it("keeps a workspace agent selected when another ACP session reports its choices", () => {
-    const selections = [{ id: "agent", value: "architect" }];
+  it("keeps a saved ACP choice that another session's catalog omits", () => {
+    const selections = [{ id: "profile", value: "architect" }];
     const caps = createModelCapabilities({
       optionDescriptors: [
         {
-          id: "agent",
-          label: "Agent",
+          id: "profile",
+          label: "Profile",
           type: "select",
           options: [{ id: "_t3/empty", label: "Default" }],
           currentValue: "_t3/empty",

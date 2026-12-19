@@ -199,10 +199,9 @@ function withDescriptorCurrentValue(
     }
     return descriptor;
   }
-  // The instance catalog may list a different workspace's agents. The live ACP session
-  // validates the saved choice before applying it.
+  // ACP choices can differ per session (e.g. per workspace), so the instance catalog may omit a
+  // saved value; falling back to the empty choice would clear it. The live session validates it.
   if (
-    descriptor.id === "agent" &&
     typeof rawCurrentValue === "string" &&
     rawCurrentValue.length > 0 &&
     descriptor.options.some((choice) => choice.id === ACP_EMPTY_OPTION_VALUE) &&
