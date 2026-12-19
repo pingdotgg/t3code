@@ -908,7 +908,7 @@ const rtfCodePageLabel = (codePage: number) =>
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
 
-type RtfDecoder = Pick<TextDecoder, "decode" | "encoding">;
+type RtfDecoder = { readonly encoding: string; decode(input: Uint8Array): string };
 
 // TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
 // the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
@@ -916,7 +916,7 @@ const dosRtfDecoder = (encoding: string, high: string): RtfDecoder => ({
   encoding,
   decode: (input) => {
     let text = "";
-    for (const byte of input as Uint8Array)
+    for (const byte of input)
       text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
     return text;
   },
