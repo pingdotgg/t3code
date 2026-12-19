@@ -906,6 +906,48 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
   );
 
   it.effect(
+    "checks the live host before reusing config on a replacement with upgrade headers",
+    () => {
+      const host = Story.Host.define("rpc-upgrade-digest", {
+        label: "Laptop",
+        httpBaseUrl: "https://laptop.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "rpc-upgrade-digest",
+        hosts: [host],
+        connection: { dpopWebSocketHeaders: true },
+      })(
+        Story.Client.pair(host),
+        Story.Client.awaitConnected(host),
+        Story.Connection.seedServerConfigCache(host),
+        Story.Host.setProbeBehavior(host, { mode: "silent" }),
+        Rpc.serveConfig(host, ({ config, input }) =>
+          input.knownConfigDigest === undefined
+            ? Rpc.snapshot({ ...config, serverTime: T1 })
+            : { version: 1, type: "snapshotUnchanged", serverTime: T0 },
+        ),
+        Story.Network.wakeup("application-active-long"),
+        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Rpc.expectSession(
+          host,
+          "uses the full reply from the older server",
+          ({ initialConfig }) => {
+            expect(initialConfig.serverTime).toBe(T1);
+          },
+        ),
+        Rpc.expectSocket(host, "retries config without the digest on the same socket", (socket) => {
+          expect(socket.headers?.dpop).toBeTruthy();
+          const requests = socket.sentRequests(WS_METHODS.subscribeServerConfig);
+          expect(requests).toHaveLength(2);
+          expect(requests[0]?.payload).toHaveProperty("knownConfigDigest");
+          expect(requests[1]?.payload).not.toHaveProperty("knownConfigDigest");
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "reuses cached ServerConfig via knownConfigDigest on reconnect, keeps live settingsPatched working, and tolerates old servers",
     () => {
       const host = Rpc.box("rpc-known-digest-host");
