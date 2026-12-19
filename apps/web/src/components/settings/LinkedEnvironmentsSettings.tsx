@@ -8,6 +8,8 @@ import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
   linkPairing,
+  linkRequestTarget,
+  linkDestination,
   staleLinkChoices,
   linkRequestFailureMessage,
 } from "@t3tools/client-runtime/link-request";
@@ -31,6 +33,8 @@ import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react"
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
 
+import { checkLinkAddress } from "~/connection/onboarding";
+import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
@@ -326,6 +330,15 @@ export function LinkEnvironmentDialog({
   // Null until the user picks; with no other machines known, only an address is left.
   const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
   const [address, setAddress] = useState(prefill?.address ?? "");
+  const checkAddress = useAtomCommand(checkLinkAddress, {
+    label: "check link address",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [check, setCheck] = useState<{
+    readonly address: string;
+    readonly peer: { readonly environmentId: EnvironmentId; readonly label: string } | null;
+  } | null>(null);
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
@@ -366,6 +379,13 @@ export function LinkEnvironmentDialog({
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  const typed =
+    selected === ANOTHER_ADDRESS && prefilledExpected === null && prefilledThrough === null;
+  const checked = typed && check?.address === address.trim() ? check : null;
+  const reported = checked?.peer ?? null;
+  const known = saved.find(
+    (candidate) => candidate.saved !== null && candidate.environmentId === reported?.environmentId,
+  );
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -414,6 +434,17 @@ export function LinkEnvironmentDialog({
       : null;
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
   const backOffer = linkBack.offerFor(targetId);
+  const origin = linkDestination(address);
+  const validAddress = /^https?:\/\//i.test(origin) && URL.canParse(origin);
+  const targetLabel = through?.label ?? machine?.label ?? prefilledExpected?.label;
+  const match = typed && validAddress ? linkRequestTarget({ url: origin }, saved, null) : null;
+  const matched = match?.kind === "machine" ? match : null;
+  const mismatch =
+    reported !== null && matched !== null && reported.environmentId !== matched.environmentId;
+  const needsCheck = typed && (checked === null || mismatch);
+  // An expected ID lets the server move an existing link. Only a known route can
+  // supply it. A typed address can report any machine's ID.
+  const expected = needsAddress ? (prefilledExpected ?? matched) : machine;
   const ready =
     through !== null ||
     (selected !== null &&
@@ -424,6 +455,7 @@ export function LinkEnvironmentDialog({
     if (!next) {
       setChoice(prefill?.choice ?? null);
       setAddress(prefill?.address ?? "");
+      setCheck(null);
       setPasted({ key: "", code: "" });
       setManualFor(null);
       setAccess("approval-required");
@@ -471,7 +503,32 @@ export function LinkEnvironmentDialog({
     failureToast(gt`Could not link the environment`, linkRequestFailureMessage(minted.failure, m));
     return null;
   };
+  const selectMachine = (next: string) => {
+    if (next !== selected) {
+      setAlsoLinkBack(false);
+      setPasted({ key: "", code: "" });
+    }
+    setCheck(null);
+    setChoice(next);
+  };
   const submit = async () => {
+    if (needsCheck) {
+      if (!validAddress || inFlight.current) return;
+      inFlight.current = true;
+      setBusy(true);
+      const result = await checkAddress(origin);
+      inFlight.current = false;
+      setBusy(false);
+      const peer = result._tag === "Success" ? result.value : null;
+      // A descriptor can claim any ID. Automatic pairing may only use this client's
+      // own routes, and only when the origin uniquely matches the responding machine.
+      if (matched !== null && matched.environmentId === peer?.environmentId) {
+        selectMachine(matched.environmentId);
+      } else {
+        setCheck({ address: address.trim(), peer });
+      }
+      return;
+    }
     const [url, ...alternateUrls] =
       machine !== null && !needsAddress
         ? machine.urls
@@ -501,16 +558,12 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses, or the machine the
-                // dialog opened for at its address, name a machine.
-                ...(machine !== null && !needsAddress
-                  ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
-                  : prefilledExpected !== null
-                    ? {
-                        expectedEnvironmentId: prefilledExpected.environmentId,
-                        expectedLabel: prefilledExpected.label,
-                      }
-                    : {}),
+                ...(expected === null
+                  ? {}
+                  : {
+                      expectedEnvironmentId: expected.environmentId,
+                      expectedLabel: expected.label,
+                    }),
                 pairingCode: code,
                 access,
               },
@@ -577,19 +630,20 @@ export function LinkEnvironmentDialog({
           <DialogTitle>
             {source === null ? (
               <T>Link an environment</T>
-            ) : through !== null ? (
-              gt`Link ${{ source: source.label }} to ${{ target: through.label }}`
-            ) : machine === null ? (
+            ) : targetLabel === undefined ? (
               gt`Link ${{ label: source.label }} to another machine`
             ) : (
-              gt`Link ${{ source: source.label }} to ${{ target: machine.label }}`
+              gt`Link ${{ source: source.label }} to ${{ target: targetLabel }}`
             )}
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Agents here can then launch, message and wait on threads there. It appears under
-              Authorized clients in that environment's Sharing & access, where it can be revoked.
-            </T>
+            {source === null ? (
+              <T>Choose a machine for agents to work on.</T>
+            ) : targetLabel === undefined ? (
+              gt`Choose where agents on ${{ source: source.label }} can work.`
+            ) : (
+              gt`Agents on ${{ source: source.label }} can work on ${{ target: targetLabel }}. You can revoke this link in Sharing & access on ${{ machine: targetLabel }}.`
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -607,11 +661,7 @@ export function LinkEnvironmentDialog({
                 machines={machines}
                 value={selected}
                 disabled={busy}
-                onChange={(next) => {
-                  // The opt-in names one machine: it does not carry over to another.
-                  if (next !== selected) setAlsoLinkBack(false);
-                  setChoice(next);
-                }}
+                onChange={selectMachine}
               />
             ) : null}
             {machine?.linked ? (
@@ -633,6 +683,8 @@ export function LinkEnvironmentDialog({
                   value={address}
                   onChange={(event) => {
                     setAddress(event.target.value);
+                    setCheck(null);
+                    setPasted({ key: "", code: "" });
                     // Machines found after typing began must not hide the address being typed.
                     if (choice === null) setChoice(ANOTHER_ADDRESS);
                   }}
@@ -652,11 +704,50 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             ) : null}
-            {needsAddress && through === null && address.trim() ? (
+            {mismatch ? (
+              <Alert variant="error" size="compact">
+                <AlertTitle>{gt`You saved this address for ${{ expected: matched.label }}, but a different machine responded. Check the address.`}</AlertTitle>
+              </Alert>
+            ) : needsCheck ? (
+              <p className="wrap-anywhere text-xs text-muted-foreground">
+                {validAddress
+                  ? gt`This device will check ${{ origin }} without sending a pairing code.`
+                  : gt`Enter an HTTPS or Tailscale URL, including the port.`}
+              </p>
+            ) : checked !== null ? (
+              <Alert variant="warning" size="compact">
+                <AlertTitle>
+                  {reported === null
+                    ? gt`This device could not check the address`
+                    : gt`T3 Code responded as ${{ name: reported.label }}`}
+                </AlertTitle>
+                <AlertDescription>
+                  <span className="wrap-anywhere">{gt`Only paste a code if you trust ${{ origin }}.`}</span>
+                  {known?.urls.length ? (
+                    <div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => selectMachine(known.environmentId)}
+                      >
+                        {gt`Use saved connection to ${{ name: known.label }}`}
+                      </Button>
+                    </div>
+                  ) : null}
+                </AlertDescription>
+              </Alert>
+            ) : needsAddress && through === null && address.trim() && prefilledExpected === null ? (
               <LinkAddressWarning address={address} />
             ) : null}
-            {selected === null || canMint || through !== null ? null : waiting !== null &&
-              machine !== null ? (
+            {canMint ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                <T>T3 Code will get the pairing code automatically when you click Link.</T>
+              </p>
+            ) : null}
+            {needsCheck || selected === null || canMint || through !== null ? null : waiting !==
+                null && machine !== null ? (
               <LinkPairingWait
                 machine={machine}
                 pairing={waiting}
@@ -672,11 +763,7 @@ export function LinkEnvironmentDialog({
                   data-broadcast-field
                   value={pairingCode}
                   onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}
-                  placeholder={
-                    machine === null
-                      ? gt`From Sharing & access there, or t3 pair`
-                      : gt`Paste the code`
-                  }
+                  placeholder={gt`Paste the code`}
                   disabled={busy}
                   autoComplete="one-time-code"
                   nativeInput
@@ -689,17 +776,29 @@ export function LinkEnvironmentDialog({
                     </T>
                   </span>
                 ) : null}
-                {machine !== null ? (
-                  <span className="block text-xs text-muted-foreground">
+                <span className="block text-xs text-muted-foreground">
+                  {targetLabel !== undefined ? (
                     <T>
-                      Create a link on <Var>{machine.label}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
+                      On <Var>{targetLabel}</Var>, open Settings → Sharing & access → Authorized
+                      clients → Create link.
                     </T>
-                  </span>
-                ) : null}
+                  ) : (
+                    <T>
+                      On the other machine, open Settings → Sharing & access → Authorized clients →
+                      Create link.
+                    </T>
+                  )}
+                </span>
               </label>
             )}
-            <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            {!needsCheck ? (
+              <LinkAccessPicker
+                value={access}
+                onChange={setAccess}
+                disabled={busy}
+                target={targetLabel}
+              />
+            ) : null}
             {machine === null || source === null ? null : backOffer.kind === "offered" ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox
@@ -731,8 +830,18 @@ export function LinkEnvironmentDialog({
           <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
             <T>Cancel</T>
           </DialogClose>
-          <Button form={formId} type="submit" disabled={busy || !ready}>
-            {busy ? gt`Linking…` : gt({ context: "verb, links an environment" })`Link`}
+          <Button
+            form={formId}
+            type="submit"
+            disabled={busy || (needsCheck ? !validAddress : !ready)}
+          >
+            {needsCheck
+              ? busy
+                ? gt`Checking…`
+                : gt`Check address`
+              : busy
+                ? gt`Linking…`
+                : gt({ context: "verb, links an environment" })`Link`}
           </Button>
         </DialogFooter>
       </DialogPopup>

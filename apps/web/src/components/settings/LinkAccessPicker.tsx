@@ -1,5 +1,5 @@
 import { AuthMcpClientAccess } from "@t3tools/contracts";
-import { T, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId } from "react";
 
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -11,20 +11,23 @@ export function LinkAccessPicker({
   onChange,
   disabled = false,
   forWriting = false,
+  target,
 }: {
+  readonly target?: string | undefined;
   readonly value: AuthMcpClientAccess;
   readonly onChange: (access: AuthMcpClientAccess) => void;
   readonly disabled?: boolean;
   /** The link is being made to send work over it, which read-only cannot take. */
   readonly forWriting?: boolean;
 }) {
+  const gt = useGT();
   const labelId = useId();
   const m = useMessages();
   const selected = accessConfig[value];
   return (
     <div className="space-y-1.5">
       <span id={labelId} className="block text-xs font-medium">
-        <T>What agents here may do there</T>
+        {target === undefined ? <T>Agent access</T> : gt`Agent access on ${{ target }}`}
       </span>
       <Select
         value={value}
@@ -65,9 +68,8 @@ export function LinkAccessPicker({
       <p className="text-xs text-muted-foreground">
         {m(selected.description)}{" "}
         <T>
-          An agent never gets more access there than its own mode here. Below full access, it can
-          change only threads this link started, not that machine's own threads, projects or
-          settings.
+          The agent’s own permissions still apply. Without full access, it can change only threads
+          started through this link.
         </T>
       </p>
     </div>

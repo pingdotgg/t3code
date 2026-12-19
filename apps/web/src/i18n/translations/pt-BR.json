@@ -17665,8 +17665,9 @@
     },
     ". Recurso alfa que pode mudar ou quebrar. O T3 Code nunca instala o Simlock."
   ],
-  "3836976622328d61": "O que os agentes daqui podem fazer lá",
-  "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
+  "3697f07fbe4798a5": ["Acesso dos agentes em ", ["target"]],
+  "e6fa8d0aac4c2955": "Acesso dos agentes",
+  "8b6a9927d45aceea": "As permissões do agente continuam valendo. Sem acesso total, ele só pode alterar conversas iniciadas por este link.",
   "3aea27773d2ebc38": "Outro endereço…",
   "9cab5bd6475291cf": "Verifique este endereço",
   "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
@@ -17764,7 +17765,6 @@
     ["target"],
     " com acesso total, então obtém o código de pareamento. Nenhum código para colar."
   ],
-  "d7417ba9f3a49bf5": "Em Compartilhamento e acesso de lá, ou t3 pair",
   "6cb06b0b48367329": ["Vincular também ", ["target"], " de volta a ", ["source"]],
   "0af6c0790a164197": [
     "Os agentes de ",
@@ -17788,7 +17788,43 @@
   ],
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
   "130e51beb6cf5aad": "Vincular um ambiente",
-  "122c3e355699e69d": "Os agentes daqui poderão então iniciar threads lá, enviar mensagens e aguardá-las. Ele aparece em Clientes autorizados em Compartilhamento e acesso daquele ambiente, onde pode ser revogado.",
+  "b36e1cd6a23b2564": ["Escolha onde os agentes de ", ["source"], " podem trabalhar."],
+  "c1c02a8f50d7af1f": [
+    "Os agentes de ",
+    ["source"],
+    " podem trabalhar em ",
+    ["target"],
+    ". Você pode revogar este link em Compartilhamento em ",
+    ["machine"],
+    "."
+  ],
+  "90a752f9a7a18f80": [
+    "Você salvou este endereço para ",
+    ["expected"],
+    ", mas outra máquina respondeu. Verifique o endereço."
+  ],
+  "34cf5e55ccd6125f": [
+    "Este dispositivo verificará ",
+    ["origin"],
+    " sem enviar um código de pareamento."
+  ],
+  "36b6a16d3d4e7b38": "Insira uma URL HTTPS ou do Tailscale com a porta.",
+  "0258a9d1c01043e0": "Este dispositivo não conseguiu verificar o endereço",
+  "a1753bb3b43791e6": ["O T3 Code respondeu como ", ["name"]],
+  "7c80d8ef046de67c": ["Só cole um código se confiar em ", ["origin"], "."],
+  "087188258e504919": ["Usar conexão salva com ", ["name"]],
+  "048e1a7e9b3c70d9": "Verificar endereço",
+  "9e43e12c61845703": "Escolha uma máquina para os agentes trabalharem.",
+  "b7e8943319378102": "O T3 Code obterá o código de pareamento automaticamente quando você clicar em Vincular.",
+  "bf35939a8f220f4e": [
+    "Em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", abra Configurações → Compartilhamento → Clientes autorizados → Criar link."
+  ],
+  "a238c658272d191f": "Na outra máquina, abra Configurações → Compartilhamento → Clientes autorizados → Criar link.",
   "dc9a0b68d101e904": "Já vinculado. Vincular novamente renova o vínculo com o acesso escolhido.",
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",

@@ -19090,8 +19090,9 @@
     },
     ". Wersja alfa, która może się zmienić lub zepsuć. T3 Code nigdy nie instaluje Simlock."
   ],
-  "3836976622328d61": "Co agenci tutaj mogą robić tam",
-  "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
+  "3697f07fbe4798a5": ["Dostęp agentów na maszynie ", ["target"]],
+  "e6fa8d0aac4c2955": "Dostęp agenta",
+  "8b6a9927d45aceea": "Nadal obowiązują uprawnienia agenta. Bez pełnego dostępu może on zmieniać tylko wątki rozpoczęte przez ten link.",
   "3aea27773d2ebc38": "Inny adres…",
   "9cab5bd6475291cf": "Sprawdź ten adres",
   "03ce9bea5f88ddbd": "Ta aplikacja nie może potwierdzić, że to jeden z Twoich komputerów. Wklejany kod parowania jest tam wysyłany.",
@@ -19200,7 +19201,6 @@
     ["target"],
     " z pełnym dostępem, więc to on dostaje kod parowania. Brak kodu do wklejenia."
   ],
-  "d7417ba9f3a49bf5": "Tam w sekcji Udostępnianie i dostęp, albo t3 pair",
   "6cb06b0b48367329": ["Powiąż także ", ["target"], " z powrotem z ", ["source"]],
   "0af6c0790a164197": [
     "Agenci na ",
@@ -19224,7 +19224,43 @@
   ],
   "135dc50eb50cd920": "Nie udało się zapomnieć powiązania",
   "130e51beb6cf5aad": "Powiąż środowisko",
-  "122c3e355699e69d": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
+  "b36e1cd6a23b2564": ["Wybierz, gdzie mogą pracować agenci z maszyny ", ["source"], "."],
+  "c1c02a8f50d7af1f": [
+    "Agenci z maszyny ",
+    ["source"],
+    " mogą pracować na maszynie ",
+    ["target"],
+    ". Aby cofnąć dostęp, otwórz Udostępnianie i dostęp na maszynie ",
+    ["machine"],
+    "."
+  ],
+  "90a752f9a7a18f80": [
+    "Ten adres zapisano dla maszyny ",
+    ["expected"],
+    ", ale odpowiedziała inna maszyna. Sprawdź adres."
+  ],
+  "34cf5e55ccd6125f": [
+    "To urządzenie sprawdzi adres ",
+    ["origin"],
+    " bez wysyłania kodu parowania."
+  ],
+  "36b6a16d3d4e7b38": "Podaj adres URL HTTPS lub Tailscale wraz z portem.",
+  "0258a9d1c01043e0": "Nie udało się sprawdzić adresu z tego urządzenia",
+  "a1753bb3b43791e6": ["T3 Code odpowiedział jako ", ["name"]],
+  "7c80d8ef046de67c": ["Wklej kod tylko wtedy, gdy ufasz adresowi ", ["origin"], "."],
+  "087188258e504919": ["Użyj zapisanego połączenia z maszyną ", ["name"]],
+  "048e1a7e9b3c70d9": "Sprawdź adres",
+  "9e43e12c61845703": "Wybierz maszynę, na której mogą pracować agenci.",
+  "b7e8943319378102": "Po kliknięciu przycisku Połącz T3 Code automatycznie pobierze kod parowania.",
+  "bf35939a8f220f4e": [
+    "Na maszynie ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " otwórz Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz link parowania."
+  ],
+  "a238c658272d191f": "Na drugiej maszynie otwórz Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz link parowania.",
   "dc9a0b68d101e904": "Już powiązane. Ponowne powiązanie odnawia go z wybranym dostępem.",
   "9920fdb274a59504": "Preferuj",
   "ca272a649715dd4d": "Normalnie",

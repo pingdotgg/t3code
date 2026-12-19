@@ -17714,8 +17714,9 @@
     },
     ". Une version alpha susceptible de changer ou de casser. T3 Code n’installe jamais Simlock."
   ],
-  "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
-  "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
+  "3697f07fbe4798a5": ["Accès des agents sur ", ["target"]],
+  "e6fa8d0aac4c2955": "Accès des agents",
+  "8b6a9927d45aceea": "Les autorisations de l’agent restent en vigueur. Sans accès complet, il peut uniquement modifier les fils démarrés via ce lien.",
   "3aea27773d2ebc38": "Autre adresse…",
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
@@ -17817,7 +17818,6 @@
     ["target"],
     " en accès complet et récupère donc le code d’appairage. Aucun code à coller."
   ],
-  "d7417ba9f3a49bf5": "Depuis Partage et accès sur cette machine, ou t3 pair",
   "6cb06b0b48367329": ["Associer aussi ", ["target"], " en retour à ", ["source"]],
   "0af6c0790a164197": [
     "Les agents de ",
@@ -17841,7 +17841,39 @@
   ],
   "135dc50eb50cd920": "Impossible d’oublier l’association",
   "130e51beb6cf5aad": "Associer un environnement",
-  "122c3e355699e69d": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cet environnement, où elle peut être révoquée.",
+  "b36e1cd6a23b2564": ["Choisissez où les agents de ", ["source"], " peuvent travailler."],
+  "c1c02a8f50d7af1f": [
+    "Les agents de ",
+    ["source"],
+    " peuvent travailler sur ",
+    ["target"],
+    ". Vous pouvez révoquer ce lien dans Partage et accès sur ",
+    ["machine"],
+    "."
+  ],
+  "90a752f9a7a18f80": [
+    "Vous avez enregistré cette adresse pour ",
+    ["expected"],
+    ", mais une autre machine a répondu. Vérifiez l’adresse."
+  ],
+  "34cf5e55ccd6125f": ["Cet appareil vérifiera ", ["origin"], " sans envoyer de code d’appairage."],
+  "36b6a16d3d4e7b38": "Saisissez une URL HTTPS ou Tailscale avec le port.",
+  "0258a9d1c01043e0": "Cet appareil n’a pas pu vérifier l’adresse",
+  "a1753bb3b43791e6": ["T3 Code a répondu sous le nom de ", ["name"]],
+  "7c80d8ef046de67c": ["Ne collez un code que si vous faites confiance à ", ["origin"], "."],
+  "087188258e504919": ["Utiliser la connexion enregistrée à ", ["name"]],
+  "048e1a7e9b3c70d9": "Vérifier l’adresse",
+  "9e43e12c61845703": "Choisissez une machine sur laquelle les agents peuvent travailler.",
+  "b7e8943319378102": "T3 Code obtiendra automatiquement le code d’appairage lorsque vous cliquerez sur Lier.",
+  "bf35939a8f220f4e": [
+    "Sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ouvrez Paramètres → Partage et accès → Clients autorisés → Créer un lien."
+  ],
+  "a238c658272d191f": "Sur l’autre machine, ouvrez Paramètres → Partage et accès → Clients autorisés → Créer un lien.",
   "dc9a0b68d101e904": "Déjà associé. Associer à nouveau renouvelle l’association avec l’accès que vous choisissez.",
   "9920fdb274a59504": "Privilégier",
   "ca272a649715dd4d": "Normal",
