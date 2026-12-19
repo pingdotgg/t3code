@@ -1128,8 +1128,12 @@ function TerminalSessionViewport({
                   return true;
                 }
               }
-              await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
-              return true;
+              const result = await writeInputChunk("", undefined, {
+                plainWrite: "abort",
+                ...pidGuard,
+              });
+              if (result._tag === "Success") return true;
+              return isTerminalProcessChanged(squashAtomCommandFailure(result));
             }
             if (!canWriteInput()) return false;
             if (!session.supportsConditionalWrites) {
