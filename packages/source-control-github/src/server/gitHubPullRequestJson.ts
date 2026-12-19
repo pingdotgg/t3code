@@ -1126,6 +1126,8 @@ export function toPullRequestWatchFingerprint(
 }
 
 export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
+  /** True when `labels` is only what could be read, so a label's absence from it proves nothing. */
+  readonly labelsIncomplete: boolean;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
   readonly maintainerCanModify: boolean;
   readonly canEditMaintainerEdits: boolean;
@@ -1172,10 +1174,31 @@ export function toRepositoryMergeCapabilities(
   };
 }
 
+/**
+ * The labels applied to a pull request, or null when the answer does not establish the whole set.
+ * A reader acting on a label's absence must not take a cut or unreadable page for an empty one.
+ */
+function appliedLabels<A extends { readonly name: string }>(
+  connection:
+    | {
+        readonly pageInfo: { readonly hasNextPage: boolean };
+        readonly nodes: ReadonlyArray<A | null> | null;
+      }
+    | null
+    | undefined,
+): ReadonlyArray<A> | null {
+  if (connection?.nodes == null || connection.pageInfo.hasNextPage) return null;
+  const labels = connection.nodes.flatMap((label) =>
+    label === null || trimmed(label.name) === null ? [] : [label],
+  );
+  return labels.length === connection.nodes.length ? labels : null;
+}
+
 export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
+  const labels = appliedLabels(pr.labels);
   const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
@@ -1212,7 +1235,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
                 },
               ],
       ),
-      labels: nodesOf(pr.labels),
+      labels: labels ?? nodesOf(pr.labels),
       statusCheckRollup:
         rollup != null && contexts === undefined
           ? [
@@ -1226,6 +1249,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
             ]
           : toCheckContexts(nodesOf(contexts)),
     }),
+    labelsIncomplete: labels === null,
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:
@@ -1802,15 +1826,20 @@ export function buildReviewerRequest(
   };
 }
 
-/** Keep applied labels removable even when absent from the repository page. */
+/**
+ * Keep applied labels removable even when absent from the repository page. Fails when the applied
+ * set is not established: every candidate's `isApplied` depends on it.
+ */
 export function toLabelCandidates(
   result: LabelCandidates.Result,
-): PullRequestLabelCandidateList | null {
+): Result.Result<PullRequestLabelCandidateList | null, Error> {
   const repository = result.repository;
-  if (repository == null) return null;
-  const applied = new Set(
-    nodesOf(repository.pullRequest?.labels).flatMap((label) => trimmed(label.name) ?? []),
-  );
+  if (repository?.pullRequest == null) return Result.succeed(null);
+  const labels = appliedLabels(repository.pullRequest.labels);
+  if (labels === null) {
+    return Result.fail(new Error("GitHub did not return every label on the pull request."));
+  }
+  const applied = new Set(labels.map((label) => label.name.trim()));
   const candidates = new Map<string, PullRequestLabelCandidate>();
   for (const node of nodesOf(repository.labels)) {
     const name = trimmed(node.name);
@@ -1823,13 +1852,13 @@ export function toLabelCandidates(
     });
   }
   const missing = [...applied].filter((name) => !candidates.has(name));
-  return {
+  return Result.succeed({
     candidates: [
       ...missing.map((name) => ({ name, color: null, description: null, isApplied: true })),
       ...candidates.values(),
     ],
     truncated: repository.labels?.pageInfo.hasNextPage === true,
-  };
+  });
 }
 
 export function toRepositoryLabels(

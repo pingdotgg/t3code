@@ -340,7 +340,9 @@ function PullRequestLabels(props: {
     canWrite &&
     props.pr.capabilities.labels === true &&
     props.pr.viewerPermissions.labels !== false;
-  if (!props.pr.labels.length && !editable) return null;
+  // An unread or partly read set is not an empty one: say so instead of hiding the row.
+  const incomplete = props.pr.labelsIncomplete === true;
+  if (!props.pr.labels.length && !editable && !incomplete) return null;
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="flex-row flex-wrap gap-2">
       {props.pr.labels.map((label) => {
@@ -361,10 +363,17 @@ function PullRequestLabels(props: {
           </View>
         );
       })}
+      {incomplete ? (
+        <Text textRole="caption" className="self-center text-foreground-muted">
+          {gt`Some labels couldn't be loaded`}
+        </Text>
+      ) : null}
       {editable ? (
         <Chip
           label={
-            props.pr.labels.length ? gt({ context: "verb, edit labels" })`Edit` : gt`Add labels`
+            props.pr.labels.length || incomplete
+              ? gt({ context: "verb, edit labels" })`Edit`
+              : gt`Add labels`
           }
           icon="tag"
           size="small"

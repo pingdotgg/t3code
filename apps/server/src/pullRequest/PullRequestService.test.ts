@@ -112,6 +112,36 @@ function hostedChangeRequest(body: string) {
   };
 }
 
+it.effect("keeps a detail whose labels are incomplete and says so", () =>
+  Effect.gen(function* () {
+    const failedCheck = { name: "ci", status: "failure" as const, description: null, url: null };
+    let labelsIncomplete = true;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => ({
+              ...hostedChangeRequest("Body"),
+              headSha: "a".repeat(40),
+              labelsIncomplete,
+              checks: [failedCheck],
+            })),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+
+    const detail = yield* service.detail(ref);
+    assert.isTrue(detail.labelsIncomplete);
+    assert.deepStrictEqual(detail.checks, [failedCheck]);
+    assert.strictEqual(detail.headSha, "a".repeat(40));
+    labelsIncomplete = false;
+    yield* service.invalidate({ reference: ref });
+    assert.isFalse("labelsIncomplete" in (yield* service.detail({ ...ref, allowStale: false })));
+  }),
+);
+
 it.effect("reads maintainer edits and changes them through the update command", () =>
   Effect.gen(function* () {
     let enabled = true;

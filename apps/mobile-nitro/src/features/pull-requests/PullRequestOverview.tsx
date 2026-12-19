@@ -1004,7 +1004,9 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { params, permissions } = useOverview();
   const editable = permissions.canEditLabels;
-  if (props.pr.labels.length === 0 && !editable) return null;
+  // An unread or partly read set is not an empty one: say so instead of hiding the row.
+  const incomplete = props.pr.labelsIncomplete === true;
+  if (props.pr.labels.length === 0 && !editable && !incomplete) return null;
   return (
     <View
       layout={{
@@ -1044,6 +1046,13 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
           </View>
         );
       })}
+      {incomplete ? (
+        <View layout={{ justifyContent: "center" }}>
+          <Text fontSize={12} color={theme.secondary}>
+            {m(msg("Some labels couldn't be loaded"))}
+          </Text>
+        </View>
+      ) : null}
       {editable ? (
         <Pressable
           onPress={() => navigation.push("PullRequestLabels", params)}
@@ -1060,7 +1069,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
         >
           <Icon name="tag" size={12} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {props.pr.labels.length > 0
+            {props.pr.labels.length > 0 || incomplete
               ? m(msg({ context: "verb, edit labels" })`Edit`)
               : m(msg("Add labels"))}
           </Text>

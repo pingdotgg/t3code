@@ -2427,6 +2427,7 @@ const make = Effect.gen(function* () {
             closedAt: changeRequest.closedAt,
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
+            ...(changeRequest.labelsIncomplete === true ? { labelsIncomplete: true } : {}),
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,

@@ -2803,6 +2803,32 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a wait and a script's read both get past a pull request's incomplete labels", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    Object.assign(forge.pullRequest, { labelsIncomplete: true });
+    const read = yield* pullRequests
+      .read({ project: PROJECT, url: forge.pullRequest.url })
+      .pipe(Effect.provideService(WorkflowForge, forge.service));
+    assert.isTrue(read.labelsIncomplete);
+    assert.lengthOf(read.checks, 1);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "land",
+          { url: forge.pullRequest.url },
+          { idempotencyKey: "pr-7" },
+        );
+        yield* workflows.waitFor(runId, status("waiting"));
+        forge.pullRequest.checks[0]!.status = "failure";
+        yield* workflows.sweep;
+        assert.equal((yield* workflows.waitFor(runId, status("completed"))).result, "failing");
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();

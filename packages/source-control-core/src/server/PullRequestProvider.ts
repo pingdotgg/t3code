@@ -269,6 +269,11 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  /**
+   * True when the host did not establish every applied label. `labels` is then only what it could
+   * read; the rest of the detail stands, so reads that ignore labels need not fail with them.
+   */
+  readonly labelsIncomplete?: boolean;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;
