@@ -399,10 +399,22 @@ export const make = Effect.gen(function* () {
 
     const dirtySet = new Set<string>(parsed.dirtyPaths);
     const extraTags: Array<string> = [];
+    let flaggedChecked = 0;
     for (const token of lsFilesRes.success.split("\0")) {
       if (token.length < 3 || token[1] !== " ") continue;
       const flag = token[0]!;
-      if (!/^[a-z]$/.test(flag)) continue;
+      if (flag !== "S" && !/^[a-z]$/.test(flag)) continue;
+      if (flaggedChecked >= MAX_DIGEST_FILES) {
+        return {
+          headSha,
+          statusDigest: null,
+          dirtyPaths: [...dirtySet].toSorted(),
+          ignoredSnapshot: new Map<string, string>(),
+          capped: true,
+          hasEscapingSymlink: false,
+        } satisfies WorkingTreeInspection;
+      }
+      flaggedChecked += 1;
       const trackedPath = token.slice(2);
       const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
       extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
@@ -426,6 +438,7 @@ export const make = Effect.gen(function* () {
     ) {
       const diffRes = yield* runGitReadOnly(canonicalRoot, [
         "diff",
+        "--no-renames",
         "--name-only",
         "-z",
         `${options.baseHeadSha}..HEAD`,
