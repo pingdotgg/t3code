@@ -13,8 +13,10 @@ import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   ALL_ENVIRONMENTS_VALUE,
+  ALL_PROJECTS_VALUE,
   projectScopeMenuGroups,
   selectEnvironmentAxis,
+  selectProjectAxis,
 } from "./settingsScopeAxis";
 import { textDirection } from "~/textDirection";
 
@@ -26,7 +28,16 @@ export function ProjectsSettings() {
       <SettingsPageContainer>
         <div className="flex flex-col items-start gap-3">
           <p className="text-sm text-muted-foreground">{scope.message}</p>
-          {value.machine || value.checkout ? (
+          {scope.reason === "project-missing" ? (
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => selectScope(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
+            >
+              <FolderOpenIcon />
+              <T>Show all projects</T>
+            </Button>
+          ) : value.machine || value.checkout ? (
             <Button
               variant="outline"
               size="xs"
