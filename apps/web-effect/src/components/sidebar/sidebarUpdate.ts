@@ -5,7 +5,7 @@ import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   activeOrderKeyAt,
@@ -141,6 +141,7 @@ import {
   type UndoStep,
   UnsentDraft,
 } from "./sidebarSchema.ts";
+import { clearPendingKeys } from "../composer/pendingKeys.ts";
 
 // The sidebar's update, as update functions over its definition: each handler in `Sidebar.ts`
 // runs one with `$.combine`, and a function that does two things combines two.
@@ -229,8 +230,11 @@ export class DiscardDraft extends Command.Service<DiscardDraft>()("sidebar/Disca
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const composer = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ row }) =>
         Effect.gen(function* () {
+          // apps/web: a discarded draft's pasted keys go with it, and no undo brings them back.
+          clearPendingKeys(registry, row.key);
           const draftId = draftIdOfComposerKey(row.key);
           const draft = Option.getOrNull(yield* composer.loadDraft(row.key));
           const session = draftId === null ? null : yield* readDraftSession(draftId);

@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { UiAtom } from "effect/ui";
 
 /** apps/web's PastedKey: a key pasted into a draft, waiting to be secured, removed or pasted as is. */
@@ -46,10 +46,11 @@ export const DraftPendingKeys = UiAtom.family(ownerKeysAtom, {
 });
 
 /** The drafts holding pending keys, which the sidebar lists as drafts. */
-export const PendingKeyOwners = UiAtom.share(
-  Atom.map(pendingKeysAtom, (byOwner) => Object.keys(byOwner)),
-  { name: "PendingKeyOwners", schema: Schema.Array(Schema.String) },
-);
+export const pendingKeyOwnersAtom = Atom.map(pendingKeysAtom, (byOwner) => Object.keys(byOwner));
+
+/** apps/web's clearPendingKeysWhere for one draft: a discarded draft's keys go with it. */
+export const clearPendingKeys = (registry: AtomRegistry.AtomRegistry, owner: string) =>
+  registry.set(ownerKeysAtom(owner), NONE);
 
 export const appendPendingKeys = (
   current: PendingKeys,

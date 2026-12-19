@@ -20,6 +20,8 @@ import { threadPath } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import { SidebarOperation } from "./sidebarSchema.ts";
 import { draftIdOfComposerKey, removeDraftSession } from "./draftSessions.ts";
+import { AtomRegistry } from "effect/reactivity";
+import { clearPendingKeys } from "../composer/pendingKeys.ts";
 
 const HOSTED_APP_URL = import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
 
@@ -94,6 +96,7 @@ export const makeProjectAdder = Effect.gen(function* () {
 export const makeOperationRunner = Effect.gen(function* () {
   const root = yield* servicesNow;
   const environments = yield* EnvironmentServices.EnvironmentServices;
+  const registry = yield* AtomRegistry.AtomRegistry;
   const runOne = (
     operation: SidebarOperation,
     target: Target,
@@ -106,6 +109,10 @@ export const makeOperationRunner = Effect.gen(function* () {
       );
     }
     const environmentId = environmentOf(target);
+    if (operation._tag === "DiscardDraft") {
+      // apps/web: a discarded draft's pasted keys go with it.
+      clearPendingKeys(registry, operation.key);
+    }
     // Drafts are keyed by the sidebar's own row keys, so they stay on the root.
     return environmentId === null || operation._tag === "DiscardDraft"
       ? runOperation(root, operation, target)

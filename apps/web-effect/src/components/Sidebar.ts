@@ -46,6 +46,7 @@ import {
 } from "../lib/keybindings.ts";
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
+import { pendingKeyOwnersAtom } from "./composer/pendingKeys.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
@@ -527,9 +528,23 @@ const attachDroppedFiles = (thread: ScopedThreadRef, files: ReadonlyArray<File>)
 
 /**
  * Reads which threads, which projects' new threads and which new-thread draft sessions have an
- * unsent composer draft.
+ * unsent composer draft. apps/web: a draft holding only pasted keys is one too, and is read again
+ * as keys come and go.
  */
 const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
+  Stream.unwrap(
+    Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+      AtomRegistry.toStream(registry, pendingKeyOwnersAtom).pipe(
+        Stream.changesWith(
+          (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+            left.join("\u0000") === right.join("\u0000"),
+        ),
+        Stream.switchMap((owners) => scanUnsentDraftsOnce(keys, new Set(owners))),
+      ),
+    ),
+  );
+
+const scanUnsentDraftsOnce = (keys: ReadonlyArray<string>, keyOwners: ReadonlySet<string>) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const composer = yield* ComposerApi.ComposerApi;
@@ -544,18 +559,19 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
       ];
       const drafts = yield* Effect.forEach(candidates, ({ key, projectKey: ofProject, branch }) =>
         composer.loadDraft(key).pipe(
-          Effect.map(
-            Option.flatMap((draft): Option.Option<UnsentDraft> =>
-              draft.text.trim().length === 0 && draft.attachments.length === 0
-                ? Option.none()
-                : Option.some({
-                    key,
-                    ...unsentDraftSummary(draft),
-                    ...(ofProject === undefined ? {} : { projectKey: ofProject }),
-                    ...(branch === undefined ? {} : { branch }),
-                  }),
-            ),
-          ),
+          Effect.map((loaded): Option.Option<UnsentDraft> => {
+            const draft = Option.getOrElse(loaded, () => ({ text: "", attachments: [] }));
+            const pendingKeys = keyOwners.has(key);
+            return draft.text.trim().length === 0 && draft.attachments.length === 0 && !pendingKeys
+              ? Option.none()
+              : Option.some({
+                  key,
+                  ...unsentDraftSummary(draft),
+                  ...(pendingKeys ? { pendingKeys } : {}),
+                  ...(ofProject === undefined ? {} : { projectKey: ofProject }),
+                  ...(branch === undefined ? {} : { branch }),
+                });
+          }),
         ),
       );
       return Stream.make(

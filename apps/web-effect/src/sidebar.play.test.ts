@@ -21,7 +21,10 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { AppNoDeps } from "./components/App.ts";
 import { threadPreviewTriggerId } from "./components/sidebar/SidebarRows.ts";
 import { SidebarRowLeases } from "./components/sidebar/sidebarRowLease.ts";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import * as Redacted from "effect/Redacted";
+import { AtomRegistry } from "effect/reactivity";
+import { DraftPendingKeys } from "./components/composer/pendingKeys.ts";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -341,6 +344,29 @@ it.effect("snoozes from the clock menu, shares with a guest, and drops files int
     yield* play.click(row("Try Effect UI"));
     yield* play.expect(HtmlLocator.label("Unsent draft")).toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a draft holding only pasted keys is listed as an API key, and discarding it drops them, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const key = `new:${projectKey({ environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") })}`;
+      registry.set(DraftPendingKeys.family(key), [
+        {
+          id: 1,
+          name: "OPENAI_API_KEY",
+          value: Redacted.make("sk-fake-0123456789"),
+          text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
+        },
+      ]);
+      const draftRow = HtmlLocator.role("button", { name: /^API key, Unsent draft/ });
+      yield* play.expect(draftRow).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Discard draft" }));
+      yield* play.expect(draftRow).toBeAbsent();
+      assert.deepStrictEqual(registry.get(DraftPendingKeys.family(key)), []);
+    }).pipe(Effect.provide(testLayer)),
 );
 
 // A server that answers its config, so the footer offers Pull requests.
