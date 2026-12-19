@@ -1,15 +1,20 @@
 import {
+  stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const LINE_EDIT = /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ]|\0*[su])|\u001b\0*[78]|\u0008/u;
+export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
+
+const LINE_EDIT =
+  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
 
 export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
+  text = stripSavedOsc(text);
   if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line

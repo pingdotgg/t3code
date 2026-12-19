@@ -75,7 +75,7 @@ it.effect("saves the key OpenRouter returns for a started sign-in, once", () => 
     expect(url.searchParams.get("code_challenge")).toBe(challenge);
     const settings = yield* ServerSettings.ServerSettingsService;
     const cloud = yield* CloudSpeech.CloudSpeech;
-    expect(yield* cloud.configured).toMatchObject({ openrouter: true });
+    expect(yield* cloud.configured()).toMatchObject({ openrouter: true });
     expect((yield* settings.getSettings).cloudSpeechCredentials.openrouter).toBe(
       "sk-or-v1-signed-in",
     );
@@ -100,7 +100,7 @@ it.effect("asks for a code to paste without a callback, and reports a refused co
     expect(yield* signIn.status(state)).toBe("rejected");
     expect(yield* signIn.status("never-started")).toBe("expired");
     const cloud = yield* CloudSpeech.CloudSpeech;
-    expect((yield* cloud.configured).openrouter).toBe(false);
+    expect((yield* cloud.configured()).openrouter).toBe(false);
     expect((yield* signIn.finish("never-started", "code").pipe(Effect.flip)).reason).toBe(
       "expired",
     );

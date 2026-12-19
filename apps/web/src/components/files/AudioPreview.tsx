@@ -4,7 +4,6 @@ import { createContext, useContext, useRef, useState } from "react";
 import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { setMediaAudible } from "~/lib/documentActivity";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { cn } from "~/lib/utils";
@@ -53,26 +52,6 @@ export function AudioPreview(props: AudioPreviewProps) {
   );
 }
 
-// Electron does not support the :playing media selector.
-function reflectPlayback({ currentTarget: audio }: { currentTarget: HTMLAudioElement }) {
-  const { paused, ended, error, muted, volume, readyState } = audio;
-  setMediaAudible(
-    audio,
-    !paused && !ended && !error && !muted && volume > 0 && readyState >= audio.HAVE_FUTURE_DATA,
-  );
-}
-
-const playbackEvents = {
-  onPlaying: reflectPlayback,
-  onVolumeChange: reflectPlayback,
-  onWaiting: reflectPlayback,
-  onStalled: reflectPlayback,
-  onEmptied: reflectPlayback,
-  onPauseCapture: reflectPlayback,
-  onEndedCapture: reflectPlayback,
-  onErrorCapture: reflectPlayback,
-};
-
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
@@ -93,7 +72,6 @@ function StandardAudioPreview(props: AudioPreviewProps) {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
       <audio
-        {...playbackEvents}
         ref={audioRef}
         controls
         preload="metadata"
@@ -121,7 +99,6 @@ function StandardAudioPreview(props: AudioPreviewProps) {
 function cancelDetachedAudio(audio: HTMLAudioElement) {
   queueMicrotask(() => {
     if (audio.isConnected) return;
-    setMediaAudible(audio, false);
     audio.removeAttribute("src");
     audio.load();
   });
@@ -169,7 +146,6 @@ function AudioChip(props: AudioPreviewProps) {
   const player =
     props.src && !props.failed ? (
       <audio
-        {...playbackEvents}
         ref={audioRef}
         hidden
         preload="metadata"
@@ -218,7 +194,7 @@ function AudioChip(props: AudioPreviewProps) {
             ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
             : remove
               ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
-              : "w-full min-w-48 max-w-72 text-info-foreground",
+              : "w-full min-w-48 max-w-72",
         )}
       >
         {player}
@@ -269,6 +245,17 @@ function AudioChip(props: AudioPreviewProps) {
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
+            onKeyDown={(event) => {
+              const player = audio.current;
+              if (!player || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                return;
+              const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              // Step from the shown position: a finished recording shows its start.
+              player.currentTime = Math.max(0, Math.min(total, position + delta));
+              setElapsed(player.currentTime);
+            }}
             onChange={(event) => {
               if (!audio.current) return;
               audio.current.currentTime = event.target.valueAsNumber;

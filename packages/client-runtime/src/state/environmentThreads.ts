@@ -60,6 +60,8 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
+  getProjectionArrayReplacementIndex,
+  recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -306,6 +308,42 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   }
   return true;
 }
+
+/**
+ * Fetches the latest page of a thread this client holds no state for and saves it. It never
+ * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
+ * `unheld` turns false once a reader takes the thread or its environment is removed.
+ */
+export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
+  threadId: ThreadIdType,
+  unheld: () => boolean,
+  services: {
+    readonly cache: Persistence.EnvironmentCacheStore["Service"];
+    readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
+    readonly historyGap: boolean;
+  },
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const session = yield* SubscriptionRef.get(supervisor.session);
+  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+  if (Option.isNone(session) || Option.isNone(prepared)) return;
+  const config = yield* Effect.option(session.value.initialConfig);
+  // A server that does not page snapshots would answer with the whole thread.
+  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+  const result = yield* services.snapshotLoader.load(
+    prepared.value,
+    threadId,
+    services.historyGap ? { historyGap: true } : undefined,
+  );
+  if (result._tag !== "present" || result.history === undefined) return;
+  const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
+  if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  yield* services.cache.saveThreadIfNewer(
+    supervisor.target.environmentId,
+    snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
+    unheld,
+  );
+});
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
@@ -771,6 +809,62 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return [true, { ...current, data: Option.some(next), error: Option.none() }];
     };
 
+    const canCoalesceTextDeltas = (
+      prev: OrchestrationV2ThreadTextDelta,
+      expectedOffset: number,
+      item: (typeof fresh)[number],
+    ): item is OrchestrationV2ThreadTextDelta => {
+      if (item.kind !== "text-delta") return false;
+      if (prev.target !== item.target || prev.id !== item.id) return false;
+      if (expectedOffset !== item.offset) return false;
+      if (prev.target === "plan") {
+        return item.target === "plan" && prev.mirrorItemId === item.mirrorItemId;
+      }
+      if (prev.done === true) return false;
+      if (prev.target === "message") {
+        return item.target === "message" && prev.mirrorItemId === item.mirrorItemId;
+      }
+      return item.target === "turn-item";
+    };
+
+    const coalescedFresh = (() => {
+      if (fresh.length <= 1) return fresh;
+      let out: Array<(typeof fresh)[number]> | undefined;
+      for (let i = 0; i < fresh.length; i += 1) {
+        const first = fresh[i]!;
+        if (first.kind === "text-delta") {
+          let runEnd = i;
+          let prevDelta = first;
+          let expectedOffset = first.offset + first.chunk.length;
+          while (runEnd + 1 < fresh.length) {
+            const candidate = fresh[runEnd + 1]!;
+            if (!canCoalesceTextDeltas(prevDelta, expectedOffset, candidate)) break;
+            runEnd += 1;
+            prevDelta = candidate;
+            expectedOffset += candidate.chunk.length;
+          }
+          if (runEnd > i) {
+            let chunk = first.chunk;
+            for (let k = i + 1; k <= runEnd; k += 1) {
+              chunk += (fresh[k] as OrchestrationV2ThreadTextDelta).chunk;
+            }
+            const merged: OrchestrationV2ThreadTextDelta = {
+              ...prevDelta,
+              offset: first.offset,
+              chunk,
+            };
+            if (i === 0 && runEnd === fresh.length - 1) return [merged];
+            out ??= fresh.slice(0, i);
+            out.push(merged);
+            i = runEnd;
+            continue;
+          }
+        }
+        if (out !== undefined) out.push(first);
+      }
+      return out ?? fresh;
+    })();
+
     const result = yield* SubscriptionRef.modify(
       state,
       (initial): readonly [BatchApplyResult, EnvironmentThreadState] => {
@@ -779,7 +873,48 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let applied = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
-        for (const item of fresh) {
+        const trackTransitive = coalescedFresh.length > 1;
+        const initialProjection =
+          trackTransitive && Option.isSome(initial.data) ? initial.data.value : null;
+        let msgReplacement: number | null | undefined = undefined;
+        let itemReplacement: number | null | undefined = undefined;
+        let visibleReplacement: number | null | undefined = undefined;
+        const trackReplacements = (
+          prev: OrchestrationV2ThreadProjection | null,
+          next: OrchestrationV2ThreadProjection | null,
+        ) => {
+          if (initialProjection === null || prev === null || next === null) {
+            msgReplacement = null;
+            itemReplacement = null;
+            visibleReplacement = null;
+            return;
+          }
+          if (msgReplacement !== null && prev.messages !== next.messages) {
+            const idx = getProjectionArrayReplacementIndex(prev.messages, next.messages);
+            msgReplacement =
+              idx !== undefined && (msgReplacement === undefined || msgReplacement === idx)
+                ? idx
+                : null;
+          }
+          if (itemReplacement !== null && prev.turnItems !== next.turnItems) {
+            const idx = getProjectionArrayReplacementIndex(prev.turnItems, next.turnItems);
+            itemReplacement =
+              idx !== undefined && (itemReplacement === undefined || itemReplacement === idx)
+                ? idx
+                : null;
+          }
+          if (visibleReplacement !== null && prev.visibleTurnItems !== next.visibleTurnItems) {
+            const idx = getProjectionArrayReplacementIndex(
+              prev.visibleTurnItems,
+              next.visibleTurnItems,
+            );
+            visibleReplacement =
+              idx !== undefined && (visibleReplacement === undefined || visibleReplacement === idx)
+                ? idx
+                : null;
+          }
+        };
+        for (const item of coalescedFresh) {
           if (item.kind === "unknown-event") {
             committedSequence = item.sequence;
             continue;
@@ -789,17 +924,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committedSequence = item.sequence;
               continue;
             }
+            const prevProj =
+              initialProjection !== null && Option.isSome(current.data) ? current.data.value : null;
             const [ok, next] = applyTextDelta(current, item);
             if (!ok) {
               mismatch = item;
               break;
+            }
+            if (initialProjection !== null) {
+              trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
             }
             current = next;
             committedSequence = item.sequence;
             applied = true;
             continue;
           }
+          const prevProj =
+            initialProjection !== null && Option.isSome(current.data) ? current.data.value : null;
           const [step, next] = applyEvent(current, item);
+          if (initialProjection !== null) {
+            trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
+          }
           current = next;
           committedSequence = item.sequence;
           if (step._tag === "delete") {
@@ -808,6 +953,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           if (step._tag === "applied") {
             applied = true;
+          }
+        }
+        if (initialProjection !== null && Option.isSome(current.data)) {
+          const finalProjection = current.data.value;
+          if (typeof msgReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.messages,
+              finalProjection.messages,
+              msgReplacement,
+            );
+          }
+          if (typeof itemReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.turnItems,
+              finalProjection.turnItems,
+              itemReplacement,
+            );
+          }
+          if (typeof visibleReplacement === "number") {
+            recordProjectionArrayReplacement(
+              initialProjection.visibleTurnItems,
+              finalProjection.visibleTurnItems,
+              visibleReplacement,
+            );
           }
         }
         if (mismatch !== null) {
@@ -1788,6 +1957,13 @@ export class EnvironmentThreads extends Context.Service<
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
+     * Saves the latest page of a thread this client holds no state for, so opening it paints
+     * from the saved copy. A thread someone reads, or left within the resume TTL, is skipped:
+     * its resume snapshot seeds the next open, not the saved copy, and that reader saves
+     * without a sequence check when it leaves. Failures are logged.
+     */
+    readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -1796,6 +1972,9 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -1904,6 +2083,27 @@ const make = Effect.gen(function* () {
     reconcilePendingWork: Effect.fn("EnvironmentThreads.reconcilePendingWork")(function* (ref) {
       if (Option.isNone(historyController)) return;
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
+    }),
+    saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
+      const key = threadKey(ref);
+      // A resume entry outlives its readers by the idle TTL, so it covers both.
+      const unheld = () =>
+        activeResumes.get(ref.environmentId)?.has(key) !== true &&
+        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+      // Without the history controller a client cannot page past a saved bounded window.
+      if (Option.isNone(historyController) || !unheld()) return;
+      yield* registry
+        .run(
+          ref.environmentId,
+          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+        )
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not save the thread's latest page.").pipe(
+              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+        );
     }),
   });
 });
