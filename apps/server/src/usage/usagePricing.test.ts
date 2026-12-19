@@ -295,6 +295,23 @@ describe("usage pricing", () => {
     expect(lookupRate(table, "gemini-4-helium")).toEqual(target);
   });
 
+  it("keeps a priced entry's bare name when aliases of it point at other prices", () => {
+    const table = parseRateTable({
+      "fireworks_ai/routers/kimi-latest": rate(2e-6),
+      "azure_ai/kimi-latest": { alias_of: "azure_ai/kimi-k3" },
+      "azure_ai/kimi-k3": rate(3e-6),
+      "together_ai/kimi-latest": { alias_of: "together_ai/kimi-k3" },
+      "together_ai/kimi-k3": rate(4e-6),
+    });
+
+    expect(lookupRate(table, "kimi-latest")).toEqual(
+      lookupRate(table, "fireworks_ai/routers/kimi-latest"),
+    );
+    expect(lookupRate(table, "azure_ai/kimi-latest")).toEqual(
+      lookupRate(table, "azure_ai/kimi-k3"),
+    );
+  });
+
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
     const reseller = { "kyma/gemini-4-argon": rate(5.4e-6) };
     const makers = {

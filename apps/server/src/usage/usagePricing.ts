@@ -186,21 +186,32 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
+  addBareNames(table, table);
+
+  // Aliases come after priced entries so they cannot void a bare name a priced entry already supplies.
+  const aliases = new Map<string, ModelRate>();
   for (const [key, target] of aliasTargets) {
+    if (table.has(key)) continue;
     let next: string | undefined = target;
     // Bounded so a cyclic alias_of chain cannot loop forever.
     for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
       const rate = table.get(next);
       if (rate !== undefined) {
-        table.set(key, rate);
+        aliases.set(key, rate);
         break;
       }
       next = aliasTargets.get(next);
     }
   }
+  for (const [key, rate] of aliases) table.set(key, rate);
+  addBareNames(table, aliases);
 
+  return table;
+}
+
+function addBareNames(table: Map<string, ModelRate>, entries: ReadonlyMap<string, ModelRate>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
-  for (const [key, rate] of table) {
+  for (const [key, rate] of entries) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key || table.has(alias)) continue;
@@ -215,8 +226,6 @@ export function parseRateTable(document: unknown): RateTable {
   for (const [alias, { rate }] of aliasCandidates) {
     if (rate !== null) table.set(alias, rate);
   }
-
-  return table;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
