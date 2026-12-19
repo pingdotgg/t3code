@@ -35,6 +35,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { evaluatePullRequestWatch } from "./pullRequestWatch.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
@@ -1408,6 +1409,99 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect("a replacement watch remembers only reported checks whose wake started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      for (const scenario of ["queued", "starting", "interrupted"]) {
+        const { threadId, key, watch } = yield* createWatchedThread(`progress-${scenario}`);
+        if (scenario === "queued") {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}-work`),
+            threadId,
+            messageId: MessageId.make(`${threadId}-work`),
+            text: "work",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+          });
+        }
+        const detail: PullRequestDetail = {
+          ...watchedPullRequestDetail({
+            projectId: ProjectId.make(`${threadId}-project`),
+            number: 7,
+            at: watch.startedAt,
+          }),
+          headSha: "abc123",
+          checks: [
+            { name: "lint", status: "success", required: true, description: null, url: null },
+            {
+              name: "queue",
+              status: "pending",
+              required: true,
+              unreported: true,
+              description: null,
+              url: null,
+            },
+          ],
+        };
+        const read = (state: typeof watch) =>
+          evaluatePullRequestWatch(state, detail, [], Date.parse(state.startedAt));
+        const progress = read(watch);
+        assert.deepEqual(
+          progress.changes.map((change) => change.kind),
+          ["reported-checks-passed"],
+        );
+        const messageId = MessageId.make(`${threadId}-progress`);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-read`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: progress.next,
+          wake: {
+            messageId,
+            text: "Reported checks passed",
+            notification: {
+              source: { kind: "monitor" },
+              outcome: "updated",
+              summary: "#7: progress",
+            },
+          },
+        });
+        if (scenario === "interrupted") {
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`${threadId}-stop`),
+            threadId,
+          });
+        }
+        const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+        const run = runs.find((candidate) => candidate.userMessageId === messageId);
+        assert.equal(run?.status, scenario);
+        assert.isNull(run?.startedAt);
+        yield* TestClock.adjust("1 millis");
+        for (const watching of [false, true]) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-watch-${watching}`),
+            threadId,
+            ...key,
+            watching,
+          });
+        }
+        const current = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.isDefined(current);
+        const replacement = read(current);
+        assert.deepEqual(replacement.changes, scenario === "starting" ? [] : progress.changes);
+        assert.deepEqual(read(replacement.next).changes, []);
+      }
+    }),
+  );
 
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {

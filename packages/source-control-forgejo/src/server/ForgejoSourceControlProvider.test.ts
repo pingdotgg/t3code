@@ -174,6 +174,10 @@ it.effect.each([
       const detail = yield* provider.getChangeRequest(requiredChecksInput);
       for (const checks of [summary.checks, detail.checks]) {
         assert.deepStrictEqual(
+          checks.filter((check) => check.unreported).map((check) => check.name),
+          [missing],
+        );
+        assert.deepStrictEqual(
           checks.map((check) => [check.name, check.status, check.required]),
           [
             ["ci/optional-lint", "failure", undefined],
