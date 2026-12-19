@@ -132,6 +132,7 @@ import {
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  canInstallRecommendedVersion,
   classifyProviderEnvironmentAccess,
   compareProviderEnvironmentBaseOrder,
   isProviderSettingsEnvironmentAvailable,
@@ -1371,6 +1372,7 @@ function ProviderInstanceRow({
   const instance = explicitInstance ?? { driver };
   const driverOption = providerClients.get(driver);
   const updateCandidate =
+    explicitInstance !== undefined &&
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||
       getProviderReinstallCommand(liveProvider) !== null)
@@ -1394,12 +1396,12 @@ function ProviderInstanceRow({
     : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
-  const canInstallRecommended =
-    !readOnly &&
-    liveProvider !== undefined &&
-    Boolean(liveProvider.compatibilityAdvisory?.message) &&
-    Boolean(recommendedVersion) &&
-    liveProvider.versionAdvisory?.canInstallVersion === true;
+  const canInstallRecommended = canInstallRecommendedVersion({
+    readOnly,
+    instanceConfigured: explicitInstance !== undefined,
+    provider: liveProvider,
+    recommendedVersion,
+  });
 
   return (
     <ProviderInstanceCard
@@ -1545,7 +1547,7 @@ function ProviderInstanceRow({
         });
       }}
       onInstallRecommended={
-        canInstallRecommended
+        canInstallRecommended && liveProvider !== undefined
           ? () => {
               void actions.runProviderUpdate(liveProvider, recommendedVersion ?? undefined);
             }

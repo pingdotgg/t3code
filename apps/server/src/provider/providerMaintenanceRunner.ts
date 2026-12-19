@@ -29,6 +29,7 @@ import * as NodeUtil from "node:util";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -378,6 +379,7 @@ function makeUpdateState(input: {
 /** @public */
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const manifestService = yield* ModelManifest.ModelManifest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -512,6 +514,30 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
+    const connectedProvider = (yield* providerRegistry.getProviders).find(
+      (candidate) => candidate.instanceId === instanceId && candidate.driver === provider,
+    );
+    const isConfigured = yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.providerInstances[instanceId] !== undefined),
+      Effect.mapError(
+        (cause) =>
+          new ServerProviderUpdateError({
+            provider,
+            reason: "Connect and authenticate this provider before updating it.",
+            cause,
+          }),
+      ),
+    );
+    if (
+      !isConfigured ||
+      !connectedProvider?.enabled ||
+      connectedProvider.auth.status !== "authenticated"
+    ) {
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "Connect and authenticate this provider before updating it.",
+      });
+    }
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -689,6 +715,22 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 instanceId,
                 "pre-update",
               );
+              const refreshedProvider = precheck.providers.find(
+                (candidate) => candidate.instanceId === instanceId && candidate.driver === provider,
+              );
+              if (
+                !refreshedProvider?.enabled ||
+                refreshedProvider.auth.status !== "authenticated"
+              ) {
+                return yield* finish(
+                  makeUpdateState({
+                    status: "failed",
+                    startedAt,
+                    finishedAt: yield* nowIso,
+                    message: "Connect and authenticate this provider before updating it.",
+                  }),
+                );
+              }
               const alreadyCurrent =
                 precheck.advisoryEnriched &&
                 prior !== undefined &&

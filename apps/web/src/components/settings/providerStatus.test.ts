@@ -1,7 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import {
+  getProviderReinstallCommand,
+  getProviderSummary,
+  getProviderVersionAdvisoryPresentation,
+} from "./providerStatus";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -73,6 +77,27 @@ it("does not suggest copying a command that installs an incompatible latest vers
       latestVersionStatus: "supported",
     }),
   ).not.toBeNull();
+});
+
+it("does not expose reinstall commands for unauthenticated providers", () => {
+  expect(
+    getProviderReinstallCommand({
+      ...provider,
+      status: "error",
+      version: null,
+      message: "Missing optional dependency",
+      auth: { status: "unauthenticated" },
+      versionAdvisory: {
+        status: "behind_latest",
+        currentVersion: null,
+        latestVersion: "1.1.0",
+        updateCommand: "pnpm add -g @openai/codex@latest",
+        canUpdate: true,
+        checkedAt: provider.checkedAt,
+        message: "Update available.",
+      },
+    }),
+  ).toBeNull();
 });
 
 it("shows compatibility in the version popover even when the installed version is current", () => {
