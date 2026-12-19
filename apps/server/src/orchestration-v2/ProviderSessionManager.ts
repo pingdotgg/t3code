@@ -272,6 +272,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly onUpdateWait?: (waiting: boolean) => Effect.Effect<void>;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, ProviderSessionManagerV2Error>;
   /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
   readonly checkCompatible: (input: {
@@ -711,6 +712,65 @@ export const layerWithOptions = (
       const releaseCleanups = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
+      // Only the lock holder reaches the installation gate. Callers queued for that same
+      // runtime must observe its wait, including callers that arrive after the wait began.
+      type OpenInput = Parameters<ProviderSessionManagerV2Shape["open"]>[0];
+      const waitChanges = yield* KeyedLock.make<ProviderSessionId>();
+      const opening = new Map<
+        ProviderSessionId,
+        {
+          waiting: boolean;
+          callers: Set<{ notify: OpenInput["onUpdateWait"] }>;
+        }
+      >();
+      const withSessionOpen = Effect.fn("ProviderSessionManagerV2.withSessionOpen")(function* (
+        input: OpenInput,
+        open: ReturnType<ProviderSessionManagerV2Shape["open"]>,
+      ) {
+        const id = input.providerSessionId;
+        const caller = { notify: input.onUpdateWait };
+        return yield* Effect.acquireUseRelease(
+          waitChanges.withLock(
+            id,
+            Effect.gen(function* () {
+              const group = opening.get(id) ?? {
+                waiting: false,
+                callers: new Set<typeof caller>(),
+              };
+              opening.set(id, group);
+              group.callers.add(caller);
+              if (group.waiting && caller.notify) yield* caller.notify(true);
+              return group;
+            }),
+          ),
+          () => sessionOpen.withLock(id, open),
+          (group) =>
+            waitChanges.withLock(
+              id,
+              Effect.gen(function* () {
+                group.callers.delete(caller);
+                if (group.callers.size === 0) opening.delete(id);
+                if (group.waiting && caller.notify) yield* caller.notify(false);
+              }),
+            ),
+        );
+      });
+      const reportUpdateWait = Effect.fn("ProviderSessionManagerV2.reportUpdateWait")(function* (
+        id: ProviderSessionId,
+        waiting: boolean,
+      ) {
+        yield* waitChanges.withLock(
+          id,
+          Effect.gen(function* () {
+            const group = opening.get(id);
+            if (!group) return;
+            group.waiting = waiting;
+            for (const caller of group.callers) {
+              if (caller.notify) yield* caller.notify(waiting);
+            }
+          }),
+        );
+      });
       const openGenerations = yield* Ref.make(0);
       /** Kept until the latest open records its release, so an older release still sees it was replaced. */
       const latestOpenGeneration = new Map<string, number>();
@@ -3697,8 +3757,8 @@ export const layerWithOptions = (
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
         }),
         open: (input) =>
-          sessionOpen.withLock(
-            input.providerSessionId,
+          withSessionOpen(
+            input,
             Effect.gen(function* () {
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
@@ -3815,6 +3875,7 @@ export const layerWithOptions = (
                   requestIdleRelease && adapter.requiresInstallationWhileRunning
                     ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
                     : undefined,
+                  (waiting) => reportUpdateWait(input.providerSessionId, waiting),
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),

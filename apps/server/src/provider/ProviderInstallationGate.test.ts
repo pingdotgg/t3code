@@ -39,6 +39,8 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     const inFlightStarted = yield* Deferred.make<void>();
     const releaseInFlight = yield* Deferred.make<void>();
+    const clearingWait = yield* Deferred.make<void>();
+    const finishClear = yield* Deferred.make<void>();
     const log: Array<string> = [];
 
     const inFlight = yield* gate
@@ -63,14 +65,40 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
       .execute(
         INSTANCE_ID,
         Effect.sync(() => log.push("later work ran")),
+        undefined,
+        (waiting) =>
+          waiting
+            ? Effect.sync(() => log.push("waiting"))
+            : Effect.gen(function* () {
+                log.push("released");
+                yield* Deferred.succeed(clearingWait, undefined);
+                yield* Deferred.await(finishClear);
+              }),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.deepStrictEqual(log, ["waiting"]);
     yield* Deferred.succeed(releaseInFlight, undefined);
     yield* Fiber.join(inFlight);
     yield* Fiber.join(update);
+    yield* Deferred.await(clearingWait);
+    const nextUpdate = yield* gate
+      .update(
+        [INSTANCE_ID],
+        Effect.sync(() => log.push("next update ran")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(finishClear, undefined);
     yield* Fiber.join(later);
+    yield* Fiber.join(nextUpdate);
 
-    assert.deepStrictEqual(log, ["in-flight work finished", "update ran", "later work ran"]);
+    assert.deepStrictEqual(log, [
+      "waiting",
+      "in-flight work finished",
+      "update ran",
+      "released",
+      "later work ran",
+      "next update ran",
+    ]);
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
@@ -133,23 +161,35 @@ it.effect("waits while another server on the machine replaces the installation i
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.await(installing);
+    const waits: Array<[ProviderInstanceId, boolean]> = [];
     const launch = (instanceId: ProviderInstanceId) =>
       thisServer
         .execute(
           instanceId,
           Effect.sync(() => log.push(instanceId)),
+          undefined,
+          (waiting) => Effect.sync(() => waits.push([instanceId, waiting])),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-    const waiting = yield* Effect.forEach([INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID], launch);
+    const affected = [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID];
+    const waiting = yield* Effect.forEach(affected, launch);
     const unaffected = yield* Effect.forEach([OTHER_BUN_ID, UNRELATED_ID], launch);
     yield* Fiber.joinAll(unaffected);
     yield* TestClock.adjust("1 second");
     assert.sameMembers(log, [OTHER_BUN_ID, UNRELATED_ID]);
+    assert.sameDeepMembers(
+      waits.splice(0),
+      affected.map((id) => [id, true]),
+    );
 
     yield* Deferred.succeed(finishInstall, undefined);
     yield* Fiber.join(update);
     yield* TestClock.adjust("1 second");
     yield* Fiber.joinAll(waiting);
+    assert.sameDeepMembers(
+      waits,
+      affected.map((id) => [id, false]),
+    );
     assert.strictEqual(log[2], "install finished");
     assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID]);
   }).pipe(Effect.provide(NodeServices.layer)),
@@ -173,12 +213,17 @@ it.effect("releases the gate on drain timeout and never times out a started inst
         onTimeout: Effect.succeed("timed-out"),
       })
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    const waits: Array<boolean> = [];
     const queued = yield* gate
-      .execute(INSTANCE_ID, Effect.succeed("later"))
+      .execute(INSTANCE_ID, Effect.succeed("later"), undefined, (waiting) =>
+        Effect.sync(() => waits.push(waiting)),
+      )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.deepStrictEqual(waits, [true]);
     yield* TestClock.adjust("5 seconds");
     assert.strictEqual(yield* Fiber.join(timedOut), "timed-out");
     assert.strictEqual(yield* Fiber.join(queued), "later");
+    assert.deepStrictEqual(waits, [true, false]);
 
     yield* Scope.close(sessionScope, yield* Effect.exit(Effect.void));
     yield* Deferred.succeed(sessionClosed, undefined);
@@ -190,5 +235,30 @@ it.effect("releases the gate on drain timeout and never times out a started inst
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* TestClock.adjust("1 minute");
     assert.strictEqual(yield* Fiber.join(install), "installed");
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
+it.effect("a launch cannot overtake a queued update as the previous update releases", () =>
+  Effect.gen(function* () {
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const scope = yield* Effect.scope;
+    const log: Array<string> = [];
+    const second = yield* gate.update(
+      [INSTANCE_ID],
+      gate
+        .update(
+          [INSTANCE_ID],
+          Effect.sync(() => log.push("update")),
+        )
+        .pipe(Effect.forkIn(scope, { startImmediately: true })),
+    );
+    yield* gate.execute(
+      INSTANCE_ID,
+      Effect.sync(() => log.push("launch")),
+      undefined,
+      (waiting) => Effect.sync(() => log.push(waiting ? "waiting" : "released")),
+    );
+    yield* Fiber.join(second);
+    assert.deepStrictEqual(log, ["waiting", "update", "released", "launch"]);
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );

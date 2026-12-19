@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
@@ -57,6 +58,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
 }) {
   const { threadKey, projection } = props;
+  const messages = useMessages();
   const listRef = useRef<LegendListRef | null>(null);
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
@@ -73,7 +75,11 @@ export function ReadOnlyThreadTimeline(props: {
   const activityRun = deriveThreadActivityRun(projection);
   const runtime = deriveThreadStructureRuntime(projection);
   const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
-  const isWorking = derivePhase(runtime) === "running" || runlessWorkStartedAt !== null;
+  const startingLabel = activityRun?.providerStartingLabelMsg;
+  const isWorking =
+    startingLabel !== undefined ||
+    derivePhase(runtime) === "running" ||
+    runlessWorkStartedAt !== null;
   const workStartedAt =
     deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
   const runningRunId = runtime?.activeRunId ?? null;
@@ -102,6 +108,8 @@ export function ReadOnlyThreadTimeline(props: {
             timelineEntries={entries}
             isWorking={isWorking}
             activeTurnStartedAt={workStartedAt}
+            providerStartingLabel={startingLabel === undefined ? null : messages(startingLabel)}
+            providerStarting={activityRun?.providerStarting ?? null}
             latestRun={activityRun}
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}

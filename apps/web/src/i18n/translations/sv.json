@@ -3540,6 +3540,8 @@
   "40672ba298cf084b": ["Återupptar sessionen för ", ["provider"]],
   "8d197b81c6f5e184": ["Ansluter till ", ["provider"]],
   "050c92d7ab3abe95": ["Startar ", ["provider"]],
+  "2484058289d27745": "Väntar på uppdatering av leverantören",
+  "e306997664ef1623": ["Väntar på uppdatering av ", ["provider"]],
   "f000b56920d8deae": "Startar",
   "552052a11ae4c14c": "Inaktiv",
   "522d9cf03359e241": "Väntar",

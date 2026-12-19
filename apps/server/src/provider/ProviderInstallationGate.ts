@@ -4,9 +4,9 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
@@ -51,6 +51,7 @@ export class ProviderInstallationGate extends Context.Service<
       instanceId: ProviderInstanceId,
       effect: Effect.Effect<A, E, R>,
       session?: RunningSession,
+      onUpdateWait?: (waiting: boolean) => Effect.Effect<void>,
     ) => Effect.Effect<A, E, R>;
     /**
      * Runs an installation update after the instances' in-flight work, excluding new work. Naming
@@ -129,30 +130,50 @@ export const make = (marker: InstallingMarker) => {
     instanceId: ProviderInstanceId,
     effect: Effect.Effect<A, E, R>,
     session?: RunningSession,
+    onUpdateWait?: (waiting: boolean) => Effect.Effect<void>,
   ) {
     // Waited for before taking a permit, so this server's own update can still drain its work.
     const installation = yield* resolveInstallation(instanceId);
-    if (installation !== null) {
-      yield* marker.isInstalling(installation).pipe(
-        Effect.repeat({
-          while: (installing) => installing,
-          schedule: Schedule.spaced("1 second"),
-        }),
-      );
-    }
+    const isInstalling =
+      installation === null ? Effect.succeed(false) : marker.isInstalling(installation);
+    const marked = yield* isInstalling;
     const gate = yield* gateFor(instanceId);
-    yield* gate.turnstile.withPermits(1)(Effect.void);
-    return yield* gate.room.withPermit(
-      session === undefined
-        ? effect
-        : Effect.gen(function* () {
-            gate.sessions.add(session);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(() => gate.sessions.delete(session)),
+    const enter = gate.turnstile.withPermit(gate.room.takeScoped(1));
+    const ready = marked
+      ? isInstalling.pipe(
+          Effect.delay("1 second"),
+          Effect.repeat({ while: (installing) => installing }),
+          Effect.andThen(enter),
+        )
+      : enter;
+    // Only the room permit belongs to this execution. The adapter keeps its own session scope.
+    return yield* Effect.scopedWith((scope) =>
+      Effect.gen(function* () {
+        const admit = ready.pipe(Scope.provide(scope));
+        if (onUpdateWait === undefined) {
+          yield* admit;
+        } else {
+          // Queue once and hold the permit while clearing the wait, so a later update cannot pass.
+          const admission = yield* Effect.forkIn(admit, scope, { startImmediately: true });
+          if (admission.pollUnsafe() === undefined) {
+            yield* Effect.acquireUseRelease(
+              onUpdateWait(true),
+              () => Fiber.join(admission),
+              () => onUpdateWait(false),
             );
-            return yield* effect;
-          }),
+          } else {
+            yield* Fiber.join(admission);
+          }
+        }
+        if (session !== undefined) {
+          gate.sessions.add(session);
+          yield* Scope.addFinalizer(
+            session.scope,
+            Effect.sync(() => gate.sessions.delete(session)),
+          );
+        }
+        return yield* effect;
+      }),
     );
   });
 

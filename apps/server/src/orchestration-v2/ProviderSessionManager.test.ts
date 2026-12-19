@@ -1475,6 +1475,84 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
   }),
 );
 
+it.effect("reports installation waits to concurrent callers opening one shared session", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const first = ThreadId.make("shared-open-first");
+      const second = ThreadId.make("shared-open-second");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: first, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: second, now }),
+        ],
+      });
+      const changes = yield* Queue.unbounded<[ThreadId, boolean]>();
+      const open = (threadId: ThreadId) =>
+        manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          onUpdateWait: (waiting) => Queue.offer(changes, [threadId, waiting]).pipe(Effect.asVoid),
+        });
+      const update = () =>
+        gate
+          .update([modelSelection.instanceId], Effect.never)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+      const held = yield* update();
+      const a = yield* open(first).pipe(Effect.forkScoped);
+      assert.deepStrictEqual(yield* Queue.take(changes), [first, true]);
+      const cancelled = yield* open(second).pipe(Effect.forkScoped);
+      assert.deepStrictEqual(yield* Queue.take(changes), [second, true]);
+      yield* Fiber.interrupt(cancelled);
+      assert.deepStrictEqual(yield* Queue.take(changes), [second, false]);
+      const b = yield* open(second).pipe(Effect.forkScoped);
+      assert.deepStrictEqual(yield* Queue.take(changes), [second, true]);
+      yield* Fiber.interrupt(held);
+      const runtime = yield* Fiber.join(a);
+      assert.strictEqual(yield* Fiber.join(b), runtime);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      const providerThread = makeProviderThread({
+        idAllocator,
+        threadId: first,
+        providerSessionId,
+        now,
+      });
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        Effect.gen(function* () {
+          const again = yield* update();
+          assert.strictEqual(yield* open(second), runtime);
+          yield* Fiber.interrupt(again);
+        }),
+      );
+      assert.sameDeepMembers(yield* Queue.takeAll(changes), [
+        [first, false],
+        [second, false],
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          installationGateLayer: Layer.succeed(
+            ProviderInstallationGate.ProviderInstallationGate,
+            gate,
+          ),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
 it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

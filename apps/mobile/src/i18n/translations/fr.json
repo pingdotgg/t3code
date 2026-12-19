@@ -8107,6 +8107,8 @@
   "40672ba298cf084b": ["Reprise de la session de ", ["provider"]],
   "8d197b81c6f5e184": ["Connexion à ", ["provider"]],
   "050c92d7ab3abe95": ["Démarrage de ", ["provider"]],
+  "2484058289d27745": "En attente de la mise à jour du fournisseur",
+  "e306997664ef1623": ["En attente de la mise à jour de ", ["provider"]],
   "f000b56920d8deae": "Démarrage",
   "552052a11ae4c14c": "Inactif",
   "522d9cf03359e241": "En attente",

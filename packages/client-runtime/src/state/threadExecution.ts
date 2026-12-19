@@ -173,9 +173,13 @@ export function presentProviderStarting(input: {
     input.displayName?.trim() ||
     (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   const label =
-    name === undefined
-      ? msg({ context: "a provider is launching" })`Starting`
-      : providerStartingPhase(input.phase, name);
+    input.phase === "provider-update"
+      ? name === undefined
+        ? msg`Waiting for provider update`
+        : msg`Waiting for ${{ provider: name }} update`
+      : name === undefined
+        ? msg({ context: "a provider is launching" })`Starting`
+        : providerStartingPhase(input.phase, name);
   return {
     providerStartingLabel: markedTextEnglish([label]),
     providerStartingLabelMsg: label,
@@ -229,7 +233,12 @@ function summarizeThreadRun(
   const session = projection.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
-  const phase = startupPhaseFor(projection, session);
+  const phase =
+    run.status === "starting" &&
+    projection.attempts.findLast((attempt) => attempt.id === run.activeAttemptId)
+      ?.waitingForProviderUpdate
+      ? "provider-update"
+      : startupPhaseFor(projection, session);
   return {
     runId: run.id,
     status: run.status,

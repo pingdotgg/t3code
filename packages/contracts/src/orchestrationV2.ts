@@ -1014,6 +1014,8 @@ export function orchestrationV2RunWorkStartedAt(
 
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
+  /** The installation gate can block a new runtime before a provider session exists. */
+  waitingForProviderUpdate: Schema.optional(Schema.Literal(true)),
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
   runId: RunId,
