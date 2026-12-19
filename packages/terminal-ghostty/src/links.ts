@@ -600,6 +600,8 @@ export function extractTerminalLinks(
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  // No supported path, URL or diagnostic has only plain text and spaces.
+  if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
   if (!location || line.startsWith("file:", location[0])) {
