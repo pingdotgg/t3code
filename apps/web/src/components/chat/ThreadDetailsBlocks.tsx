@@ -264,7 +264,8 @@ const BlockGrip = memo(function BlockGrip(props: {
         {...listeners}
         aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
+          // The grip fits the card's 8px padding; wider, it covers the start of the row's button.
+          "z-10 flex h-8 w-2 cursor-grab overflow-hidden touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           // A section's grip centers on its first row, which is 24px tall in compact sections.
           props.inset === "section"
             ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
