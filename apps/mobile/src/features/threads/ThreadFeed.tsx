@@ -4686,7 +4686,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   // The row an explicit jump landed on, tinted for a moment; a new jump starts it over.
   const [flashRowId, setFlashRowId] = useState<string | null>(null);
-  if (props.jumpToMessageId && flashRowId !== null) setFlashRowId(null);
+  const [flashJump, setFlashJump] = useState(props.jumpToMessageId);
+  if (flashJump !== props.jumpToMessageId) {
+    setFlashJump(props.jumpToMessageId);
+    if (props.jumpToMessageId) setFlashRowId(null);
+  }
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
