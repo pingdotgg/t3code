@@ -165,7 +165,7 @@ export function PullRequestChecksPopover({
   )?.value;
   const currentAnswer =
     listEntry && answer && comparePullRequestSummaries(listEntry, answer) >= 0 ? answer : null;
-  const detail = listEntry ? currentAnswer : detailQuery.data;
+  const detail = listEntry ? currentAnswer : detailQuery.error === null ? detailQuery.data : null;
   const staleDetail =
     stale ||
     (listEntry &&
@@ -173,20 +173,15 @@ export function PullRequestChecksPopover({
       detailQuery.data !== null &&
       !detailQuery.isPending &&
       detailQuery.error === null);
-  const checks = providedChecks ?? (detailQuery.error === null ? detail?.checks : undefined);
-  // GitHub's list rollup combines failures and cancellations.
-  const unconfirmed =
-    listEntry &&
-    checksState === "failing" &&
-    !checks?.some((check) => check.status === "failure" || check.status === "cancelled");
+  const checks = providedChecks ?? detail?.checks;
   const displayState =
-    !stale && checksState === "failing" && checks?.some((check) => check.status === "cancelled")
+    !stale &&
+    checks !== undefined &&
+    (currentAnswer ||
+      (checksState === "failing" && checks.some((check) => check.status === "cancelled")))
       ? classifyPullRequestChecks(checks)
       : checksState;
-  const presentation = pullRequestChecksStatePresentation(
-    unconfirmed ? "unconfirmed" : displayState === "none" ? checksState : displayState,
-    resolve,
-  );
+  const presentation = pullRequestChecksStatePresentation(displayState, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
   const variantLabel =
@@ -213,7 +208,7 @@ export function PullRequestChecksPopover({
         aria-label={
           variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : label === undefined || unconfirmed
+            : label === undefined || displayState === "none"
               ? gt`Checks: ${{ summary: presentation.label }}`
               : undefined
         }
@@ -252,14 +247,12 @@ export function PullRequestChecksPopover({
         )}
         {label !== undefined && variant === "icon" ? (
           <>
-            {unconfirmed ? (
-              <span className="truncate">{presentation.label}</span>
-            ) : displayState === checksState ? (
-              label
-            ) : (
+            {summary !== null && (displayState !== checksState || displayState === "cancelled") ? (
               <span className="truncate">{summary}</span>
+            ) : (
+              label
             )}
-            {!unconfirmed && (
+            {displayState !== "none" && (
               <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
             )}
           </>
@@ -276,17 +269,20 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>
-        {summary === null ? null : <p className="mb-2 text-muted-foreground text-xs">{summary}</p>}
+        {summary === null || displayState === "none" ? null : (
+          <p className="mb-2 text-muted-foreground text-xs">{summary}</p>
+        )}
         {staleDetail ? (
           <p className="text-muted-foreground text-xs">
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
-        ) : checks !== undefined ? (
+        ) : detailQuery.error !== null ? (
+          <p className="text-muted-foreground text-xs">{detailQuery.error}</p>
+        ) : displayState === "none" ? null : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <p className="text-muted-foreground text-xs">
-            {detailQuery.error ??
-              (detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`)}
+            {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
           </p>
         ) : null}
       </PopoverPopup>
