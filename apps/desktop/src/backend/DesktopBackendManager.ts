@@ -1,5 +1,6 @@
 import * as Brand from "effect/Brand";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -383,26 +384,62 @@ const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
 const STAGGERED_READINESS_POLLERS = 4;
 const READINESS_POLLER_STAGGER = Duration.millis(250);
+// A backend that answers before it is ready answers fast, which would have every poller retry on
+// the short interval. While it answers, the pollers share one probe per this interval instead.
+const ANSWERING_READINESS_INTERVAL = Duration.millis(500);
 
 interface HttpReadinessOptions extends BackendProcessContext {
   readonly timeout: Duration.Duration;
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
 }
 
-const waitForHttpReady = (
+const waitForHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
-): Effect.Effect<void, BackendReadinessTimeoutError, HttpClient.HttpClient> => {
-  const poll = pollHttpReady(options);
-  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return poll;
-  return Effect.raceAll(
+): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
+  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) {
+    return yield* pollHttpReady(options, { budget: options.timeout });
+  }
+  const client = yield* HttpClient.HttpClient;
+  const interval = Duration.toMillis(ANSWERING_READINESS_INTERVAL);
+  const quietUntil = yield* Ref.make(0);
+  const noteAnswer = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) => Ref.update(quietUntil, (until) => Math.max(until, now + interval))),
+  );
+  const awaitTurn = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) =>
+      Ref.modify(quietUntil, (until) =>
+        until > now ? [until - now, until + interval] : [0, until],
+      ),
+    ),
+    Effect.flatMap((wait) => (wait > 0 ? Effect.sleep(Duration.millis(wait)) : Effect.void)),
+  );
+  return yield* Effect.raceAll(
     Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
-      Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(Effect.andThen(poll)),
+      Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(
+        Effect.andThen(
+          pollHttpReady(options, {
+            // Every poller lasts as long as the last one, so a paced probe is never left to a
+            // poller that has already given up.
+            budget: Duration.sum(
+              options.timeout,
+              Duration.times(READINESS_POLLER_STAGGER, STAGGERED_READINESS_POLLERS - 1 - index),
+            ),
+            beforeProbe: awaitTurn,
+          }),
+        ),
+      ),
+    ),
+  ).pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.tap(client, () => noteAnswer),
     ),
   );
-};
+});
 
 const pollHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
+  poller: { readonly budget: Duration.Duration; readonly beforeProbe?: Effect.Effect<void> },
 ): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
   const probe = options.readinessProbe === undefined ? undefined : yield* options.readinessProbe;
   const path = probe?.path ?? BACKEND_READINESS_PATH;
@@ -411,7 +448,8 @@ const pollHttpReady = Effect.fnUntraced(function* (
     baseUrl: options.httpBaseUrl.href,
     path,
     ...(probe === undefined ? {} : { accept: probe.accept }),
-    timeoutMs: Duration.toMillis(options.timeout),
+    ...(poller.beforeProbe === undefined ? {} : { beforeProbe: poller.beforeProbe }),
+    timeoutMs: Duration.toMillis(poller.budget),
     intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
     probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
     makeError: ({ cause }) =>

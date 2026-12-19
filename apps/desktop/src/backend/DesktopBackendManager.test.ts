@@ -1012,7 +1012,6 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.await(ready);
 
       assert.isAtMost(probesWhileStarting, 200);
-      yield* instance.stop();
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
