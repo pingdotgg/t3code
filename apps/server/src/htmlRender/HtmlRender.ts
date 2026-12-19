@@ -286,7 +286,9 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_COMMENT_AT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))/y;
-const HTML_TAG_AT = new RegExp(String.raw`<(\/?)([a-z][^\s"'<>/=]*|!)${HTML_TAG_END}`, "iy");
+// Match tag head and tail separately so unclosed tags never backtrack across tag-name characters.
+const HTML_TAG_HEAD_AT = /<(\/?)([a-z][^\s"'<>/=]*)|<!/iy;
+const HTML_TAG_TAIL_AT = new RegExp(HTML_TAG_END, "y");
 const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
 const CODE_RAW_ELEMENTS = new Set(["script", "style"]);
@@ -428,6 +430,24 @@ const findLocalImages = (html: string) => {
     | { readonly kind: "foreign"; readonly tag: "svg" | "math" }
     | { readonly kind: "html"; readonly tag: string }
   > = [];
+  const scopeIndices = new Map<string, Array<number>>();
+  const pushScope = (
+    entry:
+      | { readonly kind: "foreign"; readonly tag: "svg" | "math" }
+      | { readonly kind: "html"; readonly tag: string },
+  ) => {
+    const key = `${entry.kind}:${entry.tag}`;
+    const list = scopeIndices.get(key);
+    if (list) list.push(stack.length);
+    else scopeIndices.set(key, [stack.length]);
+    stack.push(entry);
+  };
+  const popTo = (target: number) => {
+    while (stack.length > target) {
+      const popped = stack.pop()!;
+      scopeIndices.get(`${popped.kind}:${popped.tag}`)?.pop();
+    }
+  };
   let pos = 0;
   while (pos < html.length) {
     const at = html.indexOf("<", pos);
@@ -438,30 +458,32 @@ const findLocalImages = (html: string) => {
       pos = comment ? at + comment[0].length : html.length;
       continue;
     }
-    HTML_TAG_AT.lastIndex = at;
-    const match = HTML_TAG_AT.exec(html);
-    if (!match) {
+    HTML_TAG_HEAD_AT.lastIndex = at;
+    const head = HTML_TAG_HEAD_AT.exec(html);
+    if (!head) {
       pos = at + 1;
       continue;
     }
-    const tag = match[0];
-    const isClosing = match[1] === "/";
-    const rawName = match[2]!;
+    const tailStart = at + head[0].length;
+    HTML_TAG_TAIL_AT.lastIndex = tailStart;
+    const tail = HTML_TAG_TAIL_AT.exec(html);
+    if (!tail) {
+      pos = at + 1;
+      continue;
+    }
+    const tagEnd = tailStart + tail[0].length;
+    const tag = html.slice(at, tagEnd);
+    const isClosing = head[1] === "/";
+    const rawName = head[2] ?? "!";
     const tagName = rawName.toLowerCase();
-    const tagEnd = at + tag.length;
     const top = stack.at(-1);
 
     if (isClosing) {
-      if (tagName === "svg" || tagName === "math") {
-        for (let i = stack.length - 1; i >= 0; i -= 1) {
-          if (stack[i]!.kind === "foreign" && stack[i]!.tag === tagName) {
-            stack.length = i;
-            break;
-          }
-        }
-      } else if (top?.kind === "html" && top.tag === tagName) {
-        stack.pop();
-      }
+      const target =
+        tagName === "svg" || tagName === "math"
+          ? scopeIndices.get(`foreign:${tagName}`)?.at(-1)
+          : scopeIndices.get(`html:${tagName}`)?.at(-1);
+      if (target !== undefined) popTo(target);
       pos = tagEnd;
       continue;
     }
@@ -475,19 +497,21 @@ const findLocalImages = (html: string) => {
 
     if (top?.kind === "foreign") {
       if (FOREIGN_BREAKOUT_ELEMENTS.has(tagName)) {
-        while (stack.at(-1)?.kind === "foreign") stack.pop();
+        let target = stack.length;
+        while (target > 0 && stack[target - 1]!.kind === "foreign") target -= 1;
+        popTo(target);
         pos = tagEnd;
         continue;
       }
       const selfClosing = isSelfClosingTag(tag, rawName.length);
       if (!selfClosing) {
         if (tagName === "svg" || tagName === "math") {
-          stack.push({ kind: "foreign", tag: tagName });
+          pushScope({ kind: "foreign", tag: tagName });
         } else if (
           (top.tag === "svg" && SVG_HTML_INTEGRATION.has(tagName)) ||
           (top.tag === "math" && MATH_HTML_INTEGRATION.has(tagName))
         ) {
-          stack.push({ kind: "html", tag: tagName });
+          pushScope({ kind: "html", tag: tagName });
         } else if (CODE_RAW_ELEMENTS.has(tagName)) {
           const { bodyEnd, nextPos } = findCloseTag(html, tagEnd, tagName, top.tag);
           scanSegment(html.slice(tagEnd, bodyEnd), tagEnd, false);
@@ -501,7 +525,7 @@ const findLocalImages = (html: string) => {
 
     if (tagName === "svg" || tagName === "math") {
       if (!isSelfClosingTag(tag, rawName.length)) {
-        stack.push({ kind: "foreign", tag: tagName });
+        pushScope({ kind: "foreign", tag: tagName });
       }
       pos = tagEnd;
       continue;
