@@ -70,7 +70,8 @@ const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
 const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
 // gawk and mawk name a `-f` program as given, e.g. `gawk: prog.awk:3:` and `awk: prog.awk: line 3:`.
-const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
+// The path runs to the line, spaces included.
+const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
