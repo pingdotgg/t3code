@@ -311,6 +311,15 @@ function eraseLine(line: Line, col: number, mode: number): Line {
   return mode === 2 ? [] : line;
 }
 
+function deleteChars(line: Line, col: number, count: number): Line {
+  const length = lineWidth(line);
+  if (col >= length) return line;
+  const runs = sliceLine(line, 0, col);
+  for (const run of sliceLine(line, col + count, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, Math.max(col, length - count));
+  return runs;
+}
+
 function serializeLine(line: Line): string {
   let out = "";
   let current = "";
@@ -796,6 +805,9 @@ class Terminal {
           this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
+      case "P":
+        this.lines[this.row] = deleteChars(this.lines[this.row]!, this.col, count);
+        return;
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
