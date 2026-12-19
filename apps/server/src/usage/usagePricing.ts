@@ -164,19 +164,28 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "xai",
 ]);
 
+// Every provider LiteLLM names, also those whose entries have no token rates and so no table key.
+const providersByTable = new WeakMap<RateTable, ReadonlySet<string>>();
+
 /** Drops models missing input or output rates to avoid understating cost. */
 export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
 
+  const providers = new Set<string>();
+  providersByTable.set(table, providers);
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
+    const key = normalizeRateKey(name);
+    const slash = key.indexOf("/");
+    if (slash !== -1) providers.add(key.slice(0, slash));
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
+    if (typeof entry["litellm_provider"] === "string") {
+      providers.add(normalizeRateKey(entry["litellm_provider"]));
+    }
     const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
+    if (standard === null || key.length === 0) continue;
 
-    const key = normalizeRateKey(name);
-    if (key.length === 0) continue;
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
@@ -361,6 +370,25 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
   const bareName = bareModelName(key);
   if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
   return table.get(key) ?? null;
+}
+
+/**
+ * The listed model a gateway's name prices as when the name has no rate: route segments LiteLLM
+ * does not name as a provider drop (`team/model`), and a dotted version reads dashed (`model-5.2`).
+ * A LiteLLM provider's unlisted model stays unpriced.
+ */
+export function gatewayRateModel(table: RateTable, model: string): string | undefined {
+  if (lookupRate(table, model) !== null) return undefined;
+  const providers = providersByTable.get(table);
+  let name = stripVariantSuffix(normalizeRateKey(model));
+  let slash = name.indexOf("/");
+  while (slash !== -1 && providers?.has(name.slice(0, slash)) !== true) {
+    name = name.slice(slash + 1);
+    if (lookupRate(table, name) !== null) return name;
+    slash = name.indexOf("/");
+  }
+  const dashed = name.replaceAll(".", "-");
+  return slash === -1 && dashed !== name && lookupRate(table, dashed) !== null ? dashed : undefined;
 }
 
 export type PricedRecord = Pick<
