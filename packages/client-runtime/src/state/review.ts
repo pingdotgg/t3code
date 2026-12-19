@@ -69,38 +69,29 @@ function mergeReviewDiffPreviewCompletion(
   return completion;
 }
 
-const fileFingerprintIndexCache = new WeakMap<
+// Built once per preview's file list; a refresh replaces the list, so the index follows it.
+const fileFingerprintIndexes = new WeakMap<
   NonNullable<ReviewDiffPreviewSource["files"]>,
   Map<string, string | undefined>
 >();
 
-const fingerprintKey = (path: string, previousPath: string | null | undefined) =>
-  previousPath === undefined
-    ? path
-    : previousPath === null
-      ? `${path}\0\0`
-      : `${path}\0${previousPath}`;
+const fileKey = (path: string, previousPath: string | null) =>
+  previousPath === null ? path : `${path}\0${previousPath}`;
 
 /** The server's content fingerprint for a file, from a preview source or a patch read. */
 const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) => {
   const files = source?.files;
-  if (files === undefined || files.length === 0) return undefined;
-  if (files.length <= 16) {
-    return files.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
-      ?.fingerprint;
-  }
-  let index = fileFingerprintIndexCache.get(files);
+  if (files === undefined) return undefined;
+  let index = fileFingerprintIndexes.get(files);
   if (index === undefined) {
     index = new Map();
     for (const stat of files) {
-      const key = fingerprintKey(stat.path, stat.previousPath);
-      if (!index.has(key)) {
-        index.set(key, stat.fingerprint);
-      }
+      const key = fileKey(stat.path, stat.previousPath);
+      if (!index.has(key)) index.set(key, stat.fingerprint);
     }
-    fileFingerprintIndexCache.set(files, index);
+    fileFingerprintIndexes.set(files, index);
   }
-  return index.get(fingerprintKey(file.path, file.previousPath));
+  return index.get(fileKey(file.path, file.previousPath));
 };
 
 export function createReviewEnvironmentAtoms<R, E>(
