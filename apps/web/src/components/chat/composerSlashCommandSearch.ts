@@ -15,7 +15,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" }
 >;
 
-/** Only skills, the model picker, /secret and Claude's inline skill commands work inside a message. */
+/** Only skills, the model picker, /secret and a provider's inline commands work inside a message. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,

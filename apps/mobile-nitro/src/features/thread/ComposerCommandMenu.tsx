@@ -338,7 +338,7 @@ function slashItems(input: {
   // Like /model, /wrapped and /secret work anywhere in a message.
   local("wrapped", resolve(msg("Open your T3 Code Wrapped 2026")));
   if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
-  // Providers expand commands only at the start of a message, except Claude's inline skill
+  // Providers expand commands only at the start of a message, except a provider's inline
   // commands, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
