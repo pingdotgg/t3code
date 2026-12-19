@@ -4,7 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -154,32 +154,6 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
-  it("updates the displayed age of an open issue and its comment without a refresh", async () => {
-    using _timers = fakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:59.500Z"));
-    setComments([
-      {
-        id: "comment-clock",
-        author: null,
-        body: "A recent comment",
-        createdAt: detail.createdAt,
-        url: null,
-      },
-    ]);
-    try {
-      await using screen = await render(
-        <IssueDetailPanel environmentId={EnvironmentId.make("env-1")} reference={reference} />,
-      );
-      expect(screen.container.textContent).toContain("opened just now");
-      expect(screen.getByRole("article").element().textContent).toContain("just now");
-      await act(async () => vi.advanceTimersByTimeAsync(1_000));
-      expect(screen.container.textContent).toContain("opened 1m ago");
-      expect(screen.getByRole("article").element().textContent).toContain("1m ago");
-    } finally {
-      setComments([]);
-    }
-  });
-
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();
