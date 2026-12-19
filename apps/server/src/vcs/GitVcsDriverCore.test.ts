@@ -9470,9 +9470,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       { location: "worktree", conflict: true, encoding: "utf8" },
       { location: "root", conflict: true, encoding: "utf16le" },
       { location: "root", conflict: true, encoding: "utf16le", large: true },
+      // Git's int overflow falls back to the default width.
+      { location: "root", conflict: true, encoding: "utf8", markerSize: "2147483648" },
     ])(
       "rejects selected-file merge commits without mutation ($location, conflict: $conflict, $encoding)",
-      ({ location, conflict, encoding, large }) =>
+      ({ location, conflict, encoding, large, markerSize }) =>
         Effect.gen(function* () {
           let cwd = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -9481,6 +9483,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               cwd,
               ".git/info/attributes",
               "README.md -diff conflict-marker-size=10\n",
+            );
+          }
+          if (markerSize) {
+            yield* writeTextFile(
+              cwd,
+              ".git/info/attributes",
+              `README.md conflict-marker-size=${markerSize}\n`,
             );
           }
           const writeReadme = (text: string) =>

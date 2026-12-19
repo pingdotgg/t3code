@@ -5380,8 +5380,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         )).split("\0");
         const markerSizes = new Map<string, number>();
         for (let i = 0; i + 2 < attributes.length; i += 3) {
-          const value = attributes[i + 2]!;
-          const size = /^\+?\d+$/u.test(value) ? Number(value) : 0;
+          // Git reads the width with atoi: a leading integer, clamped to long, cast to int.
+          const digits = /^[+-]?\d+/u.exec(attributes[i + 2]!)?.[0];
+          const parsed = BigInt(digits ?? 0);
+          const long =
+            parsed >= 2n ** 63n ? 2n ** 63n - 1n : parsed < -(2n ** 63n) ? -(2n ** 63n) : parsed;
+          const size = Number(BigInt.asIntN(32, long));
           markerSizes.set(attributes[i]!, size > 0 ? size : 7);
         }
 
