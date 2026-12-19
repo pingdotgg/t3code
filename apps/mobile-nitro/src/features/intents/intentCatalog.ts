@@ -1,3 +1,4 @@
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-list";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -44,6 +45,7 @@ export interface IntentCatalogSource {
     readonly environmentId: EnvironmentId;
     readonly id: string;
     readonly title: string;
+    readonly archivedAt?: string | null;
   }>;
   readonly scheduledTasks: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -91,6 +93,7 @@ export function buildIntentCatalog(
         };
       }),
     projects: source.projects.flatMap((project) => {
+      if (!isPickableProjectMember(project)) return [];
       const environmentLabel = label(project.environmentId);
       return environmentLabel === undefined
         ? []
