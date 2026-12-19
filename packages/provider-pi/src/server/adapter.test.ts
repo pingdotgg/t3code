@@ -2563,6 +2563,28 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "declines a steer while the finished turn is still reading usage",
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const fake = yield* makeFakePi({
+        override: (request, response) =>
+          request.type === "get_session_stats"
+            ? Deferred.await(release).pipe(Effect.as(response))
+            : Effect.succeed(response),
+      });
+      const { thread } = yield* openPi({ fake });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* fake.takeRequest("get_session_stats");
+      const error = yield* Effect.flip(turn.steer("Delegated result"));
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+      assert.lengthOf(fake.requestsOf("prompt"), 1);
+    }),
+  );
+
+  piTest(
     "does not report an unread steer as delivered when Pi exits",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
