@@ -41,10 +41,12 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { isScratchFolderRoot } from "./ManagedProjectFolders.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -217,6 +219,7 @@ export const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -266,9 +269,20 @@ export const make = Effect.gen(function* () {
       return;
     scanningRoots.add(row.workspaceRoot);
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-    const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    const discovered = yield* isScratchFolderRoot(
+      row.workspaceRoot,
+      serverConfig.baseDir,
+      fileSystem,
+      path,
+    ).pipe(
+      Effect.flatMap((isScratch) =>
+        isScratch
+          ? Effect.succeed<ReadonlyArray<ProjectTrackedFolder>>([])
+          : discoverFolders(row.workspaceRoot).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+      ),
       folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
@@ -346,9 +360,15 @@ export const make = Effect.gen(function* () {
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
   const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
-    projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    isScratchFolderRoot(workspaceRoot, serverConfig.baseDir, fileSystem, path).pipe(
+      Effect.flatMap((isScratch) =>
+        isScratch
+          ? Effect.succeed(mergeProjectFolders([], added))
+          : projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+      ),
     );
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (

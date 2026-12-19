@@ -72,6 +72,25 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
+/** True when `workspaceRoot` is this T3 home's Scratch container, directly or through a symlink. */
+export const isScratchFolderRoot = (
+  workspaceRoot: string,
+  baseDir: string,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+) => {
+  const scratchRoot = scratchFolderRoot(baseDir, path);
+  const resolvedWorkspace = path.resolve(workspaceRoot);
+  if (resolvedWorkspace === scratchRoot) return Effect.succeed(true);
+  return Effect.all([
+    fileSystem.realPath(resolvedWorkspace),
+    fileSystem.realPath(scratchRoot),
+  ]).pipe(
+    Effect.map(([realWorkspace, realScratch]) => realWorkspace === realScratch),
+    Effect.orElseSucceed(() => false),
+  );
+};
+
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
