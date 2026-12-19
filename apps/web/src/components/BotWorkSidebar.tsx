@@ -59,6 +59,7 @@ import {
   CircleHelpIcon,
   CircleIcon,
   CirclePauseIcon,
+  ChartNoAxesColumnIcon,
   CircleXIcon,
   PanelRightIcon,
   RefreshCwIcon,
@@ -69,7 +70,7 @@ import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
 import { isElectron } from "../env";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn, newMessageId } from "../lib/utils";
@@ -85,12 +86,14 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { useLinkedThreadOpener } from "../state/linkedThreadView";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
+import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
+import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import {
   RelativeTimeLabel,
   resolveThreadStatusPresentation,
@@ -130,6 +133,15 @@ function useBotWorkSidebarOpen() {
       if (narrow) useNarrowOpenStore.setState({ open });
       else setWideOpen(open);
     },
+  };
+}
+
+/** Opens the sidebar on `tab`, from outside it. */
+export function useShowBotWorkTab() {
+  const { setOpen } = useBotWorkSidebarOpen();
+  return (tab: BotWorkTab) => {
+    writeLocalStorageValue(TAB_STORAGE_KEY, tab, "coding", BotWorkTab);
+    setOpen(true);
   };
 }
 
@@ -212,7 +224,7 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
     <aside
       aria-label={gt`Agents, questions, and to-dos`}
       className={cn(
-        "flex min-h-0 w-80 max-w-full shrink-0 flex-col border-l border-border bg-background",
+        "flex min-h-0 w-92 max-w-full shrink-0 flex-col border-l border-border bg-background",
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
@@ -339,7 +351,11 @@ function BotWorkBoard({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const [tab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
+  const [storedTab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
+  const tokensSupported =
+    useAtomValue(serverEnvironment.configValueAtom(target.environmentId))?.environment.capabilities
+      .botTokenUsage === true;
+  const tab = storedTab === "tokens" && !tokensSupported ? "coding" : storedTab;
   const { botRef, botShell, botGroupId, agents, threadsById, tasksById } = useBotAgents(target);
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
@@ -395,7 +411,12 @@ function BotWorkBoard({
       >
         <ToggleGroup
           className="mr-auto"
-          aria-label={gt`Agents, questions, and to-dos`}
+          size="sm"
+          aria-label={
+            tokensSupported
+              ? gt`Agents, questions, to-dos, and token usage`
+              : gt`Agents, questions, and to-dos`
+          }
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
@@ -413,6 +434,20 @@ function BotWorkBoard({
           <ToggleGroupItem value="todos">
             {gt({ context: "tab, the bot's to-do list" })`To-dos`}
           </ToggleGroupItem>
+          {tokensSupported ? (
+            <SharedTooltipTrigger
+              label={gt({ context: "tab, the tokens the bot room used" })`Tokens`}
+              side="bottom"
+              render={
+                <ToggleGroupItem
+                  value="tokens"
+                  aria-label={gt({ context: "tab, the tokens the bot room used" })`Tokens`}
+                />
+              }
+            >
+              <ChartNoAxesColumnIcon />
+            </SharedTooltipTrigger>
+          ) : null}
         </ToggleGroup>
         {tab === "questions" ? (
           <ReadAgainButton file={questions.file} label={gt`Read the questions again`} />
@@ -442,9 +477,10 @@ function BotWorkBoard({
       <div className="min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
-            "flex h-full w-[300%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
-            tab === "questions" && "-translate-x-1/3",
-            tab === "todos" && "-translate-x-2/3",
+            "flex h-full w-[400%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
+            tab === "questions" && "-translate-x-1/4",
+            tab === "todos" && "-translate-x-1/2",
+            tab === "tokens" && "-translate-x-3/4",
           )}
         >
           <BoardTab shown={tab === "coding"}>
@@ -533,6 +569,9 @@ function BotWorkBoard({
               </Note>
             )}
           </BoardTab>
+          <BoardTab shown={tab === "tokens"}>
+            {tokensSupported ? <BotTokenUsageTab target={target} /> : null}
+          </BoardTab>
         </div>
       </div>
     </>
@@ -550,7 +589,7 @@ function BoardTab({
   readonly children: ReactNode;
 }) {
   return (
-    <div inert={!shown} className="flex h-full w-1/3 flex-col">
+    <div inert={!shown} className="flex h-full w-1/4 flex-col">
       <div className="min-h-0 flex-1">
         <ScrollArea scrollFade>
           <div className="flex flex-col gap-1 p-1.5">{children}</div>

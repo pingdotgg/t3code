@@ -12,8 +12,10 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsagePricingStatus,
   UsageSummary,
   type UsageSummaryInput,
+  type UsageTokenTotals,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -61,6 +63,7 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsage,
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
@@ -331,6 +334,25 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /**
+     * Prices turns at standard-speed list rates with the rates already loaded, never waiting for a
+     * download. A null `modelCalls` is an unknown request count, priced at the base context tier.
+     * A turn no rate covers costs null.
+     */
+    readonly priceTurns: (
+      turns: ReadonlyArray<{
+        readonly model: string;
+        readonly totals: UsageTokenTotals;
+        readonly cacheCreation1hTokens: number;
+        readonly modelCalls: number | null;
+      }>,
+    ) => Effect.Effect<
+      {
+        readonly costsUsd: ReadonlyArray<number | null>;
+        readonly status: UsagePricingStatus;
+      },
+      UsageReadError
+    >;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2668,7 +2690,46 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceTurns: UsageService["Service"]["priceTurns"] = Effect.fn("UsageService.priceTurns")(
+    function* (turns) {
+      yield* loadSavedRates;
+      // Without saved rates ensureRates waits for the download, so a cold table downloads in the
+      // background and prices a later read.
+      yield* rates.size > 0
+        ? ensureRates(false)
+        : ensureRates(false).pipe(Effect.forkDetach, Effect.asVoid);
+      const table = rates;
+      const status = ratesStatus;
+      const settings = yield* readSettings;
+      const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+      const modelAliases = resolveModelAliases(settings.usageModelAliases);
+      return {
+        status,
+        costsUsd: turns.map((turn) => {
+          const { totals } = turn;
+          const promptTokens =
+            totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
+          const priced = priceUsage(
+            table,
+            {
+              model: modelAliases.get(turn.model) ?? turn.model,
+              totals,
+              cacheCreation1hTokens: turn.cacheCreation1hTokens,
+              // Tiers compare the average request with their thresholds; one token per call keeps
+              // an unknown count at the base tier.
+              modelCalls: turn.modelCalls ?? Math.max(1, promptTokens),
+              speed: "standard",
+              reportedCostUsd: null,
+            },
+            priceOverrides,
+          );
+          return priced.costSource === "unpriced" ? null : priced.costUsd;
+        }),
+      };
+    },
+  );
+
+  return { readSummary, refreshRates, priceTurns, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

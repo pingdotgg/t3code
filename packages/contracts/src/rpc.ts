@@ -2449,6 +2449,15 @@ const WsOrchestrationV2GetOlderSettledThreadsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetBotTokenUsageRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getBotTokenUsage,
+  {
+    payload: OrchestrationV2RpcSchemas.getBotTokenUsage.input,
+    success: OrchestrationV2RpcSchemas.getBotTokenUsage.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2ArchiveOlderThreadsRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads,
   {
@@ -3070,6 +3079,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2ArchiveOlderThreadsRpc,
+  WsOrchestrationV2GetBotTokenUsageRpc,
   WsOrchestrationV2RefreshThreadDeliveryStatusRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,

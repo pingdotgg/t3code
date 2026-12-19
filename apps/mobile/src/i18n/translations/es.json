@@ -13430,6 +13430,8 @@
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 días",
   "64b1023f84cd0e93": "Últimos 30 días",
+  "b670613867803a6f": "No se pudo leer el uso de tokens.",
+  "c854dec61eb51f0a": "No hay uso de tokens en este periodo.",
   "1517292c613e1db1": "Últimos 90 días",
   "987fe73f83ddde4a": [["error"], " Se muestran los totales guardados."],
   "8307e928c5f662f2": "Desconectado · se muestra el uso guardado",
@@ -14669,6 +14671,70 @@
   "8edb8cf13dad54c5": "Cerrar agentes, preguntas y tareas",
   "26ea1bc60a71e117": "Esperando tu respuesta",
   "dedfe7bf8e5fe003": "En ejecución",
+  "eda926d112e4fc91": "Tipos de tokens",
+  "0e01074cc43f8d7d": "Coste estimado",
+  "8a7787e36d302109": "Desconocido",
+  "d924c7145f0ef1f5": "A precios de lista de la API. Una factura de suscripción es distinta.",
+  "076a528d2c6605a5": "Principal",
+  "e17537fab9705fe2": "Rutinas",
+  "093bd32b540051c5": "Tareas delegadas",
+  "341fb96f3b34be88": ["Hoy a las ", ["hour"]],
+  "5f147898039c1cbb": ["Ayer a las ", ["hour"]],
+  "5b1bfab58992edac": "Uso a lo largo del tiempo",
+  "197fd42be3cfb3d1": "Otras solicitudes",
+  "0f80253bfc75844a": "Desglose",
+  "78026a1190107d3a": "Por origen",
+  "afa080e52a3fa77e": "Por elemento",
+  "971989dd105acb00": "Rutina eliminada",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ejecución"],
+        "other": [["count"], " ejecuciones"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " de contexto"],
+  "483cde36f5260aae": [
+    ["tokens"],
+    " tokens provienen de otras solicitudes del mismo agente, como la compactación y los subagentes. No tienen desglose de caché, así que el coste no los incluye."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno no informó recuento de tokens."],
+        "other": [["count"], " turnos no informaron recuento de tokens."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno no tiene precio conocido y queda fuera del coste."],
+        "other": [["count"], " turnos no tienen precio conocido y quedan fuera del coste."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarea delegada se ejecutó en otra máquina, que guarda su uso."],
+        "other": [
+          ["count"],
+          " tareas delegadas se ejecutaron en otras máquinas, que guardan su uso."
+        ]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "No se cuentan los hilos que inició el bot.",
   "1477103e6c05821b": "Esperando la fusión",
   "d78bdbb002ba1373": "Tareas en espera",
   "2a07de473917dfa0": "Tareas en curso",
@@ -14677,6 +14743,7 @@
   "4fdfde178cb118dd": "Los hilos que inicia el bot aparecen aquí cuando el bot tiene un grupo de hilos. Activa Grupos de hilos para que tenga uno.",
   "0c9bdd5306173034": "El bot aún no ha iniciado ningún agente.",
   "35d7078e0edb4728": "Tareas",
+  "8989dd321826d18b": "Tokens",
   "1c921624673c6e99": ["Código · ", ["count"]],
   "7f7d1bafd540ad32": "Código",
   "1834303e11bbbebd": ["Preguntas · ", ["count"]],

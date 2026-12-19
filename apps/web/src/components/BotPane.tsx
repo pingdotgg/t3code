@@ -45,6 +45,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { BotWorkSidebar, BotWorkSidebarRail } from "./BotWorkSidebar";
+import { BotTokenStrip } from "./botWork/BotTokenStrip";
 import ChatView from "./ChatView";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -178,6 +179,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
                   <BotPaneBody target={target} />
                   <BotWorkSidebarRail target={target} />
                 </div>
+                <BotTokenStrip target={target} />
               </div>
               <BotWorkSidebar target={target} />
             </DialogPrimitive.Popup>

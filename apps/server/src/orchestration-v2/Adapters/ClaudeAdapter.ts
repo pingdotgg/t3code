@@ -55,6 +55,7 @@ import {
   claudeModelLedger,
   claudeReportedContextWindow,
   claudeReportedContextWindows,
+  claudeRunningTurnTokenUsage,
   normalizeClaudeTurnTokenUsage,
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
@@ -138,6 +139,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type TurnTokenUsage,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2Subagent,
@@ -5783,6 +5785,32 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
+const runningTurnTokenUsage = (context: ActiveClaudeTurnContext) => {
+  const turnTokenUsage = claudeRunningTurnTokenUsage(
+    context.runningUsage.values(),
+    context.subagentsByTaskId.size > 0 || context.subagentsByToolUseId.size > 0,
+    context.rootModels,
+  );
+  return turnTokenUsage === undefined ? {} : { turnTokenUsage };
+};
+
+// A turn that ends without its SDK result, as a stop does, keeps what its requests reported when
+// that covers more than the results of earlier steered segments.
+const endedTurnTokenUsage = (
+  context: ActiveClaudeTurnContext,
+  settled: TurnTokenUsage,
+  hasResult: boolean,
+) => {
+  if (hasResult || settled.localCommand === true) return settled;
+  const running = runningTurnTokenUsage(context).turnTokenUsage;
+  return running !== undefined &&
+    (settled.usageStatus === "unavailable" ||
+      (running.inputTokens ?? 0) + (running.outputTokens ?? 0) >
+        (settled.inputTokens ?? 0) + (settled.outputTokens ?? 0))
+    ? running
+    : settled;
+};
+
 interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
   // Set when the prompt starts or a request goes out; cleared by the turn's next frame.
@@ -5857,6 +5885,8 @@ interface ActiveClaudeTurnContext {
     requestedAt?: DateTime.Utc;
     usage: ClaudeMessageUsage | null;
   } | null;
+  // The latest usage of each root request, by message id, across steered segments.
+  readonly runningUsage: Map<string, ClaudeMessageUsage>;
   compactionTokens: number | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   // A successful status can precede the boundary that supplies its token counts.
@@ -7655,6 +7685,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 adoptedCompactions.delete(context.nativeThreadId);
             }
           }
+          if (typeof usage !== "number" && context.streamUsage?.usage === usage) {
+            context.runningUsage.set(context.streamUsage.messageId, usage);
+          }
           // Marked before any await, so concurrent usage updates start one read.
           if (!("autoCompactThreshold" in tokenUsage) && !autoCompactThresholdReads.has(context)) {
             autoCompactThresholdReads.add(context);
@@ -7710,6 +7743,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               startedAt: context.startedAt,
               completedAt: null,
               tokenUsage,
+              ...runningTurnTokenUsage(context),
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
             },
           });
@@ -8507,6 +8541,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.status === "running" ? runningTurnTokenUsage(input.context) : {}),
           ...(input.context.executedModel === undefined
             ? {}
             : { model: input.context.executedModel }),
@@ -11409,23 +11444,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     completedAt: input.completedAt,
                   }),
                   ...(promptDropped ? { promptDropped: true as const } : {}),
-                  turnTokenUsage: normalizeClaudeTurnTokenUsage(
-                    input.result,
-                    input.context.subagentsByTaskId.size > 0 ||
-                      input.context.subagentsByToolUseId.size > 0,
-                    input.status,
-                    input.context.steeredSegmentUsage,
-                    {
-                      rootModels: input.context.rootModels,
-                      ...(input.result === undefined
-                        ? {}
-                        : {
-                            ledger: addClaudeLedgerUsage(
-                              input.context.steeredLedgerUsage,
-                              resultLedgerUsage.get(input.result),
-                            ),
-                          }),
-                    },
+                  turnTokenUsage: endedTurnTokenUsage(
+                    input.context,
+                    normalizeClaudeTurnTokenUsage(
+                      input.result,
+                      input.context.subagentsByTaskId.size > 0 ||
+                        input.context.subagentsByToolUseId.size > 0,
+                      input.status,
+                      input.context.steeredSegmentUsage,
+                      {
+                        rootModels: input.context.rootModels,
+                        ...(input.result === undefined
+                          ? {}
+                          : {
+                              ledger: addClaudeLedgerUsage(
+                                input.context.steeredLedgerUsage,
+                                resultLedgerUsage.get(input.result),
+                              ),
+                            }),
+                      },
+                    ),
+                    input.result !== undefined,
                   ),
                 },
               }),
@@ -16083,6 +16122,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 blocks: new Map(),
               },
               streamUsage: null,
+              runningUsage: new Map(),
               compactionTokens: undefined,
               toolCalls: new Map(),
               compaction: null,

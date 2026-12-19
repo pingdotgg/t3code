@@ -270,6 +270,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.archiveOlderThreads` for counting and bulk archiving older threads. */
   threadBulkArchiveOlder: Schema.optionalKey(Schema.Boolean),
+  /** Serves `orchestration.getBotTokenUsage`, the bot room's token usage by source. */
+  botTokenUsage: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.refreshThreadDeliveryStatus`, which classifies a thread's status labels again. */
   threadDeliveryStatusRefresh: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */

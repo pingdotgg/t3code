@@ -255,3 +255,37 @@ export function normalizeClaudeTurnTokenUsage(
     ...(rawOutputTokens !== undefined ? { outputTokens: rawOutputTokens } : {}),
   };
 }
+
+/**
+ * What the root requests of an unfinished turn reported so far, one usage per request. The SDK
+ * result that ends the turn replaces it; a turn that ends without one keeps it.
+ */
+export function claudeRunningTurnTokenUsage(
+  requests: Iterable<Record<string, unknown>>,
+  hasSubagents: boolean,
+  rootModels: ReadonlySet<string>,
+): TurnTokenUsage | undefined {
+  let uncachedInputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheCreationTokens = 0;
+  let outputTokens = 0;
+  let counted = false;
+  for (const usage of requests) {
+    counted = true;
+    uncachedInputTokens += finiteNonNegativeInteger(usage.input_tokens) ?? 0;
+    cachedInputTokens += finiteNonNegativeInteger(usage.cache_read_input_tokens) ?? 0;
+    cacheCreationTokens += finiteNonNegativeInteger(usage.cache_creation_input_tokens) ?? 0;
+    outputTokens += finiteNonNegativeInteger(usage.output_tokens) ?? 0;
+  }
+  if (!counted) return undefined;
+  return {
+    usageStatus: "partial",
+    usageScope: "main_agent",
+    inputTokens: uncachedInputTokens + cachedInputTokens + cacheCreationTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    outputTokens,
+    hasSubagents,
+    ...(rootModels.size > 0 ? { models: [...rootModels] } : {}),
+  };
+}

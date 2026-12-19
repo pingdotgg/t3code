@@ -13303,6 +13303,8 @@
   "808c9b0a602e6e89": "Senaste 24 timmarna",
   "dffc5fdf9ef947ab": "Senaste 7 dagarna",
   "64b1023f84cd0e93": "Senaste 30 dagarna",
+  "b670613867803a6f": "Det gick inte att läsa tokenanvändningen.",
+  "c854dec61eb51f0a": "Ingen tokenanvändning under den här perioden.",
   "1517292c613e1db1": "Senaste 90 dagarna",
   "987fe73f83ddde4a": [["error"], " Visar sparade summor."],
   "8307e928c5f662f2": "Frånkopplad · visar sparad användning",
@@ -14518,6 +14520,73 @@
   "8edb8cf13dad54c5": "Stäng agenter, frågor och uppgifter",
   "26ea1bc60a71e117": "Väntar på ditt svar",
   "dedfe7bf8e5fe003": "Körs",
+  "eda926d112e4fc91": "Tokentyper",
+  "0e01074cc43f8d7d": "Uppskattad kostnad",
+  "8a7787e36d302109": "Okänd",
+  "d924c7145f0ef1f5": "Enligt API:ets listpriser. En prenumerationsfaktura ser annorlunda ut.",
+  "076a528d2c6605a5": "Huvudchatt",
+  "e17537fab9705fe2": "Rutiner",
+  "093bd32b540051c5": "Delegerade uppgifter",
+  "341fb96f3b34be88": [["hour"], " i dag"],
+  "5f147898039c1cbb": [["hour"], " i går"],
+  "5b1bfab58992edac": "Användning över tid",
+  "197fd42be3cfb3d1": "Övriga förfrågningar",
+  "0f80253bfc75844a": "Uppdelning",
+  "78026a1190107d3a": "Per källa",
+  "afa080e52a3fa77e": "Per post",
+  "971989dd105acb00": "Borttagen rutin",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körning"],
+        "other": [["count"], " körningar"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " kontext"],
+  "483cde36f5260aae": [
+    ["tokens"],
+    " token kom från övriga förfrågningar från samma agent, till exempel komprimering och subagenter. De saknar cacheuppdelning, så kostnaden räknar inte med dem."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång rapporterade inga tokenantal."],
+        "other": [["count"], " omgångar rapporterade inga tokenantal."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång saknar känt pris och ingår inte i kostnaden."],
+        "other": [["count"], " omgångar saknar känt pris och ingår inte i kostnaden."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegerad uppgift kördes på en annan dator, som sparar dess användning."
+        ],
+        "other": [
+          ["count"],
+          " delegerade uppgifter kördes på andra datorer, som sparar deras användning."
+        ]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
   "1477103e6c05821b": "Väntar på merge",
   "d78bdbb002ba1373": "Väntande uppgifter",
   "2a07de473917dfa0": "Pågående uppgifter",
@@ -14526,6 +14595,7 @@
   "4fdfde178cb118dd": "Trådar som boten startar visas här när den har en trådgrupp. Slå på Trådgrupper så får den en.",
   "0c9bdd5306173034": "Boten har inte startat några agenter ännu.",
   "35d7078e0edb4728": "Uppgifter",
+  "8989dd321826d18b": "Token",
   "1c921624673c6e99": ["Kodning · ", ["count"]],
   "7f7d1bafd540ad32": "Kodning",
   "1834303e11bbbebd": ["Frågor · ", ["count"]],

@@ -258,8 +258,8 @@ export function botAnswersTurnInput(input: {
   };
 }
 
-/** The bot's work panel shows the agents it started, its questions, or its to-do list. */
-export const BotWorkTab = Schema.Literals(["coding", "questions", "todos"]);
+/** The bot's work panel shows the agents it started, its questions, its to-do list, or its token usage. */
+export const BotWorkTab = Schema.Literals(["coding", "questions", "todos", "tokens"]);
 export type BotWorkTab = typeof BotWorkTab.Type;
 
 export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished";

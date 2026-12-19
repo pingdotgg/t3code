@@ -22720,6 +22720,7 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
+  "114fc31f51e825c1": "Agents, questions, tâches et utilisation des tokens",
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
   "63b544ca065ab8d5": "Masquer les éléments ignorés",
@@ -24295,5 +24296,89 @@
   "ff51077f0799ab09": "Question de Bot",
   "c004c3f562f4b092": "Saisissez une réponse…",
   "3c1b66a2c683daa3": "Envoyer",
-  "8077d6efcae6cf94": "Chargement des tickets"
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "43e339ae2aca0323": "Utilisation des tokens sur les dernières 24 heures. Ouvrez l’onglet Tokens pour voir la répartition.",
+  "185d528ed0bc588c": "24 h",
+  "f40cc84709a16b01": ["Sur demande ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["De lui-même ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", contexte ", ["tokens"]],
+  "311e5d0b7f459a5f": ["contexte ", ["tokens"]],
+  "a11fa822d8a1c7f4": "compté à la fin du tour",
+  "fc934bd22f76b206": [["tokens"], " jusqu’ici"],
+  "bee99468b8256bd6": "Estimation aux prix catalogue de l’API. Un abonnement est facturé différemment.",
+  "0e01074cc43f8d7d": "Coût estimé",
+  "8a7787e36d302109": "Inconnu",
+  "eda926d112e4fc91": "Types de tokens",
+  "0f80253bfc75844a": "Répartition",
+  "473a3fb834df2705": "Regrouper l’utilisation des tokens",
+  "e5467fb4980cf026": "Par source",
+  "15294ac278cffd4c": "Par élément",
+  "341fb96f3b34be88": [["hour"], " aujourd’hui"],
+  "5f147898039c1cbb": [["hour"], " hier"],
+  "4a18e3d53d2836f1": "Par heure",
+  "9bad67e184936fd6": "Par jour",
+  "e90736fcd3436054": "Toute la période",
+  "0907deddd0c8ba6a": "En cours",
+  "4a26d04eef35d67b": "Ce fournisseur ne signale pas les écritures du cache.",
+  "3e40132babfe79bd": "N/D",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour n’a signalé aucun nombre de tokens."],
+        "other": [["count"], " tours n’ont signalé aucun nombre de tokens."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tour n’a pas de prix pour son modèle et n’est pas compté dans le coût."
+        ],
+        "other": [
+          ["count"],
+          " tours n’ont pas de prix pour leur modèle et ne sont pas comptés dans le coût."
+        ]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tâche déléguée s’est exécutée sur une autre machine. Son utilisation reste là-bas."
+        ],
+        "other": [
+          ["count"],
+          " tâches déléguées se sont exécutées sur d’autres machines. Leur utilisation reste là-bas."
+        ]
+      }
+    ]
+  ],
+  "483cde36f5260aae": [
+    ["tokens"],
+    " tokens proviennent d’autres requêtes du même agent, comme le compactage et les sous-agents. Ils n’ont pas de répartition du cache, donc le coût ne les inclut pas."
+  ],
+  "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
+  "dd47d3df97fd884f": "Impossible de lire l’utilisation des tokens.",
+  "fc54abde6d3c42ba": "Aucune utilisation de tokens sur cette période.",
+  "197fd42be3cfb3d1": "Autres requêtes",
+  "6382e57e6c65d60a": "Principale",
+  "58f90f8d734c4452": "Routines",
+  "59d87b787ed2f50c": "Délégations",
+  "7cf8eee0d8aa5446": "Dernières 24 heures",
+  "1de9032a5496f9c2": "7 derniers jours",
+  "41489e7d485c3042": "30 derniers jours",
+  "54720b2f4c11daea": "Conversation principale",
+  "971989dd105acb00": "Routine supprimée",
+  "a6e9aa910cd9c428": "Tâche déléguée",
+  "9a021cc460a0ed6e": "Tokens"
 }

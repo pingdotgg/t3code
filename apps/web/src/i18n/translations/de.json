@@ -22683,6 +22683,7 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " warten auf dich"],
+  "114fc31f51e825c1": "Agenten, Fragen, To-dos und Token-Nutzung",
   "eea200a1bede92b3": [["count"], " wartend"],
   "417e75621733422e": [["count"], " beantwortet"],
   "63b544ca065ab8d5": "Übersprungene ausblenden",
@@ -24250,5 +24251,83 @@
   "ff51077f0799ab09": "Bot-Frage",
   "c004c3f562f4b092": "Antwort eingeben…",
   "3c1b66a2c683daa3": "Senden",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "43e339ae2aca0323": "Token-Nutzung der letzten 24 Stunden. Öffne den Tab „Tokens“ für die Aufschlüsselung.",
+  "185d528ed0bc588c": "24 Std.",
+  "f40cc84709a16b01": ["Beauftragt ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["Eigenständig ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", Kontext ", ["tokens"]],
+  "311e5d0b7f459a5f": ["Kontext ", ["tokens"]],
+  "a11fa822d8a1c7f4": "wird am Ende der Runde gezählt",
+  "fc934bd22f76b206": ["bisher ", ["tokens"]],
+  "bee99468b8256bd6": "Eine Schätzung zu API-Listenpreisen. Ein Abo wird anders abgerechnet.",
+  "0e01074cc43f8d7d": "Geschätzte Kosten",
+  "8a7787e36d302109": "Unbekannt",
+  "eda926d112e4fc91": "Token-Arten",
+  "0f80253bfc75844a": "Aufschlüsselung",
+  "473a3fb834df2705": "Token-Nutzung gruppieren",
+  "e5467fb4980cf026": "Nach Quelle",
+  "15294ac278cffd4c": "Nach Eintrag",
+  "341fb96f3b34be88": ["heute ", ["hour"]],
+  "5f147898039c1cbb": ["gestern ", ["hour"]],
+  "4a18e3d53d2836f1": "Nach Stunde",
+  "9bad67e184936fd6": "Nach Tag",
+  "e90736fcd3436054": "Gesamter Zeitraum",
+  "0907deddd0c8ba6a": "Läuft",
+  "4a26d04eef35d67b": "Dieser Anbieter meldet keine Cache-Schreibvorgänge.",
+  "3e40132babfe79bd": "k. A.",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keine Token-Zahlen gemeldet."],
+        "other": [["count"], " Runden haben keine Token-Zahlen gemeldet."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keinen Preis für ihr Modell und fehlt in den Kosten."],
+        "other": [["count"], " Runden haben keinen Preis für ihr Modell und fehlen in den Kosten."]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegierte Aufgabe lief auf einem anderen Rechner. Ihre Nutzung bleibt dort."
+        ],
+        "other": [
+          ["count"],
+          " delegierte Aufgaben liefen auf anderen Rechnern. Ihre Nutzung bleibt dort."
+        ]
+      }
+    ]
+  ],
+  "483cde36f5260aae": [
+    ["tokens"],
+    " Tokens stammen aus sonstigen Anfragen desselben Agenten, etwa Komprimierung und Subagenten. Sie haben keine Cache-Aufteilung, daher bleiben sie bei den Kosten unberücksichtigt."
+  ],
+  "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
+  "dd47d3df97fd884f": "Token-Nutzung konnte nicht gelesen werden.",
+  "fc54abde6d3c42ba": "Keine Token-Nutzung in diesem Zeitraum.",
+  "197fd42be3cfb3d1": "Sonstige Anfragen",
+  "6382e57e6c65d60a": "Unterhaltung",
+  "58f90f8d734c4452": "Routinen",
+  "59d87b787ed2f50c": "Delegierte Aufgaben",
+  "7cf8eee0d8aa5446": "Letzte 24 Stunden",
+  "1de9032a5496f9c2": "Letzte 7 Tage",
+  "41489e7d485c3042": "Letzte 30 Tage",
+  "54720b2f4c11daea": "Hauptunterhaltung",
+  "971989dd105acb00": "Gelöschte Routine",
+  "a6e9aa910cd9c428": "Delegierte Aufgabe",
+  "9a021cc460a0ed6e": "Tokens"
 }
