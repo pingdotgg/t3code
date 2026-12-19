@@ -182,6 +182,24 @@ function abandonedProviderTurns(
   });
 }
 
+// Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
+function forkSourceProviderTurns({
+  runs,
+  attempts,
+  providerTurns,
+}: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">) {
+  const rolledBackRunIds = new Set(
+    runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  if (rolledBackRunIds.size === 0) return providerTurns;
+  const rolledBackAttemptIds = new Set(
+    attempts.filter((attempt) => rolledBackRunIds.has(attempt.runId)).map((attempt) => attempt.id),
+  );
+  return providerTurns.filter(
+    (turn) => turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId),
+  );
+}
+
 /**
  * A turn sent before Stop can be stored after a later attempt starts. Each started attempt after
  * the newest one with a stored turn may still store one, so it keeps an ordinal of its own.
@@ -2431,17 +2449,6 @@ export const layer: Layer.Layer<
                 sourceProviderTurn?.nativeTurnRef != null,
               ))
           ) {
-            // Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
-            const rolledBackAttemptIds = new Set(
-              sourceProjection.attempts
-                .filter((attempt) =>
-                  sourceProjection.runs.some(
-                    (candidate) =>
-                      candidate.id === attempt.runId && candidate.status === "rolled_back",
-                  ),
-                )
-                .map((attempt) => attempt.id),
-            );
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
               ["messages"],
@@ -2450,10 +2457,7 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
-                sourceProviderTurns: sourceProjection.providerTurns.filter(
-                  (turn) =>
-                    turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId),
-                ),
+                sourceProviderTurns: forkSourceProviderTurns(sourceProjection),
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
