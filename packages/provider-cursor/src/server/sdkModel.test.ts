@@ -117,7 +117,10 @@ describe("cursorSdkReasoningEffort", () => {
     expect(effort("grok-4.5", [{ id: "effort", value: "low" }])).toBe("low");
     expect(effort("composer-2.5")).toBeUndefined();
     expect(
-      cursorSdkReasoningEffort({ id: "gpt-6", params: [{ id: "reasoning", value: "xhigh" }] }),
+      cursorSdkReasoningEffort({
+        id: "grok-4.7",
+        params: [{ id: "reasoning_effort", value: "xhigh" }],
+      }),
     ).toBe("xhigh");
   });
 });

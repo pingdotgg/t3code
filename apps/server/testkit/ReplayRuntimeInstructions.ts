@@ -243,7 +243,10 @@ export function materializeReplayTranscriptRuntimeInstructions(
             const params = isRecord(options?.model) ? options.model.params : undefined;
             const effortParam = Array.isArray(params)
               ? params.find(
-                  (param) => isRecord(param) && (param.id === "effort" || param.id === "reasoning"),
+                  (param) =>
+                    isRecord(param) &&
+                    typeof param.id === "string" &&
+                    ["effort", "reasoning", "reasoning_effort"].includes(param.id),
                 )
               : undefined;
             const expected = buildRuntimeInstructions({
