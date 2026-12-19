@@ -175,6 +175,7 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
+      dpopWebSocketHeaders: true,
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,

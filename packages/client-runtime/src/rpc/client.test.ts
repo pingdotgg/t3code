@@ -213,6 +213,53 @@ describe("environment RPC", () => {
     }),
   );
 
+  it.effect("keeps live reads during replacement and publishes only the winning stream", () =>
+    Effect.gen(function* () {
+      const { activeSession, supervisor } = yield* makeHarness();
+      const replacementSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+        Option.none(),
+      );
+      const started = yield* Queue.unbounded<string>();
+      const seen = yield* Queue.unbounded<unknown>();
+      const live = yield* Queue.unbounded<string>();
+      const socket = (label: string) =>
+        session({
+          [WS_METHODS.subscribeTerminalMetadata]: () => {
+            Queue.offerUnsafe(started, label);
+            return label === "live"
+              ? Stream.fromQueue(live)
+              : Stream.make(label).pipe(Stream.concat(Stream.never));
+          },
+        } as unknown as WsRpcProtocolClient);
+      yield* SubscriptionRef.set(activeSession, Option.some(socket("live")));
+      const reader = yield* subscribe(
+        WS_METHODS.subscribeTerminalMetadata,
+        {},
+        { preloadInput: Effect.succeed({}) },
+      ).pipe(
+        Stream.runForEach((value) => Queue.offer(seen, value)),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+          ...supervisor,
+          replacementSession,
+        }),
+        Effect.forkChild,
+      );
+      expect(yield* Queue.take(started)).toBe("live");
+      yield* SubscriptionRef.set(replacementSession, Option.some(socket("lost")));
+      expect(yield* Queue.take(started)).toBe("lost");
+      yield* Queue.offer(live, "still live");
+      expect(yield* Queue.take(seen)).toBe("still live");
+      const winner = socket("winner");
+      yield* SubscriptionRef.set(replacementSession, Option.some(winner));
+      expect(yield* Queue.take(started)).toBe("winner");
+      yield* SubscriptionRef.set(activeSession, Option.some(winner));
+      yield* SubscriptionRef.set(replacementSession, Option.none());
+      expect(yield* Queue.take(seen)).toBe("winner");
+      expect(yield* Queue.size(started)).toBe(0);
+      yield* Fiber.interrupt(reader);
+    }),
+  );
+
   it.effect("keeps durable subscriptions alive when a failed opening route closes its client", () =>
     Effect.gen(function* () {
       const subscriptions: string[] = [];

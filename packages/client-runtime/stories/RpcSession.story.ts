@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
 
+import { toServerClock } from "../src/clock.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Rpc } = Story;
@@ -735,6 +736,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.serveConfig(wrongEnvHost, ({ config }) =>
           Rpc.snapshot({
             ...config,
+            serverTime: "2040-01-01T00:00:00.000Z",
             environment: {
               ...config.environment,
               environmentId: EnvironmentId.make("wrong-env-id"),
@@ -743,6 +745,9 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         ),
         Rpc.openDirect(wrongEnvHost, { awaitReady: false }),
         Rpc.expectDirectReadyFailure(wrongEnvHost, { tag: "ConnectionBlockedError" }),
+        Story.do("ignore the other host's clock", () => {
+          expect(toServerClock(wrongEnvHost.environmentId, 0)).toBe(0);
+        }),
         Rpc.closeDirect(wrongEnvHost),
 
         Rpc.serveConfig(malformedHost, () => ({ version: 1, type: "snapshot", config: "bad" })),
@@ -896,6 +901,48 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (c) => c.environment.label === "Recovered After Auth Error",
           (c) => expect(c.environmentThemes).toEqual(firstThemes),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "checks the live host before reusing config on a replacement with upgrade headers",
+    () => {
+      const host = Story.Host.define("rpc-upgrade-digest", {
+        label: "Laptop",
+        httpBaseUrl: "https://laptop.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "rpc-upgrade-digest",
+        hosts: [host],
+        connection: { dpopWebSocketHeaders: true },
+      })(
+        Story.Client.pair(host),
+        Story.Client.awaitConnected(host),
+        Story.Connection.seedServerConfigCache(host),
+        Story.Host.setProbeBehavior(host, { mode: "silent" }),
+        Rpc.serveConfig(host, ({ config, input }) =>
+          input.knownConfigDigest === undefined
+            ? Rpc.snapshot({ ...config, serverTime: T1 })
+            : { version: 1, type: "snapshotUnchanged", serverTime: T0 },
+        ),
+        Story.Network.wakeup("application-active-long"),
+        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Rpc.expectSession(
+          host,
+          "uses the full reply from the older server",
+          ({ initialConfig }) => {
+            expect(initialConfig.serverTime).toBe(T1);
+          },
+        ),
+        Rpc.expectSocket(host, "retries config without the digest on the same socket", (socket) => {
+          expect(socket.headers?.dpop).toBeTruthy();
+          const requests = socket.sentRequests(WS_METHODS.subscribeServerConfig);
+          expect(requests).toHaveLength(2);
+          expect(requests[0]?.payload).toHaveProperty("knownConfigDigest");
+          expect(requests[1]?.payload).not.toHaveProperty("knownConfigDigest");
+        }),
       );
     },
   );

@@ -42,7 +42,10 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   together.
 - **Connect sessions never renew on the host.** They last an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
-  about them. A device that wants a route independent of the relay pairs directly instead: over its
+  about them. A transport failure without an HTTP response does not invalidate the cached token.
+  The tunnel can move before the token expires, so check with the relay after a failed dial.
+  Limit those checks across wakes and keep the token when the address has not changed.
+  A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client

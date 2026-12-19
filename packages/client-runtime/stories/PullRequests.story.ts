@@ -4,6 +4,7 @@ import {
   ProjectId,
   PullRequestOperationError,
   type PullRequestRef,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -1862,12 +1863,19 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           Story.settle(8),
           PullRequests.expectHostStats(origin, { pendingLinkedReads: 0 }),
 
-          // Reconnect resets session dedup so revision 1 refreshes both queries again.
-          Story.Client.reconnect(origin, { minGeneration: 2 }),
+          // Replacing a silent socket without leaving "connected" must refresh each query once.
+          Story.Host.setProbeBehavior(origin, { mode: "silent" }),
+          Story.Network.wakeup("application-active-long"),
+          Story.Client.awaitConnected(origin, { minGeneration: 2 }),
           PullRequests.awaitStreamSubscription(origin, "linkedThread", 2),
           PullRequests.takeLinkedThreadReads(origin, "both"),
           PullRequests.expectHostStats(origin, { linkedThreadSubscriptions: 2 }),
+          Story.Rpc.expectSocket(origin, "one read per mounted query", (socket) => {
+            expect(socket.sentRequests(WS_METHODS.issuesLinkedThreads)).toHaveLength(1);
+            expect(socket.sentRequests(WS_METHODS.pullRequestsLinkedThreads)).toHaveLength(1);
+          }),
 
+          // The new session can reuse revision 1.
           PullRequests.pushStream(origin, "linkedThread", 1),
           PullRequests.takeLinkedThreadReads(origin, "both"),
           Story.settle(4),

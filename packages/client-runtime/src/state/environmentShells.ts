@@ -933,7 +933,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
-    prepared.target._tag !== "RelayConnectionTarget" &&
+    (prepared.target._tag !== "RelayConnectionTarget" || prepared.socketHeaders !== undefined) &&
     descriptorShellIdentity(prepared.descriptor) !== null;
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
@@ -1015,6 +1015,38 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
     }),
   );
+
+  const shellOptions = (identity: ShellOriginIdentity | null) => {
+    const { omitIdleSubagents, omitOlderSettled } = identity ?? {
+      omitIdleSubagents: false,
+      omitOlderSettled: false,
+    };
+    return {
+      ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
+      ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+      compactShell: true as const,
+      compactIds: true as const,
+      acceptShellDeltas: true as const,
+    };
+  };
+  const preloadInput = Effect.gen(function* () {
+    const active = yield* Ref.get(activeSubscription);
+    if (!active?.identity) return;
+    const current = yield* SubscriptionRef.get(state);
+    const resumable =
+      Option.isSome(current.snapshot) &&
+      canResumeFrom(yield* Ref.get(origin), active.identity, yield* Clock.currentTimeMillis);
+    return {
+      ...shellOptions(active.identity),
+      ...(resumable && Option.isSome(current.snapshot)
+        ? {
+            afterSequence: current.snapshot.value.snapshotSequence,
+            httpSnapshotFallback: true as const,
+          }
+        : {}),
+      requestCompletionMarker: true as const,
+    };
+  });
 
   const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
 
@@ -1143,10 +1175,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }
           }
         }
-        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
-          omitIdleSubagents: false,
-          omitOlderSettled: false,
-        };
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
         let loaded =
@@ -1180,13 +1208,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             return nextAttemptId;
           }),
         );
-        const omission = {
-          ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
-          ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
-          compactShell: true as const,
-          compactIds: true as const,
-          acceptShellDeltas: true as const,
-        };
+        const omission = shellOptions(identity);
         if (attemptId === null) {
           return { ...omission, requestCompletionMarker: true as const };
         }
@@ -1282,6 +1304,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         retryExpectedFailureAfter: "250 millis",
         resubscribe: resubscriptions,
         includeOpeningSession: true,
+        preloadInput,
       },
     ).pipe(
       Stream.runForEachArray((entries) =>

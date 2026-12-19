@@ -71,18 +71,8 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
 // the host answers while the socket stays silent, the socket is dead.
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
-// A socket that died while the app was suspended gives no close event, and
-// waiting for its probe to time out costs seconds. A resume whose probe
-// is still unanswered this long connects a replacement beside the socket, and
-// whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
-const RESUME_REPLACEMENT_AFTER = "150 millis";
-// Pooled HTTP connections usually died with the socket, and a request on one
-// stalls until it times out. Before a replacement connects, host checks start
-// this far apart, each taking one such connection. The first answer drops the
-// stalled ones, so the connect's own requests open fresh connections.
-const RESUME_HOST_CHECK_EVERY = Duration.millis(300);
-const RESUME_HOST_CHECKS = 3;
-const RESUME_HOST_CHECK_LIMIT = "1 second";
+// A brief app switch rarely loses the socket. Give its probe a head start.
+const SHORT_RESUME_REPLACEMENT_AFTER = "150 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
@@ -346,6 +336,10 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
     readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** A replacement can read ahead while the active session still owns all projections. */
+    readonly replacementSession?: SubscriptionRef.SubscriptionRef<
+      Option.Option<RpcSession.RpcSession>
+    >;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -403,6 +397,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
   const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
+  const replacementSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
@@ -889,6 +886,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
+  // Wakes can reset the backoff while the previous dial is still silent.
+  let retryingSetup = false;
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -910,6 +909,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ...(plan.prioritizedRouteId === undefined
           ? {}
           : { prioritizedRouteId: plan.prioritizedRouteId }),
+        retry: retryingSetup,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );
@@ -1037,25 +1037,46 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
-    yield* Effect.raceAll(
-      Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
-        Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
-          Effect.andThen(driver.checkHost(lease.prepared)),
-          Effect.filterOrFail((check) => check !== "silent"),
-        ),
-      ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    onSocketOpen: Effect.Effect<void>,
+  ) {
+    const latest = yield* Ref.get(currentEntry);
+    const routes = connectionRoutes(latest);
+    const activeId = connectionRouteId(lease.prepared.target);
+    const active = routes.find((route) => connectionRouteId(route.target) === activeId);
+    // Only this dial prefers the last working route. The normal better-route
+    // check still moves the session back to the LAN when it becomes reachable.
+    const preferred =
+      active && active !== routes[0]
+        ? entryWithRoutes(latest, [active, ...routes.filter((route) => route !== active)])
+        : latest;
     const scope = yield* Scope.make();
     const cooledDownRouteIds = yield* activeCooldownIds;
-    // Progress is not published, so the live session stays the one on screen.
+    // Only read-ahead subscriptions see this socket until it wins the probe.
     const dial = driver.connect(
-      yield* Ref.get(currentEntry),
-      (progress) =>
-        progress.stage === "synchronizing"
-          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-          : Effect.void,
-      cooledDownRouteIds === undefined ? undefined : { cooledDownRouteIds },
+      preferred,
+      Effect.fnUntraced(function* (progress) {
+        if (progress.stage !== "synchronizing")
+          return yield* setLease(replacementSession, Option.none());
+        yield* Ref.update(replacementSynchronizedRoutes, (count) => count + 1);
+        const candidate = progress.session;
+        if (!candidate) return;
+        yield* Scope.addFinalizer(
+          scope,
+          SubscriptionRef.updateSome(replacementSession, (current) =>
+            Option.getOrUndefined(current) === candidate
+              ? Option.some(Option.none())
+              : Option.none(),
+          ),
+        );
+        yield* setLease(replacementSession, Option.some(candidate));
+      }),
+      {
+        ...(cooledDownRouteIds === undefined ? {} : { cooledDownRouteIds }),
+        replacing: lease.prepared,
+        onSocketOpen,
+      },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
@@ -1097,6 +1118,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
+    const startedAt = yield* Clock.currentTimeMillis;
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
@@ -1128,7 +1150,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           break;
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
-          if (next.reason === "application-active-long") {
+          if (
+            next.reason === "application-active-long" &&
+            (yield* Clock.currentTimeMillis) - startedAt >= 10_000
+          ) {
             return true;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
@@ -1360,10 +1385,31 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
+      // Frames queued during suspension can drain after the silence check starts.
+      // Only traffic after the new handshake can veto the replacement.
+      let framesAtOpen: number | undefined;
+      const receivedAfterOpen = lease.session.inboundFrames.pipe(
+        Effect.map((frames) => framesAtOpen !== undefined && frames > framesAtOpen),
+      );
+      const startReplacement = Effect.gen(function* () {
+        yield* Ref.set(replacementSynchronizedRoutes, 0);
+        framesAtOpen = undefined;
+        const onOpen = lease.session.inboundFrames.pipe(
+          Effect.map((frames) => {
+            framesAtOpen = frames;
+          }),
+        );
+        replacement = yield* connectReplacement(lease, onOpen).pipe(Effect.forkIn(supervisorScope));
+      });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
-        if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isResume(signal)) return;
-        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        if (replacement !== undefined || signal._tag !== "Wakeup") return;
+        if (signal.reason === "network-changed" || isLongResume(signal)) {
+          if (replacementDue) yield* Fiber.interrupt(replacementDue);
+          replacementDue = undefined;
+          yield* startReplacement;
+        } else if (signal.reason === "application-active-probe" && !replacementDue) {
+          replacementDue = yield* Effect.forkChild(Effect.sleep(SHORT_RESUME_REPLACEMENT_AFTER));
+        }
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>
@@ -1402,11 +1448,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
-          yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          yield* startReplacement;
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
+          if (yield* receivedAfterOpen) {
+            yield* cancelLosingReplacement;
+            continue;
+          }
           yield* stopSilentSocketCheck;
           replacementReady = true;
           return true;
@@ -1417,8 +1466,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Fiber.interrupt(replacementDue);
             replacementDue = undefined;
           }
-          yield* cancelLosingReplacement;
-          // A frame shows the socket still works, so its probe gets the usual resume time.
+          if (replacement && (yield* receivedAfterOpen)) yield* cancelLosingReplacement;
+          // Give a slow probe the usual resume time while the dial continues.
           if (longResume) {
             const aliveDeadline =
               longResumeStartedAt + Duration.toNanosUnsafe(QUICK_CONNECTION_PROBE_TIMEOUT);
@@ -1504,6 +1553,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const pending = replacement;
     const seamless = replacementReady;
     if (pending !== undefined) {
+      retryingSetup = true;
       yield* Effect.addFinalizer(() => closeReplacement(pending));
       replacement = undefined;
       replacementReady = false;
@@ -1653,6 +1703,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
     yield* setLease(openingSession, Option.none());
+    yield* setLease(replacementSession, Option.none());
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
     }
@@ -1673,7 +1724,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (options?.rememberConnectedRoute !== undefined) {
       yield* options.rememberConnectedRoute(activeRouteId).pipe(Effect.forkIn(supervisorScope));
     }
-    if (usedStartupHint) {
+    if (usedStartupHint || adopting !== undefined) {
       yield* requestBetterRouteCheck(connectedLease);
     }
 
@@ -1830,6 +1881,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             : close.pipe(Effect.forkDetach({ uninterruptible: true }), Effect.asVoid);
         },
       );
+      retryingSetup = !outcome.established;
       replacing = false;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
       if (outcome.established) {
@@ -2077,6 +2129,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     state,
     session,
     openingSession,
+    replacementSession,
     prepared,
     connect,
     disconnect,

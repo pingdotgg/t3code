@@ -21,6 +21,9 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -311,6 +314,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
   readonly includeOpeningSession?: boolean;
+  /** Read-only prediction. The active subscription still builds and validates its own input. */
+  readonly preloadInput?: Effect.Effect<EnvironmentRpcInput<TTag> | undefined>;
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -331,6 +336,76 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
+      type Input = EnvironmentRpcInput<TTag>;
+      type Source = Stream.Stream<
+        EnvironmentRpcStreamValue<TTag>,
+        EnvironmentRpcStreamFailure<TTag>
+      >;
+      const methodFor = (session: RpcSession) =>
+        (tag === WS_METHODS.subscribeServerConfig
+          ? session.subscribeServerConfig
+          : session.client[tag]) as (input: Input) => Source;
+      let pending:
+        | { session: RpcSession; scope: Scope.Closeable; input: Input; stream: Source }
+        | undefined;
+      const preload = options?.preloadInput;
+      if (preload) {
+        const scope = yield* Scope.Scope;
+        const refs = [
+          supervisor.replacementSession,
+          options.includeOpeningSession ? undefined : supervisor.openingSession,
+        ].filter((ref) => ref !== undefined);
+        if (refs.length > 0) {
+          yield* Stream.mergeAll(refs.map(SubscriptionRef.changes), {
+            concurrency: "unbounded",
+          }).pipe(
+            Stream.runForEach(
+              Effect.fnUntraced(function* () {
+                const opening = yield* Effect.forEach(refs, (ref) => SubscriptionRef.get(ref));
+                const candidate = opening.find(Option.isSome)?.value;
+                const active = Option.getOrUndefined(
+                  yield* SubscriptionRef.get(supervisor.session),
+                );
+                if (
+                  pending &&
+                  pending.session !== candidate &&
+                  (candidate || pending.session !== active)
+                ) {
+                  const stale = pending;
+                  pending = undefined;
+                  yield* Scope.close(stale.scope, Exit.void);
+                }
+                if (!candidate || candidate === active || candidate === pending?.session) return;
+                const input = yield* preload;
+                if (
+                  input === undefined ||
+                  Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session)) ===
+                    candidate
+                )
+                  return;
+                const child = yield* Scope.fork(scope);
+                const queue = yield* Stream.toQueue(methodFor(candidate)(input), {
+                  capacity: 16,
+                }).pipe(Scope.provide(child));
+                // Activation can race queue setup. Check and publish without
+                // yielding so the active reader either owns its source or adopts this one.
+                if (
+                  Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.session)) === candidate
+                ) {
+                  return yield* Scope.close(child, Exit.void);
+                }
+                pending = {
+                  session: candidate,
+                  input,
+                  scope: child,
+                  stream: Stream.fromQueue(queue),
+                };
+              }),
+            ),
+            Effect.forkScoped,
+          );
+        }
+      }
       const openingSession =
         options?.includeOpeningSession === true ? supervisor.openingSession : undefined;
       const readSession = () =>
@@ -360,16 +435,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
           Option.match({
             onNone: () => Stream.empty,
             onSome: (session) => {
-              const method = (
-                tag === WS_METHODS.subscribeServerConfig
-                  ? session.subscribeServerConfig
-                  : session.client[tag]
-              ) as (
-                input: EnvironmentRpcInput<TTag>,
-              ) => Stream.Stream<
-                EnvironmentRpcStreamValue<TTag>,
-                EnvironmentRpcStreamFailure<TTag>
-              >;
+              const method = methodFor(session);
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
               let streamFailureRetries = 0;
@@ -383,11 +449,18 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         method: tag,
                         input,
                       });
-                      const stream = mapStream(
-                        session,
-                        input,
-                        Stream.suspend(() => method(input)),
-                      ).pipe(
+                      let source = Stream.suspend(() => method(input));
+                      // A losing socket cannot change the cursor. If the old session
+                      // advanced it during the race, subscribe from the new cursor.
+                      if (pending?.session === session) {
+                        const held = pending;
+                        pending = undefined;
+                        const close = Scope.close(held.scope, Exit.void);
+                        if (Equal.equals(input, held.input))
+                          source = held.stream.pipe(Stream.ensuring(close));
+                        else yield* close;
+                      }
+                      const stream = mapStream(session, input, source).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {
                             expectedFailureRetries = 0;

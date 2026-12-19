@@ -65,6 +65,7 @@ import {
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { recordServerClock } from "../clock.ts";
 import * as Persistence from "../platform/persistence.ts";
 
@@ -344,6 +345,7 @@ export class RpcSessionFactory extends Context.Service<
   {
     readonly connect: (
       connection: PreparedConnection,
+      onOpen?: Effect.Effect<void>,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
@@ -434,6 +436,9 @@ function mapSessionRpcError(
         via,
       });
     case "RpcClientError":
+      if (error.reason._tag === "SocketOpenError" && error.reason.kind === "Timeout") {
+        return new ConnectionTransientErrorClass({ ...socketFailure(), reason: "timeout" });
+      }
       return isSocketErrorReason(error.reason)
         ? socketFailure()
         : new ConnectionTransientErrorClass({
@@ -516,7 +521,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return rest;
   };
 
-  const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
+  const connect = Effect.fnUntraced(function* (
+    connection: PreparedConnection,
+    onOpen = Effect.void,
+  ) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const cachedConfigFiber = Option.isSome(cacheStore)
@@ -564,7 +572,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
-      onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
+      onConnect: onOpen.pipe(Effect.andThen(Deferred.succeed(connected, undefined)), Effect.asVoid),
       onDisconnect: Effect.suspend(() => {
         byteWindowedRequests.clear();
         ackedChunksByRequest.clear();
@@ -754,7 +762,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             ).pipe(
               Stream.map((wireEvent): ServerConfigStreamEvent | null => {
                 if (wireEvent.type === "snapshotUnchanged") {
-                  if (unchangedBaseline === undefined) {
+                  // An upgrade without discovery needs the live host's ID. Older servers
+                  // omit it from this reply, so request the full config on the same socket.
+                  if (
+                    unchangedBaseline === undefined ||
+                    (connection.socketHeaders &&
+                      wireEvent.environmentId !== connection.environmentId)
+                  ) {
                     if (canFallbackToFull) {
                       needsFullFallback = true;
                       return null;
@@ -889,6 +903,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.gen(function* () {
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (event.type === "snapshot") {
+            const descriptor = event.config.environment;
+            if (descriptor.environmentId !== connection.environmentId) {
+              return yield* environmentMismatchError({
+                expected: connection.environmentId,
+                actual: descriptor.environmentId,
+              });
+            }
+            if (connection.socketHeaders && connection.httpAuthorization?._tag === "Dpop") {
+              const incompatible = orchestrationProtocolCompatibilityError(descriptor);
+              if (incompatible) return yield* incompatible;
+            }
+          }
           if (isInitialConfig) {
             effectiveAckWindow = resolveAckWindow(
               event.config.environment.capabilities.wsAckWindow,
@@ -1012,17 +1039,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.mapError(mapRpcError),
         Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
       ),
-    ).pipe(
-      Effect.filterOrElse(
-        (config) => config.environment.environmentId === connection.environmentId,
-        (config) =>
-          environmentMismatchError({
-            expected: connection.environmentId,
-            actual: config.environment.environmentId,
-          }),
-      ),
-      Effect.withSpan("environment.initialSync"),
-    );
+    ).pipe(Effect.withSpan("environment.initialSync"));
     const serverConfigEvents = Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(serverConfigUpdates);

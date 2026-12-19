@@ -16,17 +16,16 @@ interface RoutingBenchmarkMetric {
 }
 
 const ROUTING_CEILINGS = {
-  "failover-lan-to-tailnet-ms": 4_000,
-  // Tailnet intentionally uses CONNECTION_PROBE_TIMEOUT (15s) on blackhole to tolerate DERP spikes;
-  // this ceiling guards that failover adds <= 1s of overhead on top of that 15s probe.
-  "failover-tailnet-to-relay-ms": 16_000,
+  // A dead route gets one head start while the other checks run in parallel.
+  "failover-lan-to-tailnet-ms": 1_200,
+  "failover-tailnet-to-relay-ms": 1_200,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,
   "silent-lan-tailnet-http-probes-in-30m": 10,
   "relay-refused-dead-direct-attempt-ms": 6_000,
   "relay-refused-dead-direct-http-probes": 4,
-  "mobile-long-resume-dead-socket-ms": 1_500,
+  "mobile-long-resume-dead-socket-ms": 400,
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
