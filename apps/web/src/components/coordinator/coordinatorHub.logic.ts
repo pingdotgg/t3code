@@ -1191,3 +1191,115 @@ export function groupWorkerCardsByColumn(cards: ReadonlyArray<CoordinatorWorkerC
   }
   return { needs_attention, running, completed, failed };
 }
+
+function normalizeWorktreePath(worktreePath: string | null | undefined): string | null {
+  const trimmed = worktreePath?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Picks which thread owns the terminal session for a shell code block click in Coordinator Hub:
+ * - Cross-environment workers always stay on their own environment/thread (never cross-fire).
+ * - Same-environment workers with a distinct worktree stay on their own thread/cwd.
+ * - Same-environment workers sharing the Coordinator checkout reuse the Coordinator project terminal.
+ */
+export function resolveCoordinatorShellTarget(input: {
+  readonly sourceRef: ScopedThreadRef;
+  readonly coordinatorRef: ScopedThreadRef | null;
+  readonly sourceWorktreePath: string | null | undefined;
+  readonly coordinatorWorktreePath: string | null | undefined;
+}): ScopedThreadRef {
+  const { sourceRef, coordinatorRef } = input;
+  if (coordinatorRef === null) return sourceRef;
+  if (sourceRef.environmentId !== coordinatorRef.environmentId) return sourceRef;
+  if (sourceRef.threadId === coordinatorRef.threadId) return coordinatorRef;
+  const sourceWorktree = normalizeWorktreePath(input.sourceWorktreePath);
+  const coordinatorWorktree = normalizeWorktreePath(input.coordinatorWorktreePath);
+  return sourceWorktree !== coordinatorWorktree ? sourceRef : coordinatorRef;
+}
+
+export type CoordinatorTerminalDrawerStatus =
+  | "no_target"
+  | "offline"
+  | "no_workspace"
+  | "no_permission"
+  | "read_only"
+  | "ready";
+
+export type CoordinatorTerminalRunStatus =
+  | "no_target"
+  | "offline"
+  | "no_workspace"
+  | "no_permission"
+  | "ready";
+
+export interface CoordinatorTerminalCapability {
+  readonly drawerStatus: CoordinatorTerminalDrawerStatus;
+  readonly runStatus: CoordinatorTerminalRunStatus;
+  readonly canOpenDrawer: boolean;
+  readonly canRunCommand: boolean;
+}
+
+export function resolveCoordinatorTerminalCapability(input: {
+  readonly hasTarget: boolean;
+  readonly connected: boolean;
+  readonly hasWorkspace: boolean;
+  readonly canReadTerminal: boolean;
+  readonly canOperateTerminal: boolean;
+}): CoordinatorTerminalCapability {
+  if (!input.hasTarget) {
+    return {
+      drawerStatus: "no_target",
+      runStatus: "no_target",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    };
+  }
+  if (!input.connected) {
+    return {
+      drawerStatus: "offline",
+      runStatus: "offline",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    };
+  }
+  if (!input.hasWorkspace) {
+    return {
+      drawerStatus: "no_workspace",
+      runStatus: "no_workspace",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    };
+  }
+  if (input.canOperateTerminal) {
+    return {
+      drawerStatus: "ready",
+      runStatus: "ready",
+      canOpenDrawer: true,
+      canRunCommand: true,
+    };
+  }
+  if (input.canReadTerminal) {
+    return {
+      drawerStatus: "read_only",
+      runStatus: "no_permission",
+      canOpenDrawer: true,
+      canRunCommand: false,
+    };
+  }
+  return {
+    drawerStatus: "no_permission",
+    runStatus: "no_permission",
+    canOpenDrawer: false,
+    canRunCommand: false,
+  };
+}
+
+export function coordinatorTerminalWorktreeLabel(
+  worktreePath: string | null | undefined,
+): string | null {
+  const normalized = normalizeWorktreePath(worktreePath);
+  if (normalized === null) return null;
+  const segments = normalized.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  return segments.at(-1) ?? normalized;
+}

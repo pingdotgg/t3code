@@ -245,6 +245,7 @@ export interface FakeThread {
   readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
+  readonly worktreePath?: string | null;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -300,7 +301,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
@@ -404,6 +405,7 @@ let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
+let currentScopes: ReadonlyArray<string> = AuthStandardClientScopes;
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
 let pendingDispatches: Array<{
   readonly command: OrchestrationV2Command;
@@ -613,6 +615,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    readonly scopes?: ReadonlyArray<string>;
   },
 ): Disposable {
   threads = fixtures;
@@ -627,6 +630,7 @@ export function installFakeEnvironment(
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
+  currentScopes = options?.scopes ?? AuthStandardClientScopes;
   projects = [
     project,
     ...(options?.extraProjects ?? []).map((extra) => ({
@@ -645,7 +649,7 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        scopes: currentScopes,
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
@@ -662,6 +666,7 @@ export function installFakeEnvironment(
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;
+      currentScopes = AuthStandardClientScopes;
       projects = [project];
       holdCommand = () => false;
       pendingDispatches = [];
@@ -689,6 +694,17 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
+}
+
+/** Overrides the fake environment's auth scopes until disposed. */
+export function overrideFakeEnvironmentScopes(scopes: ReadonlyArray<string>): Disposable {
+  const previous = currentScopes;
+  currentScopes = scopes;
+  return {
+    [Symbol.dispose]: () => {
+      currentScopes = previous;
+    },
+  };
 }
 
 /** Answers one RPC method with `handler` until disposed. */

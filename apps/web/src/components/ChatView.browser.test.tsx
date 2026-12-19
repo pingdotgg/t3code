@@ -6,12 +6,18 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  AuthStandardClientScopes,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
+  type TerminalOpenInput,
+  type TerminalWriteInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -26,7 +32,10 @@ import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
+import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -37,6 +46,7 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  overrideFakeEnvironmentScopes,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -1193,6 +1203,484 @@ it("opens and dismisses host files in the Coordinator Hub without leaving the bo
     revealLine: 7,
   });
   await expect.element(page.getByTestId("project-coordinator-hub")).toBeInTheDocument();
+});
+
+it("runs Coordinator shell code blocks in the embedded terminal drawer and toggles via button and shortcut", async () => {
+  const history = threadWithHistory("coord-terminal", 1);
+  const coordinator = {
+    ...history,
+    title: "[Coordinator] render",
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? {
+            ...item,
+            text: "Start dev server:\n\n```powershell\npnpm --dir apps/planner-web dev\n```",
+          }
+        : item,
+    ),
+  };
+  const openCalls: TerminalOpenInput[] = [];
+  const writeCalls: TerminalWriteInput[] = [];
+  useTerminalUiStateStore.setState({
+    terminalUiStateByThreadKey: {},
+    serverObservationsByThreadKey: {},
+    suppressedTerminalIdsByThreadKey: {},
+  });
+  useCoordinatorHubStore.setState({
+    coordinatorByProjectKey: {
+      [`${ENVIRONMENT_ID}:/workspace/render`]: {
+        environmentId: ENVIRONMENT_ID,
+        threadId: coordinator.id,
+      },
+    },
+    boardOpenByProjectKey: { [`${ENVIRONMENT_ID}:/workspace/render`]: true },
+  });
+  using _open = answerRpc(WS_METHODS.terminalOpen, (input: TerminalOpenInput) => {
+    openCalls.push(input);
+    return Effect.succeed({
+      threadId: input.threadId,
+      terminalId: input.terminalId,
+      cwd: input.cwd,
+      worktreePath: input.worktreePath ?? null,
+      status: "running",
+      pid: 4242,
+      history: "",
+      exitCode: null,
+      exitSignal: null,
+      label: "Terminal 1",
+      updatedAt: "2026-03-17T19:12:28.000Z",
+    });
+  });
+  using _write = answerRpc(WS_METHODS.terminalWrite, (input: TerminalWriteInput) => {
+    writeCalls.push(input);
+    return Effect.void;
+  });
+  using _environment = installFakeEnvironment([coordinator]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+
+  const runButton = page.getByRole("button", { name: "Run in terminal" }).first();
+  await expect.element(runButton).toBeVisible();
+  await userEvent.click(runButton);
+
+  await vi.waitFor(() => {
+    expect(openCalls).toHaveLength(1);
+    expect(writeCalls).toHaveLength(1);
+  });
+  expect(openCalls[0]).toMatchObject({
+    threadId: coordinator.id,
+    cwd: "/workspace/render",
+  });
+  expect(writeCalls[0]).toMatchObject({
+    threadId: coordinator.id,
+    data: "pnpm --dir apps/planner-web dev\r",
+  });
+
+  const coordKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, coordinator.id));
+  await expect
+    .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(
+    useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+  ).toBe(true);
+
+  // Header button closes, Ctrl+J reopens and closes again.
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(false);
+  });
+
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(true);
+  });
+
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(false);
+  });
+});
+
+it("routes worktree worker shell code blocks to the worker terminal and switches back to Coordinator", async () => {
+  const coordHistory = threadWithHistory("coord-wt-host", 1);
+  const coordinator = {
+    ...coordHistory,
+    title: "[Coordinator] render",
+  };
+  const workerHistory = threadWithHistory("worker-wt-child", 1);
+  const worker = {
+    ...workerHistory,
+    title: "Fix terminal drawer",
+    worktreePath: "/workspace/render/.worktrees/fix-17",
+    providerSubagentOf: coordinator.id,
+    items: workerHistory.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: "Verify tests:\n\n```bash\nvp test run\n```" }
+        : item,
+    ),
+  };
+  const openCalls: TerminalOpenInput[] = [];
+  const writeCalls: TerminalWriteInput[] = [];
+  useTerminalUiStateStore.setState({
+    terminalUiStateByThreadKey: {},
+    serverObservationsByThreadKey: {},
+    suppressedTerminalIdsByThreadKey: {},
+  });
+  useCoordinatorHubStore.setState({
+    coordinatorByProjectKey: {
+      [`${ENVIRONMENT_ID}:/workspace/render`]: {
+        environmentId: ENVIRONMENT_ID,
+        threadId: coordinator.id,
+      },
+    },
+    boardOpenByProjectKey: { [`${ENVIRONMENT_ID}:/workspace/render`]: true },
+  });
+  using _open = answerRpc(WS_METHODS.terminalOpen, (input: TerminalOpenInput) => {
+    openCalls.push(input);
+    return Effect.succeed({
+      threadId: input.threadId,
+      terminalId: input.terminalId,
+      cwd: input.cwd,
+      worktreePath: input.worktreePath ?? null,
+      status: "running",
+      pid: 4243,
+      history: "",
+      exitCode: null,
+      exitSignal: null,
+      label: "Terminal 1",
+      updatedAt: "2026-03-17T19:12:28.000Z",
+    });
+  });
+  using _write = answerRpc(WS_METHODS.terminalWrite, (input: TerminalWriteInput) => {
+    writeCalls.push(input);
+    return Effect.void;
+  });
+  using _environment = installFakeEnvironment([coordinator, worker]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const route = `/coordinator/${projectKey}?pane=thread&workerEnv=${encodeURIComponent(ENVIRONMENT_ID)}&workerId=${encodeURIComponent(worker.id)}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const workerPane = page.getByTestId("side-thread-pane");
+  await expect.element(workerPane).toBeVisible();
+  const workerRunButton = workerPane.getByRole("button", { name: "Run in terminal" });
+  await expect.element(workerRunButton).toBeVisible();
+  await userEvent.click(workerRunButton);
+
+  await vi.waitFor(() => {
+    expect(openCalls).toHaveLength(1);
+    expect(writeCalls).toHaveLength(1);
+  });
+  expect(openCalls[0]).toMatchObject({
+    threadId: worker.id,
+    cwd: "/workspace/render/.worktrees/fix-17",
+    worktreePath: "/workspace/render/.worktrees/fix-17",
+  });
+  expect(writeCalls[0]).toMatchObject({
+    threadId: worker.id,
+    data: "vp test run\r",
+  });
+
+  const contextBar = page.getByTestId("coordinator-terminal-context-bar");
+  await expect.element(contextBar).toBeVisible();
+  await expect.element(contextBar.getByText("Fix terminal drawer")).toBeVisible();
+  await expect.element(contextBar.getByText("fix-17")).toBeVisible();
+
+  const coordKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, coordinator.id));
+  const workerKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, worker.id));
+
+  // P1-1 regression: closing the worker terminal on the worker pane and returning to Desks
+  // must release the stale worker pin so toggling opens Coordinator's terminal instead.
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "Back to Desks" }));
+  await expect.element(workerPane).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(true);
+  });
+  expect(
+    useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+  ).toBe(false);
+  await expect.element(contextBar).not.toBeInTheDocument();
+
+  // Close Coordinator terminal, re-open worker terminal, then verify switching back to Coordinator
+  // works when available and preserves the worker pin when Coordinator terminal is unavailable (P2-1).
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(false);
+  });
+
+  await router.navigate({
+    to: "/coordinator/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+    search: { pane: "thread", workerEnv: ENVIRONMENT_ID, workerId: worker.id },
+  });
+  await expect.element(workerPane).toBeVisible();
+  await userEvent.click(workerPane.getByRole("button", { name: "Run in terminal" }));
+  await expect.element(contextBar).toBeVisible();
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+    ).toBe(true);
+  });
+
+  const noTerminalScopes = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthTerminalReadScope && scope !== AuthTerminalOperateScope,
+  );
+  try {
+    {
+      using _restricted = overrideFakeEnvironmentScopes(noTerminalScopes);
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(false);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await userEvent.click(page.getByRole("button", { name: "Coordinator terminal" }));
+      await expect.element(page.getByText("Terminal access required")).toBeVisible();
+      await expect.element(contextBar).toBeVisible();
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+      ).toBe(true);
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+      ).toBe(false);
+    }
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await vi.waitFor(() => {
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Coordinator terminal" }));
+    await expect.element(contextBar).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+      ).toBe(true);
+    });
+  } finally {
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await vi.waitFor(() => {
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
+    });
+  }
+});
+
+it("shows explicit permission feedback in Coordinator Hub when terminal scopes are missing", async () => {
+  const history = threadWithHistory("coord-perm", 1);
+  const coordinator = {
+    ...history,
+    title: "[Coordinator] render",
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: "Check status:\n\n```bash\necho blocked\n```" }
+        : item,
+    ),
+  };
+  const openCalls: TerminalOpenInput[] = [];
+  const writeCalls: TerminalWriteInput[] = [];
+  useTerminalUiStateStore.setState({
+    terminalUiStateByThreadKey: {},
+    serverObservationsByThreadKey: {},
+    suppressedTerminalIdsByThreadKey: {},
+  });
+  useCoordinatorHubStore.setState({
+    coordinatorByProjectKey: {
+      [`${ENVIRONMENT_ID}:/workspace/render`]: {
+        environmentId: ENVIRONMENT_ID,
+        threadId: coordinator.id,
+      },
+    },
+    boardOpenByProjectKey: { [`${ENVIRONMENT_ID}:/workspace/render`]: true },
+  });
+  using _open = answerRpc(WS_METHODS.terminalOpen, (input: TerminalOpenInput) => {
+    openCalls.push(input);
+    return Effect.never;
+  });
+  using _write = answerRpc(WS_METHODS.terminalWrite, (input: TerminalWriteInput) => {
+    writeCalls.push(input);
+    return Effect.void;
+  });
+  const readOnlyScopes = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthTerminalOperateScope,
+  );
+  const noTerminalScopes = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthTerminalReadScope && scope !== AuthTerminalOperateScope,
+  );
+  const keybindingsWithGlobalTerminalActions = [
+    ...DEFAULT_RESOLVED_KEYBINDINGS,
+    {
+      command: "terminal.new" as const,
+      shortcut: {
+        key: "n",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    },
+    {
+      command: "terminal.split" as const,
+      shortcut: {
+        key: "d",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    },
+  ];
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const coordKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, coordinator.id));
+
+  try {
+    {
+      using _environment = installFakeEnvironment([coordinator], {
+        scopes: readOnlyScopes,
+        keybindings: keybindingsWithGlobalTerminalActions,
+      });
+      const router = getRouter(
+        createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
+      );
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await expect
+        .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+        .toBeEnabled();
+      // P1-2 regression: terminal.new / terminal.split shortcuts must not open the drawer or emit terminal.open when blocked.
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "n",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "d",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await expect
+        .element(page.getByText("Terminal write permission required").first())
+        .toBeVisible();
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen ??
+          false,
+      ).toBe(false);
+      expect(openCalls).toHaveLength(0);
+
+      await userEvent.click(page.getByRole("button", { name: "Run in terminal" }).first());
+      await expect
+        .element(page.getByText("Terminal write permission required").first())
+        .toBeVisible();
+      expect(openCalls).toHaveLength(0);
+      expect(writeCalls).toHaveLength(0);
+    }
+
+    {
+      using _environment = installFakeEnvironment([coordinator], {
+        scopes: noTerminalScopes,
+        keybindings: keybindingsWithGlobalTerminalActions,
+      });
+      const router = getRouter(
+        createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
+      );
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(false);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await expect
+        .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+        .toBeDisabled();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await expect.element(page.getByText("Terminal access required")).toBeVisible();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "n",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen ??
+          false,
+      ).toBe(false);
+      expect(openCalls).toHaveLength(0);
+      expect(writeCalls).toHaveLength(0);
+    }
+  } finally {
+    using _restore = installFakeEnvironment([]);
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await vi.waitFor(() => {
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
+    });
+  }
 });
 
 it("opening the right panel keeps the chat on screen", async () => {
