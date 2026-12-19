@@ -31,7 +31,7 @@ const REVIEW_OR_CONTEXT_BLOCK =
   /<review_comment\b([^<>]*)>|^<(terminal_context|element_context|preview_annotation)>\n[\s\S]*?\n<\/\2>/gm;
 // The value is optional so a name without one is consumed whole, not retried at each letter.
 const REVIEW_ATTRIBUTE = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
-const REVIEW_FENCE = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
+const REVIEW_FENCE = /^(`{3,})([^\r\n]*)(?:\r?\n|$)/gm;
 const REVIEW_TOKEN = "\uE000";
 const LEGACY_MARKERS =
   /<(?:terminal_context|element_context|preview_annotation|review_comment)\b|￼/;
@@ -242,8 +242,20 @@ function reviewRecord(
   if (!filePath || !sectionId || !/^\d+$/.test(startIndex ?? "") || !/^\d+$/.test(endIndex ?? "")) {
     return null;
   }
-  const fences = Array.from(rawBody.matchAll(REVIEW_FENCE));
-  const fence = fences.at(-1);
+  const openers = new Map<number, [number, number, string]>();
+  let fence: [number, string, string] | null = null;
+  for (const m of rawBody.matchAll(REVIEW_FENCE)) {
+    const [len, rest] = [m[1]!.length, m[2]!];
+    const isCloser = /^[ \t]*$/.test(rest);
+    const open = isCloser ? openers.get(len) : undefined;
+    if (open) {
+      const stop = m.index - (rawBody.charCodeAt(m.index - 2) === 13 ? 2 : 1);
+      if (stop >= open[1]) fence = [open[0], rawBody.slice(open[1], stop), open[2]];
+      openers.delete(len);
+    } else if (isCloser || (!/^\s/.test(rest) && !rest.includes("`"))) {
+      openers.set(len, [m.index, m.index + m[0].length, rest.split(/\s/, 1)[0]!]);
+    }
+  }
   const rangeLabel = attributes.rangeLabel?.trim() || "line";
   const basename = filePath.split(/[\\/]/).at(-1) ?? filePath;
   return {
@@ -257,9 +269,9 @@ function reviewRecord(
     startIndex: Math.min(Number(startIndex), Number(endIndex)),
     endIndex: Math.max(Number(startIndex), Number(endIndex)),
     rangeLabel,
-    text: rawBody.slice(0, fence?.index ?? rawBody.length).trim(),
-    diff: fence?.[3] ?? "",
-    fenceLanguage: fence?.[2]?.trim() || "diff",
+    text: rawBody.slice(0, fence?.[0] ?? rawBody.length).trim(),
+    diff: fence?.[1] ?? "",
+    fenceLanguage: fence?.[2] || "diff",
   };
 }
 
@@ -294,7 +306,7 @@ function replaceReviewBlocks(
     let fenceLength = 0;
     for (let boundary = boundaries.exec(text); boundary; boundary = boundaries.exec(text)) {
       if (boundary[1]) {
-        if (fenceLength === 0) fenceLength = boundary[1].length;
+        if (fenceLength === 0) fenceLength = boundary[2]?.includes("`") ? 0 : boundary[1].length;
         else if (boundary[1].length >= fenceLength && !boundary[2]?.trim()) fenceLength = 0;
       } else if (fenceLength === 0) {
         parts.push(text.slice(consumed, opening.index));

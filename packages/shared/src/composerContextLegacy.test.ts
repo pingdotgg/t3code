@@ -230,6 +230,60 @@ describe("upgradeLegacyContextMessage", () => {
     }
   });
 
+  it("ignores inline triple backticks inside legacy review comment bodies", () => {
+    const comment = "Use ```ts``` here and keep the rest";
+    const cases = [
+      {
+        body: `\n${comment}\n\n\`\`\`diff\n+ const x = 1;\n\`\`\`\n`,
+        text: comment,
+        diff: "+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: `\r\n${comment}\r\n\r\n\`\`\`diff\r\n+ const x = 1;\r\n+ const y = 2;\r\n\`\`\`\r\n`,
+        text: comment,
+        diff: "+ const x = 1;\r\n+ const y = 2;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\n```ts``` inline at line start\n\n```diff\n+ const x = 1;\n```\n",
+        text: "```ts``` inline at line start",
+        diff: "+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nUse ````ts```` here\n\n````diff\n```\n+ const x = 1;\n````\n",
+        text: "Use ````ts```` here",
+        diff: "```\n+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\n```ts``` inline at line start\n",
+        text: "```ts``` inline at line start",
+        diff: "",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\n```diff\n+ const x = 1;\n```\n",
+        text: "",
+        diff: "+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nUse this instead: ```ts\nconst y = 1;\n```\n```diff\n@@ -0,0 +1,1 @@\n+const x = 1;\n```\n",
+        text: "Use this instead: ```ts\nconst y = 1;\n```",
+        diff: "@@ -0,0 +1,1 @@\n+const x = 1;",
+        fenceLanguage: "diff",
+      },
+    ];
+    for (const { body, ...expected } of cases) {
+      const upgraded = upgradeLegacyContextMessage(
+        `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">${body}</review_comment>`,
+      );
+      expect(upgraded.records[0]).toMatchObject(expected);
+    }
+  });
+
   it("handles the combined legacy send order: terminal, element, preview, review", () => {
     const text = [
       "See ￼",
