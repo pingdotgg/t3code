@@ -854,7 +854,6 @@ function PullRequestCodeTab({
       setSelectedLines(null);
     }
   }
-  const filePaths = files.map((file) => resolveFileDiffPath(file));
   const omittedFileStats = new Map(
     loadedSlices.flatMap((slice) =>
       slice.omittedFileStats.map((file) => [file.path, file] as const),
@@ -1496,34 +1495,43 @@ function PullRequestCodeTab({
 
   const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : gt`All commits`;
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
-  const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
-  const fileCount = Math.max(scopeFileCount, files.length);
+  const scopeFileCount = reportedFileCount ?? 0;
+  const fileCount = Math.max(scopeFileCount, loadedFiles.length);
   const fileCountSuffix =
     nextCursor !== null && (scopeFileCount === 0 || scopeFileCount < fileCount) ? "+" : "";
   const usePullRequestViewedCount =
-    viewedFilesStore === "host" &&
-    commit === null &&
-    !hideTestFiles &&
-    filesViewed.viewedCount <= fileCount;
+    viewedFilesStore === "host" && commit === null && filesViewed.viewedCount <= fileCount;
   const viewedCount = usePullRequestViewedCount
     ? filesViewed.viewedCount
-    : filePaths.filter(isFileViewed).length;
+    : loadedFiles.filter((file) => isFileViewed(resolveFileDiffPath(file))).length;
   const viewedCountSuffix =
     !usePullRequestViewedCount &&
-    (nextCursor !== null || files.length < fileCount) &&
+    (nextCursor !== null || loadedFiles.length < fileCount) &&
     viewedCount < filesViewed.viewedCount
       ? "+"
       : "";
-  const hiddenTestFilesLabel =
-    hiddenTestFileCount > 0
+  const fileCountLabel =
+    fileCountSuffix === ""
       ? gt`${plural(
-          { count: hiddenTestFileCount },
+          { count: fileCount },
           {
-            one: part`${{ count: hiddenTestFileCount }} test file hidden`,
-            other: part`${{ count: hiddenTestFileCount }} test files hidden`,
+            one: part`${{ count: fileCount }} file`,
+            other: part`${{ count: fileCount }} files`,
           },
         )}`
-      : null;
+      : gt`${{ count: fileCount }}+ files`;
+  const hiddenTestFilesLabel =
+    hiddenTestFileCount === 0
+      ? null
+      : nextCursor !== null
+        ? gt`${{ count: hiddenTestFileCount }}+ test files hidden`
+        : gt`${plural(
+            { count: hiddenTestFileCount },
+            {
+              one: part`${{ count: hiddenTestFileCount }} test file hidden`,
+              other: part`${{ count: hiddenTestFileCount }} test files hidden`,
+            },
+          )}`;
   const changeIgnoreWhitespace = (next: boolean) => {
     setIgnoreWhitespaceOverride(next);
     setDraft(null);
@@ -1604,16 +1612,7 @@ function PullRequestCodeTab({
         ) : null}
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="tabular-nums">
-              {gt`${plural(
-                { count: fileCount },
-                {
-                  one: part`${{ count: fileCount }} file`,
-                  other: part`${{ count: fileCount }} files`,
-                },
-              )}`}
-              {fileCountSuffix}
-            </span>
+            <span className="tabular-nums">{fileCountLabel}</span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
               <span className="hidden items-center gap-1.5 @2xl:flex">
                 <span aria-hidden className="text-muted-foreground/50">
