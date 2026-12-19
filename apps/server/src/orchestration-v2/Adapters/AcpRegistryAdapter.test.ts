@@ -1853,15 +1853,18 @@ describe("AcpRegistryAdapter", () => {
       }
 
       const detachedFiber = yield* sendReq(reg.controller()).pipe(Effect.forkScoped);
-      yield* Queue.take(reg.offered);
-      yield* cont.interrupt({
-        providerTurnId: terminal.providerTurnId,
-        requestRuntimeRestart: true,
-      });
+      if (terminal.status === "completed") {
+        yield* Queue.take(reg.offered);
+        yield* cont.interrupt({
+          providerTurnId: terminal.providerTurnId,
+          requestRuntimeRestart: true,
+        });
+      }
       assert.deepEqual(
         yield* Fiber.join(detachedFiber),
         testCase.kind === "approval" ? { outcome: { outcome: "cancelled" } } : { action: "cancel" },
       );
+      assert.lengthOf(reg.offers, testCase.status === "failed" ? 1 : 2);
     }).pipe(Effect.provide(layerTest)),
   );
 
