@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { adjacentProjectScope } from "./sidebar/projectSwipe";
 import { isMomentumTail } from "./HistorySwipeNavigation";
 
 describe("isMomentumTail", () => {
@@ -9,4 +10,20 @@ describe("isMomentumTail", () => {
   ])("%s", (_name, deltas, expected) => {
     expect(isMomentumTail(deltas)).toBe(expected);
   });
+});
+
+it("swipes through a temporary group once at its first member and stops at both ends", () => {
+  const scratch = { projectKey: "scratch", isScratch: true as const, pinned: false };
+  const regular = ["a", "b", "c"].map((projectKey) => ({ projectKey, pinned: false }));
+  const projects = [scratch, ...regular];
+  const group = ["c", "a"];
+  const stops = [[], ["a", "c"], ["b"], ["scratch"]];
+  for (const [i, current] of stops.entries()) {
+    expect(adjacentProjectScope(projects, current, group, "back")).toEqual(stops[i - 1]);
+    expect(adjacentProjectScope(projects, current, group, "forward")).toEqual(stops[i + 1]);
+  }
+  expect(adjacentProjectScope(projects, ["a"], group, "back")).toEqual([]);
+  expect(adjacentProjectScope(projects, ["a"], group, "forward")).toEqual(["b"]);
+  scratch.pinned = true;
+  expect(adjacentProjectScope(projects, [], [], "forward")).toEqual(["scratch"]);
 });
