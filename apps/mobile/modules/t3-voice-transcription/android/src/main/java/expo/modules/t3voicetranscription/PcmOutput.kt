@@ -91,9 +91,11 @@ internal fun livePcmResponses(
   try {
     coroutineScope {
       // Recordings have no length limit, so only the time after the microphone stops is bounded.
+      // Audio still queued then gets twice its own length (32 bytes per ms), which lets an engine
+      // running at half real time finish.
       val watchdog = launch {
         capture.awaitMicrophoneStopped()
-        delay(30000)
+        delay(30000 + capture.unsentBytes / 16)
         throw VoiceTranscriptionException(
           "incomplete-audio",
           "Speech recognition did not finish the complete recording. No transcript was added. Retry dictation."
