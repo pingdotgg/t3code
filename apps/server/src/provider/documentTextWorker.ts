@@ -187,6 +187,8 @@ const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODF_FO_NS = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+const ODF_SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
@@ -256,6 +258,7 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
+  pptxSymbol?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -293,6 +296,7 @@ interface XmlNode {
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
+  odfSymbol?: boolean;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
 }
@@ -1103,7 +1107,8 @@ interface OdfTextStyle {
   parent: string | undefined;
   hidden: boolean | undefined;
   script: OdfScript | undefined;
-  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script">>;
+  symbol: boolean | undefined;
+  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script" | "symbol">>;
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -1111,9 +1116,10 @@ interface OdfStyleFamily {
   common: Map<string, OdfTextStyle>;
   automatic: Map<string, OdfTextStyle>;
 }
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
+// fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
 
-function odfTextProperty<K extends "hidden" | "script">(
+function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
   name: string | undefined,
   property: K,
@@ -1378,17 +1384,33 @@ function xml(
       // A raised or lowered span covers its links and nested spans, but not paragraphs in notes it holds.
       if (parent.odfScript && node.name !== "p" && node.name !== "h")
         node.odfScript = parent.odfScript;
-      const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
+      if (parent.odfSymbol && node.name !== "p" && node.name !== "h") node.odfSymbol = true;
+      const textFamily = node.name === "span" || node.name === "ruby-text";
+      const styles = odfTextStyles[textFamily ? "text" : "paragraph"];
       if (
-        (node.name === "span" || node.name === "p" || node.name === "h") &&
+        (textFamily || node.name === "p" || node.name === "h") &&
         styles.common.size + styles.automatic.size > 0 &&
         namespaceOf(tag.name, stack) === ODF_TEXT_NS
       ) {
         const style = odfAttribute(tag.attributes, "style-name", stack);
-        const hidden = odfTextProperty(styles, style, "hidden");
-        if (hidden !== undefined) node.odfSpanHidden = hidden;
+        if (node.name !== "ruby-text") {
+          const hidden = odfTextProperty(styles, style, "hidden");
+          if (hidden !== undefined) node.odfSpanHidden = hidden;
+        }
         const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
         if (script !== undefined) node.odfScript = script;
+        // A ruby reading names its own text style, so it can leave a Symbol span's font.
+        const symbol = odfTextProperty(styles, style, "symbol");
+        if (symbol !== undefined) node.odfSymbol = symbol;
+      }
+      if (
+        node.name === "font-face" &&
+        parent.name === "font-face-decls" &&
+        namespaceOf(tag.name, stack) === ODF_STYLE_NS
+      ) {
+        const name = odfAttribute(tag.attributes, "name", stack, ODF_STYLE_NS)?.trim();
+        const family = odfAttribute(tag.attributes, "font-family", stack, ODF_SVG_NS)?.trim();
+        if (name && family) odfTextStyles.fonts.set(name, family);
       }
       if (
         node.name === "text-properties" &&
@@ -1409,6 +1431,13 @@ function xml(
                 ? "subscript"
                 : false;
         }
+        // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as Word does.
+        const face = odfAttribute(tag.attributes, "font-name", stack, ODF_STYLE_NS)?.trim();
+        const font =
+          face === undefined
+            ? odfAttribute(tag.attributes, "font-family", stack, ODF_FO_NS)?.trim()
+            : (odfTextStyles.fonts.get(face) ?? face);
+        if (font) parent.odfSymbol = /^(['"]?)symbol\1$/i.test(font);
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
@@ -1565,6 +1594,7 @@ function xml(
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
             script: node.odfScript,
+            symbol: node.odfSymbol,
             resolved: {},
           });
         }
@@ -1603,6 +1633,13 @@ function xml(
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
+      // Symbol-font runs store their glyphs as F000-offset private-use characters.
+      if (node.name === "rPr") {
+        const fonts = children(node);
+        const font =
+          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
+        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
+      }
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1617,6 +1654,19 @@ function xml(
               : "subscript"
             : undefined;
       }
+      if (
+        parent.pptxSymbol &&
+        node.name === "t" &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+      )
+        node.children = node.children.map((text) =>
+          typeof text === "string"
+            ? text.replace(
+                /[\uf020-\uf0ff]/gu,
+                (char) => wordSymbolText("Symbol", char.codePointAt(0)!.toString(16)) ?? char,
+              )
+            : text,
+        );
       if (
         parent.pptxScript &&
         node.name === "t" &&
@@ -2026,6 +2076,11 @@ function xml(
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
       value = scriptNumber(value, node.epubScript);
+    if (node.odfSymbol)
+      value = value.replace(
+        /[\uf020-\uf0ff]/g,
+        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
+      );
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -3610,7 +3665,11 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       // Impress and Calc save raised and hidden runs with the same text styles as Writer.
-      const odfTextStyles: OdfTextStyles = { text: odfFamily(), paragraph: odfFamily() };
+      const odfTextStyles: OdfTextStyles = {
+        text: odfFamily(),
+        paragraph: odfFamily(),
+        fonts: new Map(),
+      };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
       const namedStyles = files.get(part("styles.xml"));
@@ -3621,6 +3680,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           // A partial or oversized optional styles part must not hide otherwise readable text.
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
+          odfTextStyles.fonts.clear();
           odfHiddenLayers?.clear();
         }
       }
@@ -3902,7 +3962,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           seen.add(source.fallback);
           source = items.get(source.fallback);
         }
-        const href = source?.href;
+        const href = source?.href?.trim();
         if (!href) {
           skip(`chapter ${index}`);
           continue;
