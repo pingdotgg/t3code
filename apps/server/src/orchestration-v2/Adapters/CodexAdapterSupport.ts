@@ -29,6 +29,19 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 export const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
+export function codexMcpAppToolName(input: {
+  readonly server: string;
+  readonly sourceTool: string;
+  readonly name: string;
+}) {
+  const { server, sourceTool, name } = input;
+  const separator = sourceTool.indexOf(".");
+  if (server !== "codex_apps" || separator <= 0) return name;
+  const prefix = sourceTool.slice(0, separator + 1);
+  if (!name.includes(".")) return prefix + name;
+  return name.startsWith(prefix) ? name : undefined;
+}
+
 export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
   timeoutMs: 8 * 60 * 1000,
   invalidated,
