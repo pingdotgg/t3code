@@ -63,14 +63,17 @@ const THREAD_ID = ThreadId.make("thread-1");
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  inThread = true,
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
-  thread: {
-    threadId: THREAD_ID,
-    providerSessionId: "provider-session-1",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  },
+  thread: inThread
+    ? {
+        threadId: THREAD_ID,
+        providerSessionId: "provider-session-1",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      }
+    : undefined,
   client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
@@ -336,6 +339,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["pull-requests"],
+    inThread = true,
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -343,7 +347,10 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, inThread),
+      ),
       Effect.provide(layerDependencies),
     );
   return { commands, guideRequests, syncRequests, call };
@@ -363,6 +370,24 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           threadId: THREAD_ID,
         });
         expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("asks a thread-less client for threadId only where the tool takes one", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const direct = yield* harness
+          .call("pull_request_read", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(direct.message).toBe(
+          "This tool requires a T3 thread: this MCP client is not running inside one.",
+        );
+        const threaded = yield* harness
+          .call("list_thread_pull_requests", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(threaded.message).toBe(
+          "Pass threadId: this MCP client is not running inside a T3 thread.",
+        );
       }),
     );
 
