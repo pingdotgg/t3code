@@ -158,6 +158,63 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect.each([
+    { pagination: "isLast" },
+    { pagination: "total" },
+    { pagination: "nextPage" },
+  ] as const)("lists all projects using $pagination metadata", ({ pagination }) =>
+    Effect.gen(function* () {
+      const projects = Array.from({ length: 531 }, (_, index) => ({
+        key: `PROJ${index + 1}`,
+        name: `Project ${String(index + 1).padStart(3, "0")}`,
+      }));
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": ({ query }) => {
+          const startAt = Number(query.get("startAt"));
+          // The first page comes back short without being the last one.
+          const end = startAt + (startAt === 0 ? 37 : 100);
+          const last = end >= projects.length;
+          const metadata =
+            pagination === "isLast"
+              ? { isLast: last }
+              : pagination === "total"
+                ? { total: projects.length }
+                : {
+                    nextPage: last
+                      ? null
+                      : `https://acme.atlassian.net/rest/api/3/project/search?startAt=${end}`,
+                  };
+          return {
+            startAt,
+            maxResults: 100,
+            ...metadata,
+            values: projects.slice(startAt, end),
+          };
+        },
+      });
+      const api = yield* tracker;
+      const probe = yield* api.probeCredential(STORED);
+      expect(probe.scopes).toEqual(projects);
+    }),
+  );
+
+  it.effect("stops when Jira repeats a project page", () =>
+    Effect.gen(function* () {
+      const projects = Array.from({ length: 100 }, (_, index) => ({
+        key: `PROJ${index + 1}`,
+        name: `Project ${index + 1}`,
+      }));
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": () => ({ values: projects }),
+      });
+      const api = yield* tracker;
+      const refused = yield* api.probeCredential(STORED).pipe(Effect.flip);
+      expect(refused.detail).toBe("Jira did not advance to the next project page.");
+    }),
+  );
+
   it.effect("lists a project's issues with every filter in the query", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
