@@ -283,6 +283,18 @@ describe("usage pricing", () => {
     );
   });
 
+  it("prices a name LiteLLM lists only as alias_of at its target's rate", () => {
+    const table = parseRateTable({
+      "gemini/gemini-4-helium": { alias_of: "gemini/gemini-helium" },
+      "gemini/gemini-helium": rate(1.5e-6, 1.5e-7),
+    });
+
+    const target = lookupRate(table, "gemini/gemini-helium");
+    expect(target).not.toBeNull();
+    expect(lookupRate(table, "gemini/gemini-4-helium")).toEqual(target);
+    expect(lookupRate(table, "gemini-4-helium")).toEqual(target);
+  });
+
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
     const reseller = { "kyma/gemini-4-argon": rate(5.4e-6) };
     const makers = {
