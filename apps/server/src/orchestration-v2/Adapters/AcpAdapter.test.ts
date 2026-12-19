@@ -3055,7 +3055,7 @@ describe("AcpAdapter", () => {
           .at(-1);
       assert.equal(last("first")?.output, "done!?");
       assert.equal(last("first")?.status, "completed");
-      assert.equal(last("noisy first")?.output, `${"a".repeat(16 * 1024)}late`);
+      assert.equal(last("noisy first")?.output, `${noisy("a")}late`.slice(-320 * 1024));
     }).pipe(Effect.provide(layerTest)),
   );
 

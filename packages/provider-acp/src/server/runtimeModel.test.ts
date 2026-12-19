@@ -1260,10 +1260,13 @@ describe("AcpRuntimeModel", () => {
       expect(retained.every((state) => state.outputBytes === state.output.length)).toBe(true);
       expect(terminals.get("s", "running")!.output).toBe(full);
 
-      // Late output still appends, to a cut terminal and to one small enough to be left whole.
+      // Late output still appends: to a cut terminal's tail, or to the output its card recalls.
       const late = terminals.apply("s", chunk("t0", "late"));
       expect(late.output).toBe(`${"x".repeat(16 * 1024)}late`);
       expect(late.exitStatus).toEqual({ exitCode: 0 });
+      const recalled = terminals.apply("s", chunk("t1", "late"), () => "whole");
+      expect([recalled.output, recalled.exitStatus]).toEqual(["wholelate", { exitCode: 0 }]);
+      expect(terminals.apply("s", chunk("t1", "!"), () => "stale").output).toBe("wholelate!");
       expect(terminals.apply("s", chunk("small", "!")).output).toBe("done!");
     });
 

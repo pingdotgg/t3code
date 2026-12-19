@@ -8162,7 +8162,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             linked || context === null || notification.sessionId !== context.nativeThreadId
               ? undefined
               : context.tools.get(`acp-agent-terminal:${update.terminalId}`);
-          // The synthetic tool shows this terminal only, so its text is the terminal's own.
+          // The synthetic tool shows this terminal only, so its text is the terminal's own output.
           const next = agentTerminals.apply(
             notification.sessionId,
             update,

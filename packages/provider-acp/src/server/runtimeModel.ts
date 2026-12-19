@@ -224,7 +224,8 @@ export function applyAcpAgentTerminalUpdate(
 /**
  * Running terminals are kept whole. Settled ones (exited, or known only from chunks) are bounded:
  * past a byte budget the oldest are cut to a tail, past a count the oldest are forgotten.
- * `isPinned` keeps an exit status past the count; `recall` is a forgotten terminal's known output.
+ * `isPinned` keeps an exit status past the count; `recall` is output the terminal is known to
+ * have written, read when a chunk arrives for a terminal that was cut or forgotten.
  */
 export function makeAcpAgentTerminals(
   isPinned: (sessionId: string, terminalId: string) => boolean,
@@ -235,6 +236,7 @@ export function makeAcpAgentTerminals(
       readonly sessionId: string;
       readonly terminalId: string;
       readonly state: AcpAgentTerminalState;
+      readonly cut?: true;
     }
   >();
   // Settled terminals, least recently updated first.
@@ -251,20 +253,30 @@ export function makeAcpAgentTerminals(
       recall?: () => string | undefined,
     ): AcpAgentTerminalState => {
       const key = keyOf(sessionId, update.terminalId);
-      const previous = terminals.get(key)?.state;
+      const existing = terminals.get(key);
+      const previous = existing?.state;
       const recalled =
-        previous === undefined && update.sessionUpdate === "terminal_output_chunk"
+        (existing === undefined || existing.cut) && update.sessionUpdate === "terminal_output_chunk"
           ? recall?.()
           : undefined;
       const next = applyAcpAgentTerminalUpdate(
         recalled === undefined
           ? previous
-          : { output: recalled, outputBytes: Buffer.byteLength(recalled, "utf8") },
+          : { ...previous, output: recalled, outputBytes: Buffer.byteLength(recalled, "utf8") },
         update,
       );
       const wasSettled = settled.delete(key);
       if (wasSettled) settledOutputBytes -= previous?.outputBytes ?? 0;
-      terminals.set(key, { sessionId, terminalId: update.terminalId, state: next });
+      const stillCut =
+        existing?.cut &&
+        recalled === undefined &&
+        (update.sessionUpdate === "terminal_output_chunk" || update.output === undefined);
+      terminals.set(key, {
+        sessionId,
+        terminalId: update.terminalId,
+        state: next,
+        ...(stillCut ? { cut: true } : {}),
+      });
       // A chunk for an unknown terminal may be late output of one already forgotten here, so only
       // a `terminal_update` makes a terminal running.
       const running =
@@ -281,10 +293,17 @@ export function makeAcpAgentTerminals(
         const tail = entry.state.output.slice(-SETTLED_AGENT_TERMINAL_TAIL_CHARS);
         // A cut inside a surrogate pair would leave half a character.
         const first = tail.charCodeAt(0);
-        const output = first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail;
-        const outputBytes = Buffer.byteLength(output, "utf8");
-        settledOutputBytes -= entry.state.outputBytes - outputBytes;
-        terminals.set(oldest, { ...entry, state: { ...entry.state, output, outputBytes } });
+        // `slice` returns a view that keeps the whole string alive; the round trip copies the tail.
+        const bytes = Buffer.from(
+          first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail,
+          "utf8",
+        );
+        settledOutputBytes -= entry.state.outputBytes - bytes.byteLength;
+        terminals.set(oldest, {
+          ...entry,
+          state: { ...entry.state, output: bytes.toString("utf8"), outputBytes: bytes.byteLength },
+          cut: true,
+        });
       }
       for (const oldest of settled) {
         if (settled.size <= MAX_SETTLED_AGENT_TERMINALS) break;
