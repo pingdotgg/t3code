@@ -88,7 +88,11 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    environment: {
+      PATH: "/usr/bin:/bin",
+      HOME: USER_HOME,
+      SSH_CONNECTION: "203.0.113.7 50000 10.0.0.2 22",
+    },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -107,6 +111,8 @@ describe("Antigravity usage limits", () => {
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
+            // regression: #59296 any SSH_CONNECTION fails agy's eligibility check
+            `[ -z "\${SSH_CONNECTION+set}" ] || exit 6`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
