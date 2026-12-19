@@ -855,6 +855,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("writes a T3 rename to the idle native session", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...req("session.update", { sessionID: SESSION, title: "Renamed in T3" }),
+      ]);
+      yield* thread.applyTitle("Renamed in T3");
+    }),
+  );
+
+  it.effect("renames the app thread when OpenCode renames its session", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ev("session.renamed", { sessionID: SESSION, title: "Renamed in OpenCode" }),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal(
+        harness.eventsOf("app_thread.created").find((e) => e.appThread.id === threadId)?.appThread
+          .title,
+        "Renamed in OpenCode",
+      );
+    }),
+  );
+
   it.effect("resumes empty prompt and settles turns on their starting provider thread", () =>
     Effect.gen(function* () {
       const { harness, thread, session } = yield* openResumed([
