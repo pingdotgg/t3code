@@ -187,6 +187,17 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+export function resolveTranscriptInsertionOffset(
+  captured: Pick<VoiceDraftSnapshot, "text" | "selection">,
+  currentText: string,
+): number {
+  if (currentText === captured.text) return captured.selection.end;
+  return Math.max(
+    mapPosition(captured.text, currentText, captured.selection.end, false),
+    mapPosition(captured.text, currentText, captured.selection.end, true),
+  );
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -216,12 +227,7 @@ export function resolveTranscriptCommit(
     keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
-  const end = unchanged
-    ? captured.selection.end
-    : Math.max(
-        mapPosition(captured.text, text, captured.selection.end, false),
-        mapPosition(captured.text, text, captured.selection.end, true),
-      );
+  const end = resolveTranscriptInsertionOffset(captured, text);
   const start = unchanged && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;

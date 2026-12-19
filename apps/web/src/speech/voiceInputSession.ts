@@ -157,6 +157,7 @@ export class VoiceInputSession {
   };
   private activity = SILENT_ACTIVITY;
   private preview: SpeechStreamText | null = null;
+  private previewLocale: string | null = null;
   private capturedDraft: DraftInput | null = null;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
@@ -237,6 +238,9 @@ export class VoiceInputSession {
           cloudModel: key.cloudModel,
           onText: (preview) => {
             if (!this.disposed) this.publishPreview(preview);
+          },
+          onLocale: (locale) => {
+            if (!this.disposed) this.previewLocale = locale;
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
@@ -339,6 +343,7 @@ export class VoiceInputSession {
         }
         if (!voiceInputBlocksSubmission(state)) {
           this.capturedDraft = null;
+          this.previewLocale = null;
         }
         if (state.phase !== "recording" && state.phase !== "transcribing") {
           this.publishPreview(null);
@@ -390,6 +395,7 @@ export class VoiceInputSession {
   readonly getCapturedDraft = (): DraftInput | null => this.capturedDraft;
 
   readonly getPreviewLocale = (): string => {
+    if (this.previewLocale) return this.previewLocale;
     const settings = this.target?.readContext().clientSettings;
     if (!settings) return DEFAULT_CLIENT_SETTINGS.speechLanguage;
     return settings.speechTranslateToEnglish ? "auto" : settings.speechLanguage;
@@ -416,6 +422,7 @@ export class VoiceInputSession {
     for (const listener of this.levelListeners) listener();
     const initialDraft = target.readDraft();
     this.capturedDraft = initialDraft;
+    this.previewLocale = null;
     if (previousOwnerKey !== null && previousOwnerKey !== target.ownerKey) {
       notifyPreviewSubscribers(previousOwnerKey);
     }
@@ -476,6 +483,7 @@ export class VoiceInputSession {
     this.disposed = true;
     this.pendingSubmission = null;
     this.capturedDraft = null;
+    this.previewLocale = null;
     this.preview = null;
     this.controller.dispose();
     this.listeners.clear();
