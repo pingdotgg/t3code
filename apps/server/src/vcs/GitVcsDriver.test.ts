@@ -621,6 +621,16 @@ const racyEdit = (context: CaptureIndexChange) =>
 const backdate = ({ fs, path, cwd }: CaptureIndexChange) =>
   fs.utimes(path.join(cwd, "nested/large.txt"), 946_684_800, 946_684_800);
 
+// A key with no value is a valid Git true, which `git config --null` prints with no newline.
+const enableBareWorktreeConfig = ({ fs, path, cwd }: CaptureIndexChange) =>
+  Effect.gen(function* () {
+    const config = path.join(cwd, ".git/config");
+    yield* fs.writeFileString(
+      config,
+      `${yield* fs.readFileString(config)}[extensions]\n\tworktreeConfig\n`,
+    );
+  });
+
 const trackIgnoredFileOnBranch = ({ git, write }: CaptureIndexChange) =>
   Effect.gen(function* () {
     yield* git(["switch", "--quiet", "-c", "other"]);
@@ -848,6 +858,27 @@ it.effect.each([
     change: ({ git }: CaptureIndexChange) => git(["config", "core.autocrlf", "true"]),
   },
   {
+    name: "its per-worktree conversion config changed under a bare worktreeConfig",
+    reuses: false,
+    setup: (context: CaptureIndexChange) =>
+      enableBareWorktreeConfig(context).pipe(
+        Effect.andThen(context.git(["config", "--worktree", "core.autocrlf", "false"])),
+      ),
+    change: ({ git }: CaptureIndexChange) => git(["config", "--worktree", "core.autocrlf", "true"]),
+  },
+  {
+    name: "its clean filter changed in an included config file",
+    reuses: false,
+    setup: ({ git, write, path, cwd }: CaptureIndexChange) =>
+      Effect.gen(function* () {
+        yield* write(".git/info/attributes", "*.txt filter=upper\n");
+        yield* write(".git/team.gitconfig", '[filter "upper"]\n\tclean = cat\n');
+        yield* git(["config", "include.path", path.join(cwd, ".git/team.gitconfig")]);
+      }),
+    change: ({ write }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", '[filter "upper"]\n\tclean = tr a-z A-Z\n'),
+  },
+  {
     name: "its conversion config changed while the previous capture ran",
     reuses: false,
     during: ({ git }: CaptureIndexChange) =>
@@ -1070,6 +1101,56 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
     yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
     yield* fs.utimes(index, Option.getOrThrow(before.atime), Option.getOrThrow(before.mtime));
     assert.strictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a missing checkpoint ref is resolved once for the copy probe and its check", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-missing-ref-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    let revParses = 0;
+    const counting = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("rev-parse")) revParses += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const missing = CheckpointRef.make("refs/t3/checkpoints/missing");
+    const target = CheckpointRef.make("refs/t3/checkpoints/target");
+    assert.isFalse(
+      yield* counting.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: missing,
+        toCheckpointRef: target,
+      }),
+    );
+    const afterCopy = revParses;
+    assert.isFalse(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: missing }));
+    assert.strictEqual(revParses, afterCopy);
+    // The marker is one-shot; a later check resolves the ref again.
+    assert.isFalse(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: missing }));
+    assert.strictEqual(revParses, afterCopy + 1);
+    // A checkpoint captured on an unborn HEAD has no parent, which fails the probe all the same.
+    const tree = (yield* git(["write-tree"])).stdout.trim();
+    const root = (yield* git(["commit-tree", tree, "-m", "root"])).stdout.trim();
+    const parentless = CheckpointRef.make("refs/t3/checkpoints/parentless");
+    yield* git(["update-ref", parentless, root]);
+    assert.isFalse(
+      yield* counting.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: parentless,
+        toCheckpointRef: target,
+      }),
+    );
+    assert.isTrue(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: parentless }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -1777,6 +1858,9 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
       assert.deepStrictEqual(commands, [
         "rev-parse",
         ...(head !== "unborn" ? ["log"] : []),
+        // A new driver asks Git once which global and system config files it reads.
+        "var",
+        "var",
         "config",
         ...(head === "committed" || head === "configured hook" ? ["read-tree"] : []),
         "add",
