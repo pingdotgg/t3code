@@ -405,6 +405,119 @@ export const CouncilResolveHandoffResult = Schema.Struct({
 });
 export type CouncilResolveHandoffResult = typeof CouncilResolveHandoffResult.Type;
 
+export const CouncilLoopStartInput = Schema.Struct({
+  sessionId: Schema.optional(CouncilSessionId),
+  projectId: ProjectId,
+  hostThreadId: ThreadId,
+  title: TrimmedNonEmptyString,
+  task: TrimmedNonEmptyString,
+  plannerModelSelection: ModelSelection,
+  reviewerModelSelection: ModelSelection,
+  hostParticipantId: Schema.optional(CouncilParticipantId),
+  reviewerParticipantId: Schema.optional(CouncilParticipantId),
+  plannerThreadId: Schema.optional(ThreadId),
+  reviewerThreadId: Schema.optional(ThreadId),
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
+  idempotencyKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type CouncilLoopStartInput = typeof CouncilLoopStartInput.Type;
+
+export const CouncilLoopStartResult = Schema.Struct({
+  session: CouncilSession,
+  reviewer: CouncilParticipant,
+  plan: Schema.String,
+  planSha256: TrimmedNonEmptyString,
+  planReview: Schema.String,
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilLoopStartResult = typeof CouncilLoopStartResult.Type;
+
+export const CouncilLoopApprovePlanInput = Schema.Union([
+  Schema.Struct({
+    sessionId: CouncilSessionId,
+    decision: Schema.Literal("approve"),
+    planSha256: TrimmedNonEmptyString,
+    baseRef: TrimmedNonEmptyString,
+    branch: Schema.optional(TrimmedNonEmptyString),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+    builderModelSelection: ModelSelection,
+    inspectorModelSelection: ModelSelection,
+    builderParticipantId: Schema.optional(CouncilParticipantId),
+    inspectorParticipantId: Schema.optional(CouncilParticipantId),
+    builderThreadId: Schema.optional(ThreadId),
+    inspectorThreadId: Schema.optional(ThreadId),
+    runtimeMode: Schema.optional(RuntimeMode),
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    note: Schema.optional(Schema.NullOr(Schema.String)),
+    expectedRevision: Schema.optional(PositiveInt),
+    eventId: Schema.optional(CouncilEventId),
+    timeoutMs: Schema.optional(PositiveInt),
+  }),
+  Schema.Struct({
+    sessionId: CouncilSessionId,
+    decision: Schema.Literal("reject"),
+    planSha256: Schema.optional(TrimmedNonEmptyString),
+    note: Schema.optional(Schema.NullOr(Schema.String)),
+    expectedRevision: Schema.optional(PositiveInt),
+    eventId: Schema.optional(CouncilEventId),
+  }),
+]);
+export type CouncilLoopApprovePlanInput = typeof CouncilLoopApprovePlanInput.Type;
+
+export const CouncilLoopApprovePlanResult = Schema.Union([
+  Schema.Struct({
+    session: CouncilSession,
+    decision: Schema.Literal("approve"),
+    planSha256: TrimmedNonEmptyString,
+    builder: CouncilParticipant,
+    inspector: CouncilParticipant,
+    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    branch: Schema.NullOr(TrimmedNonEmptyString),
+    baseRef: TrimmedNonEmptyString,
+    builderReply: Schema.String,
+    inspectionReply: Schema.String,
+    inspectionSha256: TrimmedNonEmptyString,
+    diffSummary: Schema.NullOr(CouncilHandoffDiffSummary),
+    snapshot: CouncilSessionSnapshot,
+  }),
+  Schema.Struct({
+    session: CouncilSession,
+    decision: Schema.Literal("reject"),
+    snapshot: CouncilSessionSnapshot,
+  }),
+]);
+export type CouncilLoopApprovePlanResult = typeof CouncilLoopApprovePlanResult.Type;
+
+export const CouncilLoopResolveInput = Schema.Union([
+  Schema.Struct({
+    sessionId: CouncilSessionId,
+    decision: Schema.Literal("approve"),
+    inspectionSha256: TrimmedNonEmptyString,
+    note: Schema.optional(Schema.NullOr(Schema.String)),
+    expectedRevision: Schema.optional(PositiveInt),
+    eventId: Schema.optional(CouncilEventId),
+  }),
+  Schema.Struct({
+    sessionId: CouncilSessionId,
+    decision: Schema.Literal("reject"),
+    inspectionSha256: Schema.optional(TrimmedNonEmptyString),
+    note: Schema.optional(Schema.NullOr(Schema.String)),
+    expectedRevision: Schema.optional(PositiveInt),
+    eventId: Schema.optional(CouncilEventId),
+  }),
+]);
+export type CouncilLoopResolveInput = typeof CouncilLoopResolveInput.Type;
+
+export const CouncilLoopResolveResult = Schema.Struct({
+  session: CouncilSession,
+  decision: CouncilHandoffDecision,
+  inspectionSha256: Schema.NullOr(TrimmedNonEmptyString),
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilLoopResolveResult = typeof CouncilLoopResolveResult.Type;
+
 export const CouncilGetSessionInput = Schema.Struct({
   sessionId: CouncilSessionId,
 });

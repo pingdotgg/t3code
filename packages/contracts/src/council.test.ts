@@ -16,6 +16,9 @@ import {
   CouncilFindingSeverity,
   CouncilHandoffDecision,
   CouncilHandoffInput,
+  CouncilLoopApprovePlanInput,
+  CouncilLoopResolveInput,
+  CouncilLoopStartInput,
   CouncilMessage,
   CouncilMode,
   CouncilParticipant,
@@ -56,6 +59,9 @@ const decodeBackforthInput = Schema.decodeSync(CouncilBackforthInput);
 const decodeHandoffInput = Schema.decodeSync(CouncilHandoffInput);
 const decodeHandoffDecision = Schema.decodeUnknownSync(CouncilHandoffDecision);
 const decodeResolveHandoffInput = Schema.decodeSync(CouncilResolveHandoffInput);
+const decodeLoopStartInput = Schema.decodeSync(CouncilLoopStartInput);
+const decodeLoopApprovePlanInput = Schema.decodeSync(CouncilLoopApprovePlanInput);
+const decodeLoopResolveInput = Schema.decodeSync(CouncilLoopResolveInput);
 const decodeEvent = Schema.decodeSync(CouncilEvent);
 
 describe("council contracts", () => {
@@ -314,5 +320,42 @@ describe("council contracts", () => {
     });
     expect(resolve.decision).toBe("approve");
     expect(resolve.expectedRevision).toBe(3);
+  });
+
+  it("validates CouncilLoop input schemas", () => {
+    const model = { instanceId: "codex", model: "gpt-5" };
+    const start = decodeLoopStartInput({
+      projectId: "proj-1",
+      hostThreadId: "thread-1",
+      title: "Loop task",
+      task: "Implement guarded cache",
+      plannerModelSelection: model,
+      reviewerModelSelection: model,
+    });
+    expect(start.title).toBe("Loop task");
+
+    const approve = decodeLoopApprovePlanInput({
+      sessionId: "loop-1",
+      decision: "approve",
+      planSha256: "abc123",
+      baseRef: "main",
+      builderModelSelection: model,
+      inspectorModelSelection: model,
+    });
+    expect(approve.decision).toBe("approve");
+
+    const rejectPlan = decodeLoopApprovePlanInput({
+      sessionId: "loop-1",
+      decision: "reject",
+      note: "Missing edge case",
+    });
+    expect(rejectPlan.decision).toBe("reject");
+
+    const resolve = decodeLoopResolveInput({
+      sessionId: "loop-1",
+      decision: "approve",
+      inspectionSha256: "def456",
+    });
+    expect(resolve.decision).toBe("approve");
   });
 });

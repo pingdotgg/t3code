@@ -178,6 +178,7 @@ import * as CouncilStore from "./council/CouncilStore.ts";
 import * as CouncilAskService from "./council/CouncilAskService.ts";
 import * as CouncilBackforthService from "./council/CouncilBackforthService.ts";
 import * as CouncilHandoffService from "./council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "./council/CouncilLoopService.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -3388,11 +3389,13 @@ const layerWsRpc = (
         const councilAsk = yield* CouncilAskService.CouncilAskService;
         const councilBackforth = yield* CouncilBackforthService.CouncilBackforthService;
         const councilHandoff = yield* CouncilHandoffService.CouncilHandoffService;
+        const councilLoop = yield* CouncilLoopService.CouncilLoopService;
         const toCouncilRequestError = (
           error:
             | CouncilAskService.CouncilServiceError
             | CouncilBackforthService.CouncilBackforthServiceError
-            | CouncilHandoffService.CouncilHandoffServiceError,
+            | CouncilHandoffService.CouncilHandoffServiceError
+            | CouncilLoopService.CouncilLoopServiceError,
         ) => new CouncilRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
@@ -3948,6 +3951,12 @@ const layerWsRpc = (
             councilHandoff.run(input).pipe(Effect.mapError(toCouncilRequestError)),
           [WS_METHODS.councilResolveHandoff]: (input) =>
             councilHandoff.resolve(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopStart]: (input) =>
+            councilLoop.start(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopApprovePlan]: (input) =>
+            councilLoop.approvePlan(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopResolve]: (input) =>
+            councilLoop.resolve(input).pipe(Effect.mapError(toCouncilRequestError)),
           [WS_METHODS.councilGetSession]: (input) =>
             councilStore
               .getSessionSnapshot(input.sessionId)

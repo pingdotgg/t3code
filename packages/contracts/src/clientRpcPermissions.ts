@@ -103,6 +103,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.councilBackforth]: AuthOrchestrationOperateScope,
   [WS_METHODS.councilHandoff]: AuthOrchestrationOperateScope,
   [WS_METHODS.councilResolveHandoff]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopApprovePlan]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopResolve]: AuthOrchestrationOperateScope,
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,

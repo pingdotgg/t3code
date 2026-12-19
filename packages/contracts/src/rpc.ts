@@ -468,6 +468,12 @@ import {
   CouncilHandoffResult,
   CouncilListEventsInput,
   CouncilListSessionsInput,
+  CouncilLoopApprovePlanInput,
+  CouncilLoopApprovePlanResult,
+  CouncilLoopResolveInput,
+  CouncilLoopResolveResult,
+  CouncilLoopStartInput,
+  CouncilLoopStartResult,
   CouncilRequestError,
   CouncilResolveHandoffInput,
   CouncilResolveHandoffResult,
@@ -735,6 +741,9 @@ export const WS_METHODS = {
   councilBackforth: "council.backforth",
   councilHandoff: "council.handoff",
   councilResolveHandoff: "council.resolveHandoff",
+  councilLoopStart: "council.loopStart",
+  councilLoopApprovePlan: "council.loopApprovePlan",
+  councilLoopResolve: "council.loopResolve",
   councilGetSession: "council.getSession",
   councilListSessions: "council.listSessions",
   councilListEvents: "council.listEvents",
@@ -2662,6 +2671,24 @@ const WsCouncilResolveHandoffRpc = Rpc.make(WS_METHODS.councilResolveHandoff, {
   error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilLoopStartRpc = Rpc.make(WS_METHODS.councilLoopStart, {
+  payload: CouncilLoopStartInput,
+  success: CouncilLoopStartResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilLoopApprovePlanRpc = Rpc.make(WS_METHODS.councilLoopApprovePlan, {
+  payload: CouncilLoopApprovePlanInput,
+  success: CouncilLoopApprovePlanResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilLoopResolveRpc = Rpc.make(WS_METHODS.councilLoopResolve, {
+  payload: CouncilLoopResolveInput,
+  success: CouncilLoopResolveResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsCouncilGetSessionRpc = Rpc.make(WS_METHODS.councilGetSession, {
   payload: CouncilGetSessionInput,
   success: CouncilSessionSnapshot,
@@ -2941,6 +2968,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsCouncilBackforthRpc,
   WsCouncilHandoffRpc,
   WsCouncilResolveHandoffRpc,
+  WsCouncilLoopStartRpc,
+  WsCouncilLoopApprovePlanRpc,
+  WsCouncilLoopResolveRpc,
   WsCouncilGetSessionRpc,
   WsCouncilListSessionsRpc,
   WsCouncilListEventsRpc,

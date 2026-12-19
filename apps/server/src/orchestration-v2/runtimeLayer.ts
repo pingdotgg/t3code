@@ -75,6 +75,7 @@ import * as CouncilStore from "../council/CouncilStore.ts";
 import * as CouncilAskService from "../council/CouncilAskService.ts";
 import * as CouncilBackforthService from "../council/CouncilBackforthService.ts";
 import * as CouncilHandoffService from "../council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "../council/CouncilLoopService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -347,6 +348,15 @@ const layerCouncilHandoffProvided = CouncilHandoffService.layer.pipe(
     ).pipe(Layer.provideMerge(GitVcsDriver.layer)),
   ),
 );
+const layerCouncilLoopProvided = CouncilLoopService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      CouncilStore.layer,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ).pipe(Layer.provideMerge(GitVcsDriver.layer)),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -478,6 +488,7 @@ export const layerProduction = Layer.mergeAll(
   layerCouncilAskProvided,
   layerCouncilBackforthProvided,
   layerCouncilHandoffProvided,
+  layerCouncilLoopProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
