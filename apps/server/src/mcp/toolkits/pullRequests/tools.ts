@@ -365,6 +365,9 @@ export const snoozedUnwatchNext = (snoozedUntil: string) =>
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
 
+export const CHECKS_ALREADY_FAILING_WATCH_NEXT =
+  "Checks already fail on this head, so no wake will come for those failures. Investigate them now; the watch still wakes you on later changes. If you hand the work back to the user, call unwatch_pull_request first.";
+
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
