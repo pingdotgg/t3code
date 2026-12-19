@@ -1,4 +1,5 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { T, useGT, Var } from "gt-react";
 import {
   use,
@@ -11,9 +12,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
+import type { ComposerFileAttachment } from "~/composerDraftStore";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import type { VoiceInputTarget } from "~/speech/voiceInputSession";
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -22,9 +25,11 @@ import {
 import { textDirection } from "~/textDirection";
 
 import { ComposerContextActionsContext } from "../composerContextActions";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ComposerDictationLevel } from "./ComposerSpeechButton";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
@@ -37,9 +42,17 @@ export type AssistantCitationCommentEditorHandle = {
   confirmDiscard: () => boolean;
 };
 
+export type AssistantCitationAudioAttachment = {
+  readonly contextId: string;
+  readonly file: ComposerFileAttachment;
+};
+
 export type AssistantCitationSpeechTarget = {
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
+  readonly acceptsAudio?: boolean | undefined;
+  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<string | void>) | undefined;
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
@@ -47,6 +60,8 @@ export function AssistantCitationCommentEditor({
   citation,
   inputRef,
   speechTarget,
+  audioAttachments,
+  onRemoveAudio,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -57,9 +72,11 @@ export function AssistantCitationCommentEditor({
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  audioAttachments?: ReadonlyArray<AssistantCitationAudioAttachment> | undefined;
+  onRemoveAudio?: ((contextId: string) => void) | undefined;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
-  onCancel: () => void;
+  onCancel: (addedAudioContextIds: ReadonlyArray<string>) => void;
   onDraftChange?: (comment: string) => void;
   onVoiceSetupOpenChange?: (open: boolean) => void;
   editorRef?: Ref<AssistantCitationCommentEditorHandle>;
@@ -71,6 +88,7 @@ export function AssistantCitationCommentEditor({
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
+  const addedAudioContextIdsRef = useRef<string[]>([]);
   const mountedRef = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount state so a queued dictation callback does not dispatch into an editor that already closed during a thread switch
   useEffect(() => {
@@ -79,12 +97,23 @@ export function AssistantCitationCommentEditor({
       mountedRef.current = false;
     };
   }, []);
-  const { environmentId, projectId } = use(ComposerContextActionsContext);
+  const hiddenThread = use(HiddenThreadContext);
+  const { environmentId, projectId, openFile } = use(ComposerContextActionsContext);
   const updateComment = (text: string) => {
     setComment(text);
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
+    acceptsAudio: speechTarget?.acceptsAudio,
+    attachAudio: speechTarget?.attachAudio
+      ? async (wav) => {
+          const contextId = await speechTarget.attachAudio!(wav);
+          if (typeof contextId === "string" && mountedRef.current) {
+            addedAudioContextIdsRef.current = [...addedAudioContextIdsRef.current, contextId];
+          }
+        }
+      : undefined,
+    waitForSubmission: speechTarget?.waitForSubmission,
     environmentId: environmentId ?? citation.environmentId,
     projectId,
     ownerKey:
@@ -98,6 +127,7 @@ export function AssistantCitationCommentEditor({
         citation.end,
       ]),
     label: speechTarget?.label,
+    presented: !hiddenThread,
     persistentDraft: speechTarget?.persistentDraft,
     text: comment,
     textareaRef,
@@ -110,14 +140,28 @@ export function AssistantCitationCommentEditor({
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
   const confirmDiscard = () => {
-    if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
+    if (
+      !assistantCitationCommentChanged(comment, citation.comment) &&
+      addedAudioContextIdsRef.current.length === 0
+    ) {
+      return false;
+    }
     flushSync(() => setConfirmingDiscard(true));
     keepEditingRef.current?.focus();
     return true;
   };
   const discard = () => {
     speech.cancel();
-    onCancel();
+    const added = addedAudioContextIdsRef.current;
+    addedAudioContextIdsRef.current = [];
+    onCancel(added);
+  };
+  const removeAudio = (contextId: string) => {
+    setConfirmingDiscard(false);
+    addedAudioContextIdsRef.current = addedAudioContextIdsRef.current.filter(
+      (candidate) => candidate !== contextId,
+    );
+    onRemoveAudio?.(contextId);
   };
   const cancel = () => {
     if (!confirmDiscard()) discard();
@@ -212,6 +256,34 @@ export function AssistantCitationCommentEditor({
           }}
         />
       </TextFieldDictationCover>
+      {audioAttachments && audioAttachments.length > 0 ? (
+        <div data-citation-audio-attachments="true" className="mt-1.5 flex flex-col gap-1.5">
+          {audioAttachments.map((attachment) => (
+            <InlineAudioPreview
+              key={attachment.contextId}
+              name={attachment.file.name}
+              voiceDuration={voiceMessageDuration(attachment.file)}
+              file={attachment.file.file}
+              environmentId={
+                attachment.file.uploadEnvironmentId ?? environmentId ?? citation.environmentId
+              }
+              resource={
+                !attachment.file.file && attachment.file.uploadedAttachmentId
+                  ? {
+                      _tag: "attachment",
+                      attachmentId: attachment.file.uploadedAttachmentId,
+                      fileName: attachment.file.name,
+                      mimeType: attachment.file.mimeType,
+                      disposition: "inline",
+                    }
+                  : undefined
+              }
+              onOpen={() => openFile(attachment.file.id)}
+              onRemove={onRemoveAudio ? () => removeAudio(attachment.contextId) : undefined}
+            />
+          ))}
+        </div>
+      ) : null}
       {commentTooLong ? (
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>

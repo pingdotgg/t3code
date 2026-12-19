@@ -5,6 +5,12 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+
+import {
+  formatInlineContextReference,
+  type ComposerContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 type AssistantCitationCommentDismissal =
   | { kind: "commit"; comment: string }
@@ -94,4 +100,31 @@ export function writeStoredAssistantCitationComment(
   }
   if (next.comment === match.citation.comment) return prompt;
   return `${prompt.slice(0, match.start)}${serializeAssistantCitation(next)}${prompt.slice(match.end)}`;
+}
+
+/**
+ * `prompt` with `reference` inserted immediately after `occurrence` (and any already-adjacent
+ * voice recordings belonging to it), or null if the citation occurrence can no longer be identified.
+ */
+export function insertStoredAssistantCitationAudio(
+  prompt: string,
+  occurrence: AssistantCitationOccurrence,
+  reference: ComposerContextReference,
+  voiceContextIds?: ReadonlySet<string>,
+): string | null {
+  const match = locateAssistantCitationOccurrence(prompt, occurrence);
+  if (!match) return null;
+  let insertEnd = match.end;
+  for (const existing of collectComposerContextReferences(prompt)) {
+    if (existing.start < insertEnd) continue;
+    const isVoiceRef =
+      existing.kind === "file" &&
+      (voiceContextIds ? voiceContextIds.has(existing.contextId) : existing.label === "Voice");
+    if (!isVoiceRef || !/^ *$/.test(prompt.slice(insertEnd, existing.start))) break;
+    insertEnd = existing.end;
+  }
+  const token = formatInlineContextReference(reference);
+  const after = prompt.slice(insertEnd);
+  const trailing = after.length === 0 ? " " : /^\s/.test(after) ? "" : " ";
+  return `${prompt.slice(0, insertEnd)} ${token}${trailing}${after}`;
 }

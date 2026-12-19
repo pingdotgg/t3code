@@ -1,6 +1,9 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -102,6 +105,7 @@ import {
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
+  fileContextReference,
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
   terminalContextReference,
@@ -1463,6 +1467,32 @@ export interface ComposerSendContents {
   readonly replyTo: ResponseContextRecord | null;
 }
 
+function orderFilesByInlineReference(
+  files: ReadonlyArray<ComposerFileAttachment>,
+  messageText: string,
+): ComposerFileAttachment[] {
+  if (files.length <= 1) return [...files];
+  const orderByContextId = new Map<string, number>();
+  for (const occurrence of collectComposerContextReferences(messageText)) {
+    if (occurrence.kind === "file" && !orderByContextId.has(occurrence.contextId)) {
+      orderByContextId.set(occurrence.contextId, orderByContextId.size);
+    }
+  }
+  if (orderByContextId.size === 0) return [...files];
+  const referenced: Array<{ readonly file: ComposerFileAttachment; readonly order: number }> = [];
+  const unreferenced: ComposerFileAttachment[] = [];
+  for (const file of files) {
+    const order = orderByContextId.get(fileContextReference(file).contextId);
+    if (order !== undefined) {
+      referenced.push({ file, order });
+    } else {
+      unreferenced.push(file);
+    }
+  }
+  referenced.sort((left, right) => left.order - right.order);
+  return [...referenced.map((entry) => entry.file), ...unreferenced];
+}
+
 /**
  * Copies the composer contents a send dispatches, so a failed send can put the
  * same draft back. Terminal contexts that lost their text are dropped from both
@@ -1470,7 +1500,6 @@ export interface ComposerSendContents {
  */
 export function snapshotComposerSend(contents: ComposerSendContents) {
   const images = [...contents.images];
-  const files = [...contents.files];
   const terminalContexts = [...contents.sendableTerminalContexts];
   const messageText = trimMessageText(
     contents.terminalContexts
@@ -1481,6 +1510,9 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
         contents.prompt,
       ),
   );
+  // Keep inline-referenced files aligned with prompt reading order so out-of-order edits
+  // (such as adding audio to an earlier citation) match provider attachment/audio order.
+  const files = orderFilesByInlineReference(contents.files, messageText);
   return {
     images,
     files,
