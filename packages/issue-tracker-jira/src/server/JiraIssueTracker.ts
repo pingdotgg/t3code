@@ -233,10 +233,23 @@ function involvementClause(involvement: IssueInvolvement): string | null {
 const sameText = (a: string | null | undefined, b: string) =>
   a != null && a.trim().toLowerCase() === b.trim().toLowerCase();
 
-const matchesUser = (user: JiraApi.JiraUser, named: string) =>
-  user.accountId === named ||
-  sameText(user.displayName, named) ||
-  sameText(user.emailAddress, named);
+/** Display names are not unique; a write must not depend on Jira's result order. */
+function matchAssignee(operation: string, named: string, users: ReadonlyArray<JiraApi.JiraUser>) {
+  const exact = users.find((user) => user.accountId === named);
+  if (exact !== undefined) return Effect.succeed(exact);
+  const [first, ...rest] = users.filter(
+    (user) => sameText(user.emailAddress, named) || sameText(user.displayName, named),
+  );
+  return first !== undefined && rest.some((user) => user.accountId !== first.accountId)
+    ? Effect.fail(
+        JiraApi.fail(
+          operation,
+          "failed",
+          `More than one Jira account matches "${named}". Use an account ID.`,
+        ),
+      )
+    : Effect.succeed(first);
+}
 
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraApi> = Effect.gen(
   function* () {
@@ -276,10 +289,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
     });
 
     const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
+      operation: string,
       project: string,
       named: string,
     ) {
-      const byName = (yield* jira.findUsers(named)).find((user) => matchesUser(user, named));
+      const byName = yield* matchAssignee(operation, named, yield* jira.findUsers(named));
       // A picker search past the pages read sends an account id, which user search does not match.
       if (byName !== undefined || /[\s@]/u.test(named)) return byName;
       const { users } = yield* jira.assignable(project, { accountId: named });
@@ -298,11 +312,27 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         return yield* JiraApi.fail(operation, "failed", "A Jira issue has one assignee at most.");
       }
       const project = projectKey(scope);
-      const { users } = yield* jira.assignable(project);
+      const { users, truncated } = yield* jira.assignable(project);
+      let found = yield* matchAssignee(operation, first, users);
+      // On a large project, the unfiltered pages can show just one of two namesakes.
+      if (
+        truncated &&
+        found !== undefined &&
+        found.accountId !== first &&
+        !sameText(found.emailAddress, first)
+      ) {
+        const page = yield* jira.assignable(project, { query: first });
+        found = yield* matchAssignee(operation, first, [found, ...page.users]);
+        if (page.truncated) {
+          return yield* JiraApi.fail(
+            operation,
+            "failed",
+            `Jira returned too many matches for "${first}". Use an account ID.`,
+          );
+        }
+      }
       // Jira hides users after paging, so the pages read never prove someone is missing.
-      const found =
-        users.find((user) => matchesUser(user, first)) ??
-        (yield* assignableBeyondPages(project, first));
+      found ??= yield* assignableBeyondPages(operation, project, first);
       if (found === undefined) {
         return yield* JiraApi.fail(
           operation,
