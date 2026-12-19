@@ -128,6 +128,21 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
+  it("tells deferred-mode agents to load unlisted T3 tools through tool_search", () => {
+    const withDeferred = t3AcpPromptWithInstructions({
+      prompt: "Open a PR for this change.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        toolExposure: "deferred",
+      },
+    });
+    assert.include(withDeferred, "`tool_search`");
+    assert.notInclude(withDeferred, "tool_call(");
+  });
+
   it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
     const wrappedAcp = t3AcpPromptWithInstructions({
       prompt: "PR #123 checks failed.\nPlease fix them.",
