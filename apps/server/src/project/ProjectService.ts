@@ -217,12 +217,20 @@ export const clonedProjectRoot = Effect.fn("ProjectService.clonedProjectRoot")(f
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const nested = path.join(checkoutRoot, subdirectory);
-  const inside =
-    isWithinRoot(path, nested, checkoutRoot) &&
-    (yield* fileSystem.stat(nested).pipe(
-      Effect.map((stat) => stat.type === "Directory"),
-      Effect.orElseSucceed(() => false),
-    ));
+  if (!isWithinRoot(path, nested, checkoutRoot)) return checkoutRoot;
+  // A directory link can lead out of the checkout, and a project root is a folder files are
+  // written to: only a directory that resolves inside the checkout is opened.
+  const inside = yield* Effect.all([
+    fileSystem.realPath(nested),
+    fileSystem.realPath(checkoutRoot),
+  ]).pipe(
+    Effect.flatMap(([realNested, realRoot]) =>
+      isWithinRoot(path, realNested, realRoot)
+        ? Effect.map(fileSystem.stat(realNested), (stat) => stat.type === "Directory")
+        : Effect.succeed(false),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
   return inside ? nested : checkoutRoot;
 });
 

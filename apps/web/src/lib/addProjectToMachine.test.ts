@@ -1,5 +1,9 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
-import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -94,29 +98,28 @@ describe("addProjectToMachine", () => {
     await expect(added).resolves.toBe(reusedId);
   });
 
+  const atRoot = { cwd: "/work/repo", relativePath: "apps/web/.env" };
   it.each([
-    ["at its subdirectory", false, [{ cwd: "/work/repo/apps/web", relativePath: ".env" }]],
     [
-      "from the repository root when the target lacks the subdirectory",
-      true,
-      [
-        { cwd: "/work/repo/apps/web", relativePath: ".env" },
-        { cwd: "/work/repo", relativePath: "apps/web/.env" },
-      ],
+      "at its subdirectory once the root is not a workspace",
+      "workspace_path_outside_root",
+      [atRoot, { cwd: "/work/repo/apps/web", relativePath: ".env" }],
     ],
-  ])("copies a nested project's files without overwriting, %s", async (_name, missing, writes) => {
+    ["from the repository root when the project opened there", null, [atRoot]],
+    // The subdirectory links out of the checkout: the refused write is not retried through it.
+    ["nowhere when the path leaves the checkout", "resolved_path_outside_root", [atRoot]],
+  ])("copies a nested project's files without overwriting, %s", async (_name, failure, writes) => {
     const nestedId = ProjectId.make("project-nested");
     startReply.projectId = nestedId;
     appAtomRegistry.set(clonesAtom.current!, []);
     vi.mocked(runAtomCommand).mockClear();
-    if (missing) {
+    if (failure) {
+      vi.mocked(squashAtomCommandFailure).mockReturnValue({ failure });
       vi.mocked(runAtomCommand)
         .mockImplementationOnce(async () =>
           AsyncResult.success({ projectId: nestedId, cwd: "/work/repo" }),
         )
-        .mockImplementationOnce(async () =>
-          AsyncResult.failure(Cause.fail(new Error("Unknown workspace"))),
-        );
+        .mockImplementationOnce(async () => AsyncResult.failure(Cause.fail(new Error("Refused"))));
     }
     vi.mocked(executeAtomQuery).mockResolvedValueOnce(
       AsyncResult.success({ contents: "TOKEN=1\n", byteLength: 8, truncated: false }) as never,
@@ -154,8 +157,12 @@ describe("addProjectToMachine", () => {
         sequence: 1,
       },
     ]);
-    await added;
+    const outcome = await added.then(
+      () => "copied",
+      () => "failed",
+    );
 
+    expect(outcome).toBe(failure === "resolved_path_outside_root" ? "failed" : "copied");
     const [start, ...writeCalls] = vi.mocked(runAtomCommand).mock.calls;
     expect(start?.[2]).toMatchObject({ input: { adoptExistingCheckout: true } });
     expect(writeCalls.map((call) => call[2])).toMatchObject(

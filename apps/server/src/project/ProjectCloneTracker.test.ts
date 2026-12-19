@@ -400,6 +400,16 @@ describe("ProjectCloneTracker", () => {
           yield* tracker.start({ ...startInput, ...nested, projectId: second }, harness.hooks);
           yield* awaitPhase(tracker, second, "done");
           expect(harness.clones).toEqual([root]);
+
+          // A subdirectory that links out of the checkout is not a folder to open a project on.
+          const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-outside-" });
+          yield* fs.symlink(outside, `${root}/apps/linked`);
+          const third = ProjectId.make("project-3");
+          yield* tracker.start(
+            { ...adoptInput, destinationPath: root, subdirectory: "apps/linked", projectId: third },
+            harness.hooks,
+          );
+          expect(harness.created.at(-1)).toEqual({ projectId: third, workspaceRoot: root });
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer));
     });

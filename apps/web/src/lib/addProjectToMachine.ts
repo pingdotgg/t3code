@@ -231,15 +231,22 @@ export async function addProjectToMachine(
           },
           { label: "Copy file to machine", reportFailure: false },
         );
-      // A nested project opens at its subdirectory, the only folder a write may then name. Where
-      // the target lacks that directory the project opened at the repository root instead.
+      // Anchored at the checkout, where the server refuses a path that resolves outside it. A
+      // nested project registers only its subdirectory, which the server opened after checking
+      // it lies inside the checkout, so the write names that folder once the root is refused.
+      const { cwd } = started.value;
       let written = await write(
-        input.subdirectory ? `${started.value.cwd}/${input.subdirectory}` : started.value.cwd,
-        read.relativePath,
+        cwd,
+        input.subdirectory ? `${input.subdirectory}/${read.relativePath}` : read.relativePath,
       );
       if (written._tag === "Failure" && input.subdirectory) {
-        const atRoot = await write(started.value.cwd, `${input.subdirectory}/${read.relativePath}`);
-        if (atRoot._tag === "Success") written = atRoot;
+        const error = squashAtomCommandFailure(written);
+        const unregistered =
+          typeof error === "object" &&
+          error !== null &&
+          "failure" in error &&
+          error.failure === "workspace_path_outside_root";
+        if (unregistered) written = await write(`${cwd}/${input.subdirectory}`, read.relativePath);
       }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
