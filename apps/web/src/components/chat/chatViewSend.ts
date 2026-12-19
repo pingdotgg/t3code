@@ -32,6 +32,8 @@ import {
   type ComposerThreadTarget,
   terminalContextDedupKey,
   useComposerDraftStore,
+  resolveComposerDraftKey,
+  revokeUnownedComposerImageUrls,
   DraftId,
 } from "../../composerDraftStore";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
@@ -176,8 +178,8 @@ export async function startFanoutThread(input: {
 
 /**
  * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
+ * and attachments back in the composer draft. Returns the restored prompt or an
+ * error to show.
  */
 export async function rewindToMessage(input: {
   readonly message: ChatMessage;
@@ -209,9 +211,13 @@ export async function rewindToMessage(input: {
 > {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
+  const images: ComposerImageAttachment[] = [];
   try {
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
+    }
+    if (!resolveComposerDraftKey(useComposerDraftStore.getState(), draftTarget)) {
+      throw new Error(m(msg("Failed to revert thread state.")));
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
@@ -267,7 +273,6 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
     files.forEach((file, index) => {
@@ -372,9 +377,11 @@ export async function rewindToMessage(input: {
       }
     }
     store.addImages(draftTarget, images, { allowDuplicates: true });
+    images.length = 0;
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
+    revokeUnownedComposerImageUrls(images);
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
     };
