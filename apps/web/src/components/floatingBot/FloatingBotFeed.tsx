@@ -161,7 +161,9 @@ export function FloatingBotFeed({
     lastBubble?.kind === "user"
       ? working || lastBubble.pending
       : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
-  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${threadHistory.loading ? "1" : "0"}`;
+  // A repeated error changes no id and no length, yet its bubble can grow wider.
+  const lastErrorCount = lastBubble?.kind === "error" ? lastBubble.count : 0;
+  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${lastErrorCount}|${threadHistory.loading ? "1" : "0"}`;
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
   const hasAnyEarlier = hasMoreHistory || historyGaps.length > 0;
@@ -618,6 +620,9 @@ function FloatingBotBubbleRow({
           <span className="inline-flex items-start gap-1.5">
             <AlertCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
             <span className="wrap-anywhere">{bubble.message}</span>
+            {bubble.count > 1 ? (
+              <span className="shrink-0 font-medium tabular-nums opacity-70">×{bubble.count}</span>
+            ) : null}
           </span>
         </div>
       );

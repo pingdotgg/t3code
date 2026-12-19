@@ -103,6 +103,15 @@ function sendMessage(fields: Fields, message: string, final: boolean): Orchestra
   };
 }
 
+function providerError(fields: Fields, message: string): OrchestrationV2TurnItem {
+  return {
+    ...fields,
+    status: "failed",
+    type: "error",
+    failure: { class: "usage_limit", message, code: null, retryable: null },
+  };
+}
+
 function bubblesOf(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
   unfinishedRunIds: ReadonlyArray<RunId> = [],
@@ -201,6 +210,40 @@ describe("floatingBotTimeline", () => {
       "이어서 질문",
       "진행 상황입니다.",
       "마지막 답입니다.",
+    ]);
+  });
+
+  it("merges an error that repeats with no bubble in between into one bubble that counts it", () => {
+    const rateLimit = "Claude API rate limit reached. Try again later.";
+    const agentPrompt = (id: string, ordinal: number) =>
+      userMessage(baseFields(id, ordinal), "하위 스레드 보고", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+    const rows = [
+      userMessage(baseFields("u1", 1), "상태 알려줘"),
+      providerError(baseFields("e1", 2), rateLimit),
+      agentPrompt("p1", 3),
+      providerError(baseFields("e2", 4), rateLimit),
+      agentPrompt("p2", 5),
+      providerError(baseFields("e3", 6), rateLimit),
+      providerError(baseFields("e4", 7), "Network unreachable."),
+      userMessage(baseFields("u2", 8), "다시 해줘"),
+      providerError(baseFields("e5", 9), rateLimit),
+    ];
+
+    expect(
+      deriveFloatingBotBubbles({
+        visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
+        optimisticMessages: [],
+        unfinishedRunIds: new Set(),
+      }),
+    ).toMatchObject([
+      { kind: "user", text: "상태 알려줘" },
+      { kind: "error", id: "e1", message: rateLimit, count: 3 },
+      { kind: "error", id: "e4", message: "Network unreachable.", count: 1 },
+      { kind: "user", text: "다시 해줘" },
+      { kind: "error", id: "e5", message: rateLimit, count: 1 },
     ]);
   });
 
