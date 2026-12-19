@@ -2191,6 +2191,51 @@ describe("Android boot and stream readiness", () => {
     }),
   );
 
+  it.effect("stops the emulator when the hub's own 180 s adb wait times out", () =>
+    Effect.gen(function* () {
+      const shutdowns: string[] = [];
+      const bootStarted = yield* Deferred.make<void>();
+      const operations = makeOps(
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (new URL(request.url).pathname === "/api/devices/shutdown") {
+              if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+              shutdowns.push(new TextDecoder().decode(request.body.body));
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+            }
+            yield* Deferred.succeed(bootStarted, undefined);
+            // expo-device-hub 0.26.1 spawns the emulator, then waits 180 s for adb to come online.
+            yield* Effect.sleep(Duration.seconds(185));
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                ok: false,
+                id: "emulator-5554",
+                serial: "emulator-5554",
+                error: "Timed out waiting for the emulator to come online",
+              }),
+            );
+          }),
+        ),
+        () =>
+          Effect.succeed({
+            code: 0,
+            stdout: "List of devices attached\nemulator-5554\tunauthorized\n",
+            stderr: "",
+          }),
+      );
+      const booting = yield* Effect.forkChild(operations.boot(avd));
+      yield* Deferred.await(bootStarted);
+      yield* TestClock.adjust(Duration.seconds(185));
+      yield* TestClock.adjust(Duration.seconds(5));
+      const error = yield* Effect.flip(Fiber.join(booting));
+      expect(error._tag).toBe("DeviceBootError");
+      expect(shutdowns.map((body) => decodeJson(body))).toEqual([
+        { platform: "android", id: "emulator-5554" },
+      ]);
+    }),
+  );
+
   it.effect("fails with launch_failed after a confirmed emulator exit", () =>
     Effect.gen(function* () {
       const firstOmission = yield* Deferred.make<void>();
