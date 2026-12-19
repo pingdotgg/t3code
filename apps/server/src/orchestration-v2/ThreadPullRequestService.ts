@@ -180,30 +180,30 @@ export const make = Effect.gen(function* () {
     const { checkpointScopes } = yield* orchestrator.getThreadRecords(thread.id, [
       "checkpointScopes",
     ]);
-    const cwds = new Set(
+    // Task folders check out the tracked repository elsewhere; its path names the repository.
+    const repositoryPaths = new Map(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
         tracked.some((folder) => folder.path === scope.repositoryPath)
-          ? [scope.cwd]
+          ? [[scope.cwd, scope.repositoryPath] as const]
           : [],
       ),
     );
     yield* Effect.forEach(
-      cwds,
-      (cwd) =>
+      repositoryPaths,
+      ([cwd, repositoryPath]) =>
         Effect.gen(function* () {
           const local = yield* git.localStatus({ cwd });
           if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
           // A worktree thread's repositories are on its branch. A scope recorded before the
           // thread moved still names the shared checkout, whose branch is someone else's.
           if (thread.worktreePath !== null && local.refName !== thread.branch) return;
-          // Each tracked folder is its own repository checkout.
-          if (missingRepositories.has(cwd, nowMs)) return;
+          if (missingRepositories.has(repositoryPath, nowMs)) return;
           const detected = yield* git
             .branchPullRequest({ cwd, branch: local.refName }, { refresh, confirmTerminal: false })
             .pipe(
               Effect.tapError((error) =>
-                Effect.sync(() => missingRepositories.record(cwd, nowMs, error)),
+                Effect.sync(() => missingRepositories.record(repositoryPath, nowMs, error)),
               ),
             );
           if (detected === null || detected.state !== "open") return;

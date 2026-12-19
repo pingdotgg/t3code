@@ -707,8 +707,9 @@ export const make = Effect.gen(function* () {
       if (scheduledLookups !== null && !refresh && !hasDeferred && !scheduledLookups.has(key)) {
         return undefined;
       }
-      // A project's checkouts share its repository.
-      if (missingRepositories.has(thread.projectId, nowMs)) return undefined;
+      // A project's checkouts share its repository. A deferred thread still asks: skipping would
+      // settle it without seeing an open pull request that keeps it.
+      if (!hasDeferred && missingRepositories.has(thread.projectId, nowMs)) return undefined;
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git

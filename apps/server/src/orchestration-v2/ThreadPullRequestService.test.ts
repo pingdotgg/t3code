@@ -650,6 +650,82 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       ),
   );
 
+  it.effect("stops asking about a missing tracked repository from another task folder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threads = ["a", "b"].map((name) =>
+          makeThread(`tracked-missing-${name}`, {
+            branch: `feature/${name}`,
+            worktreePath: `/worktrees/wrapper/task-${name}`,
+          }),
+        );
+        const project = defaultProject({
+          id: threads[0]!.projectId,
+          workspaceRoot: "/workspace/wrapper",
+          trackedFolders: [{ name: "api", path: "/workspace/wrapper/api" }],
+        });
+        const checkpointScopes: ReadonlyArray<OrchestrationV2CheckpointScope> = threads.map(
+          (thread, index) => ({
+            id: CheckpointScopeId.make(`scope-api-${index}`),
+            threadId: thread.id,
+            runId: null,
+            nodeId: NodeId.make(`node-api-${index}`),
+            parentScopeId: null,
+            providerThreadId: null,
+            kind: "manual",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: false,
+            cwd: `${thread.worktreePath}/api`,
+            repositoryPath: "/workspace/wrapper/api",
+            createdAt: NOW,
+          }),
+        );
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const lookups: Array<string> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads,
+          checkpointScopes,
+          domainEvents: Stream.fromQueue(domainEvents),
+          gitManager: {
+            localStatus: ({ cwd }) =>
+              Effect.succeed(
+                makeLocalStatus(cwd.includes("task-a") ? "feature/a" : "feature/b", false),
+              ),
+            branchPullRequest: (input) =>
+              Effect.suspend(() => {
+                lookups.push(input.cwd);
+                return Effect.fail(
+                  new SourceControlProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "listChangeRequests",
+                    cwd: input.cwd,
+                    reason: "not-found",
+                    detail: "GitHub could not find the repository acme/api on github.com.",
+                  }),
+                );
+              }),
+          },
+          backgroundPolicy: {
+            shouldRunScopeWork: () => Effect.succeed(false),
+            shouldRunOpportunisticWork: Effect.succeed(false),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* service.drain;
+          yield* Queue.offer(domainEvents, checkpointCapturedEvent(threads[0]!.id));
+          yield* service.drain;
+          yield* Queue.offer(domainEvents, checkpointCapturedEvent(threads[1]!.id));
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(lookups).toEqual(["/worktrees/wrapper/task-a/api"]);
+      }),
+    ),
+  );
+
   it.effect.each([
     { state: "open", checkedOut: false },
     { state: "merged", checkedOut: false },
