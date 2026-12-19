@@ -144,7 +144,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         question.question,
         ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
       ])
-      .join(" "),
+      .join("\n"),
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;

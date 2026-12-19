@@ -237,7 +237,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         question.question,
         ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
       ])
-      .join(" "),
+      .join("\n"),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
 

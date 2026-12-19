@@ -240,3 +240,37 @@ it("shows the next question from the top after the previous one was scrolled", a
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
 });
+
+it("keeps an Arabic question right-to-left when it opens with a tilde fence", async () => {
+  const arabicPrompt: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "question",
+        header: "مراجعة",
+        question: "~~~js\nconst a = one;\nconst b = two;\n~~~\nهل توافق على التغيير؟",
+        options: [
+          { label: "نعم", description: "نعم" },
+          { label: "لا", description: "لا" },
+        ],
+        multiSelect: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[arabicPrompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByText("نعم").first()).toBeVisible();
+  expect(screen.container.querySelector("[dir]")?.getAttribute("dir")).toBe("rtl");
+});
