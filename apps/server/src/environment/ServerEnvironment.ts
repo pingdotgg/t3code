@@ -328,6 +328,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       threadBulkArchiveOlder: true,
+      botTokenUsage: true,
       threadDeliveryStatusRefresh: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
