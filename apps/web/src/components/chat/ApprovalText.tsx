@@ -2,6 +2,7 @@ import {
   type ApprovalTextPart,
   approvalTextParts,
 } from "@t3tools/client-runtime/state/thread-requests";
+import type { ProviderRequestKind } from "@t3tools/contracts";
 import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -15,10 +16,12 @@ import { cn } from "~/lib/utils";
  */
 export function ApprovalText({
   text,
+  requestKind,
   label,
   className,
 }: {
   text: string;
+  requestKind: ProviderRequestKind;
   label?: string;
   className?: string;
 }) {
@@ -26,7 +29,7 @@ export function ApprovalText({
   const locale = useFormattingLocale();
   const [clipped, setClipped] = useState(false);
   const [endClipped, setEndClipped] = useState(false);
-  const { parts, tail, hiddenLength } = approvalTextParts(text);
+  const { parts, tail, hiddenLength } = approvalTextParts(text, { requestKind });
   const cut = hiddenLength > 0;
   return (
     <>
@@ -105,9 +108,17 @@ function ApprovalTextBox({
       tabIndex={0}
     >
       {parts.map((part, index) =>
-        part.named ? (
-          // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
-          <span key={index} className="rounded-xs bg-warning-surface text-warning-foreground">
+        part.named || part.bold ? (
+          <span
+            // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
+            key={index}
+            className={cn(
+              part.named
+                ? "rounded-xs bg-warning-surface text-warning-foreground"
+                : "text-foreground",
+              part.bold && "font-semibold",
+            )}
+          >
             {part.text}
           </span>
         ) : (
