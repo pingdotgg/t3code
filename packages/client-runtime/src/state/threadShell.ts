@@ -96,28 +96,39 @@ export function movedThreadCopyKeys(
   threads: ReadonlyArray<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
       readonly handoff?: EnvironmentThreadShell["handoff"];
+      readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
     }
   >,
 ): ReadonlySet<string> {
-  const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
+  const moves: Array<{ readonly copy: string; readonly continuesAs: string }> = [];
   for (const thread of threads) {
     if (thread.handoff?.state === "departed") {
-      departed.push({
-        key: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      moves.push({
+        copy: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
         continuesAs: threadKey({
           environmentId: thread.handoff.environmentId,
           threadId: thread.handoff.threadId,
         }),
       });
     }
+    if (thread.movedFrom != null) {
+      moves.push({
+        copy: threadKey(thread.movedFrom),
+        continuesAs: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      });
+    }
   }
-  if (departed.length === 0) return new Set();
+  if (moves.length === 0) return new Set();
   const listed = new Set(
     threads.map((thread) =>
       threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
     ),
   );
-  return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
+  return new Set(
+    moves.flatMap(({ copy, continuesAs }) =>
+      copy !== continuesAs && listed.has(copy) && listed.has(continuesAs) ? [copy] : [],
+    ),
+  );
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,

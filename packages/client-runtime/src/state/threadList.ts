@@ -36,6 +36,7 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
+  readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -162,6 +163,7 @@ export type PartitionableThread = Pick<
   | "activeOrderKey"
 > & {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {

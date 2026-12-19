@@ -162,6 +162,10 @@ const make = Effect.gen(function* () {
               ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
               : {}),
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+            movedFrom: {
+              environmentId: input.source.environmentId,
+              threadId: input.source.threadId,
+            },
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,

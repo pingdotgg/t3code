@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   type ModelSelection,
+  EnvironmentId,
   NodeId,
   RunId,
   RunAttemptId,
@@ -98,9 +99,13 @@ function taskFixture() {
   return { projection: { ...projection, runs: [run] }, run };
 }
 
-it("starts a subagent child with none of the parent's issue links", () => {
+it("starts a subagent child without parent issue links or move origin", () => {
   const parent: OrchestrationV2AppThread = {
     ...makeParentThread(),
+    movedFrom: {
+      environmentId: EnvironmentId.make("environment:source"),
+      threadId: ThreadId.make("thread:moved-origin"),
+    },
     issues: [
       {
         tracker: IssueTrackerKind.make("github"),
@@ -129,6 +134,7 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+  assert.isUndefined(child.movedFrom);
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {

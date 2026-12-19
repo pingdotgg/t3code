@@ -1285,8 +1285,21 @@ describe("filterVisibleThreadListThreads", () => {
         },
       },
       thread(there, "thread-continues"),
+      thread(here, "thread-stale-source"),
+      {
+        ...thread(there, "thread-continued"),
+        movedFrom: { environmentId: here, threadId: ThreadId.make("thread-stale-source") },
+      },
+      {
+        ...thread(there, "thread-self"),
+        movedFrom: { environmentId: there, threadId: ThreadId.make("thread-self") },
+      },
     ]);
-    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+    expect(visible.map((entry) => entry.id)).toEqual([
+      "thread-continues",
+      "thread-continued",
+      "thread-self",
+    ]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination
@@ -1301,7 +1314,11 @@ describe("filterVisibleThreadListThreads", () => {
         threadId: ThreadId.make("thread-archived-there"),
       },
     };
-    const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
+    const archived = {
+      ...thread(there, "thread-archived-there"),
+      archivedAt: "2026-01-01",
+      movedFrom: { environmentId: here, threadId: ThreadId.make("thread-left") },
+    };
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
     ]);
