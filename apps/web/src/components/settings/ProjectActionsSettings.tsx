@@ -34,6 +34,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ProjectActionsList } from "./ProjectActionsList";
+import { SyncedItemShareControl } from "./SyncedItemShareControl";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import {
   SettingsInertControl,
@@ -205,6 +206,18 @@ export function ProjectActionsSettings() {
           keybindings={keybindings}
           disabled={saving || !canWriteSettings}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
+          renderItemAction={
+            isEnvironmentScope && target
+              ? (script) => (
+                  <SyncedItemShareControl
+                    environmentId={target.environmentId}
+                    collection="defaultProjectScripts"
+                    itemId={script.id}
+                    disabled={saving || !canWriteSettings}
+                  />
+                )
+              : undefined
+          }
         />
       )}
       <SettingsRow

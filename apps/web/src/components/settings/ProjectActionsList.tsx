@@ -1,4 +1,5 @@
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -13,11 +14,13 @@ export function ProjectActionsList({
   keybindings,
   disabled,
   onEdit,
+  renderItemAction,
 }: {
   scripts: readonly ProjectScript[];
   keybindings: ResolvedKeybindingsConfig;
   disabled: boolean;
   onEdit: (script: ProjectScript) => void;
+  renderItemAction?: ((script: ProjectScript) => ReactNode) | undefined;
 }) {
   const gt = useGT();
   if (scripts.length === 0)
@@ -61,6 +64,7 @@ export function ProjectActionsList({
             {shortcutLabel ? (
               <span className="text-xs text-muted-foreground">{shortcutLabel}</span>
             ) : null}
+            {renderItemAction?.(script)}
             <span className="flex shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
               <Button
                 size="icon-xs"

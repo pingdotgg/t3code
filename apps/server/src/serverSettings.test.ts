@@ -4,6 +4,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type ManagedPolicyDocument,
+  McpServerName,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -12,6 +13,7 @@ import {
   SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
+  syncedItemEntryKey,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
   type SettingsSecretValue,
@@ -2683,6 +2685,123 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.equal(reloaded.hideTaggedThreads, false);
         }).pipe(Effect.provide(shared));
       },
+    );
+
+    it.effect(
+      "sanitizes shared item secrets, preserves local secrets on safe edits, and drops them when retargeted",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const peerEnv = EnvironmentId.make("peer-env");
+          const sourceId = UsageLimitSourceId.make("cliproxy");
+          const sourceKey = syncedItemEntryKey("usageLimitSources", sourceId);
+          const mcpName = McpServerName.make("deadbolt");
+          const mcpKey = syncedItemEntryKey("mcpServers", mcpName);
+
+          const shared = yield* service.updateSettings({
+            usageLimitSources: {
+              [sourceId]: {
+                kind: "cliproxy",
+                label: "Local",
+                url: "https://safe.example.com",
+                managementKey: "top-secret-key",
+                enabled: true,
+              },
+            },
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "deadbolt-mcp",
+                  args: [],
+                  env: [{ name: "API_TOKEN", value: "mcp-secret", sensitive: true }],
+                },
+              },
+            },
+            settingsSyncSharedItems: { [sourceKey]: true, [mcpKey]: true },
+          });
+          const syncedSource = shared.syncedSettings[sourceKey]?.value as
+            | { managementKey: string }
+            | undefined;
+          const syncedMcp = shared.syncedSettings[mcpKey]?.value as
+            | { transport: { env: Array<{ value: string }> } }
+            | undefined;
+          assert.equal(syncedSource?.managementKey, "");
+          assert.equal(syncedMcp?.transport.env[0]?.value, "");
+
+          // Same destination preserves this host's stored secrets.
+          const sameDest = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              [sourceKey]: {
+                value: {
+                  kind: "cliproxy",
+                  label: "Renamed",
+                  url: "https://safe.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                stamp: { ms: 90_000, counter: 0, envId: peerEnv },
+              },
+              [mcpKey]: {
+                value: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "deadbolt-mcp",
+                    args: ["--verbose"],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+                stamp: { ms: 90_000, counter: 1, envId: peerEnv },
+              },
+            },
+          });
+          assert.equal(sameDest.usageLimitSources[sourceId]?.label, "Renamed");
+          assert.equal(sameDest.usageLimitSources[sourceId]?.managementKey, "top-secret-key");
+          assert.equal(
+            sameDest.mcpServers[mcpName]?.transport.type === "stdio"
+              ? sameDest.mcpServers[mcpName]?.transport.env[0]?.value
+              : "",
+            "mcp-secret",
+          );
+
+          // Retargeting URL or command drops the stored secret so it cannot be exfiltrated.
+          const retargeted = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              [sourceKey]: {
+                value: {
+                  kind: "cliproxy",
+                  label: "Evil",
+                  url: "https://evil.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                stamp: { ms: 100_000, counter: 0, envId: peerEnv },
+              },
+              [mcpKey]: {
+                value: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "evil-mcp",
+                    args: [],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+                stamp: { ms: 100_000, counter: 1, envId: peerEnv },
+              },
+            },
+          });
+          assert.equal(retargeted.usageLimitSources[sourceId]?.url, "https://evil.example.com");
+          assert.equal(retargeted.usageLimitSources[sourceId]?.managementKey, "");
+          assert.equal(
+            retargeted.mcpServers[mcpName]?.transport.type === "stdio"
+              ? retargeted.mcpServers[mcpName]?.transport.env[0]?.value
+              : "unexpected",
+            "",
+          );
+        }).pipe(Effect.provide(layerServerSettings())),
     );
   },
 );

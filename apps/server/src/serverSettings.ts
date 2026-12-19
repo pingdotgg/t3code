@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
+  type McpServerConfig,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -20,6 +21,7 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  type SyncedItemCollection,
   type ManagedPolicySummary,
   globalIdleCompaction,
   isSecretReference,
@@ -968,6 +970,174 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   const isKeyLocked = (key: string) =>
     managedPolicy !== undefined && isManagedSettingPath(managedPolicy, key);
+  const sanitizeItem = (
+    collection: SyncedItemCollection,
+    itemId: string,
+    value: unknown,
+  ): unknown => {
+    if (collection !== "providerInstances" && collection !== "usageLimitSources") return value;
+    const probe = {
+      ...DEFAULT_SERVER_SETTINGS,
+      [collection]: { [itemId]: value },
+    } as ServerSettings;
+    const sanitized = mapSettingsSecrets(probe, (secret) =>
+      secret.sensitive ? { value: "", redacted: false } : { value: secret.value, redacted: false },
+    );
+    return (sanitized[collection] as Readonly<Record<string, unknown>>)[itemId];
+  };
+  const mergeLocalItemSecrets = (
+    collection: SyncedItemCollection,
+    itemId: string,
+    existing: unknown,
+    incoming: unknown,
+  ): unknown => {
+    if (collection === "usageLimitSources") {
+      const prev = existing as { readonly kind?: string; readonly url?: string };
+      const next = incoming as { readonly kind?: string; readonly url?: string };
+      // Drop kept secrets whenever an incoming edit retargets the destination URL or kind.
+      if (prev.kind !== next.kind || prev.url !== next.url) return incoming;
+    }
+    if (collection === "providerInstances") {
+      const prev = existing as ProviderInstanceConfig;
+      const next = incoming as ProviderInstanceConfig;
+      if (prev.driver !== next.driver) return incoming;
+    }
+    if (collection === "providerInstances" || collection === "usageLimitSources") {
+      const storedSlots = new Set<string>();
+      mapSettingsSecrets(
+        { ...DEFAULT_SERVER_SETTINGS, [collection]: { [itemId]: existing } } as ServerSettings,
+        (secret) => {
+          if (secret.sensitive && (secret.redacted || secret.value.length > 0)) {
+            storedSlots.add(secret.secretName);
+          }
+          return { value: secret.value, redacted: secret.redacted };
+        },
+      );
+      if (storedSlots.size === 0) return incoming;
+      const merged = mapSettingsSecrets(
+        { ...DEFAULT_SERVER_SETTINGS, [collection]: { [itemId]: incoming } } as ServerSettings,
+        (secret) =>
+          secret.sensitive &&
+          !secret.redacted &&
+          secret.value.length === 0 &&
+          storedSlots.has(secret.secretName)
+            ? { value: "", redacted: true }
+            : { value: secret.value, redacted: secret.redacted },
+      );
+      return (merged[collection] as Readonly<Record<string, unknown>>)[itemId];
+    }
+    if (collection === "mcpServers") {
+      const prev = existing as McpServerConfig;
+      const next = incoming as McpServerConfig;
+      if (prev.transport.type !== next.transport.type) return incoming;
+      const keepVars = (
+        prevVars: ReadonlyArray<{
+          readonly name: string;
+          readonly value: string;
+          readonly sensitive: boolean;
+          readonly valueRedacted?: boolean;
+        }>,
+        nextVars: ReadonlyArray<{
+          readonly name: string;
+          readonly value: string;
+          readonly sensitive: boolean;
+          readonly valueRedacted?: boolean;
+        }>,
+      ) => {
+        const prevRedacted = new Set(
+          prevVars
+            .filter((v) => v.sensitive && (v.valueRedacted === true || v.value.length > 0))
+            .map((v) => v.name),
+        );
+        return nextVars.map((v) =>
+          v.sensitive && v.value.length === 0 && prevRedacted.has(v.name)
+            ? { ...v, valueRedacted: true }
+            : v,
+        );
+      };
+      if (prev.transport.type === "stdio" && next.transport.type === "stdio") {
+        // Drop kept stdio env secrets if the command changes.
+        if (prev.transport.command !== next.transport.command) return incoming;
+        return {
+          ...next,
+          transport: { ...next.transport, env: keepVars(prev.transport.env, next.transport.env) },
+        };
+      }
+      if (prev.transport.type === "http" && next.transport.type === "http") {
+        // Drop kept HTTP header/OAuth secrets if the destination URL or OAuth endpoints change.
+        if (prev.transport.url !== next.transport.url) return incoming;
+        const oauthEndpointsMatch =
+          prev.transport.oauth?.issuer === next.transport.oauth?.issuer &&
+          prev.transport.oauth?.tokenEndpoint === next.transport.oauth?.tokenEndpoint;
+        const keepOauthSecret =
+          oauthEndpointsMatch &&
+          prev.transport.oauth?.clientSecret?.sensitive === true &&
+          (prev.transport.oauth.clientSecret.valueRedacted === true ||
+            prev.transport.oauth.clientSecret.value.length > 0) &&
+          next.transport.oauth?.clientSecret?.sensitive === true &&
+          next.transport.oauth.clientSecret.value.length === 0;
+        return {
+          ...next,
+          transport: {
+            ...next.transport,
+            headers: keepVars(prev.transport.headers, next.transport.headers),
+            ...(next.transport.oauth !== undefined
+              ? {
+                  oauth: {
+                    ...next.transport.oauth,
+                    ...(keepOauthSecret && next.transport.oauth.clientSecret !== undefined
+                      ? {
+                          clientSecret: {
+                            ...next.transport.oauth.clientSecret,
+                            valueRedacted: true,
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+          },
+        };
+      }
+    }
+    return incoming;
+  };
+  const makeIsItemAllowed =
+    (currentSettings?: ServerSettings) =>
+    (collection: SyncedItemCollection, itemId: string, value: unknown): boolean => {
+      if (managedPolicy !== undefined && isManagedSettingPath(managedPolicy, collection)) {
+        return false;
+      }
+      if (collection === "providerInstances" && value !== null) {
+        const instance = value as ProviderInstanceConfig;
+        // Skip unknown drivers (cannot guarantee secret redaction) and disallowed/locked providers.
+        if (
+          !isProviderDriverKind(instance.driver) ||
+          !managedProviders.isDriverAllowed(instance.driver)
+        ) {
+          return false;
+        }
+        if (currentSettings !== undefined) {
+          const candidate: ServerSettings = {
+            ...currentSettings,
+            providerInstances: {
+              ...currentSettings.providerInstances,
+              [itemId]: instance,
+            },
+          };
+          if (managedProviders.vetWrite(currentSettings, candidate)._tag !== "Allowed") {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+  const syncBaseOptions = (currentSettings?: ServerSettings): SettingsSyncApplyOptions => ({
+    isKeyLocked,
+    isItemAllowed: makeIsItemAllowed(currentSettings),
+    sanitizeItem,
+    mergeLocalItemSecrets,
+  });
   const lastLoadedRef = yield* Ref.make<ServerSettings | null>(null);
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
@@ -1216,6 +1386,7 @@ const make = Effect.gen(function* () {
           envId: environmentId,
           nowMs: yield* Clock.currentTimeMillis,
           isKeyLocked,
+          options: syncBaseOptions(migrated),
         })
       : { settings: migrated, changed: false };
     const finalSettings = synced.settings;
@@ -1558,10 +1729,11 @@ const make = Effect.gen(function* () {
             selfEnvId: environmentId,
             currentSettings: current,
             incomingEntries: patch.mergeSyncedSettings,
-            options: { isKeyLocked, ...applyOptions },
+            options: { ...syncBaseOptions(current), ...applyOptions },
           });
           if (!merged.changed) return yield* getMaterializedSettings;
-          updated = merged.settings;
+          // Drop any kept secret whose provider/source endpoint was retargeted by an incoming item update.
+          updated = withoutRedirectedSecrets(current, merged.settings);
         } else {
           // An older client echoes a reference as the redacted marker; restore it before vetting so
           // a removed provider's reference is cleared below rather than restored by persistence.
@@ -1581,7 +1753,7 @@ const make = Effect.gen(function* () {
             nextSettings: rawUpdated,
             patch,
             nowMs: yield* Clock.currentTimeMillis,
-            options: { isKeyLocked, ...applyOptions },
+            options: { ...syncBaseOptions(current), ...applyOptions },
           });
         }
         // Vet before secrets: a variable the policy hides from clients is not one they removed.

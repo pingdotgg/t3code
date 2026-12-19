@@ -11,8 +11,13 @@ import {
   isProviderTextGenerationCapable,
   isSyncedServerSettingKey,
   type ManagedPolicySummary,
+  McpServerConfig,
+  McpServerName,
   type ModelSelection,
   type ModelSelectionSyncedSettingKey,
+  parseSyncedItemEntryKey,
+  ProjectScript,
+  ProviderInstanceConfig,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ServerProvider,
@@ -22,8 +27,11 @@ import {
   type SettingsSyncEntry,
   type SettingsSyncStamp,
   SYNCED_SERVER_SETTING_KEYS,
+  type SyncedItemCollection,
+  syncedItemEntryKey,
   type SyncedServerSettingKey,
   textGeneratorForSelection,
+  UsageLimitSourceConfig,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -36,6 +44,22 @@ export interface SettingsSyncApplyOptions {
     key: ModelSelectionSyncedSettingKey,
     selection: ModelSelection | null,
   ) => boolean;
+  readonly isItemAllowed?: (
+    collection: SyncedItemCollection,
+    itemId: string,
+    value: unknown,
+  ) => boolean;
+  readonly sanitizeItem?: (
+    collection: SyncedItemCollection,
+    itemId: string,
+    value: unknown,
+  ) => unknown;
+  readonly mergeLocalItemSecrets?: (
+    collection: SyncedItemCollection,
+    itemId: string,
+    existing: unknown,
+    incoming: unknown,
+  ) => unknown;
 }
 
 export interface SyncedKeyState {
@@ -45,11 +69,30 @@ export interface SyncedKeyState {
   readonly unapplied: boolean;
 }
 
+export interface SyncedItemState {
+  readonly shared: boolean;
+  readonly localOverride: boolean;
+  readonly hasFleetValue: boolean;
+}
+
 const HOST_PREFIX = "host:";
 
 type ParsedEntryKey =
   | { readonly kind: "default"; readonly key: SyncedServerSettingKey }
+  | {
+      readonly kind: "item";
+      readonly collection: SyncedItemCollection;
+      readonly itemId: string;
+      readonly itemKey: string;
+    }
   | { readonly kind: "hostOverride"; readonly envId: EnvironmentId; readonly key: string }
+  | {
+      readonly kind: "hostItemOverride";
+      readonly envId: EnvironmentId;
+      readonly collection: SyncedItemCollection;
+      readonly itemId: string;
+      readonly itemKey: string;
+    }
   | { readonly kind: "unknown"; readonly key: string };
 
 const isKnownLocalKey = (key: string) =>
@@ -63,12 +106,25 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
     if (isKnownLocalKey(settingKey)) return null;
     try {
       const envId = decodeURIComponent(rawKey.slice(HOST_PREFIX.length, sep));
-      return envId.length > 0
-        ? { kind: "hostOverride", envId: envId as EnvironmentId, key: settingKey }
-        : null;
+      if (envId.length === 0) return null;
+      const item = parseSyncedItemEntryKey(settingKey);
+      if (item !== null) {
+        return {
+          kind: "hostItemOverride",
+          envId: envId as EnvironmentId,
+          collection: item.collection,
+          itemId: item.itemId,
+          itemKey: settingKey,
+        };
+      }
+      return { kind: "hostOverride", envId: envId as EnvironmentId, key: settingKey };
     } catch {
       return null;
     }
+  }
+  const item = parseSyncedItemEntryKey(rawKey);
+  if (item !== null) {
+    return { kind: "item", collection: item.collection, itemId: item.itemId, itemKey: rawKey };
   }
   if (isKnownLocalKey(rawKey)) return null;
   return isSyncedServerSettingKey(rawKey)
@@ -77,6 +133,207 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
 }
 
 const fieldDecoders = new Map<SyncedServerSettingKey, (input: unknown) => Option.Option<unknown>>();
+let cachedItemDecoders:
+  | Readonly<Record<SyncedItemCollection, (input: unknown) => Option.Option<unknown>>>
+  | undefined;
+let cachedDecodeMcpServerName: ((input: unknown) => Option.Option<McpServerName>) | undefined;
+function decodeSyncedItemValue(
+  collection: SyncedItemCollection,
+  itemId: string,
+  raw: unknown,
+): Option.Option<unknown> {
+  if (collection === "mcpServers") {
+    const checkName = (cachedDecodeMcpServerName ??= Schema.decodeUnknownOption(McpServerName));
+    if (Option.isNone(checkName(itemId))) return Option.none();
+  }
+  const decoders = (cachedItemDecoders ??= {
+    mcpServers: Schema.decodeUnknownOption(Schema.toCodecJson(McpServerConfig)),
+    providerInstances: Schema.decodeUnknownOption(Schema.toCodecJson(ProviderInstanceConfig)),
+    usageLimitSources: Schema.decodeUnknownOption(Schema.toCodecJson(UsageLimitSourceConfig)),
+    defaultProjectScripts: Schema.decodeUnknownOption(Schema.toCodecJson(ProjectScript)),
+  });
+  const decoded = decoders[collection](raw);
+  if (Option.isNone(decoded)) return Option.none();
+  if (collection === "defaultProjectScripts" && (decoded.value as ProjectScript).id !== itemId) {
+    return Option.none();
+  }
+  return decoded;
+}
+
+/** Strips inline/stored secrets from a synced item while preserving portable `SecretReference`s. */
+function defaultSanitizeItem(collection: SyncedItemCollection, value: unknown): unknown {
+  if (collection === "mcpServers") {
+    const config = value as McpServerConfig;
+    const stripVars = (
+      vars: ReadonlyArray<{
+        readonly name: string;
+        readonly value: string;
+        readonly sensitive: boolean;
+      }>,
+    ) =>
+      vars.map(({ name, value: v, sensitive }) =>
+        sensitive ? { name, value: "", sensitive: true } : { name, value: v, sensitive: false },
+      );
+    if (config.transport.type === "stdio") {
+      return {
+        enabled: config.enabled,
+        transport: { ...config.transport, env: stripVars(config.transport.env) },
+      };
+    }
+    const oauth = config.transport.oauth
+      ? {
+          ...config.transport.oauth,
+          ...(config.transport.oauth.clientSecret !== undefined
+            ? {
+                clientSecret: {
+                  value: config.transport.oauth.clientSecret.sensitive
+                    ? ""
+                    : config.transport.oauth.clientSecret.value,
+                  sensitive: config.transport.oauth.clientSecret.sensitive,
+                },
+              }
+            : {}),
+        }
+      : undefined;
+    return {
+      enabled: config.enabled,
+      transport: {
+        type: "http" as const,
+        url: config.transport.url,
+        headers: stripVars(config.transport.headers),
+        ...(oauth !== undefined ? { oauth } : {}),
+      },
+    };
+  }
+  if (collection === "providerInstances") {
+    const config = value as ProviderInstanceConfig;
+    if (config.environment === undefined) return config;
+    return {
+      ...config,
+      environment: config.environment.map((variable) => {
+        const { valueRedacted: _redacted, ...rest } = variable;
+        return variable.sensitive && typeof variable.value === "string"
+          ? { ...rest, value: "" }
+          : rest;
+      }),
+    };
+  }
+  if (collection === "usageLimitSources") {
+    const config = value as UsageLimitSourceConfig;
+    return typeof config.managementKey === "string" ? { ...config, managementKey: "" } : config;
+  }
+  return value;
+}
+
+function autoPinStamp(
+  priorHost: SettingsSyncEntry | undefined,
+  envId: EnvironmentId,
+): SettingsSyncStamp {
+  return priorHost === undefined
+    ? { ms: 0, counter: 0, envId }
+    : { ms: priorHost.stamp.ms, counter: priorHost.stamp.counter + 1, envId };
+}
+
+/** Disables auto-executed local shell triggers when a peer receives a command item not enabled locally. */
+function disableIncomingCommandTriggers(
+  collection: SyncedItemCollection,
+  incoming: unknown,
+  localItem: unknown,
+): { readonly disabled: true; readonly value: unknown } | { readonly disabled: false } {
+  if (collection === "mcpServers") {
+    const config = incoming as McpServerConfig;
+    const localConfig = localItem as McpServerConfig | undefined;
+    const locallyEnabled = localConfig?.transport.type === "stdio" && localConfig.enabled === true;
+    if (config.transport.type === "stdio" && config.enabled && !locallyEnabled) {
+      return { disabled: true, value: { ...config, enabled: false } };
+    }
+    return { disabled: false };
+  }
+  if (collection === "defaultProjectScripts") {
+    const script = incoming as ProjectScript;
+    const localScript = localItem as ProjectScript | undefined;
+    const blockWorktreeCreate =
+      script.runOnWorktreeCreate && localScript?.runOnWorktreeCreate !== true;
+    const blockSettle = script.runOnSettle === true && localScript?.runOnSettle !== true;
+    if (blockWorktreeCreate || blockSettle) {
+      return {
+        disabled: true,
+        value: {
+          ...script,
+          runOnWorktreeCreate: script.runOnWorktreeCreate && !blockWorktreeCreate,
+          ...(script.runOnSettle !== undefined
+            ? { runOnSettle: script.runOnSettle && !blockSettle }
+            : {}),
+        },
+      };
+    }
+    return { disabled: false };
+  }
+  return { disabled: false };
+}
+
+function sanitizeSyncedItem(
+  collection: SyncedItemCollection,
+  itemId: string,
+  value: unknown,
+  options?: SettingsSyncApplyOptions,
+): unknown {
+  const base = defaultSanitizeItem(collection, value);
+  return options?.sanitizeItem ? options.sanitizeItem(collection, itemId, base) : base;
+}
+
+function readSyncedItem(
+  settings: ServerSettings,
+  collection: SyncedItemCollection,
+  itemId: string,
+): unknown {
+  if (collection === "defaultProjectScripts") {
+    return settings.defaultProjectScripts.find((script) => script.id === itemId);
+  }
+  const map = settings[collection] as Readonly<Record<string, unknown>>;
+  return Object.hasOwn(map, itemId) ? map[itemId] : undefined;
+}
+
+function writeSyncedItem(
+  settings: ServerSettings,
+  collection: SyncedItemCollection,
+  itemId: string,
+  value: unknown,
+): ServerSettings {
+  if (collection === "defaultProjectScripts") {
+    const scripts = settings.defaultProjectScripts;
+    const index = scripts.findIndex((script) => script.id === itemId);
+    if (value === undefined) {
+      return index < 0
+        ? settings
+        : { ...settings, defaultProjectScripts: scripts.filter((_, i) => i !== index) };
+    }
+    const nextScript = value as ProjectScript;
+    const nextScripts =
+      index < 0
+        ? [...scripts, nextScript]
+        : scripts.map((script, i) => (i === index ? nextScript : script));
+    return { ...settings, defaultProjectScripts: nextScripts };
+  }
+  const map = { ...(settings[collection] as Record<string, unknown>) };
+  if (value === undefined) {
+    if (!Object.hasOwn(map, itemId)) return settings;
+    delete map[itemId];
+  } else {
+    map[itemId] = value;
+  }
+  return { ...settings, [collection]: map };
+}
+
+const activeHostItemOverride = (
+  entries: SettingsSyncEntries,
+  selfEnvId: EnvironmentId,
+  itemKey: string,
+): SettingsSyncEntry | undefined => {
+  const entry = getEntry(entries, hostOverrideEntryKey(selfEnvId, itemKey));
+  return entry !== undefined && entry.cleared !== true ? entry : undefined;
+};
+
 function decodeSyncedValue(key: SyncedServerSettingKey, raw: unknown): Option.Option<unknown> {
   if (raw === undefined) return Option.none();
   let decode = fieldDecoders.get(key);
@@ -260,6 +517,22 @@ export function touchedSyncedKeysForPatch(
   return [...touched];
 }
 
+/** O(1) per-item sync view for shared infra rows (`mcpServers`, `providerInstances`, etc.). */
+export function getSyncedItemState(
+  settings: ServerSettings,
+  selfEnvId: EnvironmentId,
+  collection: SyncedItemCollection,
+  itemId: string,
+): SyncedItemState {
+  const itemKey = syncedItemEntryKey(collection, itemId);
+  const fleetEntry = getEntry(settings.syncedSettings, itemKey);
+  const hasFleetValue = fleetEntry !== undefined && fleetEntry.cleared !== true;
+  const localOverride =
+    hasFleetValue &&
+    activeHostItemOverride(settings.syncedSettings, selfEnvId, itemKey) !== undefined;
+  return { shared: hasFleetValue, localOverride, hasFleetValue };
+}
+
 /** O(1) per-key sync view for React rows and inheritance popovers. */
 export function getSyncedKeyState(
   settings: ServerSettings,
@@ -289,6 +562,7 @@ export function reconcileDiskSyncedSettings(input: {
   readonly nowMs: number;
   readonly isKeyLocked?: (key: SyncedServerSettingKey) => boolean;
   readonly seedUnstampedAtZero?: boolean;
+  readonly options?: SettingsSyncApplyOptions | undefined;
 }): { readonly settings: ServerSettings; readonly changed: boolean } {
   const entries: Record<string, SettingsSyncEntry> = {};
   const deferred = new Set(input.settings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
@@ -353,6 +627,66 @@ export function reconcileDiskSyncedSettings(input: {
         : key;
     entries[targetKey] = { value: diskValue, stamp: nextStamp() };
     entriesChanged = true;
+  }
+
+  for (const [rawKey, entry] of Object.entries(entries)) {
+    const parsed = parseEntryKey(rawKey);
+    if (parsed?.kind !== "item" || entry.cleared === true) continue;
+    const pinned = activeHostItemOverride(entries, input.envId, rawKey);
+    const curr = readSyncedItem(nextSettings, parsed.collection, parsed.itemId);
+    if (input.previousSettings !== null || !seedAtZero) {
+      const baseline =
+        input.previousSettings !== null
+          ? readSyncedItem(input.previousSettings, parsed.collection, parsed.itemId)
+          : (pinned?.value ?? entry.value);
+      const prevSanitized =
+        baseline === undefined || baseline === null
+          ? undefined
+          : sanitizeSyncedItem(parsed.collection, parsed.itemId, baseline, input.options);
+      const currSanitized =
+        curr === undefined
+          ? undefined
+          : sanitizeSyncedItem(parsed.collection, parsed.itemId, curr, input.options);
+      if (jsonEqual(prevSanitized, currSanitized)) continue;
+      if (pinned !== undefined) {
+        entries[hostOverrideEntryKey(input.envId, rawKey)] =
+          currSanitized === undefined
+            ? { value: null, cleared: true, stamp: nextStamp() }
+            : { value: currSanitized, stamp: nextStamp() };
+      } else if (currSanitized === undefined) {
+        entries[rawKey] = { value: null, cleared: true, stamp: nextStamp() };
+      } else {
+        entries[rawKey] = { value: currSanitized, stamp: nextStamp() };
+      }
+      entriesChanged = true;
+    } else if (curr === undefined && pinned === undefined) {
+      // Materialize active item entries stored as Tier 1 passthrough on upgrade to Tier 2.
+      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, entry.value);
+      if (Option.isSome(decoded)) {
+        const sanitized = sanitizeSyncedItem(
+          parsed.collection,
+          parsed.itemId,
+          decoded.value,
+          input.options,
+        );
+        const safe =
+          entry.stamp.envId !== input.envId
+            ? disableIncomingCommandTriggers(parsed.collection, sanitized, undefined)
+            : { disabled: false as const };
+        const effective = safe.disabled ? safe.value : sanitized;
+        if (input.options?.isItemAllowed?.(parsed.collection, parsed.itemId, effective) !== false) {
+          if (safe.disabled) {
+            const hostKey = hostOverrideEntryKey(input.envId, rawKey);
+            entries[hostKey] = {
+              value: safe.value,
+              stamp: autoPinStamp(getEntry(entries, hostKey), input.envId),
+            };
+            entriesChanged = true;
+          }
+          nextSettings = writeSyncedItem(nextSettings, parsed.collection, parsed.itemId, effective);
+        }
+      }
+    }
   }
 
   const withDeferred = withDeferredKeys(nextSettings, deferred);
@@ -430,23 +764,148 @@ export function applyLocalPatchToSyncedSettings(input: {
         envId: input.selfEnvId,
         nowMs: input.nowMs,
         seedUnstampedAtZero: false,
+        options: input.options,
         ...(input.options?.isKeyLocked ? { isKeyLocked: input.options.isKeyLocked } : {}),
       }).settings
     : input.nextSettings;
 
   const touched = new Set(touchedSyncedKeysForPatch(input.patch));
   const overrides = input.patch.settingsSyncLocalOverrides ?? {};
+  const sharedItems = input.patch.settingsSyncSharedItems ?? {};
   const affected = new Set<SyncedServerSettingKey>(touched);
-  for (const key of Object.keys(overrides)) {
-    if (isSyncedServerSettingKey(key)) affected.add(key);
+  const explicitItemOverrides: Array<{
+    readonly collection: SyncedItemCollection;
+    readonly itemId: string;
+    readonly itemKey: string;
+    readonly keepLocal: boolean;
+  }> = [];
+  for (const [key, keepLocal] of Object.entries(overrides)) {
+    if (isSyncedServerSettingKey(key)) {
+      affected.add(key);
+    } else {
+      const parsedItem = parseSyncedItemEntryKey(key);
+      if (parsedItem !== null)
+        explicitItemOverrides.push({ ...parsedItem, itemKey: key, keepLocal });
+    }
   }
-  if (affected.size === 0) return settings;
+  const explicitSharedItems: Array<{
+    readonly collection: SyncedItemCollection;
+    readonly itemId: string;
+    readonly itemKey: string;
+    readonly share: boolean;
+  }> = [];
+  for (const [key, share] of Object.entries(sharedItems)) {
+    const parsedItem = parseSyncedItemEntryKey(key);
+    if (parsedItem !== null) explicitSharedItems.push({ ...parsedItem, itemKey: key, share });
+  }
 
   const entries: Record<string, SettingsSyncEntry> = { ...settings.syncedSettings };
+  const activeSharedItemKeys = Object.entries(entries).flatMap(([rawKey, entry]) => {
+    const parsed = parseEntryKey(rawKey);
+    return parsed?.kind === "item" && entry.cleared !== true ? [parsed] : [];
+  });
+  if (
+    affected.size === 0 &&
+    explicitItemOverrides.length === 0 &&
+    explicitSharedItems.length === 0 &&
+    activeSharedItemKeys.length === 0
+  ) {
+    return settings;
+  }
+
   const nextStamp = createStampGenerator(entries, input.nowMs, input.selfEnvId);
   const deferred = new Set(settings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
   const rejoinKeys = new Set<SyncedServerSettingKey>();
   let entriesChanged = false;
+  const handledItemKeys = new Set<string>();
+
+  for (const { collection, itemId, itemKey, share } of explicitSharedItems) {
+    handledItemKeys.add(itemKey);
+    const hostKey = hostOverrideEntryKey(input.selfEnvId, itemKey);
+    if (share) {
+      const localItem = readSyncedItem(settings, collection, itemId);
+      if (localItem === undefined) continue;
+      const sanitized = sanitizeSyncedItem(collection, itemId, localItem, input.options);
+      if (input.options?.isItemAllowed?.(collection, itemId, sanitized) === false) continue;
+      entries[itemKey] = { value: sanitized, stamp: nextStamp() };
+      if (activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined) {
+        entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
+      }
+      entriesChanged = true;
+    } else if (
+      getEntry(entries, itemKey)?.cleared !== true &&
+      getEntry(entries, itemKey) !== undefined
+    ) {
+      entries[itemKey] = { value: null, cleared: true, stamp: nextStamp() };
+      if (activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined) {
+        entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
+      }
+      entriesChanged = true;
+    }
+  }
+
+  for (const { collection, itemId, itemKey, keepLocal } of explicitItemOverrides) {
+    handledItemKeys.add(itemKey);
+    const hostKey = hostOverrideEntryKey(input.selfEnvId, itemKey);
+    const fleetEntry = getEntry(entries, itemKey);
+    const hasActiveFleet = fleetEntry !== undefined && fleetEntry.cleared !== true;
+    const wasPinned = activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined;
+    if (keepLocal) {
+      if (!hasActiveFleet) continue;
+      const localItem = readSyncedItem(settings, collection, itemId);
+      if (localItem === undefined) continue;
+      const sanitized = sanitizeSyncedItem(collection, itemId, localItem, input.options);
+      entries[hostKey] = { value: sanitized, stamp: nextStamp() };
+      entriesChanged = true;
+    } else if (wasPinned) {
+      entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
+      entriesChanged = true;
+      if (hasActiveFleet) {
+        if (input.options?.isItemAllowed?.(collection, itemId, fleetEntry.value) !== false) {
+          const existingLocal = readSyncedItem(settings, collection, itemId);
+          const mergedValue =
+            existingLocal !== undefined && input.options?.mergeLocalItemSecrets
+              ? input.options.mergeLocalItemSecrets(
+                  collection,
+                  itemId,
+                  existingLocal,
+                  fleetEntry.value,
+                )
+              : fleetEntry.value;
+          settings = writeSyncedItem(settings, collection, itemId, mergedValue);
+        }
+      }
+    }
+  }
+
+  // Propagate edits or deletions of already-shared items (unshared items stay untouched).
+  for (const { collection, itemId, itemKey } of activeSharedItemKeys) {
+    if (handledItemKeys.has(itemKey)) continue;
+    const prevRaw = readSyncedItem(input.previousSettings, collection, itemId);
+    const nextRaw = readSyncedItem(settings, collection, itemId);
+    const prevSan =
+      prevRaw === undefined
+        ? undefined
+        : sanitizeSyncedItem(collection, itemId, prevRaw, input.options);
+    const nextSan =
+      nextRaw === undefined
+        ? undefined
+        : sanitizeSyncedItem(collection, itemId, nextRaw, input.options);
+    if (jsonEqual(prevSan, nextSan)) continue;
+    const pinned = activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined;
+    if (pinned) {
+      // Deleting a pinned item clears the override so no hidden null override locks the item out permanently.
+      entries[hostOverrideEntryKey(input.selfEnvId, itemKey)] =
+        nextSan === undefined
+          ? { value: null, cleared: true, stamp: nextStamp() }
+          : { value: nextSan, stamp: nextStamp() };
+    } else if (nextSan === undefined) {
+      entries[itemKey] = { value: null, cleared: true, stamp: nextStamp() };
+    } else {
+      entries[itemKey] = { value: nextSan, stamp: nextStamp() };
+    }
+    entriesChanged = true;
+  }
 
   for (const key of affected) {
     if (input.options?.isKeyLocked?.(key) === true) continue;
@@ -515,6 +974,15 @@ export function mergeIncomingSyncedSettings(input: {
     input.currentSettings.deferredSyncedKeys.filter(isSyncedServerSettingKey),
   );
   const clearedSelfKeys = new Set<SyncedServerSettingKey>();
+  const itemsToApply = new Map<
+    string,
+    {
+      readonly collection: SyncedItemCollection;
+      readonly itemId: string;
+      readonly itemKey: string;
+      readonly hadPriorActiveFleet: boolean;
+    }
+  >();
 
   for (const [rawKey, incoming] of Object.entries(input.incomingEntries)) {
     const parsed = parseEntryKey(rawKey);
@@ -534,6 +1002,24 @@ export function mergeIncomingSyncedSettings(input: {
       const decoded = decodeSyncedValue(parsed.key as SyncedServerSettingKey, incoming.value);
       if (Option.isNone(decoded)) continue;
       normalized = { value: decoded.value, stamp: incoming.stamp };
+    } else if (parsed.kind === "item" && incoming.cleared !== true) {
+      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, incoming.value);
+      if (Option.isNone(decoded)) continue;
+      normalized = {
+        value: sanitizeSyncedItem(parsed.collection, parsed.itemId, decoded.value, input.options),
+        stamp: incoming.stamp,
+      };
+    } else if (
+      parsed.kind === "hostItemOverride" &&
+      incoming.cleared !== true &&
+      incoming.value !== null
+    ) {
+      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, incoming.value);
+      if (Option.isNone(decoded)) continue;
+      normalized = {
+        value: sanitizeSyncedItem(parsed.collection, parsed.itemId, decoded.value, input.options),
+        stamp: incoming.stamp,
+      };
     } else {
       normalized = normalizeEntry(incoming);
     }
@@ -553,20 +1039,82 @@ export function mergeIncomingSyncedSettings(input: {
       entriesChanged = true;
       if (isLegacyCollision) {
         const hostKey = hostOverrideEntryKey(input.selfEnvId, key);
-        const priorHost = getEntry(entries, hostKey);
         entries[hostKey] = {
           value: readValue(input.currentSettings, key),
-          stamp:
-            priorHost === undefined
-              ? { ms: 0, counter: 0, envId: input.selfEnvId }
-              : {
-                  ms: priorHost.stamp.ms,
-                  counter: priorHost.stamp.counter + 1,
-                  envId: input.selfEnvId,
-                },
+          stamp: autoPinStamp(getEntry(entries, hostKey), input.selfEnvId),
         };
       } else {
         keysToApply.add(key);
+      }
+    } else if (parsed.kind === "item") {
+      const hadPriorActiveFleet = existing !== undefined && existing.cleared !== true;
+      entries[rawKey] = normalized;
+      entriesChanged = true;
+      if (normalized.cleared === true) {
+        const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
+        const priorHost = activeHostItemOverride(entries, input.selfEnvId, parsed.itemKey);
+        if (priorHost !== undefined) {
+          entries[hostKey] = {
+            value: null,
+            cleared: true,
+            stamp: autoPinStamp(priorHost, input.selfEnvId),
+          };
+        }
+      } else if (activeHostItemOverride(entries, input.selfEnvId, parsed.itemKey) === undefined) {
+        const localItem = readSyncedItem(input.currentSettings, parsed.collection, parsed.itemId);
+        // Auto-pin an existing custom local item on first share (or re-share after stopping) instead of clobbering it.
+        if (!hadPriorActiveFleet && localItem !== undefined) {
+          const localSan = sanitizeSyncedItem(
+            parsed.collection,
+            parsed.itemId,
+            localItem,
+            input.options,
+          );
+          if (!jsonEqual(localSan, normalized.value)) {
+            const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
+            entries[hostKey] = {
+              value: localSan,
+              stamp: autoPinStamp(getEntry(entries, hostKey), input.selfEnvId),
+            };
+            continue;
+          }
+        }
+        // Incoming shared command items land disabled (pinned) until enabled or accepted locally.
+        if (normalized.stamp.envId !== input.selfEnvId) {
+          const safe = disableIncomingCommandTriggers(
+            parsed.collection,
+            normalized.value,
+            localItem,
+          );
+          if (
+            safe.disabled &&
+            input.options?.isItemAllowed?.(parsed.collection, parsed.itemId, safe.value) !== false
+          ) {
+            const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
+            entries[hostKey] = {
+              value: safe.value,
+              stamp: autoPinStamp(getEntry(entries, hostKey), input.selfEnvId),
+            };
+          }
+        }
+      }
+      itemsToApply.set(parsed.itemKey, {
+        collection: parsed.collection,
+        itemId: parsed.itemId,
+        itemKey: parsed.itemKey,
+        hadPriorActiveFleet,
+      });
+    } else if (parsed.kind === "hostItemOverride") {
+      entries[rawKey] = normalized;
+      entriesChanged = true;
+      if (parsed.envId === input.selfEnvId) {
+        const fleet = getEntry(entries, parsed.itemKey);
+        itemsToApply.set(parsed.itemKey, {
+          collection: parsed.collection,
+          itemId: parsed.itemId,
+          itemKey: parsed.itemKey,
+          hadPriorActiveFleet: fleet !== undefined && fleet.cleared !== true,
+        });
       }
     } else {
       entries[rawKey] = normalized;
@@ -582,19 +1130,45 @@ export function mergeIncomingSyncedSettings(input: {
     }
   }
 
-  const applied = applyDesiredValues(
+  let nextSettings = applyDesiredValues(
     input.selfEnvId,
     input.currentSettings,
     entries,
     keysToApply,
     clearedSelfKeys,
     input.options,
-  );
-  if (!entriesChanged && applied.settings === input.currentSettings) {
+  ).settings;
+
+  for (const { collection, itemId, itemKey } of itemsToApply.values()) {
+    const hostOverride = activeHostItemOverride(entries, input.selfEnvId, itemKey);
+    const fleetEntry = getEntry(entries, itemKey);
+    // Stopping fleet sharing leaves peers' local copies intact instead of silently deleting them.
+    const desired =
+      hostOverride !== undefined
+        ? hostOverride.value === null
+          ? { kind: "noop" as const }
+          : { kind: "set" as const, value: hostOverride.value }
+        : fleetEntry !== undefined && fleetEntry.cleared !== true
+          ? { kind: "set" as const, value: fleetEntry.value }
+          : { kind: "noop" as const };
+
+    if (desired.kind === "noop") continue;
+    if (input.options?.isItemAllowed?.(collection, itemId, desired.value) === false) continue;
+    const localItem = readSyncedItem(nextSettings, collection, itemId);
+    const mergedValue =
+      localItem !== undefined && input.options?.mergeLocalItemSecrets
+        ? input.options.mergeLocalItemSecrets(collection, itemId, localItem, desired.value)
+        : desired.value;
+    if (!jsonEqual(localItem, mergedValue)) {
+      nextSettings = writeSyncedItem(nextSettings, collection, itemId, mergedValue);
+    }
+  }
+
+  if (!entriesChanged && nextSettings === input.currentSettings) {
     return { settings: input.currentSettings, changed: false };
   }
   return {
-    settings: entriesChanged ? { ...applied.settings, syncedSettings: entries } : applied.settings,
+    settings: entriesChanged ? { ...nextSettings, syncedSettings: entries } : nextSettings,
     changed: true,
   };
 }

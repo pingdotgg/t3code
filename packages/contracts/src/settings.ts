@@ -1,4 +1,4 @@
-import { SettingsSyncEntries } from "./settingsSync.ts";
+import { SettingsSyncEntries, syncedItemCollectionForEntryKey } from "./settingsSync.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -2497,8 +2497,10 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
-  /** Marks synced keys as kept local on this host (true) or following fleet defaults (false). */
+  /** Marks synced keys or shared items as kept local on this host (true) or following fleet defaults (false). */
   settingsSyncLocalOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Opts individual infra items (`item:<collection>:<id>`) into (true) or out of (false) fleet sync. */
+  settingsSyncSharedItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   /** Incoming LWW entries to merge into this environment's `syncedSettings` and effective values. */
   mergeSyncedSettings: Schema.optionalKey(SettingsSyncEntries),
 });
@@ -2567,12 +2569,34 @@ export function requiredScopesForServerSettingsPatch(
   ) {
     changesProviders = true;
   }
+  let carriesSyncedScripts = false;
+  for (const record of [
+    patch.settingsSyncSharedItems,
+    patch.settingsSyncLocalOverrides,
+    patch.mergeSyncedSettings,
+  ]) {
+    if (record === undefined) continue;
+    for (const entryKey of Object.keys(record)) {
+      const collection = syncedItemCollectionForEntryKey(entryKey);
+      if (
+        collection === "mcpServers" ||
+        collection === "providerInstances" ||
+        collection === "usageLimitSources"
+      ) {
+        changesProviders = true;
+      } else if (collection === "defaultProjectScripts") {
+        carriesSyncedScripts = true;
+      }
+    }
+  }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    ...(carriesProjectScripts(patch) || carriesSyncedScripts
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

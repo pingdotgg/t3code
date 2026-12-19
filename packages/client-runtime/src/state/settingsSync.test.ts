@@ -34,6 +34,13 @@ describe("SettingsSync client carrier", () => {
       Effect.gen(function* () {
         const entryA: SettingsSyncEntries = {
           threadGroupsEnabled: { value: true, stamp: { ms: 2000, counter: 0, envId: envA } },
+          "item:mcpServers:deadbolt": {
+            value: {
+              enabled: true,
+              transport: { type: "stdio", command: "deadbolt", args: [], env: [] },
+            },
+            stamp: { ms: 2001, counter: 0, envId: envA },
+          },
         };
         const entryReadOnly: SettingsSyncEntries = {
           promptSuggestionsEnabled: {
@@ -114,16 +121,29 @@ describe("SettingsSync client carrier", () => {
             Layer.succeed(
               EnvironmentSessions.EnvironmentSessions,
               EnvironmentSessions.EnvironmentSessions.of({
-                authorize: (id) =>
-                  id === envReadOnly
-                    ? Effect.fail(
-                        new EnvironmentAuthorizationError({
-                          message: "read-only",
-                          requiredScope: AuthSettingsWriteScope,
-                          requiredPermission: "settings.write",
-                        }),
-                      )
-                    : Effect.void,
+                authorize: (id, _method, input) => {
+                  if (id === envReadOnly) {
+                    return Effect.fail(
+                      new EnvironmentAuthorizationError({
+                        message: "read-only",
+                        requiredScope: AuthSettingsWriteScope,
+                        requiredPermission: "settings.write",
+                      }),
+                    );
+                  }
+                  const patch = (input as { readonly patch?: ServerSettingsPatch } | undefined)
+                    ?.patch;
+                  if (id === envB && patch?.mcpServers !== undefined) {
+                    return Effect.fail(
+                      new EnvironmentAuthorizationError({
+                        message: "providers:manage required",
+                        requiredScope: AuthSettingsWriteScope,
+                        requiredPermission: "providers.manage",
+                      }),
+                    );
+                  }
+                  return Effect.void;
+                },
               } as Pick<
                 EnvironmentSessions.EnvironmentSessions["Service"],
                 "authorize"
@@ -138,7 +158,9 @@ describe("SettingsSync client carrier", () => {
           expect(pushes.get(envA)).toBeUndefined();
           expect(pushes.get(envReadOnly)).toBeUndefined();
           expect(pushes.get(envB)).toHaveLength(2);
-          expect(pushes.get(envB)?.[1]).toEqual({ mergeSyncedSettings: entryA });
+          expect(pushes.get(envB)?.[1]).toEqual({
+            mergeSyncedSettings: { threadGroupsEnabled: entryA.threadGroupsEnabled },
+          });
         }).pipe(Effect.provide(layer));
       }),
   );

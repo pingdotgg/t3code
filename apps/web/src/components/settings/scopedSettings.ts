@@ -654,7 +654,13 @@ function writeWasDropped(value: unknown, before: unknown, saved: unknown): boole
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
   return Object.entries(write.patch).flatMap(([key, value]) => {
-    if (key === "settingsSyncLocalOverrides" || key === "mergeSyncedSettings") return [];
+    if (
+      key === "settingsSyncLocalOverrides" ||
+      key === "settingsSyncSharedItems" ||
+      key === "mergeSyncedSettings"
+    ) {
+      return [];
+    }
     if (
       isSyncedServerSettingKey(key) &&
       saved.syncedSettings[hostOverrideEntryKey(write.environmentId, key)]?.cleared !== true &&
