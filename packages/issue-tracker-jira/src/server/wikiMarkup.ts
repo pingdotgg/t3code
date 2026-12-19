@@ -101,6 +101,12 @@ export function wikiToMarkdown(wiki: string): string {
         }
         const quote = /^bq\.\s+(.*)$/.exec(line);
         if (quote !== null) return `> ${inlineWikiToMarkdown(quote[1]!)}`;
+        const literalList =
+          /^([ \t]*\d+)([.)])(\s+.*)$/.exec(line) ??
+          /^([ \t]*)(\+)(\s+.*)$/.exec(line) ??
+          /^([ \t]+)([-*])(\s+.*)$/.exec(line);
+        if (literalList !== null)
+          return `${literalList[1]}\\${literalList[2]}${inlineWikiToMarkdown(literalList[3]!)}`;
         return inlineWikiToMarkdown(line);
       })
       .join("\n"),
@@ -143,6 +149,10 @@ export function markdownToWiki(markdown: string): string {
           return `${nest(indent, item[2] === undefined ? "#" : "*")} ${inlineMarkdownToWiki(item[3]!)}`;
         }
         if (quote !== null) return `bq. ${inlineMarkdownToWiki(quote[1]!)}`;
+        const escapedList =
+          /^([ \t]*\d+)\\([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)\\([-*+])(\s+.*)$/.exec(line);
+        if (escapedList !== null)
+          return `${escapedList[1]}${escapedList[2]}${inlineMarkdownToWiki(escapedList[3]!)}`;
         return inlineMarkdownToWiki(line);
       })
       .join("\n"),

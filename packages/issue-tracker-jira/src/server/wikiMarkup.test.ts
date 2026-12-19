@@ -17,6 +17,12 @@ describe("wikiToMarkdown", () => {
     expect(wikiToMarkdown("* one\n** two\n*# three\n# first\n## second\nbq. quoted *x*")).toBe(
       "- one\n   - two\n   1. three\n1. first\n   1. second\n> quoted **x**",
     );
+    // Literal lines that look like Markdown list markers stay literal across a round trip.
+    const literal = "2026. *rollout*\n1) step\n+ note\n  - indented\n# real item";
+    expect(wikiToMarkdown(literal)).toBe(
+      "2026\\. **rollout**\n1\\) step\n\\+ note\n  \\- indented\n1. real item",
+    );
+    expect(markdownToWiki(wikiToMarkdown(literal))).toBe(literal);
   });
 
   it("keeps code blocks and snake_case untouched, with the language", () => {

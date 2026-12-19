@@ -304,13 +304,22 @@ type Query = Readonly<Record<string, string | number | undefined>>;
 
 export type AssignableTarget = { readonly project: string } | { readonly issueKey: string };
 
+const PinnedSite = Context.Reference<JiraSite | null>(
+  "@t3tools/issue-tracker-jira/server/JiraApi/PinnedSite",
+  { defaultValue: () => null },
+);
+
 export class JiraApi extends Context.Service<
   JiraApi,
   {
-    /** The site issues are linked on. Fails when Jira is not connected. */
-    readonly origin: Effect.Effect<string, IssueTrackerError>;
-    /** Which Jira the stored credential reaches. Fails when Jira is not connected. */
-    readonly deployment: Effect.Effect<Deployment, IssueTrackerError>;
+    /** Pins one credential snapshot across the effect so origin, deployment and requests match. */
+    readonly withSession: <A, E, R>(
+      operation: string,
+      body: (session: {
+        readonly origin: string;
+        readonly deployment: Deployment;
+      }) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | IssueTrackerError, R>;
     /** Takes the credential so it can vet a new one before it is stored. */
     readonly myself: (
       credential?: IssueTrackerCredential,
@@ -404,13 +413,29 @@ export const make = Effect.gen(function* () {
   const host = yield* IssueTrackerHost.IssueTrackerHost;
 
   const storedSite = (operation: string) =>
-    host.credentials.get(KIND).pipe(
-      Effect.flatMap(
-        Effect.fromOption(() =>
-          fail(operation, "unauthenticated", "Jira is not connected on this server."),
+    Effect.filterOrElse(
+      PinnedSite,
+      (pinned): pinned is JiraSite => pinned !== null,
+      () =>
+        host.credentials.get(KIND).pipe(
+          Effect.flatMap(
+            Effect.fromOption(() =>
+              fail(operation, "unauthenticated", "Jira is not connected on this server."),
+            ),
+          ),
+          Effect.flatMap((credential) => toSite(operation, credential)),
+        ),
+    );
+
+  const withSession: JiraApi["Service"]["withSession"] = (operation, body) =>
+    storedSite(operation).pipe(
+      Effect.flatMap((site) =>
+        Effect.provideService(
+          body({ origin: site.origin, deployment: site.deployment }),
+          PinnedSite,
+          site,
         ),
       ),
-      Effect.flatMap((credential) => toSite(operation, credential)),
     );
 
   /** Runs the branch for the Jira a credential reaches: the stored one, or one being vetted. */
@@ -980,8 +1005,7 @@ export const make = Effect.gen(function* () {
     });
 
   return JiraApi.of({
-    origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
-    deployment: storedSite("deployment").pipe(Effect.map((site) => site.deployment)),
+    withSession,
     myself,
     projects,
     search,

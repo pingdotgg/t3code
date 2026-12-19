@@ -50,7 +50,7 @@ type Answer = unknown | Response;
 /** Answers each route (`GET /issue/PROJ-1`, below `/rest/api/2`) as Data Center would. */
 function fakeDataCenter(
   answers: Record<string, (seen: Seen) => Answer>,
-  stored: IssueTrackerCredential = STORED,
+  stored: IssueTrackerCredential | (() => IssueTrackerCredential) = STORED,
 ) {
   const requests: Seen[] = [];
   const http = Layer.succeed(
@@ -86,7 +86,10 @@ function fakeDataCenter(
   const host = Layer.succeed(
     IssueTrackerHost.IssueTrackerHost,
     IssueTrackerHost.IssueTrackerHost.of({
-      credentials: { get: () => Effect.succeedSome(stored) },
+      credentials: {
+        get: () =>
+          Effect.sync(() => (typeof stored === "function" ? stored() : stored)).pipe(Effect.asSome),
+      },
     }),
   );
   const tracker = JiraIssueTracker.make.pipe(
@@ -309,64 +312,73 @@ describe("JiraIssueTracker on Data Center", () => {
 
   it.effect("reads an issue in markdown with its moves, changelog and comments", () =>
     Effect.gen(function* () {
-      const { tracker } = fakeDataCenter({
-        "GET /myself": () => user("julius", "Julius"),
-        "GET /issue/PROJ-7": ({ query }) => {
-          expect(query.get("expand")).toBe("transitions,transitions.fields,changelog");
-          return issue(
-            "PROJ-7",
-            {},
-            {
-              transitions: [
-                { id: "31", name: "Finish", to: status("Done", "done") },
-                { id: "11", name: "Back", to: status("To Do", "new") },
-              ],
-              changelog: {
-                histories: [
-                  {
-                    id: "h1",
-                    author: user("theo", "Theo"),
-                    created: "2026-07-02T09:00:00.000+0000",
-                    items: [
-                      { field: "status", fromString: "In Progress", toString: "Done" },
-                      { field: "resolution", fromString: null, toString: "Fixed" },
-                      { field: "labels", fromString: "old bug", toString: "bug new" },
-                      { field: "assignee", fromString: "Julius", toString: "Theo" },
-                    ],
-                  },
-                ],
-              },
-            },
-          );
-        },
-        "GET /mypermissions": ({ query }) => {
-          expect(query.get("issueKey")).toBe("PROJ-7");
-          return {
-            permissions: {
-              TRANSITION_ISSUES: { havePermission: true },
-              ADD_COMMENTS: { havePermission: true },
-              EDIT_ISSUES: { havePermission: false },
-              ASSIGN_ISSUES: { havePermission: true },
-            },
-          };
-        },
-        "GET /issue/PROJ-7/comment": ({ query }) => {
-          expect(query.get("orderBy")).toBe("-created");
-          return {
-            total: 51,
-            comments: [
+      let credentialReads = 0;
+      const { tracker } = fakeDataCenter(
+        {
+          "GET /myself": () => user("julius", "Julius"),
+          "GET /issue/PROJ-7": ({ query }) => {
+            expect(query.get("expand")).toBe("transitions,transitions.fields,changelog");
+            return issue(
+              "PROJ-7",
+              {},
               {
-                id: "c9",
-                author: user("theo", "Theo"),
-                created: "2026-07-02T11:00:00.000+0000",
-                body: "See {{code}} and [docs|https://docs.test/a]",
+                transitions: [
+                  { id: "31", name: "Finish", to: status("Done", "done") },
+                  { id: "11", name: "Back", to: status("To Do", "new") },
+                ],
+                changelog: {
+                  histories: [
+                    {
+                      id: "h1",
+                      author: user("theo", "Theo"),
+                      created: "2026-07-02T09:00:00.000+0000",
+                      items: [
+                        { field: "status", fromString: "In Progress", toString: "Done" },
+                        { field: "resolution", fromString: null, toString: "Fixed" },
+                        { field: "labels", fromString: "old bug", toString: "bug new" },
+                        { field: "assignee", fromString: "Julius", toString: "Theo" },
+                      ],
+                    },
+                  ],
+                },
               },
-            ],
-          };
+            );
+          },
+          "GET /mypermissions": ({ query }) => {
+            expect(query.get("issueKey")).toBe("PROJ-7");
+            return {
+              permissions: {
+                TRANSITION_ISSUES: { havePermission: true },
+                ADD_COMMENTS: { havePermission: true },
+                EDIT_ISSUES: { havePermission: false },
+                ASSIGN_ISSUES: { havePermission: true },
+              },
+            };
+          },
+          "GET /issue/PROJ-7/comment": ({ query }) => {
+            expect(query.get("orderBy")).toBe("-created");
+            return {
+              total: 51,
+              comments: [
+                {
+                  id: "c9",
+                  author: user("theo", "Theo"),
+                  created: "2026-07-02T11:00:00.000+0000",
+                  body: "See {{code}} and [docs|https://docs.test/a]",
+                },
+              ],
+            };
+          },
         },
-      });
+        // Swapping to Cloud mid-operation must not mix a Cloud request with the Data Center converter.
+        () =>
+          credentialReads++ === 0
+            ? STORED
+            : { token: "cloud", fields: { site: "acme", email: "j@acme.test" } },
+      );
       const api = yield* tracker;
       const detail = yield* api.getIssue({ ...target, key: "proj-7" });
+      expect(credentialReads).toBe(1);
       // A link resolves only when the issue's own URL names the server the link does.
       expect(JiraIssueTracker.parseJiraIssueUrl(new URL(detail.url))?.workspace).toBe(
         "jira.corp/jira",
@@ -592,9 +604,14 @@ describe("JiraIssueTracker on Data Center", () => {
 
         // If Jira cannot report the project type, refuse to comment rather than leak an internal note.
         projectOk = false;
+        const commentPosts = () =>
+          requests.filter((request) => request.route === "POST /issue/HELP-3/comment").length;
+        const before = commentPosts();
+        expect(before).toBe(2);
         const refused = yield* api.comment({ ...help, body: "Secret" }).pipe(Effect.flip);
         expect(refused.operation).toBe("addComment");
         expect(refused.detail).toContain("who can see comments");
+        expect(commentPosts()).toBe(before);
       }),
   );
 
