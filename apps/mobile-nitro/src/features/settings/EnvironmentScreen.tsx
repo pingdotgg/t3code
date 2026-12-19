@@ -80,7 +80,10 @@ export function EnvironmentScreen() {
           onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
-      <RoutesSection environmentId={environmentId} />
+      <RoutesSection
+        environmentId={environmentId}
+        onAddRoute={() => navigation.push("AddEnvironment", { routeFor: environmentId })}
+      />
       {outdated ? (
         <ServerUpdateSection environmentId={environmentId} connected={connected} outdated />
       ) : null}
