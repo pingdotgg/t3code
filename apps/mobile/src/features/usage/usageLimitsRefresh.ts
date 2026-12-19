@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import * as Cause from "effect/Cause";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";
@@ -10,7 +11,7 @@ import { serverEnvironment } from "../../state/server";
  * alive: the limits view mounts it, and leaving the view forgets old failures.
  */
 const limitsRefreshFailedAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(false).pipe(Atom.withLabel(`mobile:limits-refresh-failed:${environmentId}`)),
+  Atom.make<unknown>(false).pipe(Atom.withLabel(`mobile:limits-refresh-failed:${environmentId}`)),
 );
 
 export async function refreshEnvironmentLimits(
@@ -32,7 +33,9 @@ export async function refreshEnvironmentLimits(
     options.automatic,
   );
   if (result === undefined) return;
-  registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
+  const ok = result._tag === "Success";
+  const error = !ok && !Cause.hasInterruptsOnly(result.cause) && squashAtomCommandFailure(result);
+  registry.set(limitsRefreshFailedAtom(environmentId), error || !ok);
 }
 
 // Mounting starts an automatic refresh, which refreshUsageLimits throttles to
@@ -58,8 +61,8 @@ export const limitsAutoRefreshSetAtom = Atom.family((environmentIds: string) =>
 
 export const limitsRefreshFailuresAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) =>
-    splitEnvironmentIds(environmentIds).filter((environmentId) =>
-      get(limitsRefreshFailedAtom(environmentId)),
-    ),
+    splitEnvironmentIds(environmentIds)
+      .map((environmentId) => [environmentId, get(limitsRefreshFailedAtom(environmentId))] as const)
+      .filter(([, failure]) => failure !== false),
   ),
 );
