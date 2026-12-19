@@ -1184,9 +1184,26 @@ it.each([
 // regression: Broadcast mode marked the paragraph holding a masked address, the editor redrew the
 // marked paragraph, and the redraw was marked again until the window froze
 it.each([
-  { name: "CSS highlights", highlights: true },
-  { name: "the fallback without CSS highlights", highlights: false },
-])("masks a pasted address with $name without redrawing forever", async ({ highlights }) => {
+  { name: "an address with CSS highlights", highlights: true, text: "Open http://127.0.0.1:3000" },
+  {
+    name: "an address without CSS highlights",
+    highlights: false,
+    text: "Open http://127.0.0.1:3000",
+    hidden: true,
+  },
+  {
+    name: "an address on its own line without CSS highlights",
+    highlights: false,
+    text: "Server\n127.0.0.1",
+    hidden: true,
+  },
+  {
+    name: "lines that match only when joined without CSS highlights",
+    highlights: false,
+    text: "Build 10\nUSD rates",
+    hidden: false,
+  },
+])("masks $name without redrawing forever", async ({ highlights, text, hidden }) => {
   await using screen = await mountEditor("");
   const { editor } = screen;
   using _highlights = highlights ? undefined : vi.spyOn(CSS, "highlights", "get");
@@ -1207,14 +1224,14 @@ it.each([
   };
   await act(async () => {
     const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "Open http://127.0.0.1:3000");
+    clipboardData.setData("text/plain", text);
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
   // Mutation callbacks are microtasks, so every redraw has run once the change settles.
   expect(mutations).toBeLessThan(20);
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("Open http://127.0.0.1:3000");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(text);
   if (!highlights) {
-    expect(editor.view.dom.hasAttribute("data-broadcast-mask")).toBe(true);
+    expect(editor.view.dom.hasAttribute("data-broadcast-mask")).toBe(hidden);
     return;
   }
   const masked = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>

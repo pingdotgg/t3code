@@ -55,6 +55,7 @@ export function maskBroadcastText(doc: Document) {
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
   type MaskedRange = { range: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
+  const maskedInEditors = new Set<Element>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -79,12 +80,21 @@ export function maskBroadcastText(doc: Document) {
       const { text, parts } = inlineText(root);
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          // Editors ignore attribute changes only on their root, so the whole editor is hidden.
+          const matched = text.search(sensitive) >= 0;
           const host = root.closest(editable);
-          (host ?? root).toggleAttribute(
-            "data-broadcast-mask",
-            (host?.textContent ?? text).search(sensitive) >= 0,
-          );
+          if (!host) {
+            root.toggleAttribute("data-broadcast-mask", matched);
+            continue;
+          }
+          // Editors ignore attribute changes only on their root, so the whole editor is hidden.
+          if (matched) maskedInEditors.add(root);
+          else maskedInEditors.delete(root);
+          let hidden = false;
+          for (const block of maskedInEditors) {
+            if (!block.isConnected) maskedInEditors.delete(block);
+            else if (host.contains(block)) hidden = true;
+          }
+          host.toggleAttribute("data-broadcast-mask", hidden);
         }
         continue;
       }
