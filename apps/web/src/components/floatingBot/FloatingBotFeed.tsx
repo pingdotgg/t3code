@@ -11,6 +11,7 @@ import {
   type RefObject,
   type WheelEvent as ReactWheelEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -80,6 +81,7 @@ const MAX_FILL_LOADS = 8;
 // An arrival glides in on the spring the window opens with, critically damped.
 const GLIDE_RESPONSE_SECONDS = 0.22;
 const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
+const DOCK_BLUR_STD_DEVIATION = 8;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -248,6 +250,8 @@ export function FloatingBotFeed({
   const dockInset = hasDock ? (measuredDockInset ?? 0) : 0;
   const dockReady = !hasDock || measuredDockInset !== null;
   const [dockCovering, setDockCovering] = useState(false);
+  const [dockBandTop, setDockBandTop] = useState(0);
+  const dockBlurId = `${useId()}-dock-blur`;
 
   const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
@@ -344,6 +348,11 @@ export function FloatingBotFeed({
     const glide = glideRef.current.x;
     const nextCovering = hasDock && distanceFromBottom + glide > 1;
     setDockCovering((current) => (current === nextCovering ? current : nextCovering));
+    const dock = dockRef.current;
+    if (dock !== null) {
+      const nextBandTop = dock.offsetTop - scroller.offsetTop;
+      setDockBandTop((current) => (current === nextBandTop ? current : nextBandTop));
+    }
 
     const scrollbarWidth = scroller.offsetWidth - scroller.clientWidth;
     if (scrollbarWidth !== appliedScrollbarWidthRef.current) {
@@ -802,7 +811,12 @@ export function FloatingBotFeed({
             ? "pointer-events-auto"
             : "pointer-events-none",
         )}
-        style={{ "--floating-bot-feed-dock-inset": `${dockInset}px` } as CSSProperties}
+        style={
+          {
+            "--floating-bot-feed-dock-inset": `${dockInset}px`,
+            filter: dockCovering ? `url(#${dockBlurId})` : undefined,
+          } as CSSProperties
+        }
       >
         <div
           className={cn(
@@ -890,14 +904,41 @@ export function FloatingBotFeed({
 
       {hasFooter ? null : jumpLatest}
       {hasDock ? (
-        <div
-          ref={dockRef}
-          data-floating-bot-feed-dock=""
-          data-covering={dockCovering ? "" : undefined}
-          className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col gap-1.5"
-        >
-          {dock}
-        </div>
+        <>
+          {/* The panel's window is transparent, so a backdrop-filter on the dock only draws a
+              blurred copy over the sharp bubbles. The feed blurs what it draws under the dock. */}
+          <svg aria-hidden className="absolute size-0">
+            <filter
+              id={dockBlurId}
+              x="0"
+              y="0"
+              width="100%"
+              height="100%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feFlood y={dockBandTop} result="band" />
+              <feComposite in="SourceGraphic" in2="band" operator="in" result="behind" />
+              <feGaussianBlur
+                in="behind"
+                stdDeviation={DOCK_BLUR_STD_DEVIATION}
+                y={dockBandTop}
+                result="blurred"
+              />
+              <feComposite in="SourceGraphic" in2="band" operator="out" result="clear" />
+              <feMerge>
+                <feMergeNode in="clear" />
+                <feMergeNode in="blurred" />
+              </feMerge>
+            </filter>
+          </svg>
+          <div
+            ref={dockRef}
+            data-floating-bot-feed-dock=""
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col gap-1.5"
+          >
+            {dock}
+          </div>
+        </>
       ) : null}
     </div>
   );
