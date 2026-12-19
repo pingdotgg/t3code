@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyToolActivity, mergeToolActivityData } from "./toolActivity.ts";
+import {
+  classifyToolActivity,
+  commandNotificationLabel,
+  mergeToolActivityData,
+  truncatedCommandNotificationPrefix,
+} from "./toolActivity.ts";
 
 describe("toolActivity", () => {
   it("classifies from kind and toolName without sniffing titles", () => {
@@ -23,5 +28,27 @@ describe("toolActivity", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
     ).toEqual({ rawInput: { startLine: 4 } });
+  });
+
+  it("parses only single-command notifications and rejects multi-command summaries", () => {
+    const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
+
+    for (const summary of [
+      'Command "npm test" and command "npm run lint" finished',
+      'Command "npm test" failed (exit 1) and command "npm run lint" finished',
+      'Command "a" failed (exit 1), command was stopped (exit -15) and command "c" finished',
+    ]) {
+      expect(commandNotificationLabel(command(summary))).toBeUndefined();
+      expect(truncatedCommandNotificationPrefix(command(summary))).toBeUndefined();
+    }
+
+    expect(commandNotificationLabel(command('Command "echo "a" and command" finished'))).toEqual({
+      label: 'Command "echo "a" and command',
+      command: 'echo "a" and command',
+      suffix: '" finished',
+    });
+    expect(
+      truncatedCommandNotificationPrefix(command('Command "pnpm test --filter…" failed (exit -1)')),
+    ).toBe("pnpm test --filter");
   });
 });

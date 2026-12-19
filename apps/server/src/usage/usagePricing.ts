@@ -10,7 +10,8 @@ import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usag
 export interface TokenRates {
   readonly inputCostPerToken: number;
   readonly outputCostPerToken: number;
-  readonly cacheReadCostPerToken: number;
+  /** Null when unpublished; cost estimation falls back to input pricing while savings stay unknown. */
+  readonly cacheReadCostPerToken: number | null;
   readonly cacheCreationCostPerToken: number;
   /** Cache writes with a 1-hour TTL; the 5-minute rate when unpublished. */
   readonly cacheCreation1hCostPerToken: number;
@@ -66,7 +67,7 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-// Missing cache rates fall back to input pricing, and a missing 1-hour write rate to the 5-minute one.
+// Missing cache write rates fall back to input pricing (1-hour to 5-minute); an unpublished cache read rate stays null.
 function readTokenRates(
   entry: LiteLlmEntry,
   suffix: string,
@@ -76,25 +77,32 @@ function readTokenRates(
   const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
   const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
   if (input === null || output === null) return null;
-  const cacheRate = (
+  const cacheWriteRate = (
     name: string,
-    field: "cacheReadCostPerToken" | "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
+    field: "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
     fallback = input,
   ) =>
     finiteNumber(entry[`${name}${suffix}`]) ??
     (standard !== undefined && standard.inputCostPerToken > 0
       ? (standard[field] / standard.inputCostPerToken) * input
       : fallback);
-  const cacheCreationCostPerToken = cacheRate(
+  const cacheReadCostPerToken =
+    finiteNumber(entry[`cache_read_input_token_cost${suffix}`]) ??
+    (standard !== undefined &&
+    standard.cacheReadCostPerToken !== null &&
+    standard.inputCostPerToken > 0
+      ? (standard.cacheReadCostPerToken / standard.inputCostPerToken) * input
+      : null);
+  const cacheCreationCostPerToken = cacheWriteRate(
     "cache_creation_input_token_cost",
     "cacheCreationCostPerToken",
   );
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
-    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken"),
+    cacheReadCostPerToken,
     cacheCreationCostPerToken,
-    cacheCreation1hCostPerToken: cacheRate(
+    cacheCreation1hCostPerToken: cacheWriteRate(
       "cache_creation_input_token_cost_above_1hr",
       "cacheCreation1hCostPerToken",
       cacheCreationCostPerToken,
@@ -106,7 +114,8 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
   return {
     inputCostPerToken: rates.inputCostPerToken * multiple,
     outputCostPerToken: rates.outputCostPerToken * multiple,
-    cacheReadCostPerToken: rates.cacheReadCostPerToken * multiple,
+    cacheReadCostPerToken:
+      rates.cacheReadCostPerToken === null ? null : rates.cacheReadCostPerToken * multiple,
     cacheCreationCostPerToken: rates.cacheCreationCostPerToken * multiple,
     cacheCreation1hCostPerToken: rates.cacheCreation1hCostPerToken * multiple,
   };
@@ -274,18 +283,45 @@ export function sameRateTable(a: RateTable, b: RateTable): boolean {
   return true;
 }
 
-// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
-function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
-  const fast = a.fast ?? b.fast;
-  const ultrafast = a.ultrafast ?? b.ultrafast;
+// Alias merging compares effective cache read prices so an omitted rate matches an explicit input-rate entry while keeping savings unknown.
+function mergeTokenRates(a: TokenRates, b: TokenRates): TokenRates | null {
   if (
-    !sameTokenRates(a, b) ||
-    !sameTokenRates(fast, b.fast ?? fast) ||
-    !sameTokenRates(ultrafast, b.ultrafast ?? ultrafast)
+    a.inputCostPerToken !== b.inputCostPerToken ||
+    a.outputCostPerToken !== b.outputCostPerToken ||
+    (a.cacheReadCostPerToken ?? a.inputCostPerToken) !==
+      (b.cacheReadCostPerToken ?? b.inputCostPerToken) ||
+    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken ||
+    a.cacheCreation1hCostPerToken !== b.cacheCreation1hCostPerToken
   ) {
     return null;
   }
-  return { ...a, fast, ultrafast };
+  return {
+    inputCostPerToken: a.inputCostPerToken,
+    outputCostPerToken: a.outputCostPerToken,
+    cacheReadCostPerToken:
+      a.cacheReadCostPerToken === null || b.cacheReadCostPerToken === null
+        ? null
+        : a.cacheReadCostPerToken,
+    cacheCreationCostPerToken: a.cacheCreationCostPerToken,
+    cacheCreation1hCostPerToken: a.cacheCreation1hCostPerToken,
+  };
+}
+
+// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
+function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
+  const base = mergeTokenRates(a, b);
+  if (base === null) return null;
+  const fast =
+    a.fast === null ? b.fast : b.fast === null ? a.fast : mergeTokenRates(a.fast, b.fast);
+  if (a.fast !== null && b.fast !== null && fast === null) return null;
+  const ultrafast =
+    a.ultrafast === null
+      ? b.ultrafast
+      : b.ultrafast === null
+        ? a.ultrafast
+        : mergeTokenRates(a.ultrafast, b.ultrafast);
+  if (a.ultrafast !== null && b.ultrafast !== null && ultrafast === null) return null;
+  return { ...base, fast, ultrafast };
 }
 
 function mergeContextTiers(
@@ -415,7 +451,7 @@ export interface PricedUsage {
 }
 
 export interface PricedUsageWithSavings extends PricedUsage {
-  readonly cacheSavingsUsd: number;
+  readonly cacheSavingsUsd: number | null;
 }
 
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
@@ -423,7 +459,7 @@ function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryC
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
   return {
     input: totals.uncachedInputTokens * rates.inputCostPerToken,
-    cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
+    cacheRead: totals.cachedInputTokens * (rates.cacheReadCostPerToken ?? rates.inputCostPerToken),
     cacheWrite:
       (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
       oneHour * rates.cacheCreation1hCostPerToken,
@@ -433,6 +469,12 @@ function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryC
 
 function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
+}
+
+function recordCacheSavingsUsd(record: PricedRecord, rates: TokenRates): number | null {
+  return rates.cacheReadCostPerToken === null
+    ? null
+    : record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }
 
 /** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
@@ -453,7 +495,7 @@ export function priceUsageWithCacheSavings(
   const unsplit = (
     costUsd: number,
     costSource: UsageCostSource,
-    savings: number,
+    savings: number | null,
   ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
@@ -463,13 +505,13 @@ export function priceUsageWithCacheSavings(
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
   }
 
   const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
-  const savings =
-    totals.cachedInputTokens *
-    (effectiveRates.inputCostPerToken - effectiveRates.cacheReadCostPerToken);
+  const savings = recordCacheSavingsUsd(record, effectiveRates);
   const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
   if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported", savings);
@@ -514,6 +556,8 @@ export function cacheSavingsUsd(
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
   if (rate === null) return 0;
-  const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
-  return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
+  return (
+    recordCacheSavingsUsd(record, ratesAt(rate, record.speed, record.totals, record.modelCalls)) ??
+    0
+  );
 }
