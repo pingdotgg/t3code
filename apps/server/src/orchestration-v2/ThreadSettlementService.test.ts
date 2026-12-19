@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -355,6 +356,33 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + DAY_MS }),
     ).toEqual(at(-1_000));
+  });
+
+  it("waits for an armed usage-limit auto-resume and restarts inactivity at its reset", () => {
+    const resetAt = at(3 * DAY_MS);
+    const input = {
+      thread: shell({
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: RunId.make("run-1"),
+        usageLimitResetAt: DateTime.formatIso(resetAt),
+        latestRunCompletedAt: at(-4 * DAY_MS),
+        limitRecovery: {
+          runId: RunId.make("run-1"),
+          resetAt: DateTime.formatIso(resetAt),
+          autoResume: true,
+          snooze: false,
+        },
+      }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 3,
+      autoSettleOnMerge: false,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + 7 * DAY_MS }),
+    ).toEqual(resetAt);
   });
 
   it("settles on merge only after the user's last action and preserves the activity time", () => {
