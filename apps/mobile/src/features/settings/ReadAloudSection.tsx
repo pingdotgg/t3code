@@ -484,7 +484,7 @@ export function ReadAloudSection() {
         </ListSection>
       )}
       {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}
         </Text>
       )}
