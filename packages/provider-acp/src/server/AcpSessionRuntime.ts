@@ -694,18 +694,71 @@ function processIdentityKey(process: AcpPosixProcessIdentity): string {
 function processDepth(
   process: AcpPosixProcessIdentity,
   ledgerByPid: ReadonlyMap<number, AcpOwnedPosixProcess>,
+  depthByPid: Map<number, number>,
 ): number {
-  let depth = 0;
-  let current = process;
-  const seen = new Set<number>();
-  while (!seen.has(current.pid)) {
-    seen.add(current.pid);
+  const cached = depthByPid.get(process.pid);
+  if (cached !== undefined) return cached;
+  const firstParent = ledgerByPid.get(process.ppid);
+  if (firstParent === undefined) {
+    depthByPid.set(process.pid, 0);
+    return 0;
+  }
+  if (firstParent.pid === process.pid) {
+    depthByPid.set(process.pid, 1);
+    return 1;
+  }
+  const cachedParent = depthByPid.get(firstParent.pid);
+  if (cachedParent !== undefined) {
+    const depth = cachedParent + 1;
+    depthByPid.set(process.pid, depth);
+    return depth;
+  }
+  const path: Array<number> = [process.pid];
+  const indexByPid = new Map<number, number>([[process.pid, 0]]);
+  let current: AcpPosixProcessIdentity = firstParent;
+  let baseDepth = 0;
+  while (true) {
+    const knownDepth = depthByPid.get(current.pid);
+    if (knownDepth !== undefined) {
+      baseDepth = knownDepth;
+      break;
+    }
+    const cycleStart = indexByPid.get(current.pid);
+    if (cycleStart !== undefined) {
+      const cycleLength = path.length - cycleStart;
+      for (let index = cycleStart; index < path.length; index += 1) {
+        const pid = path[index];
+        if (pid !== undefined) depthByPid.set(pid, cycleLength);
+      }
+      let depth = cycleLength;
+      for (let index = cycleStart - 1; index >= 0; index -= 1) {
+        depth += 1;
+        const pid = path[index];
+        if (pid !== undefined) depthByPid.set(pid, depth);
+      }
+      return cycleLength + cycleStart;
+    }
+    indexByPid.set(current.pid, path.length);
+    path.push(current.pid);
     const parent = ledgerByPid.get(current.ppid);
-    if (parent === undefined) break;
-    depth += 1;
+    if (parent === undefined) {
+      let depth = 0;
+      for (let index = path.length - 1; index >= 0; index -= 1) {
+        const pid = path[index];
+        if (pid !== undefined) depthByPid.set(pid, depth);
+        depth += 1;
+      }
+      return path.length - 1;
+    }
     current = parent;
   }
-  return depth;
+  let depth = baseDepth;
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    depth += 1;
+    const pid = path[index];
+    if (pid !== undefined) depthByPid.set(pid, depth);
+  }
+  return baseDepth + path.length;
 }
 
 function capturePosixOwnershipLedger(input: {
@@ -834,11 +887,23 @@ export function terminatePosixOwnedProcessTree(input: {
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
-    const pending = [...ledger.values()].filter(
+    const depthByPid = new Map<number, number>();
+    const sortPending = () => {
+      for (const candidate of pending) {
+        processDepth(candidate, ledgerByPid, depthByPid);
+      }
+      pending.sort(
+        (left, right) => (depthByPid.get(left.pid) ?? 0) - (depthByPid.get(right.pid) ?? 0),
+      );
+    };
+    let pending = [...ledger.values()].filter(
       (candidate) =>
         (includeRoot || candidate.pid !== input.rootPid) &&
         samePosixProcessIdentity(candidate, byPid.get(candidate.pid)),
     );
+    // Reverse before ascending sort so pop() preserves stable descending-depth tie order.
+    pending.reverse();
+    sortPending();
     const retainedByPid = new Map(
       [...ledger.values()]
         .filter((owned) => samePosixProcessIdentity(owned, byPid.get(owned.pid)))
@@ -846,10 +911,7 @@ export function terminatePosixOwnedProcessTree(input: {
     );
     const signalled = new Set<number>();
     while (pending.length > 0) {
-      pending.sort(
-        (left, right) => processDepth(right, ledgerByPid) - processDepth(left, ledgerByPid),
-      );
-      const candidate = pending.shift();
+      const candidate = pending.pop();
       if (candidate === undefined || signalled.has(candidate.pid)) continue;
       const observed = input.controller.identity(candidate.pid);
       if (
@@ -862,6 +924,8 @@ export function terminatePosixOwnedProcessTree(input: {
       ) {
         continue;
       }
+      let addedChildren: Array<AcpOwnedPosixProcess> | undefined;
+      let topologyChanged = false;
       for (const child of input.controller.childrenOf(candidate.pid)) {
         if (child.ppid !== candidate.pid) continue;
         const reservedPid = retainedByPid.get(child.pid);
@@ -874,6 +938,10 @@ export function terminatePosixOwnedProcessTree(input: {
                 parentStartTime: observed.startTime,
               }
             : { ...reservedPid, ...child };
+        const previous = ledgerByPid.get(child.pid);
+        if (previous === undefined || previous.ppid !== owned.ppid) {
+          topologyChanged = true;
+        }
         ledger.set(processIdentityKey(child), owned);
         ledgerByPid.set(child.pid, owned);
         retainedByPid.set(child.pid, owned);
@@ -883,8 +951,19 @@ export function terminatePosixOwnedProcessTree(input: {
           !signalled.has(child.pid) &&
           samePosixProcessIdentity(owned, input.controller.identity(child.pid))
         ) {
-          pending.push(owned);
+          addedChildren ??= [];
+          addedChildren.push(owned);
         }
+      }
+      if (topologyChanged) {
+        depthByPid.clear();
+      }
+      if (addedChildren !== undefined) {
+        addedChildren.reverse();
+        pending = addedChildren.concat(pending);
+      }
+      if ((topologyChanged || addedChildren !== undefined) && pending.length > 1) {
+        sortPending();
       }
       try {
         // Node lacks pidfd_send_signal, so starttime checks still leave a read-to-kill race.
