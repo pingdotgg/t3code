@@ -17,7 +17,9 @@ export function useSheetStackOptions(): AppScreenOptions {
   const theme = useUniwindTheme();
   const background = theme["--color-sheet-solid"];
   return {
-    ...pageRoute({ itemStyle: "standard" }),
+    // A short Duo (landscape or folded) minimizes bars on scroll. The model picker lays its list
+    // out from the bar's height, so each minimize re-lays the list and scrolling locks the app up.
+    ...pageRoute({ itemStyle: "standard", duoMinimize: "never" }),
     animation: Platform.OS === "android" ? "default" : "slide_from_right",
     contentStyle: { backgroundColor: background },
     gestureEnabled: true,
