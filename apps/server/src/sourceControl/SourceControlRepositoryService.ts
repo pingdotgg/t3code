@@ -40,7 +40,6 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -264,6 +263,33 @@ function selectRemoteUrl(
   }
 }
 
+function remoteUrlScheme(
+  remoteUrl: string,
+): { readonly protocol: string; readonly port: string } | null {
+  try {
+    const url = new URL(remoteUrl.trim());
+    return { protocol: url.protocol, port: url.port };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Repository keys drop the port, and one host can serve different repositories on different
+ * ports; across schemes the ports differ for the same repository.
+ */
+function isSameRepositoryRemote(a: string, b: string): boolean {
+  if (
+    sourceControlDefinitions.repositoryKeyFromRemote(a) !==
+    sourceControlDefinitions.repositoryKeyFromRemote(b)
+  ) {
+    return false;
+  }
+  const schemeA = remoteUrlScheme(a);
+  const schemeB = remoteUrlScheme(b);
+  return schemeA?.protocol !== schemeB?.protocol || schemeA?.port === schemeB?.port;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -384,10 +410,9 @@ export const make = Effect.gen(function* () {
       ]);
       if (root !== destination) return false;
       const remotes = yield* run(["config", "--get-regexp", "^remote\\..*\\.url$"]);
-      const wanted = normalizeGitRemoteUrl(remoteUrl);
       return remotes.stdout.split("\n").some((line) => {
         const url = line.slice(line.indexOf(" ") + 1).trim();
-        return url.length > 0 && normalizeGitRemoteUrl(url) === wanted;
+        return url.length > 0 && isSameRepositoryRemote(url, remoteUrl);
       });
     },
     Effect.orElseSucceed(() => false),

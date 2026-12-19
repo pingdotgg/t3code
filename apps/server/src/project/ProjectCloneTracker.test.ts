@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type ProjectCloneSnapshot,
@@ -9,6 +10,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -71,6 +73,7 @@ function makeHarness(options?: {
     onCloned: (input) => Effect.sync(() => void cloned.push(input.projectId)),
   };
   const layer = ProjectCloneTracker.layer.pipe(
+    Layer.provide(NodeServices.layer),
     Layer.provide(
       makeRepositoryService({
         ...(options?.prepare === undefined ? {} : { prepareClone: options.prepare }),
@@ -346,7 +349,7 @@ describe("ProjectCloneTracker", () => {
   });
 
   describe("a checkout of the same repository already at the destination", () => {
-    const existingCheckout = (clones: Array<string>) =>
+    const existingCheckout = (clones: Array<string>, isExisting = () => true) =>
       makeHarness({
         prepare: (input, options) =>
           Effect.succeed({
@@ -354,34 +357,63 @@ describe("ProjectCloneTracker", () => {
             remoteUrl: input.remoteUrl ?? "",
             cloneUrl: input.remoteUrl ?? "",
             repository: null,
-            existingCheckout: options?.acceptExistingCheckout === true,
+            existingCheckout: options?.acceptExistingCheckout === true && isExisting(),
           }),
         clone: (input) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             clones.push(input.destinationPath);
-            return { cwd: input.destinationPath, remoteUrl: "", repository: null };
+            return isExisting()
+              ? Effect.succeed({ cwd: input.destinationPath, remoteUrl: "", repository: null })
+              : Effect.fail(
+                  new SourceControlRepositoryError({
+                    operation: "cloneRepository",
+                    provider: SourceControlProviderKind.make("unknown"),
+                    detail: "error: unable to write file README.md",
+                  }),
+                );
           }),
       });
 
-    it.effect("becomes the project without cloning and reports done at once", () => {
+    it.effect("becomes the project at its subdirectory without cloning and reports done", () => {
       const clones: Array<string> = [];
       const harness = existingCheckout(clones);
-      const subdirectories: Array<string | null> = [];
-      const hooks: ProjectCloneTracker.ProjectCloneHooks = {
-        ...harness.hooks,
-        onCloned: (input) => Effect.sync(() => void subdirectories.push(input.subdirectory)),
-      };
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-existing-" });
+        yield* fs.makeDirectory(`${root}/apps/web`, { recursive: true });
+        yield* Effect.gen(function* () {
+          const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+          const result = yield* tracker.start(
+            { ...startInput, destinationPath: root, subdirectory: "apps/web" },
+            harness.hooks,
+          );
+          expect(result).toMatchObject({ projectId, cwd: root });
+          expect(harness.created).toEqual([{ projectId, workspaceRoot: `${root}/apps/web` }]);
+          expect(harness.cloned).toEqual([]);
+          expect(yield* tracker.get(projectId)).toMatchObject({ phase: "done", percent: 100 });
+          expect(clones).toEqual([]);
+
+          yield* TestClock.adjust("31 seconds");
+          expect(yield* tracker.get(projectId)).toBeNull();
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer));
+    });
+
+    it.effect("refuses a folder whose earlier clone did not finish", () => {
+      let existing = false;
+      const harness = existingCheckout([], () => existing);
       return Effect.gen(function* () {
         const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        const result = yield* tracker.start({ ...startInput, subdirectory: "apps/web" }, hooks);
-        expect(result).toMatchObject({ projectId, cwd: "/workspace/t3code" });
-        expect(harness.created).toEqual([{ projectId, workspaceRoot: "/workspace/t3code" }]);
-        expect(subdirectories).toEqual(["apps/web"]);
-        expect(yield* tracker.get(projectId)).toMatchObject({ phase: "done", percent: 100 });
-        expect(clones).toEqual([]);
+        yield* tracker.start(startInput, harness.hooks);
+        yield* awaitPhase(tracker, projectId, "failed");
 
-        yield* TestClock.adjust("31 seconds");
-        expect(yield* tracker.get(projectId)).toBeNull();
+        existing = true;
+        const error = yield* Effect.flip(
+          tracker.start({ ...startInput, projectId: ProjectId.make("project-2") }, harness.hooks),
+        );
+        expect(error.message).toContain("did not finish");
+        expect(harness.created).toEqual([{ projectId, workspaceRoot: "/workspace/t3code" }]);
+        expect((yield* tracker.get(projectId))?.phase).toBe("failed");
       }).pipe(Effect.provide(harness.layer));
     });
 
@@ -403,7 +435,8 @@ describe("ProjectCloneTracker", () => {
         const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const result = yield* tracker.start(startInput, hooks);
         expect(result.projectId).toBe(owner);
-        expect(harness.cloned).toEqual([owner]);
+        // The owner's folder is not moved, so its threads keep their working directory.
+        expect(harness.cloned).toEqual([]);
         expect((yield* tracker.get(owner))?.phase).toBe("done");
         expect(yield* tracker.get(projectId)).toBeNull();
       }).pipe(Effect.provide(harness.layer));
