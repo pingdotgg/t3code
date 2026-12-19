@@ -757,7 +757,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       ? {
           provider: routeLink.provider,
           url: routeLink.url,
-          title: `${params.repository}#${params.number}`,
+          title: null,
+          number: params.number,
         }
       : null);
   const definition = sourceControlClients.get(identity?.provider);
