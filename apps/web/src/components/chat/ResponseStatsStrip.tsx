@@ -2,7 +2,7 @@ import { use, useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages } from "gt-react";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -29,14 +29,11 @@ function ResponseStatsStripEnabled({ message }: { readonly message: ChatMessage 
   const m = useMessages();
   const locale = useFormattingLocale();
   const structure = useQuietThreadProjection(ctx.threadRef);
-  const nowMinute = useNowMinute();
+  const nowMs = useNowSecond();
   const [open, setOpen] = useState(false);
 
   const stats =
-    structure === null
-      ? null
-      : // minuteTick snapshots are UTC wall-clock without a zone; Date.parse would read them as local.
-        resolveResponseStats(structure.projection, message, Date.parse(`${nowMinute}:00Z`));
+    structure === null ? null : resolveResponseStats(structure.projection, message, nowMs);
   if (stats === null) return null;
 
   const inputLabel =
@@ -64,9 +61,9 @@ function ResponseStatsStripEnabled({ message }: { readonly message: ChatMessage 
   const durationLabel =
     stats.durationMs === null ? null : formatResponseDuration(stats.durationMs, m);
   const sincePromptLabel =
-    stats.sincePromptMs === null || stats.promptAtMs === null
+    stats.sincePromptMs === null || stats.lastPromptAtMs === null
       ? null
-      : formatGap(stats.sincePromptMs, stats.promptAtMs, ctx.timestampFormat, m);
+      : formatGap(stats.sincePromptMs, stats.lastPromptAtMs, ctx.timestampFormat, m);
 
   if (
     inputLabel === null &&

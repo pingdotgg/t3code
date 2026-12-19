@@ -16,6 +16,8 @@ export interface ResponseStats {
   readonly durationMs: number | null;
   /** When the prompt that triggered this response was sent. */
   readonly promptAtMs: number | null;
+  /** The latest prompt at or before this response finished, including steering sent mid-run. */
+  readonly lastPromptAtMs: number | null;
   /** `nowMs` minus `promptAtMs`; the live "since your last prompt" reading. */
   readonly sincePromptMs: number | null;
   /** When the previous assistant response finished, null for the first response. */
@@ -50,6 +52,31 @@ function latestTurnForRun(
   return turn;
 }
 
+/** A run can hold several provider turns; the turn item records which one owns each message. */
+function turnForMessage(
+  projection: ThreadStructure,
+  message: { readonly id: MessageId; readonly runId: string | null },
+): OrchestrationV2ProviderTurn | undefined {
+  for (const item of projection.turnItems) {
+    if (item.type !== "assistant_message" || item.messageId !== message.id) continue;
+    const owned = projection.providerTurns.find((turn) => turn.id === item.providerTurnId);
+    if (owned !== undefined) return owned;
+  }
+  return latestTurnForRun(projection, message.runId);
+}
+
+/** The latest user message at or before `boundaryMs`, so steering sent mid-run counts as the prompt. */
+function promptAtBefore(projection: ThreadStructure, boundaryMs: number): number | null {
+  let at: number | null = null;
+  for (const candidate of projection.messages) {
+    if (candidate.role !== "user") continue;
+    const createdAt = parseMs(candidate.createdAt);
+    if (createdAt === null || createdAt > boundaryMs) continue;
+    if (at === null || createdAt > at) at = createdAt;
+  }
+  return at;
+}
+
 function promptAtMsForRun(projection: ThreadStructure, runId: string | null): number | null {
   if (runId !== null) {
     const run = projection.runs.find((candidate) => candidate.id === runId);
@@ -76,7 +103,7 @@ export function resolveResponseStats(
   },
   nowMs: number,
 ): ResponseStats | null {
-  const turn = latestTurnForRun(projection, message.runId);
+  const turn = turnForMessage(projection, message);
   const run =
     message.runId === null
       ? undefined
@@ -102,7 +129,13 @@ export function resolveResponseStats(
       ? null
       : Math.max(0, inputTokens - (cachedInputTokens ?? 0) - (cacheCreationTokens ?? 0));
 
-  const promptAtMs = promptAtMsForRun(projection, message.runId);
+  const startBoundaryMs = startedAtMs ?? completedAtMs ?? parseMs(message.updatedAt);
+  const endBoundaryMs = completedAtMs ?? parseMs(message.updatedAt) ?? startedAtMs;
+  const promptAtMs =
+    (startBoundaryMs === null ? null : promptAtBefore(projection, startBoundaryMs)) ??
+    promptAtMsForRun(projection, message.runId);
+  const lastPromptAtMs =
+    (endBoundaryMs === null ? null : promptAtBefore(projection, endBoundaryMs)) ?? promptAtMs;
 
   // The most recent finished response before this one started, across the whole conversation.
   const boundaryMs = startedAtMs ?? parseMs(message.createdAt);
@@ -128,7 +161,8 @@ export function resolveResponseStats(
     completedAtMs,
     durationMs,
     promptAtMs,
-    sincePromptMs: promptAtMs === null ? null : Math.max(0, nowMs - promptAtMs),
+    lastPromptAtMs,
+    sincePromptMs: lastPromptAtMs === null ? null : Math.max(0, nowMs - lastPromptAtMs),
     previousResponseAtMs,
     gapAfterPreviousMs:
       previousResponseAtMs === null || startedAtMs === null
