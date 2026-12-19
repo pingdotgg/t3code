@@ -12,7 +12,7 @@ import {
   ThreadHandoffError,
 } from "@t3tools/contracts";
 import { Schema } from "effect";
-import { msg, part, plural } from "gt-react";
+import { getMessages, mSource, msg, part, plural } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import {
@@ -25,7 +25,6 @@ import {
 } from "../hooks/useSettings";
 import { sampleHostForAuto } from "../hooks/useLoadBalancedEnvironment";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
-import { m } from "../i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
@@ -87,7 +86,8 @@ async function saveWeight(environmentId: EnvironmentId, weight: number): Promise
   return saved;
 }
 
-function reportSummary(sourceEnvironmentId: EnvironmentId, summary: MigrationSummary) {
+async function reportSummary(sourceEnvironmentId: EnvironmentId, summary: MigrationSummary) {
+  const m = await getMessages().catch(() => mSource);
   const { moving, waiting, stranded, failures } = summary;
   const lines: string[] = [];
   if (moving > 0) {
@@ -228,14 +228,16 @@ const migration = createAutoPlacementMigration({
       Schema.NullOr(DrainStateSchema),
     );
   },
-  reportMoving: (ref, target) => {
+  reportMoving: async (ref, target) => {
+    const m = await getMessages().catch(() => mSource);
     toastManager.add({
       type: "success",
       title: m(msg`Moving ${{ thread: threadLabel(ref) }} to ${{ target: target.label }}`),
       timeout: 5_000,
     });
   },
-  reportStays: (ref, outcome) => {
+  reportStays: async (ref, outcome) => {
+    const m = await getMessages().catch(() => mSource);
     toastManager.add(
       stackedThreadToast({
         type: outcome.kind === "no-target" ? "warning" : "error",
