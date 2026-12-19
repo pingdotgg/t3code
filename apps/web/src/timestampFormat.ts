@@ -476,3 +476,93 @@ export function formatExpiresInLabel(
   if (seconds > 0) parts.push(secondsLabel(seconds, resolve));
   return expiresIn(parts);
 }
+
+export interface TimeOfDayReading {
+  readonly hour12: boolean;
+  /** The AM and PM labels of the 12-hour clock. */
+  readonly dayPeriods: readonly [string, string];
+  /** The locale's digits 0 to 9, so the field can read back what it shows. */
+  readonly digits: readonly string[];
+}
+
+const timeOfDayReadingCache = new Map<string, TimeOfDayReading>();
+
+/** How the host's regional locale writes a time of day, for a field that shows and reads one. */
+export function timeOfDayReading(
+  timestampFormat: TimestampFormat,
+  locale = timestampLocale,
+): TimeOfDayReading {
+  const cacheKey = `${timestampFormat}:${locale ?? ""}`;
+  const cached = timeOfDayReadingCache.get(cacheKey);
+  if (cached) return cached;
+  const formatter = getTimestampFormatter(timestampFormat, false, "UTC", locale);
+  const periodFormatter = getTimestampFormatter("12-hour", false, "UTC", locale);
+  const label = (hour: number) =>
+    periodFormatter
+      .formatToParts(Date.UTC(2000, 0, 1, hour))
+      .find((part) => part.type === "dayPeriod")?.value ?? (hour < 12 ? "AM" : "PM");
+  const { hour12, numberingSystem } = formatter.resolvedOptions();
+  const digitFormatter = new Intl.NumberFormat(locale, { numberingSystem, useGrouping: false });
+  const reading: TimeOfDayReading = {
+    hour12: hour12 ?? false,
+    dayPeriods: [label(1), label(13)],
+    digits: Array.from({ length: 10 }, (_, digit) => digitFormatter.format(digit)),
+  };
+  timeOfDayReadingCache.set(cacheKey, reading);
+  return reading;
+}
+
+// Spaces, including the narrow no-break space Intl puts before AM/PM, and bidi marks.
+const TIME_OF_DAY_IGNORED = /[\s\u200e\u200f\u061c]/gu;
+
+/**
+ * Reads a time of day into "HH:MM", or null: what people type ("14:30", "1430", "9", "2:30 pm")
+ * and what the field itself shows in the host's locale ("午後3:30", "15 h 30", "٣:٣٠ م").
+ * A 12-hour clock without AM or PM keeps `fallbackPm`'s half of the day for hours 1 to 12.
+ */
+export function parseTimeOfDay(
+  text: string,
+  options: TimeOfDayReading & { readonly fallbackPm: boolean },
+): string | null {
+  let rest = text.toLowerCase().replace(TIME_OF_DAY_IGNORED, "");
+  options.digits.forEach((digit, value) => {
+    if (digit !== String(value)) rest = rest.replaceAll(digit, String(value));
+  });
+  const [am = "", pm = ""] = options.dayPeriods.map((label) =>
+    label.toLowerCase().replace(TIME_OF_DAY_IGNORED, ""),
+  );
+  const periods = [
+    [am, false],
+    [pm, true],
+    ["a.m.", false],
+    ["p.m.", true],
+    ["am", false],
+    ["pm", true],
+    ["a", false],
+    ["p", true],
+  ] as const;
+  let isPm: boolean | null = null;
+  for (const [label, pmLabel] of periods.toSorted((a, b) => b[0].length - a[0].length)) {
+    if (!label) continue;
+    if (rest.startsWith(label)) rest = rest.slice(label.length);
+    else if (rest.endsWith(label)) rest = rest.slice(0, -label.length);
+    else continue;
+    isPm = pmLabel;
+    break;
+  }
+  const match = /^(\d{1,2})(?:[:.h]?(\d{2})|[:.h](\d)|h)?$/.exec(rest);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2] ?? match[3] ?? 0);
+  if (minute > 59) return null;
+  if (isPm === null && options.hour12 && hour >= 1 && hour <= 12) {
+    isPm = options.fallbackPm;
+  }
+  if (isPm !== null) {
+    // h11 locales such as ja-JP show "0:05 AM" and "0:05 PM".
+    if (hour > 12) return null;
+    hour = (hour % 12) + (isPm ? 12 : 0);
+  }
+  if (hour > 23) return null;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
