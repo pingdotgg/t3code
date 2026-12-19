@@ -1053,6 +1053,61 @@ it.effect.each([
   },
 );
 
+it.effect("drops Linux accessibility context when post-read window verification fails", () => {
+  vi.stubEnv("XDG_CURRENT_DESKTOP", "Hyprland");
+  const window = {
+    title: "Editor",
+    appName: "Text Editor",
+    appIdentifier: "editor",
+    processId: 123,
+    bounds: { x: 0, y: 0, width: 700, height: 520 },
+  };
+  const verifyWindow = vi.fn(async () => false);
+  linuxCaptureMock.mockResolvedValueOnce({
+    png: Buffer.from([1, 2, 3]),
+    window,
+    verifyWindow,
+  });
+  accessibilityByPidMock.mockReset().mockResolvedValue({
+    children: async () => [
+      {
+        role: "window",
+        name: "Editor",
+        bounds: { x: 0, y: 0, width: 700, height: 520 },
+        active: true,
+        children: async () => [],
+        tree: async () => ({ name: "Editor", value: "Replacement window text", children: [] }),
+      },
+    ],
+  });
+  let metadata = "";
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      yield* service.configure(enabledSettings());
+      yield* service.capture;
+      assert.lengthOf(verifyWindow.mock.calls, 1);
+      const saved = yield* decodePendingMetadata(metadata);
+      assert.equal(saved.source.appName, "Text Editor");
+      assert.isUndefined(saved.source.accessibleText);
+      assert.isUndefined(saved.source.accessibility);
+    }),
+  ).pipe(
+    Effect.provide(
+      layerTest("linux", {
+        makeDirectory: () => Effect.void,
+        rename: () => Effect.void,
+        writeFile: () => Effect.void,
+        writeFileString: (_, text) =>
+          Effect.sync(() => {
+            metadata = text;
+          }),
+      }),
+    ),
+    Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+  );
+});
+
 it("does not let a failed transition fail landing or capture completion", async () => {
   flashWindows.length = 0;
   transitionScriptState.rejectFlight = true;

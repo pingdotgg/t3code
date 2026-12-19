@@ -482,6 +482,7 @@ async function captureSource({
   let active: ActiveWindow | undefined;
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
+  let verifyLinuxWindow: (() => Promise<boolean>) | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
   const destinationWindow =
     Electron.BrowserWindow.getFocusedWindow() ??
@@ -533,6 +534,7 @@ async function captureSource({
         linuxFeedback = snapshot.feedback;
         if (linuxFeedback) onLinuxFeedback(linuxFeedback);
         linuxWindow = snapshot.window;
+        verifyLinuxWindow = snapshot.verifyWindow;
         source = { name: linuxWindow?.title || "Active window" };
         png = snapshot.png;
       } else {
@@ -576,7 +578,12 @@ async function captureSource({
     if (accessibilityRead) {
       await accessibilityRead.started;
     }
-    const contextPromise = accessibilityRead?.result ?? Promise.resolve(undefined);
+    const contextPromise = accessibilityRead
+      ? accessibilityRead.result.then(async (context) => {
+          if (!context || !verifyLinuxWindow) return context;
+          return (await verifyLinuxWindow().catch(() => false)) ? context : undefined;
+        })
+      : Promise.resolve(undefined);
     await revealPreparation;
     if (linuxFeedback && destinationWindow && !destinationWindow.isDestroyed()) {
       if (destinationWindow.isMinimized()) destinationWindow.restore();

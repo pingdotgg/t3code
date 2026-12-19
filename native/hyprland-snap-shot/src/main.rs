@@ -5,7 +5,11 @@ mod protocols;
 #[cfg(test)]
 mod transport_tests;
 
-use std::{error::Error, io::Write, path::Path};
+use std::{
+    error::Error,
+    io::{Read, Write},
+    path::Path,
+};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn emit(value: serde_json::Value) -> Result<()> {
@@ -14,14 +18,24 @@ fn emit(value: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-/// Metadata of the captured window, or none if it changed while the capture ran.
-fn captured_metadata(captured: &ipc::Window, after: Vec<ipc::Window>) -> Option<serde_json::Value> {
+/// Captured window if it did not change while the capture ran.
+fn captured_window<'a>(
+    captured: &'a ipc::Window,
+    after: Vec<ipc::Window>,
+) -> Option<&'a ipc::Window> {
     // Never pair text with a different/closed window or stale geometry.
     after
         .into_iter()
         .find(|w| w.address == captured.address)
         .filter(|w| captured.matches_after_capture(w))
-        .map(|_| captured.metadata())
+        .map(|_| captured)
+}
+
+fn verify_window(captured: &ipc::Window, after: Vec<ipc::Window>) -> bool {
+    after
+        .into_iter()
+        .find(|w| w.address == captured.address)
+        .is_some_and(|w| captured.matches_after_accessibility(&w))
 }
 
 fn run() -> Result<()> {
@@ -34,7 +48,23 @@ fn run() -> Result<()> {
             let window = ipc::active_window()?;
             capture::capture(window.address()?, Path::new(&args[2]))?;
             ipc::ensure_unlocked()?;
-            emit(serde_json::json!({"window": captured_metadata(&window, ipc::windows()?)}))
+            let verified = captured_window(&window, ipc::windows()?);
+            emit(serde_json::json!({
+                "window": verified.map(ipc::Window::metadata),
+                "identity": verified,
+            }))
+        }
+        Some("verify") if args.len() == 2 => {
+            let mut input = String::new();
+            std::io::stdin()
+                .take(64 * 1024 + 1)
+                .read_to_string(&mut input)?;
+            if input.len() > 64 * 1024 {
+                return Err("Oversized window identity.".into());
+            }
+            let captured: ipc::Window = serde_json::from_str(&input)?;
+            ipc::ensure_unlocked()?;
+            emit(serde_json::json!({"valid": verify_window(&captured, ipc::windows()?)}))
         }
         Some("activate") if args.len() == 4 => {
             ipc::activate(args[2].parse()?, &args[3])?;
@@ -43,7 +73,7 @@ fn run() -> Result<()> {
         Some("feedback") if args.len() == 4 => {
             feedback::run(Path::new(&args[2]), serde_json::from_str(&args[3])?)
         }
-        _ => Err("Expected check, capture <directory>, activate <pid> <title>, or feedback <directory> <options>".into()),
+        _ => Err("Expected check, capture <directory>, verify, activate <pid> <title>, or feedback <directory> <options>".into()),
     }
 }
 
@@ -79,7 +109,13 @@ mod tests {
     }
 
     fn metadata_after(before: Value, after: Vec<Value>) -> Option<Value> {
-        captured_metadata(&parse(before), parse(Value::Array(after)))
+        let before: ipc::Window = parse(before);
+        captured_window(&before, parse(Value::Array(after))).map(ipc::Window::metadata)
+    }
+
+    fn verified_after(before: Value, after: Vec<Value>) -> bool {
+        let before: ipc::Window = parse(before);
+        verify_window(&before, parse(Value::Array(after)))
     }
 
     #[test]
@@ -145,5 +181,39 @@ mod tests {
             );
         }
         assert_eq!(metadata_after(before(), vec![]), None);
+    }
+
+    #[test]
+    fn post_accessibility_verify_rejects_reused_address_and_allows_tiled_resize_with_stable_id() {
+        let before = client("0xabc", "⠋ Document", json!({}));
+        // A replacement reusing address, pid, title and bounds must fail verification.
+        assert!(!verified_after(
+            before.clone(),
+            vec![client(
+                "0xabc",
+                "⠋ Document",
+                json!({"stableId": "18000001"})
+            )],
+        ));
+        assert!(!verified_after(before.clone(), vec![]));
+        // The same stableId survives a workspace retile when T3 activates itself.
+        assert!(verified_after(
+            before,
+            vec![client(
+                "0xabc",
+                "⠙ Document",
+                json!({"at": [-960, 20], "size": [500, 800]}),
+            )],
+        ));
+        // Without stableId (older Hyprland), geometry changes still fail closed.
+        let legacy = client("0xabc", "Document", json!({"stableId": null}));
+        assert!(!verified_after(
+            legacy,
+            vec![client(
+                "0xabc",
+                "Document",
+                json!({"stableId": null, "size": [500, 800]}),
+            )],
+        ));
     }
 }

@@ -24,6 +24,9 @@ let paths: { bundle: string; dataHome: string };
 let setup: HyprlandCaptureSetup;
 let denial: boolean;
 let metadata: typeof window | null;
+let identity: Record<string, unknown> | null;
+let verifyReply: string;
+const stdinWrites: Array<string> = [];
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
 const window = {
   title: "Notes",
@@ -32,6 +35,17 @@ const window = {
   processId: 123,
   bounds: { x: -1920, y: 20, width: 800, height: 600 },
   clientBounds: { x: -1920, y: 20, width: 800, height: 600 },
+};
+const windowIdentity = {
+  address: "0xabc",
+  stableId: "18000000",
+  pid: 123,
+  title: "Notes",
+  class: "editor",
+  at: [-1920, 20],
+  size: [800, 600],
+  mapped: true,
+  hidden: false,
 };
 beforeEach(async () => {
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-hypr-test-"));
@@ -43,6 +57,9 @@ beforeEach(async () => {
   setup = new HyprlandCaptureSetup(paths);
   denial = false;
   metadata = window;
+  identity = windowIdentity;
+  verifyReply = '{"valid":true}';
+  stdinWrites.length = 0;
   startEffects.mockReset().mockResolvedValue(undefined);
   execute
     .mockReset()
@@ -57,9 +74,19 @@ beforeEach(async () => {
           if (denial) callback(new Error("Denied"), "", "Check screen-sharing permission.");
           else
             void NodeFSP.writeFile(NodePath.join(args[1]!, "capture.png"), png).then(() =>
-              callback(null, JSON.stringify({ window: metadata }), ""),
+              callback(null, JSON.stringify({ window: metadata, identity }), ""),
             );
+        } else if (args[0] === "verify") {
+          callback(null, verifyReply, "");
         } else callback(null, '{"feedbackAvailable":true}', "");
+        return {
+          stdin: {
+            on: () => undefined,
+            end: (chunk?: string) => {
+              if (chunk !== undefined) stdinWrites.push(chunk);
+            },
+          },
+        };
       },
     );
 });
@@ -128,5 +155,9 @@ it("captures exact-window metadata for accessibility and focuses only through th
   ]);
   const captureDirectory = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await result.verifyWindow?.()).toBe(true);
+  expect(stdinWrites).toEqual([JSON.stringify(windowIdentity)]);
+  verifyReply = '{"valid":false}';
+  expect(await result.verifyWindow?.()).toBe(false);
   result.feedback?.close();
 });

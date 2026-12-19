@@ -31,7 +31,7 @@ impl Rect {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Window {
     pub address: String,
     #[serde(rename = "stableId")]
@@ -75,6 +75,17 @@ impl Window {
             && self.mapped == current.mapped
             && self.hidden == current.hidden
             && capture_title(&self.title) == capture_title(&current.title)
+    }
+    /// Same window after AT-SPI finishes; stableId stays unique even if activating T3 retiles it.
+    pub fn matches_after_accessibility(&self, current: &Self) -> bool {
+        self.address == current.address
+            && self.stable_id == current.stable_id
+            && self.pid == current.pid
+            && self.class == current.class
+            && self.mapped == current.mapped
+            && self.hidden == current.hidden
+            && capture_title(&self.title) == capture_title(&current.title)
+            && (self.stable_id.is_some() || (self.at == current.at && self.size == current.size))
     }
 }
 
