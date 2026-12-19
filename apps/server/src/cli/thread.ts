@@ -62,6 +62,7 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "rolled_back",
 ]);
 const READ_PAGE_LIMIT = 100;
+const RUN_LOOKUP_LIMIT = 50;
 const READ_ITEM_MAX_CHARS = 20_000;
 const TITLE_MAX_CHARS = 80;
 
@@ -580,32 +581,53 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   return match;
 });
 
-/** Every item on a timeline view, oldest first. */
-const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
+/**
+ * The newest item on a view that `match` accepts, read in forward windows
+ * widening back from the end. An item updated before `since`, and every lower
+ * position, was created before it, so the read stops there instead of paging
+ * a history that can hold tens of thousands of items.
+ */
+const findLatestItem = Effect.fn("cli.thread.findLatestItem")(function* (
   tools: ThreadTools,
-  threadId: ThreadId,
+  thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "itemCount">,
   view: "messages" | "activity",
+  since: string | undefined,
+  match: (item: OrchestratorMcpThreadTimelineItem) => boolean,
 ) {
-  const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | null = -1;
-  let page: OrchestratorMcpThreadReadResult;
-  do {
-    page = yield* tools.call(
-      "t3_thread_read",
-      {
-        threadId,
-        view,
-        limit: READ_PAGE_LIMIT,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
-        afterPosition,
-      },
-      OrchestratorMcpThreadReadResult,
-    );
-    items.push(...page.items);
-    afterPosition = page.nextPosition;
-  } while (page.hasMore && afterPosition !== null);
-  return { thread: page.thread, items };
+  const cutoff = since === undefined ? undefined : Date.parse(since);
+  // The newest window has no upper bound, so items added since `itemCount` are seen.
+  let end = Number.POSITIVE_INFINITY;
+  let start = thread.itemCount;
+  let span = READ_PAGE_LIMIT;
+  while (end > 0) {
+    start = Math.max(0, start - span);
+    const window: Array<OrchestratorMcpThreadTimelineItem> = [];
+    let afterPosition = start - 1;
+    let page: OrchestratorMcpThreadReadResult;
+    do {
+      page = yield* tools.call(
+        "t3_thread_read",
+        {
+          threadId: thread.threadId,
+          view,
+          limit: READ_PAGE_LIMIT,
+          maxCharsPerItem: READ_ITEM_MAX_CHARS,
+          runLimit: 1,
+          afterPosition,
+        },
+        OrchestratorMcpThreadReadResult,
+      );
+      window.push(...page.items.filter((item) => item.position < end));
+      afterPosition = page.nextPosition ?? Number.POSITIVE_INFINITY;
+    } while (page.hasMore && afterPosition < end - 1);
+    for (const item of window.toSorted((left, right) => right.position - left.position)) {
+      if (match(item)) return item;
+      if (cutoff !== undefined && Date.parse(item.updatedAt) < cutoff) return undefined;
+    }
+    end = start;
+    span *= 2;
+  }
+  return undefined;
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
@@ -708,12 +730,16 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const { items } = yield* readTimeline(
-    tools,
-    threadId,
-    type === "assistant_message" ? "messages" : "activity",
+  const { thread, recentRuns } = yield* tools.call(
+    "t3_thread_read",
+    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
+    OrchestratorMcpThreadReadResult,
   );
-  const item = items.findLast(
+  const item = yield* findLatestItem(
+    tools,
+    thread,
+    type === "assistant_message" ? "messages" : "activity",
+    recentRuns.find((run) => run.runId === runId)?.requestedAt,
     (candidate) =>
       candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
   );
@@ -721,7 +747,7 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
 });
 
 /** The latest run's last error once it ended without completing, else null. */
-const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
+export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   tools: ThreadTools,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
@@ -767,20 +793,24 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
   threadId: ThreadId,
   runId: RunId,
 ) {
-  const { recentRuns } = yield* tools.call(
+  const { thread, recentRuns } = yield* tools.call(
     "t3_thread_read",
-    { threadId, limit: 1, runLimit: 50 },
+    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
     OrchestratorMcpThreadReadResult,
   );
   const own = recentRuns.find((run) => run.runId === runId);
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
   if (later.length === 0) return { later, sent: false };
-  const { items } = yield* readTimeline(tools, threadId, "messages");
-  const sent = items.some(
+  // A later run's message was written after this run was requested.
+  const message = yield* findLatestItem(
+    tools,
+    thread,
+    "messages",
+    own.requestedAt,
     (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
   );
-  return { later, sent };
+  return { later, sent: message !== undefined };
 });
 
 /**
