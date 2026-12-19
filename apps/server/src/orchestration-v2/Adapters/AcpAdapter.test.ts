@@ -3045,6 +3045,56 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([false, true])("unwraps a replayed ACP user message (image: %s)", (image) =>
+    Effect.gen(function* () {
+      const sender = yield* openAcpHarness({
+        runtime: {
+          initializeResult: acpInit({ agentCapabilities: { promptCapabilities: { image: true } } }),
+        },
+      });
+      const screenshot = {
+        type: "image",
+        id: "screenshot-1",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 8,
+      } as const;
+      const path = (yield* ProviderHost.ProviderHost).resolveAttachmentPath(screenshot)!;
+      yield* (yield* FileSystem.FileSystem).writeFile(path, Buffer.from("89504e470d0a1a0a", "hex"));
+      yield* sender.thread.turn("Describe this.", { attachments: image ? [screenshot] : [] });
+      const content = sender.controller().prompts()[0]!.prompt;
+      assert.equal(
+        content.some((block) => block.type === "image"),
+        image,
+      );
+
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        runtime: {
+          sessionId: "persisted-session",
+          onStart: Effect.fn("multipartReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId!;
+            yield* ctrl.emitSessionUpdate(
+              { sessionUpdate: "user_message", messageId: "user-1", content },
+              target,
+              { isReplay: true },
+            );
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+        },
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      const text = loaded.messages[0]!.text;
+      assert.include(text, "Describe this.");
+      if (image) assert.include(text, "[ACP image (image/png)]");
+      assert.isFalse(text.includes("<user_request>"));
+      assert.isFalse(text.includes("<runtime_info>"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("unwraps long T3 prompts replayed in chunks and echoed live", () =>
     Effect.gen(function* () {
       const state = {
