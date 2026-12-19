@@ -500,8 +500,22 @@ export function InboxPage() {
             </Badge>
           ) : null}
           <InboxSyncStatus />
-          <InboxButton label={gt`Refresh`} disabled={!canRefresh} onClick={refresh}>
-            {loading ? <Spinner /> : <RefreshCwIcon />}
+          <InboxButton
+            label={
+              loading
+                ? gt`Syncing…`
+                : offline
+                  ? gt`Offline`
+                  : rateLimited
+                    ? gt`Rate limited`
+                    : gt`Refresh`
+            }
+            aria-disabled={!canRefresh}
+            onClick={() => {
+              if (canRefresh) refresh();
+            }}
+          >
+            <RefreshCwIcon />
           </InboxButton>
           <InboxButton
             label={gt`Inbox settings`}

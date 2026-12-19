@@ -22699,6 +22699,9 @@
   "8779da9f65deb1b4": "filtrar",
   "115c69de3202f664": "Abrir",
   "43e6d5b948742ed5": "Grupo",
+  "6129b23162a48ce2": "Sync issue",
+  "5a8ec626bccfe69d": ["Synced ", ["time"]],
+  "bc8a80b073b7c898": "Synced",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23881,6 +23884,7 @@
   "8f8f343c71bbf387": "Pedido de revisão",
   "c7ff01d7610fb485": "Alterações desde a conclusão",
   "d7fd5405856262ab": "Caixa de entrada",
+  "8f761dd2e82d6d3d": "Syncing…",
   "0d325e8d295855e4": "Configurações da caixa de entrada",
   "18af738149f569f5": "Alternar prévia",
   "240c5ebeecdf1ac4": "Grupos da caixa de entrada",
@@ -23894,7 +23898,6 @@
   "f1a1d5bbe0c78854": "Código",
   "d8d7c6d54d30964e": "Marcar como concluído no GitHub",
   "61568abcf1b48038": "Abrir no GitHub",
-  "9b147388b49e0874": "Status da sincronização",
   "222febaf80bd2401": "Desatualizado",
   "559b3dc0d13699a7": "O GitHub pausou as solicitações.",
   "07f22a666676b274": "O GitHub negou o acesso às notificações.",
@@ -24328,11 +24331,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",
