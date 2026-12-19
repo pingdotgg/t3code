@@ -2412,36 +2412,31 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  // A command whose terminal update never arrives would hold the run in Working forever with
-  // an empty pending list and a finished reply above Stop.
   it.effect("settles a silent background command after the post-settle hold timeout", () =>
     Effect.gen(function* () {
-      const { command, offers, startTurn, until, throughPromptSettled } =
-        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
-      yield* startTurn(1, false);
-      const prompt = yield* throughPromptSettled;
-
-      // A running tool keeps the inactivity watchdog re-armed, so 20 silent minutes do not
-      // settle this run on their own.
+      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
       yield* TestClock.adjust("20 minutes");
       yield* TestClock.adjust("11 minutes");
-      const run = yield* until((event) => event.type === "turn.terminal");
-      const terminal = run.at(-1);
-      assert.equal(
-        terminal?.type === "turn.terminal" && terminal.status,
-        "completed",
-        "the bounded hold finalizes the turn instead of leaving it running forever",
-      );
-      assert.equal(terminal?.type === "turn.terminal" && terminal.failure, null);
-      assert.lengthOf(offers, 0, "a silent command produces no wake on its own");
-      const commandItem = [...prompt, ...run].findLast(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
-      );
-      assert.isTrue(
-        commandItem?.type === "turn_item.updated" && commandItem.turnItem.status === "completed",
-        "the silent command is no longer left as live activity on a settled run",
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.isNull(terminal.failure);
+      assert.lengthOf(agy.offers, 0);
+      const commandStatus = () =>
+        agy.harness
+          .turnItems(turn)
+          .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status;
+      // The command still runs in agy; its own exit settles the row.
+      assert.equal(commandStatus(), "running");
+      // Its exit may never be reported, so it must not pin the session or block worktree switches.
+      assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+          e.turnItem.status === "completed",
       );
     }).pipe(Effect.provide(layerSession)),
   );
@@ -7978,6 +7973,83 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
   );
 
   // Guard: do not detach a running command when the native log still records pending tool calls.
+  // A command started by a wake must survive a follow-up after the wake's hold expires
+  it.effect(
+    "keeps agy running for a wake's command after its hold expires and a follow-up ends",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-wake-hold-");
+        const followUpUsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("The long build is still running."));
+                yield* profile.writePlannerStep(2, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(followUpUsageSent, undefined);
+                return undefined;
+              }),
+          },
+        );
+        const longCommand = {
+          toolCallId: "call_long_build",
+          kind: "execute",
+          title: "node long_build.mjs",
+          rawInput: {
+            CommandLine: "node long_build.mjs",
+            WaitMsBeforeAsync: 5000,
+            NotificationTimeoutSeconds: 3600,
+          },
+        } as const;
+
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        assert.lengthOf(agy.offers, 1);
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* agy.thread.startTurn("wake", agy.continuation);
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          ...longCommand,
+          status: "in_progress",
+        } as EffectAcpSchema.SessionUpdate);
+        yield* agy.send(u.msg("Started the long build in the background."));
+        yield* profile.writePlannerStep(1, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("31 minutes");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+
+        const followUp = yield* agy.thread.startTurn("is the build done?");
+        yield* Deferred.await(followUpUsageSent);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* followUp.awaitTerminal()).status, "completed");
+        // A recycle after the follow-up kills agy and with it the long build; the next send respawns it.
+        yield* agy.thread.startTurn("next message");
+        yield* TestClock.adjust("11 seconds");
+        assert.equal(agy.spawnCount(), 1, "agy was restarted while the long build still ran");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
