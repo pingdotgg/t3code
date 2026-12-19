@@ -61,11 +61,19 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
+      for (const html of [
+        `<img src="${png}">`,
+        `<p title="<head>">"${png}"</p>`,
+        `<textarea style="background:url(${png})">Notes</textarea>`,
+      ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
+      yield* htmlRender.prepare(
+        `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
+        false,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -86,6 +94,10 @@ describe("HtmlRender", () => {
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
       const quotedInAttr = `<div title="Saved as '${png}' or url(/t3-missing/old.png)" alt="/t3-missing/whole.png">Done</div>`;
+      const quotedInTitle = `<title>Shots "${png}" and '/t3-missing/title.png'</title>`;
+      const quotedInTextareaBody = `Saved as "${png}" and '/t3-missing/body.png'`;
+      const quotedInUnquotedSlashTextarea = `<textarea data-base=/assets/>Saved as "${png}" and '/t3-missing/slash.png'</textarea>`;
+      const quotedInFallback = `<xmp>Saved "${png}"</xmp><iframe>Saved '/t3-missing/iframe.png'</iframe><noscript>Saved '/t3-missing/noscript.png'</noscript>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -101,14 +113,15 @@ describe("HtmlRender", () => {
 
       const prepared = yield* htmlRender.prepare(
         [
-          "<!doctype html><html><head><title>Shots</title></head><body>",
+          `<!doctype html><html><head>${quotedInTitle}</head><body>`,
           `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
-          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
+          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
+          `${quotedInUnquotedSlashTextarea}${quotedInFallback}`,
+          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
@@ -134,13 +147,31 @@ describe("HtmlRender", () => {
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).toContain(
-        `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${pngUri})">Notes</textarea>`,
+        `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${pngUri})">${quotedInTextareaBody}</textarea>`,
       );
+      expect(prepared).toContain(quotedInTitle);
+      expect(prepared).toContain(quotedInUnquotedSlashTextarea);
+      expect(prepared).toContain(quotedInFallback);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
-      expect(prepared.replace(quotedInText, "").replace(quotedInAttr, "")).not.toContain(directory);
+      expect(
+        prepared
+          .replace(quotedInText, "")
+          .replace(quotedInAttr, "")
+          .replace(quotedInTitle, "")
+          .replace(quotedInTextareaBody, "")
+          .replace(quotedInUnquotedSlashTextarea, "")
+          .replace(quotedInFallback, ""),
+      ).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
+      const plaintextPrepared = yield* htmlRender.prepare(
+        `<plaintext style="background:url(${png})">Saved "${png}" and '/t3-missing/eof.png'`,
+        true,
+      );
+      expect(plaintextPrepared).toContain(
+        `<plaintext style="background:url(${pngUri})">Saved "${png}" and '/t3-missing/eof.png'`,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

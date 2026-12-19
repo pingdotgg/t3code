@@ -285,8 +285,17 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+const HTML_TEXT_RAW_ELEMENTS = "textarea|title|xmp|iframe|noembed|noframes|noscript";
+// Foreign-content self-closing tags such as SVG `<title/>` have no body; unquoted values ending
+// in `/` (e.g. `data-base=/assets/>`) require whitespace before `/>` to self-close.
+const HTML_SELF_CLOSING_TEXT_RAW_TAG = String.raw`<(?:${HTML_TEXT_RAW_ELEMENTS})(?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+(?=\s)))?)*\s*/>`;
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))` +
+    String.raw`|(<(script|style)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)` +
+    String.raw`|${HTML_SELF_CLOSING_TEXT_RAW_TAG}` +
+    String.raw`|(<(${HTML_TEXT_RAW_ELEMENTS})(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\4(?=[\s/>])${HTML_TAG_END}|$)` +
+    String.raw`|(<plaintext(?=[\s/>])${HTML_TAG_END})[\s\S]*$` +
+    String.raw`|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
 const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
@@ -303,16 +312,27 @@ const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
   return Array.from(
-    // Blank comments and text attribute values without shifting offsets; keep everything else.
+    // Blank comments, plain-text element bodies, and text attribute values without shifting offsets.
     html
-      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
-        source.startsWith("<!--")
-          ? blank(source)
-          : openTag
-            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
-            : isStartTag(source)
-              ? blankPlainTextAttrs(source)
-              : source,
+      .replace(
+        HTML_COMMENT_CONTEXT,
+        (
+          source,
+          codeOpenTag: string | undefined,
+          _codeTag: string | undefined,
+          textRawOpenTag: string | undefined,
+          _textRawTag: string | undefined,
+          plaintextOpenTag: string | undefined,
+        ) => {
+          if (source.startsWith("<!--")) return blank(source);
+          if (codeOpenTag)
+            return blankPlainTextAttrs(codeOpenTag) + source.slice(codeOpenTag.length);
+          const textOpenTag = textRawOpenTag ?? plaintextOpenTag;
+          if (textOpenTag) {
+            return blankPlainTextAttrs(textOpenTag) + blank(source.slice(textOpenTag.length));
+          }
+          return isStartTag(source) ? blankPlainTextAttrs(source) : source;
+        },
       )
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
@@ -322,11 +342,12 @@ const findLocalImages = (html: string) => {
     const rawPath = html.slice(start, end);
     while (context && context.index + context[0].length <= start) context = contexts.next().value;
     if (!context || start < context.index) return [];
-    const [source, , rawText] = context;
-    const path =
-      !rawText && isStartTag(source) && end <= context.index + source.length
-        ? decodeHtmlAttribute(rawPath, true)
-        : rawPath;
+    const [source, codeOpenTag, , textRawOpenTag, , plaintextOpenTag] = context;
+    const openTag = codeOpenTag ?? textRawOpenTag ?? plaintextOpenTag;
+    const inStartTag = openTag
+      ? end <= context.index + openTag.length
+      : isStartTag(source) && end <= context.index + source.length;
+    const path = inStartTag ? decodeHtmlAttribute(rawPath, true) : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
   });
 };
