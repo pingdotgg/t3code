@@ -52,6 +52,14 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
+    AsyncFunction("compressCachePayload").Coroutine { text: String ->
+      withContext(Dispatchers.Default) { T3CacheCompression.compressUtf8(text) }
+    }
+
+    AsyncFunction("decompressCachePayload").Coroutine { data: ByteArray ->
+      withContext(Dispatchers.Default) { T3CacheCompression.decompressUtf8(data) }
+    }
+
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
       val activity = appContext.currentActivity ?: error("The app is not active.")

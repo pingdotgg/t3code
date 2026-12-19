@@ -144,6 +144,22 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
   }
 
+  func readCompressedCacheFile(path: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      let data = try Data(contentsOf: url)
+      return try T3CacheCompression.decompressUtf8(data)
+    }
+  }
+
+  func writeCompressedCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      let compressed = try T3CacheCompression.compressUtf8(contents)
+      try Self.writeCacheData(path, compressed)
+    }
+  }
+
   func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
     let data = contents.toData(copyIfNeeded: true)
     return .async { try Self.writeCacheData(path, data) }

@@ -245,16 +245,23 @@ function threadSnapshotWithManyItems(
 }
 
 function makeDatabase() {
-  const values = new Map<string, string>();
+  const values = new Map<string, MobileDatabase.ClientCachePayload>();
   const schemaVersions = new Map<string, number>();
   const removed: Array<string> = [];
   const database = MobileDatabase.MobileDatabase.of({
-    loadCache: (environmentId, kind, cacheKey) =>
+    loadCache: (environmentId, kind, cacheKey) => {
+      const stored = values.get(cacheId(environmentId, kind, cacheKey));
+      return Effect.succeed(typeof stored === "string" ? Option.some(stored) : Option.none());
+    },
+    loadCachePayload: (environmentId, kind, cacheKey) =>
       Effect.succeed(Option.fromUndefinedOr(values.get(cacheId(environmentId, kind, cacheKey)))),
     listCache: (kind) =>
       Effect.sync(() =>
         [...values.entries()]
-          .filter(([key]) => key.split(":")[1] === kind)
+          .filter(
+            (entry): entry is [string, string] =>
+              entry[0].split(":")[1] === kind && typeof entry[1] === "string",
+          )
           .map(([, payload]) => payload),
       ),
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
@@ -325,7 +332,7 @@ describe("mobile SQLite environment cache store", () => {
       );
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-      const raw = memory.values.get(id)!;
+      const raw = memory.values.get(id) as string;
       const partial = JSON.parse(raw);
       delete partial.snapshot.projection.visibleTurnItems;
       const invalidItem = JSON.parse(raw);
@@ -461,7 +468,7 @@ describe("mobile SQLite environment cache store", () => {
       };
       yield* store.saveThread(ENVIRONMENT_ID, snapshot);
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      const encoded = JSON.parse(memory.values.get(id)!);
+      const encoded = JSON.parse(memory.values.get(id) as string);
       expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
       expect(memory.schemaVersions.get(id)).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
       expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(true);
@@ -471,7 +478,7 @@ describe("mobile SQLite environment cache store", () => {
         "hidden-notice",
       ]);
 
-      const duplicate = JSON.parse(memory.values.get(id)!);
+      const duplicate = JSON.parse(memory.values.get(id) as string);
       duplicate.snapshot.projection.visibleTurnItems.push({
         ...duplicate.snapshot.projection.visibleTurnItems[1],
         position: 4,
@@ -592,5 +599,63 @@ describe("mobile SQLite environment cache store", () => {
         setListScrolling(false, scrollOwner);
       }
     }),
+  );
+
+  it.effect(
+    "stores compressed thread blobs, reads legacy text rows, and discards corrupt blobs",
+    () =>
+      Effect.gen(function* () {
+        const { deflateRawSync, inflateRawSync } = yield* Effect.promise(() => import("node:zlib"));
+        const memory = makeDatabase();
+        const store = yield* make({
+          threadCompression: {
+            compress: async (payload) => {
+              const deflated = deflateRawSync(Buffer.from(payload, "utf8"));
+              const framed = new Uint8Array(4 + deflated.byteLength);
+              framed.set([0x54, 0x33, 0x43, 0x01], 0);
+              framed.set(deflated, 4);
+              return framed;
+            },
+            decompress: async (payload) => {
+              if (
+                payload.byteLength < 4 ||
+                payload[0] !== 0x54 ||
+                payload[1] !== 0x33 ||
+                payload[2] !== 0x43 ||
+                payload[3] !== 0x01
+              ) {
+                throw new Error("bad header");
+              }
+              return inflateRawSync(payload.subarray(4)).toString("utf8");
+            },
+          },
+        }).pipe(Effect.provideService(MobileDatabase.MobileDatabase, memory.database));
+
+        const snapshot = threadSnapshotWithItems();
+        const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
+        const stored = memory.values.get(id);
+        expect(stored).toBeInstanceOf(Uint8Array);
+        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+          snapshot,
+        );
+
+        // Corrupt binary payload is discarded cleanly.
+        memory.values.set(id, new Uint8Array([0x54, 0x33, 0x43, 0x01, 255, 0]));
+        expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
+        expect(memory.values.has(id)).toBe(false);
+
+        // Legacy uncompressed TEXT record still loads without migration.
+        const legacy = yield* encodeLegacyThreadSnapshot({
+          schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+          snapshot,
+        });
+        memory.values.set(id, legacy);
+        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+          snapshot,
+        );
+      }),
   );
 });

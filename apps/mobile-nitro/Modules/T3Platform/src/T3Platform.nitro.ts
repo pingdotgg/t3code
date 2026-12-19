@@ -101,6 +101,10 @@ export declare class T3Platform extends HybridObject {
 
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
+  /** Reads and decompresses a cache file written by {@linkcode writeCompressedCacheFile}, or `undefined`. Off the main thread. */
+  readCompressedCacheFile(path: string): Promise<string | undefined>;
+  /** Compresses and atomically writes `contents` to the cache file at `path`. Off the main thread. */
+  writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */

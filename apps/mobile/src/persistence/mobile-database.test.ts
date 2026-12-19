@@ -21,11 +21,11 @@ describe("offline pull request cache", () => {
       execAsync: async (sql: string) => {
         sqlite.exec(sql);
       },
-      runAsync: async (sql: string, ...args: Array<string | number>) =>
+      runAsync: async (sql: string, ...args: Array<string | number | Uint8Array>) =>
         sqlite.prepare(sql).run(...args),
-      getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
+      getFirstAsync: async (sql: string, ...args: Array<string | number | Uint8Array>) =>
         sqlite.prepare(sql).get(...args),
-      getAllAsync: async (sql: string, ...args: Array<string | number>) =>
+      getAllAsync: async (sql: string, ...args: Array<string | number | Uint8Array>) =>
         sqlite.prepare(sql).all(...args),
       withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
         await run(database);
@@ -181,6 +181,31 @@ describe("offline pull request cache", () => {
       expect(yield* reopened.loadCache(environmentId, "shell", "snapshot")).toEqual(
         Option.some('{"ok":true}'),
       );
+      sqlite.close();
+    }),
+  );
+
+  it.effect("round-trips binary thread cache blobs and reports their stored byte size", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      const blob = new Uint8Array([0x54, 0x33, 0x43, 0x01, 1, 2, 3, 4]);
+      yield* database.saveCache(environmentId, "thread", "thread-1", 8, blob);
+      const loaded = Option.getOrThrow(
+        yield* database.loadCachePayload(environmentId, "thread", "thread-1"),
+      );
+      expect(loaded).toBeInstanceOf(Uint8Array);
+      expect(Array.from(loaded as Uint8Array)).toEqual(Array.from(blob));
+      expect(yield* database.loadCache(environmentId, "thread", "thread-1")).toEqual(Option.none());
+      const summary = yield* database.inspectCaches;
+      expect(summary).toEqual([
+        {
+          environmentId,
+          kind: "thread",
+          recordCount: 1,
+          payloadBytes: blob.byteLength,
+        },
+      ]);
       sqlite.close();
     }),
   );

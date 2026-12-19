@@ -69,6 +69,14 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    AsyncFunction("compressCachePayload") { (text: String) in
+      try T3CacheCompression.compressUtf8(text)
+    }
+
+    AsyncFunction("decompressCachePayload") { (data: Data) in
+      try T3CacheCompression.decompressUtf8(data)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,

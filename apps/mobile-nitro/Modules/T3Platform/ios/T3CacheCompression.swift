@@ -1,0 +1,106 @@
+internal import Compression
+internal import Foundation
+
+enum T3CacheCompressionError: Error {
+  case invalidHeader
+  case decompressionFailed
+  case decompressedSizeExceeded
+  case invalidUtf8
+}
+
+/// Framed native compression for client cache files (`T3C` + algorithm byte: `1` = raw deflate, `2` = LZFSE).
+enum T3CacheCompression {
+  private static let headerMagic: [UInt8] = [0x54, 0x33, 0x43]
+  private static let algorithmRawDeflate: UInt8 = 0x01
+  private static let algorithmLzfse: UInt8 = 0x02
+  private static let maxDecompressedBytes = 16 * 1024 * 1024
+
+  static func compressUtf8(_ text: String) throws -> Data {
+    let input = Data(text.utf8)
+    let compressed = try (input as NSData).compressed(using: .lzfse) as Data
+    var framed = Data(capacity: 4 + compressed.count)
+    framed.append(contentsOf: headerMagic)
+    framed.append(algorithmLzfse)
+    framed.append(compressed)
+    return framed
+  }
+
+  static func decompressUtf8(_ data: Data) throws -> String {
+    guard data.count >= 4,
+      data[data.startIndex] == headerMagic[0],
+      data[data.index(data.startIndex, offsetBy: 1)] == headerMagic[1],
+      data[data.index(data.startIndex, offsetBy: 2)] == headerMagic[2]
+    else {
+      throw T3CacheCompressionError.invalidHeader
+    }
+    let algorithmByte = data[data.index(data.startIndex, offsetBy: 3)]
+    let algorithm: compression_algorithm
+    switch algorithmByte {
+    case algorithmLzfse:
+      algorithm = COMPRESSION_LZFSE
+    case algorithmRawDeflate:
+      algorithm = COMPRESSION_ZLIB
+    default:
+      throw T3CacheCompressionError.invalidHeader
+    }
+    let payload = data.subdata(in: data.index(data.startIndex, offsetBy: 4)..<data.endIndex)
+    let decompressed = try streamDecompress(payload, algorithm: algorithm)
+    guard let decoded = String(data: decompressed, encoding: .utf8) else {
+      throw T3CacheCompressionError.invalidUtf8
+    }
+    return decoded
+  }
+
+  private static func streamDecompress(
+    _ payload: Data, algorithm: compression_algorithm
+  ) throws -> Data {
+    let dummyPointer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+    defer { dummyPointer.deallocate() }
+    var stream = compression_stream(
+      dst_ptr: dummyPointer,
+      dst_size: 0,
+      src_ptr: dummyPointer,
+      src_size: 0,
+      state: nil
+    )
+    guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, algorithm) == COMPRESSION_STATUS_OK else {
+      throw T3CacheCompressionError.decompressionFailed
+    }
+    defer { compression_stream_destroy(&stream) }
+
+    let chunkSize = 64 * 1024
+    let dstBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+    defer { dstBuffer.deallocate() }
+
+    var output = Data()
+    try payload.withUnsafeBytes { rawBuffer in
+      guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+        throw T3CacheCompressionError.decompressionFailed
+      }
+      stream.src_ptr = base
+      stream.src_size = payload.count
+
+      while true {
+        stream.dst_ptr = dstBuffer
+        stream.dst_size = chunkSize
+        let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+        let produced = chunkSize - stream.dst_size
+        if produced > 0 {
+          if output.count + produced > maxDecompressedBytes {
+            throw T3CacheCompressionError.decompressedSizeExceeded
+          }
+          output.append(dstBuffer, count: produced)
+        }
+        switch status {
+        case COMPRESSION_STATUS_OK:
+          continue
+        case COMPRESSION_STATUS_END:
+          return
+        default:
+          throw T3CacheCompressionError.decompressionFailed
+        }
+      }
+    }
+    return output
+  }
+}
