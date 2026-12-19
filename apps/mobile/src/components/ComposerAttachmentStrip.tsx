@@ -77,6 +77,7 @@ type ComposerAttachmentThumbnailProps = {
 };
 
 const TILE_MOTION_EASING = Easing.out(Easing.cubic);
+const TILE_EXIT_MS = 120;
 
 /** An added attachment grows in from the web composer's arrival scale. */
 const TILE_ENTERING = new Keyframe({
@@ -90,11 +91,11 @@ const TILE_EXITING = new Keyframe({
   0: { opacity: 1, transform: [{ scale: 1 }] },
   100: { opacity: 0, transform: [{ scale: 0.9 }], easing: TILE_MOTION_EASING },
 })
-  .duration(140)
+  .duration(TILE_EXIT_MS)
   .reduceMotion(ReduceMotion.System);
 
-/** The tiles after a removed one slide into its place once it has mostly faded. */
-const TILE_LAYOUT = LinearTransition.delay(70)
+/** The tiles after a removed one slide into its place once it is gone, so none passes over it. */
+const TILE_LAYOUT = LinearTransition.delay(TILE_EXIT_MS)
   .duration(200)
   .easing(TILE_MOTION_EASING)
   .reduceMotion(ReduceMotion.System);
