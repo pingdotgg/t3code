@@ -23,6 +23,11 @@ export const THREAD_DETAILS_ITEMS = [
   },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
   {
+    id: "council",
+    label: msg({ context: "thread details item: multi-model council sessions" })`Council`,
+    defaultVisible: true,
+  },
+  {
     id: "lineage",
     label: msg({ context: "thread details item: parent and child agents" })`Lineage`,
     defaultVisible: true,
@@ -104,6 +109,11 @@ export const THREAD_DETAILS_BLOCKS = [
     label: msg({ context: "thread details item: running dev servers" })`Servers`,
   },
   { id: "automations", group: null, label: msg("Automations") },
+  {
+    id: "council",
+    group: null,
+    label: msg({ context: "thread details item: multi-model council sessions" })`Council`,
+  },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
   { id: "tasks", group: null, label: msg("Agent tasks") },
   { id: "usage", group: null, label: msg("Usage limits") },

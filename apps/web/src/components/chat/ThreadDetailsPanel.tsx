@@ -22,6 +22,7 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
+import { ThreadCouncilPanel } from "./ThreadCouncilPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
@@ -326,6 +327,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             density === "full" && !props.draftId && visible.automations ? (
               <ThreadAutomationsPanel
                 environmentId={props.environmentId}
+                threadId={props.threadId}
+              />
+            ) : null,
+          council:
+            density === "full" && !props.draftId && visible.council ? (
+              <ThreadCouncilPanel
+                environmentId={props.environmentId}
+                projectId={props.projectId}
                 threadId={props.threadId}
               />
             ) : null,
