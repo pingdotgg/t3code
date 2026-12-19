@@ -23,6 +23,9 @@ export function materializeReplayTranscriptRuntimeInstructions(
   // ACP sessions report effort as the current value of their thought-level config option.
   const sessionEfforts = new Map<unknown, string>();
   let lastRequestSessionId: unknown;
+  // The runtime drops a config write's result when the agent pushed an update while it was in flight.
+  let configUpdates = 0;
+  let configUpdatesAtWrite: number | undefined;
   const notesFor = (sessionId: unknown) =>
     buildRuntimeInstructions({
       harness,
@@ -157,9 +160,15 @@ export function materializeReplayTranscriptRuntimeInstructions(
           frame?.method === "session/update" && isRecord(frame.params)
             ? frame.params.update
             : undefined;
+        if (isRecord(update) && update.sessionUpdate === "config_option_update") configUpdates++;
+        const isConfigWriteResult =
+          frame?.kind === "response" && frame.method === "session/set_config_option";
+        const supersededWrite = isConfigWriteResult && configUpdatesAtWrite !== configUpdates;
+        if (isConfigWriteResult) configUpdatesAtWrite = undefined;
         // Like the runtime, a setup or config response without options leaves the session none.
         const configOptions =
           frame?.kind === "response" &&
+          !supersededWrite &&
           isRecord(frame.result) &&
           typeof frame.method === "string" &&
           CONFIG_RESPONSE_METHODS.has(frame.method)
@@ -297,6 +306,9 @@ export function materializeReplayTranscriptRuntimeInstructions(
       }
       const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
       if (params !== undefined && "sessionId" in params) lastRequestSessionId = params.sessionId;
+      if ("method" in frame && frame.method === "session/set_config_option") {
+        configUpdatesAtWrite = configUpdates;
+      }
       const selectedModel =
         "method" in frame && frame.method === "session/set_config_option"
           ? params?.configId === "model"
