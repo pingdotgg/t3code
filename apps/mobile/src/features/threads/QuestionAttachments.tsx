@@ -14,6 +14,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3t
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useQuestionAnswerReset } from "./useQuestionAnswerReset";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -41,6 +42,7 @@ export function QuestionAttachments(props: {
   questions: ReadonlyArray<UserInputQuestion>;
   disabled: boolean;
   value: string;
+  outsideChange: number;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
@@ -76,13 +78,7 @@ export function QuestionAttachments(props: {
   // selection clearing the draft.
   const inputRef = useRef<TextInputInstance>(null);
   const [initialText] = useState(props.value);
-  const nativeText = useRef(props.value);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
-  useEffect(() => {
-    if (props.value !== "" || nativeText.current === "") return;
-    nativeText.current = "";
-    inputRef.current?.clear();
-  }, [props.value]);
+  useQuestionAnswerReset(inputRef, props.outsideChange);
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
@@ -203,10 +199,7 @@ export function QuestionAttachments(props: {
           multiline={props.question.initialAnswer !== undefined}
           submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
           editable={!props.disabled}
-          onChangeText={(text) => {
-            nativeText.current = text;
-            props.onChangeText(text);
-          }}
+          onChangeText={props.onChangeText}
           onFocus={() => {
             focusedRef.current = true;
             onInputFocusChange?.(true);
