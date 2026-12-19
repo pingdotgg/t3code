@@ -892,6 +892,9 @@ const fs = require("node:fs");
 const runtimePath = process.argv[2] ?? "";
 try {
 	  const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
+  if (typeof runtime.hostname === "string" && runtime.hostname && runtime.hostname !== require("node:os").hostname()) {
+    process.exit(1);
+  }
 	  const pid = Number(runtime.pid);
 	  const port = Number(runtime.port);
 	  if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
@@ -1088,7 +1091,9 @@ fi
 # The server may answer long before it publishes its runtime record, or never
 # publish one; another alias's launch record still names it. Only one server
 # owns the home, so the first live one decides.
-if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
+# Launch records in a shared home can describe the other machine's server too.
+if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ] &&
+  { [ ! -f "$DEFAULT_RUNTIME_FILE" ] || [ -z "$(other_owner_host 2>/dev/null || true)" ]; }; then
   for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
     [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
     managed_server_running "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" || continue

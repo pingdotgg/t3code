@@ -88,6 +88,8 @@ export function runLauncher(
     readonly serviceServing?: boolean;
     // A server on another machine sharing $HOME holds the home and wrote its runtime record.
     readonly otherMachineServer?: string;
+    // That server's PID also names a live process of this account here, and the port answers.
+    readonly otherMachinePidCollides?: boolean;
     // A server starting here replaces that record with its own and answers from this clock time.
     readonly localServerPublishesAt?: number;
     readonly allowFailure?: boolean;
@@ -135,7 +137,6 @@ Date.now = () => Number(fs.readFileSync(process.env.HOME + '/clock', 'utf8'));
 case "\${2:-}" in
   */server-runtime.json)
     # The other machine's PID is not alive here.
-    [ -z "$TEST_OTHER_MACHINE" ] || [ -e "$HOME/local-published" ] || exit 1
     # A started server publishes its runtime record, which the launch waits for.
     # The fake nohup runs in the background, so wait for it instead of racing it.
     if [ -e "$HOME/picked-port" ]; then
@@ -256,7 +257,8 @@ if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
   home-owned | owner-host) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
-  runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
+  runtime-port) [ -z "$TEST_OTHER_MACHINE" ] || exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3"; exec "$HOME/bin/test-node" - "$3" ;;
+  pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
   *) exit 1 ;;
 esac
 `,
@@ -273,7 +275,7 @@ esac
         NodePath.join(userdata, "server-runtime.json"),
         JSON.stringify({
           version: 1,
-          pid: 4_194_305,
+          pid: options.otherMachinePidCollides ? process.pid : 4_194_305,
           hostname: options.otherMachineServer,
           port: 4888,
           origin: "http://127.0.0.1:4888",

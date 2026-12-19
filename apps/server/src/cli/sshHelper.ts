@@ -113,37 +113,49 @@ const runtimePort = Command.make("runtime-port", {
   runtimeFile: Argument.String("runtime-file"),
 }).pipe(
   Command.withHandler(({ runtimeFile }) =>
-    Effect.sync(() => {
-      try {
-        // oxlint-disable-next-line effecttsgo/global-json-in-effect -- mirrors the shell snippet's loose parse.
-        const runtime = JSON.parse(NodeFS.readFileSync(runtimeFile, "utf8")) as {
-          pid?: unknown;
-          port?: unknown;
-          origin?: unknown;
-        };
-        const pid = Number(runtime.pid);
-        const port = Number(runtime.port);
-        if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
+    Effect.flatMap(HostProcess.Hostname, (localHostname) =>
+      Effect.sync(() => {
+        try {
+          // oxlint-disable-next-line effecttsgo/global-json-in-effect -- mirrors the shell snippet's loose parse.
+          const runtime = JSON.parse(NodeFS.readFileSync(runtimeFile, "utf8")) as {
+            pid?: unknown;
+            port?: unknown;
+            origin?: unknown;
+            hostname?: unknown;
+          };
+          // Another machine's PID and loopback port mean nothing here.
+          if (
+            typeof runtime.hostname === "string" &&
+            runtime.hostname &&
+            runtime.hostname !== localHostname
+          ) {
+            process.exitCode = 1;
+            return;
+          }
+          const pid = Number(runtime.pid);
+          const port = Number(runtime.port);
+          if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
+            process.exitCode = 1;
+            return;
+          }
+          const origin = new URL(String(runtime.origin ?? ""));
+          const host =
+            origin.hostname === "[::1]"
+              ? "::1"
+              : ["127.0.0.1", "localhost"].includes(origin.hostname)
+                ? "127.0.0.1"
+                : "";
+          if (origin.protocol !== "http:" || !host) {
+            process.exitCode = 1;
+            return;
+          }
+          process.kill(pid, 0);
+          process.stdout.write(`${pid} ${port} ${host}`);
+        } catch {
           process.exitCode = 1;
-          return;
         }
-        const origin = new URL(String(runtime.origin ?? ""));
-        const host =
-          origin.hostname === "[::1]"
-            ? "::1"
-            : ["127.0.0.1", "localhost"].includes(origin.hostname)
-              ? "127.0.0.1"
-              : "";
-        if (origin.protocol !== "http:" || !host) {
-          process.exitCode = 1;
-          return;
-        }
-        process.kill(pid, 0);
-        process.stdout.write(`${pid} ${port} ${host}`);
-      } catch {
-        process.exitCode = 1;
-      }
-    }),
+      }),
+    ),
   ),
 );
 
