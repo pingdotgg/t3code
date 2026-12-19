@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { reviewPositionInPatch } from "./pullRequestReviewPosition.ts";
+import { reviewPositionsInPatch } from "./pullRequestReviewPosition.ts";
 
 const patch = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -27,7 +27,7 @@ const patch = [
   " later",
 ].join("\n");
 
-describe("reviewPositionInPatch", () => {
+describe("reviewPositionsInPatch", () => {
   it.each([
     ["an added line", "src/a.ts", 11, "new", { kind: "added", newLine: 11 }],
     ["a removed line", "src/a.ts", 11, "old", { kind: "deleted", oldLine: 11 }],
@@ -50,9 +50,35 @@ describe("reviewPositionInPatch", () => {
     ["no line from a later file's header-like source", "src/a.ts", 21, "new", null],
     ["a line of a file the patch lacks", "src/b.ts", 11, "new", null],
   ] as const)("places %s", (_name, path, line, side, expected) => {
-    expect(reviewPositionInPatch(patch, path, line, side)).toEqual(expected);
-    expect(reviewPositionInPatch(patch.replaceAll("\n", "\r\n"), path, line, side)).toEqual(
-      expected,
-    );
+    for (const page of [patch, patch.replaceAll("\n", "\r\n")]) {
+      const locate = reviewPositionsInPatch(page, [{ path, line, side }]);
+      expect(locate(path, line, side)).toStrictEqual(expected);
+    }
+  });
+
+  it("keeps both sides of requested ranges separate on the same page", () => {
+    const locate = reviewPositionsInPatch(patch, [
+      { path: "src/a.ts", startLine: 10, line: 11 },
+      { path: "src/a.ts", startLine: 10, line: 11, side: "old" },
+      { path: "other.ts", line: 2 },
+    ]);
+    expect(locate("src/a.ts", 10, "new")).toMatchObject({ side: "right" });
+    expect(locate("src/a.ts", 10, "old")).toMatchObject({ side: "left" });
+    expect(locate("src/a.ts", 11, "old")?.kind).toBe("deleted");
+    expect(locate("src/a.ts", 11, "new")?.kind).toBe("added");
+    expect(locate("other.ts", 2, "new")?.kind).toBe("added");
+  });
+
+  it("does not split a file at a line separator inside a source line", () => {
+    const page = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1 +1,2 @@",
+      "+const s = '\u2028diff --git a/x b/x';",
+      " kept",
+    ].join("\n");
+    const locate = reviewPositionsInPatch(page, [{ path: "src/a.ts", line: 2 }]);
+    expect(locate("src/a.ts", 2, "new")?.kind).toBe("context");
   });
 });
