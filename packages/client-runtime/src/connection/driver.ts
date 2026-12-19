@@ -9,15 +9,18 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import type { EnvironmentId, ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import type {
   ConnectionAttemptError,
   ConnectionAttemptStage,
+  ConnectionTarget,
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -31,6 +34,7 @@ import {
 } from "./routes.ts";
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -347,6 +351,33 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const cache = yield* Persistence.EnvironmentCacheStore;
+
+  // A reconnect over T3 Connect opens with what the environment last said about itself, so it
+  // does not read the descriptor again. The relay names the endpoint and the session checks
+  // the identity before anything is shown. A direct address is always asked first, because a
+  // saved address can belong to another machine.
+  const relayDescriptors = new Map<EnvironmentId, ExecutionEnvironmentDescriptor>();
+  // A connect that failed on a saved descriptor reads it fresh until one succeeds, which
+  // reports a host that changed its version or identity as that, not as a dropped socket.
+  const distrustedRelayDescriptors = new Set<EnvironmentId>();
+  const savedRelayDescriptor = Effect.fnUntraced(function* (target: ConnectionTarget) {
+    if (target._tag !== "RelayConnectionTarget") return undefined;
+    const environmentId = target.environmentId;
+    if (distrustedRelayDescriptors.has(environmentId)) return undefined;
+    const descriptor =
+      relayDescriptors.get(environmentId) ??
+      // After a launch the last session's configuration is what this device kept of it.
+      Option.getOrUndefined(
+        yield* cache.loadServerConfig(environmentId).pipe(Effect.catch(() => Effect.succeedNone)),
+      )?.environment;
+    // A saved descriptor never blocks a connection: only the host's own answer does.
+    return descriptor !== undefined &&
+      descriptor.environmentId === environmentId &&
+      orchestrationProtocolCompatibilityError(descriptor) === null
+      ? descriptor
+      : undefined;
+  });
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -443,18 +474,35 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const routed = routeEntry(entry, route);
+        const authorized = yield* resolver.prepare(
+          routed,
+          yield* savedRelayDescriptor(routed.target),
+        );
+        const { descriptorSaved, ...prepared } = authorized;
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
+        const { session, config } = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
           yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
+          const config = yield* opened.initialConfig;
+          // The descriptor read would have refused this host before a socket opened.
+          const incompatible = descriptorSaved
+            ? orchestrationProtocolCompatibilityError(config.environment)
+            : null;
+          if (incompatible !== null) return yield* incompatible;
+          return { session: opened, config };
         }).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              if (descriptorSaved !== true) return;
+              relayDescriptors.delete(prepared.environmentId);
+              distrustedRelayDescriptors.add(prepared.environmentId);
+            }),
+          ),
           Effect.catchIf(
             (error) =>
               directBearerToken !== undefined &&
@@ -481,7 +529,16 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        if (prepared.target._tag !== "RelayConnectionTarget") {
+          return { prepared, session } satisfies RouteConnection;
+        }
+        relayDescriptors.set(prepared.environmentId, config.environment);
+        distrustedRelayDescriptors.delete(prepared.environmentId);
+        return {
+          // The host's own answer replaces a saved descriptor, which may predate an update.
+          prepared: descriptorSaved ? { ...prepared, descriptor: config.environment } : prepared,
+          session,
+        } satisfies RouteConnection;
       }),
       routeOrder,
       options,
