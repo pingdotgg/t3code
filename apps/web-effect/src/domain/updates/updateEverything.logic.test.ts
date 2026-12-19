@@ -57,10 +57,7 @@ it("settles provider-only rows on their own and keeps pending server work visibl
     targetVersion: "0.1.12",
   };
   const pending = finishMachineProviders({ ...row, server }, failure);
-  assert.strictEqual(
-    resolveUpdateRunMachineStatus(pending, "providers", { status: "idle" }),
-    "waiting",
-  );
+  assert.strictEqual(resolveUpdateRunMachineStatus(pending, { status: "idle" }), "waiting");
   assert.include(pending, {
     result: null,
     updatesProviders: false,

@@ -296,7 +296,6 @@ function runMachineViews(run: UpdateEverythingRun, machines: ReadonlyArray<Fleet
     machine,
     status: resolveUpdateRunMachineStatus(
       machine,
-      run.phase,
       machines.find((entry) => entry.environmentId === machine.environmentId)?.updateState ?? {
         status: "idle",
       },

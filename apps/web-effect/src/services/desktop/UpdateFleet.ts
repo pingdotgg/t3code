@@ -474,6 +474,10 @@ export const layer = Layer.effect(UpdateFleet, make);
 export const layerFor = (input: {
   readonly machines: ReadonlyArray<FleetMachine>;
   readonly updateServer?: (target: ServerUpdateTarget) => Effect.Effect<ServerUpdateOutcome>;
+  readonly updateProvider?: (
+    machine: { readonly environmentId: EnvironmentId },
+    candidate: ProviderUpdateCandidate,
+  ) => Effect.Effect<ProviderUpdateOutcome>;
   readonly updateOutcomes?: Stream.Stream<ServerSelfUpdateOutcome>;
   readonly setUpdateState?: (environmentId: EnvironmentId, state: ServerUpdateState) => void;
 }) =>
@@ -509,8 +513,10 @@ export const layerFor = (input: {
           ),
         ),
         stageServer: Effect.fn("UpdateFleet.stageServer")(function* () {}),
-        updateProvider: Effect.fn("UpdateFleet.updateProvider")((_machine, candidate) =>
-          Effect.succeed({ status: "updated", driver: candidate.driver } as const),
+        updateProvider: Effect.fn("UpdateFleet.updateProvider")(
+          (machine, candidate) =>
+            input.updateProvider?.(machine, candidate) ??
+            Effect.succeed({ status: "updated", driver: candidate.driver } as const),
         ),
         refreshProviders: Effect.void,
         runningThreads: Effect.fn("UpdateFleet.runningThreads")(() => Effect.succeed(0)),

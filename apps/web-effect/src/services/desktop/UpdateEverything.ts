@@ -313,20 +313,26 @@ const make = Effect.gen(function* () {
     yield* setRun(() => ({
       ...(input.trackSwitch ? { trackSwitch: true } : {}),
       localVersion,
-      phase: "providers",
+      phase: "updating",
       restartAt: null,
       machines: [...byId.values()],
     }));
 
-    // Servers download while providers install; each update waits only on its own stage.
+    // A server downloads while its own machine's providers install, then updates once they finish.
+    const providerMachineIds = new Set(
+      input.providerMachines.map((machine) => machine.environmentId),
+    );
     const staged = new Map<EnvironmentId, Fiber.Fiber<void>>();
-    if (input.providerMachines.length > 0) {
-      for (const server of input.servers) {
-        if (input.stageable.includes(server.environmentId)) {
-          staged.set(server.environmentId, yield* Effect.forkChild(fleet.stageServer(server)));
-        }
+    for (const server of input.servers) {
+      if (
+        providerMachineIds.has(server.environmentId) &&
+        input.stageable.includes(server.environmentId)
+      ) {
+        staged.set(server.environmentId, yield* Effect.forkChild(fleet.stageServer(server)));
       }
     }
+    const providersDone = new Map<EnvironmentId, Deferred.Deferred<void>>();
+    for (const id of providerMachineIds) providersDone.set(id, yield* Deferred.make<void>());
 
     const downloadLocal =
       input.local?.download === true
@@ -347,7 +353,7 @@ const make = Effect.gen(function* () {
 
     const providerFailures = new Map<EnvironmentId, string | null>();
     const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
-    const remote = Effect.gen(function* () {
+    const providerUpdates = Effect.gen(function* () {
       // Each machine's row leaves the provider step when its own providers finish, as apps/web.
       const batches = yield* Effect.forEach(
         input.providerMachines,
@@ -366,26 +372,33 @@ const make = Effect.gen(function* () {
                   : row,
               );
             }),
+            Effect.ensuring(
+              Effect.suspend(() => {
+                const done = providersDone.get(machine.environmentId);
+                return done === undefined ? Effect.void : Deferred.succeed(done, undefined);
+              }),
+            ),
           ),
         { concurrency: "unbounded" },
       );
       const providers: ReadonlyArray<ProviderUpdateOutcome> = batches.flat();
-      const serversStartedAt = yield* Clock.currentTimeMillis;
-      yield* setRun(
-        (run) =>
-          run && {
-            ...run,
-            phase: "servers",
-            machines: run.machines.map((machine) =>
-              machine.server === null ? machine : { ...machine, startedAt: serversStartedAt },
-            ),
-          },
-      );
+      return providers;
+    });
+    const servers = Effect.gen(function* () {
       const fibers = yield* Effect.forEach(input.servers, (server) =>
         Effect.forkChild(
           Effect.gen(function* () {
+            // apps/web: each server waits only on its own machine's providers and download.
+            const done = providersDone.get(server.environmentId);
+            if (done !== undefined) yield* Deferred.await(done);
             const stage = staged.get(server.environmentId);
             if (stage !== undefined) yield* Fiber.await(stage);
+            const serverStartedAt = yield* Clock.currentTimeMillis;
+            yield* updateMachines((row) =>
+              row.environmentId === server.environmentId
+                ? { ...row, startedAt: serverStartedAt }
+                : row,
+            );
             const outcome = yield* fleet.updateServer(server, m);
             if (server.trackOnly !== true) {
               const providerFailure = providerFailures.get(server.environmentId) ?? null;
@@ -406,12 +419,15 @@ const make = Effect.gen(function* () {
         (server, index) => handedOff(server.environmentId, fibers[index]!),
         { concurrency: "unbounded", discard: true },
       );
-      return { providers, fibers };
+      return fibers;
     });
 
-    const [localReady, { providers, fibers }] = yield* Effect.all([downloadLocal, remote], {
-      concurrency: "unbounded",
-    });
+    const [localReady, providers, fibers] = yield* Effect.all(
+      [downloadLocal, providerUpdates, servers],
+      {
+        concurrency: "unbounded",
+      },
+    );
     const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
       collectUpdateEverythingResult(
         {
@@ -431,7 +447,7 @@ const make = Effect.gen(function* () {
     yield* setRun(
       (run) =>
         run &&
-        closeFinishedUpdateRun({ ...run, phase: "servers", restartAt: null, localVersion: null }),
+        closeFinishedUpdateRun({ ...run, phase: "updating", restartAt: null, localVersion: null }),
     );
     const all = yield* Fiber.joinAll(fibers);
     yield* notify(result(all), input.appVersion, m);
@@ -448,7 +464,7 @@ const make = Effect.gen(function* () {
     yield* setRun(() => ({
       ...(trackSwitch ? { trackSwitch: true } : {}),
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: servers.map((server) => ({
         environmentId: server.environmentId,
