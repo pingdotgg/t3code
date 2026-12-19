@@ -1069,13 +1069,25 @@ export function withUsageLimitsCommands(
   });
 }
 
+/**
+ * The hubs served from `origin`. Hubs at different paths on one origin are different pools, and
+ * an origin alone cannot tell which one an instance uses, so none is returned for it.
+ */
+export function hubsAtOrigin(
+  origin: string | undefined,
+  sources: UsageLimitSourceSnapshots,
+): UsageLimitSourceSnapshots {
+  if (origin === undefined) return [];
+  const hubs = sources.filter((source) => source.origin === origin);
+  return new Set(hubs.map((source) => source.endpoint)).size > 1 ? [] : hubs;
+}
+
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
 export function instanceHubs(
   provider: ServerProvider,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshots {
-  const endpoint = provider.auth.endpoint;
-  return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
+  return hubsAtOrigin(provider.auth.endpoint, sources);
 }
 
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
@@ -1115,6 +1127,12 @@ export function collectProviderUsageLimits(
   if (!selected) return null;
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
   const hubs = instanceHubs(selected, sources);
+  // Hubs at several paths on its origin: which accounts the instance reaches is unknown, so it is
+  // neither treated as hubless nor given another hub's accounts or reset credits.
+  const endpoint = selected.auth.endpoint;
+  if (hubs.length === 0 && endpoint !== undefined && sources.some((s) => s.origin === endpoint)) {
+    return null;
+  }
   const routes =
     hubs.length > 0
       ? hubRoutes(hubs, selected.driver, model)

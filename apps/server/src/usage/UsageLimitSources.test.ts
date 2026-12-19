@@ -519,6 +519,18 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     const stalled = yield* Effect.forkChild(lookup);
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(stalled)).toBeNull();
+    // Hubs at different paths on one origin are different pools; neither speaks for the instance.
+    refresh = Effect.void;
+    const pool = (path: string, hours: number) => ({
+      ...hub([{ windows: [spent("five_hour", hours)] }]),
+      id: UsageLimitSourceId.make(path),
+      origin: "http://hub.test",
+      endpoint: `http://hub.test/${path}`,
+    });
+    current = [pool("a", 4), pool("b", 1)];
+    expect(yield* lookup).toBeNull();
+    current = [pool("a", 4)];
+    expect(yield* lookup).toBe(at(4));
   }),
 );
 
