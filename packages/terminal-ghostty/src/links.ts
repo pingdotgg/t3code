@@ -525,7 +525,6 @@ function collectMatches(
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
-    // Read once: the prefixes below all want it, and each copy is as long as the row so far.
     const before = line.slice(0, start);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
