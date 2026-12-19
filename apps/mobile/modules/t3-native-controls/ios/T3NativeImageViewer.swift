@@ -924,11 +924,13 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   }
 
   override var keyCommands: [UIKeyCommand]? {
-    [
-      UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleEscape)),
-      UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(handlePrevious)),
-      UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(handleNext)),
-    ]
+    let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleEscape))
+    guard titles.count > 1 else { return [escape] }
+    let previous = UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(handlePrevious))
+    let next = UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(handleNext))
+    previous.wantsPriorityOverSystemBehavior = true
+    next.wantsPriorityOverSystemBehavior = true
+    return [escape, previous, next]
   }
 
   @objc private func handleEscape() { close() }
