@@ -1,8 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { threadHandoffDialog } from "../state/threadHandoff";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
@@ -13,16 +11,6 @@ const LazyCustomSnoozeDialog = lazy(() =>
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
     default: module.UseInAnotherAppDialog,
-  })),
-);
-const LazyConnectOnboardingDialog = lazy(() =>
-  import("./cloud/ConnectOnboardingDialog").then((module) => ({
-    default: module.ConnectOnboardingDialog,
-  })),
-);
-const LazyThreadHandoffDialog = lazy(() =>
-  import("./chat/ThreadHandoffDialog").then((module) => ({
-    default: module.ThreadHandoffDialog,
   })),
 );
 
@@ -48,28 +36,5 @@ export function UseInAnotherAppDialogHost() {
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
     </Suspense>
-  );
-}
-
-/** The dialog decides for itself when to open; without T3 Connect it is never downloaded. */
-export function ConnectOnboardingDialogHost() {
-  if (!hasCloudPublicConfig()) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazyConnectOnboardingDialog />
-    </Suspense>
-  );
-}
-
-export function ThreadHandoffDialogHost() {
-  const request = useAtomValue(threadHandoffDialog.atom);
-  if (request === null) return null;
-  const close = () => threadHandoffDialog.close(request);
-  return (
-    <DialogWindow key={request.id} onWindowClosed={close}>
-      <Suspense fallback={null}>
-        <LazyThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
-      </Suspense>
-    </DialogWindow>
   );
 }
