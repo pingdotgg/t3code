@@ -9,6 +9,7 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  sideChatContextThreadId,
   ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
@@ -112,12 +113,13 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         group: _group,
         ...inherited
       } = input.sourceProjection.thread;
+      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
-        // PR context follows the conversation; watching remains the source thread's responsibility.
+        // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
-          ({ watch: _watch, ...link }) => link,
+          ({ watch: _watch, reviewTarget: _reviewTarget, ...link }) => link,
         ),
         createdBy: input.createdBy,
         creationSource: input.creationSource,
@@ -130,7 +132,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",
-          rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+          rootThreadId: sourceLineage.rootThreadId,
+          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
           ...(input.sideChat ? { sideChat: true } : {}),
         },
         forkedFrom:

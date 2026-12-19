@@ -347,6 +347,8 @@ export function ReviewThreadCard({
           }
         : previous,
     );
+    // Text typed while the reply was in flight was not sent; keep it open.
+    if (unsentReplies.get(replyKey)?.text !== text) return;
     setReply("");
     setReplying(false);
   };

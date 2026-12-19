@@ -274,22 +274,25 @@ interface ScheduledTaskRow {
   readonly webhook_secret: string | null;
 }
 
-interface WebhookDeliveryRow {
+interface WebhookDeliverySummaryRow {
   readonly delivery_id: string;
   readonly task_id: string;
   readonly received_at: string;
   readonly method: string;
-  readonly query: string;
   readonly headers_json: string;
-  readonly body: string;
   readonly body_bytes: number;
-  readonly body_truncated: number;
   readonly outcome: string;
   readonly signature_verified: number;
   readonly missing_fields_json: string;
-  readonly rendered_prompt: string | null;
   readonly pending_window: number;
   readonly error: string | null;
+}
+
+interface WebhookDeliveryRow extends WebhookDeliverySummaryRow {
+  readonly query: string;
+  readonly body: string;
+  readonly body_truncated: number;
+  readonly rendered_prompt: string | null;
 }
 
 export class ScheduledTaskService extends Context.Service<
@@ -367,11 +370,17 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
+  intervalDueAt?: string | null,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    // An interval keeps the cadence of the slot that was due.
+    const dueAt =
+      task.schedule.type === "interval" && intervalDueAt != null
+        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
+        : undefined;
+    const next = nextScheduledRunAt(task.schedule, from, dueAt);
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -387,14 +396,16 @@ function nextRunAt(
 function nextRunAfterRun(
   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
   now: DateTime.Zoned,
+  intervalDueAt?: string | null,
 ): string | null {
   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-  if (Option.isNone(startedAt)) return nextRunAt(task, now);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now, intervalDueAt);
   return nextRunAt(
     task,
     task.schedule.type === "once"
       ? startedAt.value
       : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
+    intervalDueAt,
   );
 }
 
@@ -951,6 +962,7 @@ export const layer = Layer.effect(
         task: ScheduledTask,
         startedAtIso: string,
         message: string,
+        keepCadence: boolean,
         pendingDeliveryId?: string,
       ) {
         const now = yield* localNow;
@@ -961,7 +973,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now)},
+              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -971,7 +983,7 @@ export const layer = Layer.effect(
         `;
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
+      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
         effect.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
@@ -1618,6 +1630,9 @@ export const layer = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
+          // An unscheduled run starts a fresh interval, unless an edit during dispatch saved a new slot.
+          const keepIntervalSlot =
+            trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
           const completed: ScheduledTask = {
@@ -1627,7 +1642,11 @@ export const layer = Layer.effect(
             lastRunAt: startedAtIso,
             nextRunAt: movedOff
               ? null
-              : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+              : nextRunAfterRun(
+                  { ...scheduleSource, lastRunAt: startedAtIso },
+                  completedAt,
+                  keepIntervalSlot ? scheduleSource.nextRunAt : null,
+                ),
             lastRunStatus,
             lastRunError,
             lastRunQueued,
@@ -1687,7 +1706,17 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          // Only a server stop interrupts a timed run. It stays running so startup
+          // recovery checks its receipt, as after a crash, and resends an unsent prompt.
+          trigger === "scheduled" && Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : releaseStuckRun(
+                task,
+                startedAtIso,
+                errorMessage(cause),
+                trigger === "scheduled",
+                webhook?.deliveryId,
+              ),
         ),
       );
 
@@ -1722,7 +1751,7 @@ export const layer = Layer.effect(
       reason = "missed",
       runError?: string,
     ) {
-      const next = nextRunAt(task, now);
+      const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
@@ -1856,6 +1885,8 @@ export const layer = Layer.effect(
                 )
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
+              const hasIntervalSlot =
+                task.enabled && task.schedule.type === "interval" && Option.isSome(scheduledNext);
               // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
               // run that was due when it started (not a Run now ahead of it) commits its dispatch
               // with an accepted receipt; without one, run it again.
@@ -1868,19 +1899,19 @@ export const layer = Layer.effect(
                       Option.isSome(scheduledNext) &&
                       DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                     ? Option.some(slot)
-                    : task.enabled &&
-                        task.schedule.type === "interval" &&
+                    : hasIntervalSlot &&
                         Option.isSome(startedAt) &&
-                        Option.isSome(scheduledNext) &&
                         DateTime.toEpochMillis(scheduledNext.value) <=
                           DateTime.toEpochMillis(startedAt.value)
                       ? scheduledNext
                       : Option.none();
-              const retry =
-                Option.isSome(retryAt) &&
+              // An edit during dispatch can move the interval slot into the future. Its receipt
+              // still determines cadence even though that slot cannot be retried.
+              const accepted =
+                (Option.isSome(retryAt) || hasIntervalSlot) &&
                 Option.isSome(startedAt) &&
-                (yield* sql`
-                  SELECT 1 FROM orchestration_command_receipts
+                (yield* sql<{ readonly command_id: string }>`
+                  SELECT command_id FROM orchestration_command_receipts
                   WHERE status = 'accepted' AND command_id IN ${sql.in(
                     ["scheduled", "manual"].map(
                       (trigger) =>
@@ -1889,14 +1920,18 @@ export const layer = Layer.effect(
                   )}
                 `.pipe(
                   NodeSqliteClient.readOnly,
-                  Effect.map((rows) => rows.length === 0),
-                  Effect.orElseSucceed(() => false),
+                  Effect.map((rows) => rows.map((row) => row.command_id)),
+                  Effect.orElseSucceed(() => false as const),
                 ));
+              const retry = Option.isSome(retryAt) && accepted !== false && accepted.length === 0;
+              // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
+              const keepCadence =
+                accepted !== false && accepted.some((id) => id.endsWith(":scheduled"));
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : next},
+                    next_run_at = ${retry ? iso(retryAt.value) : keepCadence ? nextRunAfterRun(task, now, task.nextRunAt) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
                       SELECT 1 FROM scheduled_task_webhook_pending
@@ -2360,9 +2395,9 @@ export const layer = Layer.effect(
       return { task: yield* loadTask(input.id) };
     });
 
-    const deliveryHeaders = (row: WebhookDeliveryRow): Readonly<Record<string, string>> =>
+    const deliveryHeaders = (row: WebhookDeliverySummaryRow): Readonly<Record<string, string>> =>
       Option.getOrElse(decodeHeadersJson(row.headers_json), () => ({}));
-    const decodeDeliverySummary = (row: WebhookDeliveryRow) => ({
+    const decodeDeliverySummary = (row: WebhookDeliverySummaryRow) => ({
       id: ScheduledTaskWebhookDeliveryId.make(row.delivery_id),
       taskId: ScheduledTaskId.make(row.task_id),
       receivedAt: row.received_at,
@@ -2379,9 +2414,12 @@ export const layer = Layer.effect(
     const listWebhookDeliveries: ScheduledTaskService["Service"]["listWebhookDeliveries"] = (
       input,
     ) =>
-      sql<WebhookDeliveryRow>`
-        SELECT d.*, EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
-          WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
+      sql<WebhookDeliverySummaryRow>`
+        SELECT
+          d.delivery_id, d.task_id, d.received_at, d.method, d.headers_json,
+          d.body_bytes, d.outcome, d.signature_verified, d.missing_fields_json, d.error,
+          EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
+            WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
         FROM scheduled_task_webhook_deliveries d WHERE task_id = ${input.id}
         ORDER BY received_at DESC, rowid DESC
       `.pipe(

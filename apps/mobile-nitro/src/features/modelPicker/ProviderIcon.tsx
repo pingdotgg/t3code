@@ -132,7 +132,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           justifyContent: "center",
         }}
         style={{
-          background: accentColor ?? (isDarkMode ? "#454545" : "#d0d0d4"),
+          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
           borderColor: theme.screen,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),

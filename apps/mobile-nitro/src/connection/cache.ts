@@ -6,6 +6,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
@@ -19,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
@@ -30,6 +32,12 @@ const waitUntilScrollIdle = Effect.suspend(() =>
       }).pipe(Effect.ignore)
     : Effect.void,
 );
+
+// Keep initial cache persistence off the cold-launch critical path while environments are still connecting.
+const waitForLaunchSettled = Effect.callback<void>((resume) => {
+  const stop = onLiveThreadShellDrawn(() => resume(Effect.void));
+  return Effect.sync(stop);
+}).pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid);
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
@@ -321,7 +329,10 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const encodeThread = makeStoredThreadSnapshotEncoder({ format: "compact" });
+  const encodeThread = makeStoredThreadSnapshotEncoder({
+    format: "compact",
+    yieldToHost: yieldToScrollIdle,
+  });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("NitroCache.loadShell")((environmentId) =>
@@ -348,6 +359,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
+      yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeShell({
         schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
@@ -372,6 +384,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
+          // Let thread open and live delta bursts settle before Schema-encoding large projections.
+          yield* Effect.sleep("1200 millis");
+          if (!isLatest()) return;
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
           const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
@@ -387,6 +402,23 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         }),
       );
     }),
+    saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilScrollIdle;
+        if (!wanted()) return false;
+        const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+          Effect.mapError(persistenceError("save-thread")),
+        );
+        if (Option.isNone(encoded)) return false;
+        const path = paths.thread(environmentId, threadId);
+        const stored = yield* read(path, "save-thread");
+        // This app is the store's only writer, and `wanted` rules out its own readers.
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
+        yield* write(path, encoded.value, "save-thread");
+        return true;
+      },
+    ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
@@ -409,6 +441,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
+      yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeStoredServerConfig({
         schemaVersion: 1,
