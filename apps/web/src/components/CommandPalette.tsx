@@ -1186,6 +1186,8 @@ function OpenCommandPaletteDialog(props: {
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
+    // A submenu lists threads only when its search falls back to the root results.
+    enabled: currentView === null || deferredQuery.trim().length > 0,
     threadSearchQuery,
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
