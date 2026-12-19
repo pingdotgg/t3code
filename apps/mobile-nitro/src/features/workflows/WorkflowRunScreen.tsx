@@ -14,6 +14,7 @@ import {
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -34,7 +35,6 @@ import { showAlert } from "../../ui/uikit.ts";
 import {
   Card,
   Facts,
-  plain,
   reportFailure,
   timeAgo,
   useWorkflowSessionId,
@@ -118,7 +118,7 @@ function QuestionCard(props: {
       </Text>
       {view.body === null ? null : (
         <Text fontSize={14} color={theme.secondary}>
-          {plain(view.body)}
+          {markdownPlainText(view.body)}
         </Text>
       )}
       {view.links.map((link) => (

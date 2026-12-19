@@ -1383,6 +1383,9 @@ function WorkflowBeatRow({
       case "run":
         return child === null ? null : workflowRunNow(child, m);
       case "step": {
+        // Words that are only a code block leave no line of their own.
+        const line = workflowOneLine(beat.said ?? "");
+        if (line !== "") return line;
         const first = workflowResultLines(beat.result)[0];
         return first === undefined
           ? null
@@ -1521,6 +1524,15 @@ function ResultLines({
   return <Facts facts={lines.map((line) => ({ label: line.label ?? "", value: line.value }))} />;
 }
 
+/** What a step says of its result, when its workflow gave it words; else the result itself. */
+function StepOutput({ step }: { readonly step: Pick<WorkflowBeat, "result" | "said"> }) {
+  return step.said === null ? (
+    <ResultLines lines={workflowResultLines(step.result)} />
+  ) : (
+    <ChatMarkdown text={step.said} cwd={undefined} className="mt-3 text-sm" />
+  );
+}
+
 /** What a step left behind, as a list of names and values. */
 function Facts({
   facts,
@@ -1565,7 +1577,7 @@ function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
             <span className="font-semibold">{step.name}</span>
-            <ResultLines lines={workflowResultLines(step.result)} />
+            <StepOutput step={step} />
           </li>
         ))}
       </ul>
@@ -1756,9 +1768,8 @@ function WorkflowBeatCard({
           </FeedCard>
         );
       }
-      const lines = workflowResultLines(beat.result);
       return (
-        <Note label={beat.name} detail={<ResultLines lines={lines} />}>
+        <Note label={beat.name} detail={<StepOutput step={beat} />}>
           {beat.status === "failed" ? `${gt`failed`} · ${length}` : length}
           {tries}
         </Note>

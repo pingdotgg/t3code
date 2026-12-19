@@ -5,6 +5,7 @@ import {
   workflowResultLines,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
+import { markdownPlainText } from "@t3tools/shared/markdownPlainText";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
@@ -87,7 +88,10 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           {quickSteps.length > 0 ? (
             <Card>
               {quickSteps.map((step) => {
-                const lines = workflowResultLines(step.result);
+                const lines =
+                  step.said === null
+                    ? workflowResultLines(step.result)
+                    : [{ label: null, value: markdownPlainText(step.said) }];
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">{step.name}</Text>
