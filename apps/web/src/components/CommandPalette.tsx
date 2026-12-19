@@ -1,31 +1,72 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { useGT, useMessages } from "gt-react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import {
   dispatchCommandPalette,
+  getCommandPaletteReturnFocus,
   useCommandPaletteMount,
+  useCommandPalettePopupMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { ComposerHandleContext } from "../composerHandleContext";
+import { cn } from "../lib/utils";
+import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import type { CommandPaletteReturnContext } from "./CommandPalette.logic";
-import { CommandDialog } from "./ui/command";
+import {
+  getCommandPaletteInputPlaceholder,
+  type CommandPaletteReturnContext,
+  type SearchOverlayMode,
+} from "./CommandPalette.logic";
+import { CommandPaletteContent } from "./CommandPaletteContent";
+import { CommandDialog, CommandDialogPopup } from "./ui/command";
 
-const loadCommandPaletteDialog = () => import("./CommandPaletteDialog");
-const LazyCommandPaletteDialog = lazy(() =>
-  loadCommandPaletteDialog().then((module) => ({ default: module.CommandPaletteDialog })),
+const LazyCommandPaletteBody = lazy(() =>
+  import("./CommandPaletteDialog").then((module) => ({ default: module.CommandPaletteBody })),
 );
+
+function CommandPalettePopupMountMarker() {
+  useCommandPalettePopupMount();
+  return null;
+}
+
+/** Takes typing while the palette's views load, so keys pressed on first open are kept. */
+function LoadingCommandPaletteInput(props: {
+  readonly mode: SearchOverlayMode;
+  readonly query: string;
+  readonly onQueryChange: (query: string) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <CommandPaletteContent
+      inputProps={{
+        placeholder:
+          props.mode === "files"
+            ? gt`Search files…`
+            : props.mode === "content"
+              ? gt`Search project contents…`
+              : getCommandPaletteInputPlaceholder("root", messages),
+      }}
+      items={[]}
+      mode="none"
+      onValueChange={props.onQueryChange}
+      value={props.query}
+    >
+      {null}
+    </CommandPaletteContent>
+  );
+}
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
+  const gt = useGT();
   const state = useCommandPaletteStore();
   const [hasOpened, setHasOpened] = useState(state.open);
   if (state.open && !hasOpened) setHasOpened(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms the palette chunk after startup so keys typed on first open are not lost while it loads
-  useEffect(() => {
-    const timer = setTimeout(() => void loadCommandPaletteDialog(), 2_000);
-    return () => clearTimeout(timer);
-  }, []);
+  // Text typed before the views loaded; it seeds them once, so a later open starts empty.
+  const [loadingQuery, setLoadingQuery] = useState("");
+  if (!state.open && loadingQuery !== "") setLoadingQuery("");
 
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
@@ -65,17 +106,54 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           {children}
         </div>
         {hasOpened ? (
-          <Suspense fallback={null}>
-            <LazyCommandPaletteDialog
-              mode={state.mode}
-              session={state.session}
-              openIntent={state.openIntent}
-              setOpen={setOpen}
-              openChildSearch={openChildSearch}
-              initialContext={state.restoredSearch}
-              submenuEscapeRef={submenuEscapeRef}
-            />
-          </Suspense>
+          <CommandDialogPopup
+            aria-label={
+              state.mode === "files"
+                ? gt`File picker`
+                : state.mode === "content"
+                  ? gt`Search project contents`
+                  : gt`Command palette`
+            }
+            className={cn("overflow-hidden", state.mode === "content" && "h-105")}
+            data-command-palette="true"
+            data-palette-mode={state.mode}
+            data-testid="command-palette"
+            finalFocus={() => {
+              if (restoreWorkspaceFocusFromPalette()) return false;
+              const returnFocus = getCommandPaletteReturnFocus();
+              if (returnFocus === false) return false;
+              const composer = composerHandleRef.current;
+              // Behind the Settings modal the composer is inert and cannot take focus.
+              if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
+              composer.focusAtEnd();
+              return false;
+            }}
+            onBackdropPointerDown={() => {
+              setOpen(false);
+            }}
+          >
+            <CommandPalettePopupMountMarker />
+            <Suspense
+              fallback={
+                <LoadingCommandPaletteInput
+                  mode={state.mode}
+                  query={loadingQuery}
+                  onQueryChange={setLoadingQuery}
+                />
+              }
+            >
+              <LazyCommandPaletteBody
+                mode={state.mode}
+                session={state.session}
+                openIntent={state.openIntent}
+                setOpen={setOpen}
+                openChildSearch={openChildSearch}
+                initialContext={state.restoredSearch}
+                initialQuery={loadingQuery}
+                submenuEscapeRef={submenuEscapeRef}
+              />
+            </Suspense>
+          </CommandDialogPopup>
         ) : null}
       </CommandDialog>
     </ComposerHandleContext>

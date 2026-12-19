@@ -114,10 +114,7 @@ import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTar
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
-import {
-  queueWorkspaceFocusFromPalette,
-  restoreWorkspaceFocusFromPalette,
-} from "../lib/workspaceFocus";
+import { queueWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
 import {
   composerPromptLink,
   copyPromptLink,
@@ -181,11 +178,7 @@ import {
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import {
-  getCommandPaletteReturnFocus,
-  useCommandPalettePopupMount,
-  useCommandPaletteStore,
-} from "../commandPaletteStore";
+import { useCommandPaletteStore } from "../commandPaletteStore";
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
@@ -195,7 +188,6 @@ import {
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  cn,
   getLocalFileManagerName,
   isMacPlatform,
   isWindowsPlatform,
@@ -289,11 +281,10 @@ import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
-import { CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import { CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
-import { useComposerHandleContext } from "../composerHandleContext";
 import {
   isPickableProjectMember,
   pickableProjectGroups,
@@ -349,12 +340,8 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
-function CommandPalettePopupMountMarker() {
-  useCommandPalettePopupMount();
-  return null;
-}
-
-export function CommandPaletteDialog(props: {
+/** The palette's views; the popup and a typeable input stay in `CommandPalette` while this loads. */
+export function CommandPaletteBody(props: {
   readonly mode: SearchOverlayMode;
   readonly session: number;
   readonly openIntent: CommandPaletteOpenIntent | null;
@@ -364,54 +351,26 @@ export function CommandPaletteDialog(props: {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
+  readonly initialQuery: string;
   readonly submenuEscapeRef: RefObject<(() => boolean) | null>;
 }) {
-  const gt = useGT();
-  const composerHandleRef = useComposerHandleContext();
-
-  return (
-    <CommandDialogPopup
-      aria-label={
-        props.mode === "files"
-          ? gt`File picker`
-          : props.mode === "content"
-            ? gt`Search project contents`
-            : gt`Command palette`
+  return props.mode === "files" ? (
+    <ProjectFilePicker setOpen={props.setOpen} initialQuery={props.initialQuery} />
+  ) : props.mode === "content" ? (
+    <ProjectContentSearchDialog onOpenChange={props.setOpen} initialQuery={props.initialQuery} />
+  ) : (
+    <OpenCommandPaletteDialog
+      key={props.session}
+      openIntent={props.openIntent}
+      setOpen={props.setOpen}
+      openChildSearch={props.openChildSearch}
+      initialContext={
+        props.initialQuery === ""
+          ? props.initialContext
+          : { query: props.initialQuery, linkedThreadSearch: null }
       }
-      className={cn("overflow-hidden", props.mode === "content" && "h-105")}
-      data-command-palette="true"
-      data-palette-mode={props.mode}
-      data-testid="command-palette"
-      finalFocus={() => {
-        if (restoreWorkspaceFocusFromPalette()) return false;
-        const returnFocus = getCommandPaletteReturnFocus();
-        if (returnFocus === false) return false;
-        const composer = composerHandleRef?.current;
-        // Behind the Settings modal the composer is inert and cannot take focus.
-        if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
-        composer.focusAtEnd();
-        return false;
-      }}
-      onBackdropPointerDown={() => {
-        props.setOpen(false);
-      }}
-    >
-      <CommandPalettePopupMountMarker />
-      {props.mode === "files" ? (
-        <ProjectFilePicker setOpen={props.setOpen} />
-      ) : props.mode === "content" ? (
-        <ProjectContentSearchDialog onOpenChange={props.setOpen} />
-      ) : (
-        <OpenCommandPaletteDialog
-          key={props.session}
-          openIntent={props.openIntent}
-          setOpen={props.setOpen}
-          openChildSearch={props.openChildSearch}
-          initialContext={props.initialContext}
-          submenuEscapeRef={props.submenuEscapeRef}
-        />
-      )}
-    </CommandDialogPopup>
+      submenuEscapeRef={props.submenuEscapeRef}
+    />
   );
 }
 
