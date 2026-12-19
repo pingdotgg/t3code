@@ -72,6 +72,23 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
+
+  it("drops an omitted reset that has already passed instead of carrying it", () => {
+    const next = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T14:00:05.000Z",
+      update: {
+        windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 5 }],
+      },
+    });
+    expect(next?.windows[0]).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 5,
+      windowDurationMins: 300,
+    });
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

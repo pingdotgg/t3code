@@ -729,6 +729,61 @@ describe("pools", () => {
     ).toEqual(["weekly", "weekly:secondary"]);
   });
 
+  it("counts a window whose reset has passed as unused, not at its stale spend", () => {
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: [
+                      // Reported before its window reset an hour ago, and not refreshed since.
+                      ["stale", 16, "2026-09-03T11:00:00.000Z"],
+                      ["live", 12, weekly.resetsAt],
+                    ].map(([id, usedPercent, resetsAt]) => ({
+                      id: String(id),
+                      email: `${id}@example.com`,
+                      driver: ProviderDriverKind.make("codex"),
+                      usageLimits: {
+                        checkedAt: "2026-09-03T10:00:00.000Z",
+                        windows: [
+                          {
+                            ...weekly,
+                            id: "secondary",
+                            usedPercent: Number(usedPercent),
+                            resetsAt: String(resetsAt),
+                          },
+                        ],
+                      },
+                    })),
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    const [pooledWeekly] = pool?.windows ?? [];
+    expect(pooledWeekly?.remainingPercent).toBe(94);
+    // The lapsed account has no known reset, so it sorts after the one that still does.
+    expect(pool?.accounts.map((account) => account.email)).toEqual([
+      "live@example.com",
+      "stale@example.com",
+    ]);
+    // Only the live account still has a reset ahead of it.
+    expect(pooledWeekly?.resets.map(({ member }) => member.account.email)).toEqual([
+      "live@example.com",
+    ]);
+  });
+
   it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
     const monthly = {
       id: "primary",
