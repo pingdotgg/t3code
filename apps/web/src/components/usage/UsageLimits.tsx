@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
+  effectiveScopedWeeklyWindow,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -246,7 +247,9 @@ export function LimitWindows({
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
-      {windows.map((window) => {
+      {windows.map((reported) => {
+        const window =
+          effectiveScopedWeeklyWindow(driver, reported, windows, now)?.window ?? reported;
         const pace = paceOf(window, now);
         const resetsIn = formatResetsIn(window, now, m);
         return (
