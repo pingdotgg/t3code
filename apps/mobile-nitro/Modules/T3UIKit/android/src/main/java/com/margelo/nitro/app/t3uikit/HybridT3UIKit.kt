@@ -4,10 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -42,6 +45,7 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -49,12 +53,14 @@ import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.datepicker.CalendarConstraints
 import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
@@ -298,25 +304,94 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  // Material 3's outlined text field, which dialogs use for their inputs.
+  // Material 3's outlined text field, which dialogs use for their inputs, in the theme's input colors.
   private fun outlinedField(activity: Context): TextInputLayout {
     val style = com.google.android.material.R.attr.textInputOutlinedStyle
     val layout = TextInputLayout(activity, null, style)
-    layout.addView(TextInputEditText(layout.context))
+    val edit = TextInputEditText(layout.context)
+    layout.addView(edit)
+    val colors = TextInputTheme.colors ?: return layout
+    val menu = T3MenuStyle.resolve(activity)
+    layout.setBoxStrokeColorStateList(
+      ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+        intArrayOf(colors.cursor, menu.border),
+      ),
+    )
+    layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
+    layout.defaultHintTextColor = ColorStateList.valueOf(menu.muted)
+    layout.placeholderTextColor = ColorStateList.valueOf(colors.placeholder)
+    layout.cursorColor = ColorStateList.valueOf(colors.cursor)
+    layout.setEndIconTintList(ColorStateList.valueOf(menu.muted))
+    edit.setTextColor(colors.text)
+    edit.highlightColor = colors.selection
     return layout
+  }
+
+  /**
+   * Shows a Material dialog in the app theme. The Activity's XML theme can't follow the runtime
+   * palette, so the dialog is repainted in the menu colors with apps/mobile's dialog roles: the
+   * positive action filled in the prominent color (destructive ones in the danger fill), the others
+   * outlined.
+   */
+  private fun MaterialAlertDialogBuilder.showThemed(
+    destructive: Set<Int> = emptySet(),
+    beforeShow: (AlertDialog) -> Unit = {},
+  ): AlertDialog {
+    val style = T3MenuStyle.resolve(context)
+    val dialog = create()
+    // create() sets the surface's elevation, which would tint a fill matching the XML colorSurface.
+    (background as? MaterialShapeDrawable)?.apply {
+      fillColor = ColorStateList.valueOf(style.background)
+      elevation = 0f
+    }
+    beforeShow(dialog)
+    dialog.show()
+    dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(style.foreground)
+    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(style.muted)
+    val pad = (24 * context.resources.displayMetrics.density).toInt()
+    for (which in intArrayOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
+      val button = dialog.getButton(which) as? MaterialButton ?: continue
+      val (fill, label) = when {
+        which in destructive -> style.dangerAction to Color.WHITE
+        which == DialogInterface.BUTTON_POSITIVE -> style.action to style.actionFg
+        else -> null to style.foreground
+      }
+      button.setTextColor(label)
+      button.backgroundTintList = ColorStateList.valueOf(fill ?: Color.TRANSPARENT)
+      button.rippleColor = ColorStateList.valueOf((label and 0x00FFFFFF) or (0x29 shl 24))
+      if (fill == null) {
+        button.strokeColor = ColorStateList.valueOf(style.border)
+        button.strokeWidth = context.resources.displayMetrics.density.toInt().coerceAtLeast(1)
+      }
+      button.setPaddingRelative(pad, button.paddingTop, pad, button.paddingBottom)
+    }
+    // List rows are added at layout, after show().
+    dialog.listView?.setOnHierarchyChangeListener(
+      object : ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: View, child: View) {
+          val row = child as? TextView ?: return
+          row.setTextColor(style.foreground)
+          // A single-choice row's radio is its start drawable.
+          row.compoundDrawableTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(style.accent, style.muted),
+          )
+        }
+
+        override fun onChildViewRemoved(parent: View, child: View) {}
+      },
+    )
+    return dialog
   }
 
   // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
   private fun confirmButton(context: Context, onPress: () -> Unit): ImageButton {
-    val isDark =
-      (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val (bg, fg) = confirmColors
-      ?: if (isDark) 0xFFF5F5F5.toInt() to 0xFF18181B.toInt() else 0xFF27272A.toInt() to 0xFFFAFAFA.toInt()
+    val style = T3MenuStyle.resolve(context)
     return ImageButton(context).apply {
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(bg)
+        setColor(style.action)
       }
       scaleType = ImageView.ScaleType.CENTER_INSIDE
       contentDescription = context.getString(android.R.string.ok)
@@ -324,7 +399,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (iconRes != 0) {
         setImageDrawable(
           context.resources.getDrawable(iconRes, context.theme)?.mutate()?.apply {
-            setTint(fg)
+            setTint(style.actionFg)
           },
         )
       }
@@ -404,7 +479,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(-1.0)
             }
-          val dialog = builder.show()
+          val dialog = builder.showThemed()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -473,6 +548,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           var resolved = false
           val builder = MaterialAlertDialogBuilder(activity).setTitle(title)
+          val destructive = HashSet<Int>()
           if (message.isNotEmpty()) builder.setMessage(message)
           if (buttons.isEmpty()) {
             builder.setPositiveButton(okTitle) { _, _ ->
@@ -485,11 +561,17 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 resolved = true
                 if (cont.isActive) cont.resume(index.toDouble())
               }
-              when {
-                button.style == "cancel" -> builder.setNegativeButton(button.title, listener)
-                index == buttons.lastIndex -> builder.setPositiveButton(button.title, listener)
+              val which = when {
+                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
+                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                else -> DialogInterface.BUTTON_NEUTRAL
+              }
+              when (which) {
+                DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(button.title, listener)
+                DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
+              if (button.style == "destructive") destructive.add(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -501,7 +583,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           builder.setOnDismissListener {
             if (!resolved && cont.isActive) cont.resume(-1.0)
           }
-          val dialog = builder.show()
+          val dialog = builder.showThemed(destructive)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -536,7 +618,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(false)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.show()
+          val dialog =
+            builder.showThemed(if (destructive) setOf(DialogInterface.BUTTON_POSITIVE) else emptySet())
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -707,10 +790,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(null)
             }
-            .create()
-          // Material's input dialogs open ready to type.
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+            // Material's input dialogs open ready to type.
+            .showThemed { it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE) }
           input.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
@@ -773,9 +854,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(null)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.create()
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+          val dialog = builder.showThemed {
+            it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+          }
           inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
@@ -1469,9 +1550,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     T3MenuStyle.update(json)
     val text = color(json, "inputText") ?: return
     val placeholder = color(json, "inputPlaceholder") ?: return
-    confirmColors = color(json, "prominentAction")?.let { bg ->
-      color(json, "prominentActionFg")?.let { fg -> bg to fg }
-    }
     val cursor = color(json, "inputCursor") ?: return
     val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
     TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
@@ -1507,7 +1585,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
      * The theme's prominent action background and foreground, for a sheet's confirm button.
      * Shared: the theme reaches one T3UIKit instance and a sheet may open from another.
      */
-    @Volatile private var confirmColors: Pair<Int, Int>? = null
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     private var composerCamera: ComposerCamera? = null
     @Volatile private var pendingCapture: PendingCapture? = null

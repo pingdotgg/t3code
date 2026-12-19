@@ -380,6 +380,8 @@ export function buildAndroidChromeConfigJson(input: {
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
   const docked = androidDockedNavColors(v);
+  // Native parses only hex, so translucent roles are flattened.
+  const prominentAction = flattenThemeColor(v["--color-prominent-action"], screen);
   return JSON.stringify({
     dark: theme.appearance === "dark",
     headerBg,
@@ -398,8 +400,13 @@ export function buildAndroidChromeConfigJson(input: {
     inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
     inputCursor: flattenThemeColor(v["--color-focus"], screen),
     searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
-    prominentAction: v["--color-prominent-action"],
-    prominentActionFg: v["--color-prominent-action-foreground"],
+    prominentAction,
+    prominentActionFg: flattenThemeColor(v["--color-prominent-action-foreground"], prominentAction),
+    // apps/mobile's destructive dialog fill: a pastel error color darkened for a white label.
+    dangerAction: themeColorWithContrast(
+      flattenThemeColor(v["--color-danger-foreground"], screen),
+      "#ffffff",
+    ),
     ...androidMenuColors(v),
     uiFont: input.uiFont ?? "",
     uiFontMedium: input.uiFontMedium ?? "",
