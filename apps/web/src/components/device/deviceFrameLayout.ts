@@ -22,11 +22,11 @@ export function fitDeviceFrame(
       ? byHeight
       : { width: availableWidth, height: availableWidth / aspect };
   }
-  const innerWidth = Math.max(0, availableWidth - bezel.margin * 2);
-  const innerHeight = Math.max(0, height - bezel.margin * 2);
-  if (innerWidth === 0 || innerHeight === 0) return { width: 0, height: 0 };
-  const maxScreenWidth = innerWidth / bezel.widthScale;
-  const maxScreenHeight = innerHeight / bezel.heightScale;
+  // Shrink outer margin proportionally in tiny hosts so bezel padding never collapses the stream to 0.
+  const marginX = Math.min(bezel.margin, availableWidth / 6);
+  const marginY = Math.min(bezel.margin, height / 6);
+  const maxScreenWidth = (availableWidth - marginX * 2) / bezel.widthScale;
+  const maxScreenHeight = (height - marginY * 2) / bezel.heightScale;
   const byHeight = { width: maxScreenHeight * aspect, height: maxScreenHeight };
   return byHeight.width <= maxScreenWidth
     ? byHeight
