@@ -13,6 +13,12 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+/** Cold interactive reads must not join provider work running in a reserved background slot. */
+export const ReservedBackgroundRead = Context.Reference<boolean>(
+  "@t3tools/source-control-core/ReservedBackgroundRead",
+  { defaultValue: () => false },
+);
+
 export interface SourceControlProcessInput {
   readonly operation: string;
   readonly command: string;

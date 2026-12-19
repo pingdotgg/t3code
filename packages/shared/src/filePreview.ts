@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import {
   audioMimeTypeFromExtension,
   isWorkspaceImagePreviewPath,
@@ -10,7 +11,7 @@ export {
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
-import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+import { createLegacyTextEncodingDetector } from "./legacyTextEncoding.ts";
 export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
@@ -65,11 +66,13 @@ export function filePreviewKind(
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const name = file.name.toLowerCase();
   const extension = name.slice(name.lastIndexOf("."));
-  const basename = name.split(/[\\/]/).at(-1) ?? "";
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
-  const office = richDocuments ? officePreviewKind(file) : null;
-  if (office) return office;
+  const office = officePreviewKind(file);
+  if (office) {
+    if (richDocuments) return office;
+    return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
+  }
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
@@ -78,63 +81,31 @@ export function filePreviewKind(
   // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
-  if (richDocuments && mime.startsWith("font/")) return "font";
   // Chromium labels picked and dropped .woff files with the older application/font-woff type.
-  if (richDocuments && mime === "application/font-woff") return "font";
+  if (mime.startsWith("font/") || mime === "application/font-woff")
+    return richDocuments ? "font" : "unsupported";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
-  if (
-    richDocuments &&
-    extension === ".otf" &&
-    mime === "application/vnd.oasis.opendocument.formula-template"
-  )
-    return "font";
+  if (extension === ".otf" && mime === "application/vnd.oasis.opendocument.formula-template")
+    return richDocuments ? "font" : "unsupported";
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/") && !generic) return "video";
-  // Linux's MIME database labels go.mod as a tracker-module song or an object file.
-  if (basename === "go.mod" && (mime === "audio/x-mod" || mime === "application/x-object"))
-    return "text";
+  // Linux also labels go.mod as a tracker-module song.
+  if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
     if (/^\.html?$/.test(extension)) return "html";
     if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return "markdown";
     if (richDocuments && /^\.(mmd|mermaid)$/.test(extension)) return "mermaid";
-    if (richDocuments && isWorkspaceFontPreviewPath(name)) return "font";
-    if (richDocuments && extension === ".rtf") return "text";
+    if (isWorkspaceFontPreviewPath(name)) return richDocuments ? "font" : "unsupported";
     const media = mediaMimeTypeFromExtension(extension);
     if (media?.startsWith("image/")) return "image";
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
-    if (
-      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|thrift|capnp|fbs|avsc|pbtxt|textproto|kdl|ron|hjson|dhall|prisma|ini|conf|config|cfg|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|pyw|pxd|pxi|rb|rake|gemspec|podspec|ru|rbs|rbi|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cxx|hxx|hh|ipp|tpp|inl|cs|php|sh|bash|zsh|fish|ksh|csh|tcl|awk|sed|coffee|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|lhs|purs|lean|agda|idr|tla|clj|cljs|cljc|edn|scala|sc|sbt|groovy|fs|fsi|fsx|ml|mli|elm|dart|nix|pl|pm|zig|jl|nim|cr|gleam|sol|gd|gdshader|glsl|vert|frag|wgsl|hlsl|metal|csproj|fsproj|vbproj|props|targets|sln|xaml|resx|vb|xcconfig|pbxproj|entitlements|plist|storyboard|xib|xcscheme|xcworkspacedata|m|mm|lisp|scm|rkt|el|vim|nu|cmake|mk|mak|ninja|gn|gni|gyp|gypi|bp|puml|plantuml|cue|jsonnet|libsonnet|rego|v|sv|vhd|vhdl|s|asm|f90|f|f95|f03|f08|for|d|pas|ada|adb|ads|cob|cbl|cabal|hrl|hbs|handlebars|mustache|njk|liquid|pug|haml|slim|twig|ejs|eex|heex|leex|jinja|j2|diff|patch|srt|vtt|ass|ics|vcf|tex|bib|rst|adoc|org|rmd|qmd|typ|cls|sty|textile|pod|rdoc|lock|properties|gradle|bzl|bazel|ps1|psm1|psd1|bat|cmd)$/.test(
-        extension,
-      ) ||
-      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|\.bazelversion|\.php-version|\.swift-version|\.bun-version|\.deno-version|\.clang-format|\.clang-tidy|\.clangd|\.swift-format|\.yamllint|\.flake8|\.htaccess|rust-toolchain|codeowners|notice|authors|contributors|changelog|build|workspace|meson\.build|configure\.ac|snakefile|earthfile|dangerfile|guardfile|capfile|cartfile|berksfile|project\.godot)$/.test(
-        basename,
-      ) ||
-      /^\.(?:profile|bash_(?:profile|login|logout|aliases)|zprofile|zshenv|zlog(?:in|out)|log(?:in|out))$/.test(
-        basename,
-      ) ||
-      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|fastfile|appfile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
-        basename,
-      )
-    )
-      return "text";
   }
-  if (
-    mime.startsWith("text/") ||
-    (extension === ".code-workspace" && (generic || mime === "application/x-code-workspace")) ||
-    (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
-    // Windows labels .csv files as Excel sheets when Excel is installed; some
-    // browsers and apps label them application/csv.
-    (extension === ".csv" && (mime === "application/csv" || mime === "application/vnd.ms-excel")) ||
-    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|x-sql|typescript|x-shellscript|x-sh|node|x-ruby|x-php|x-httpd-php|x-tcl|x-tex|x-latex|x-texinfo|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|x-nuscript|x-cue|x-gdscript|x-godot-shader|x-godot-project|vnd\.coffeescript|vnd\.dart))$/.test(
-      mime,
-    )
-  )
-    return "text";
-  return "unsupported";
+  // Unknown extensions and MIME types can still be source files. Verify the bytes on open.
+  return "text";
 }
 
 const BINARY_MIME_TYPES = new Map([
@@ -214,32 +185,72 @@ export function officePreviewKind(file: {
   return null;
 }
 
-// Hermes lacks the legacy decoders, so mobile installs a TextDecoder polyfill; any other runtime
-// without them keeps the UTF-8-only error.
-function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
-  // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-  const decode = (encoding: "utf-8" | LegacyTextEncoding) =>
-    new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
+export class FilePreviewDecodeError extends Schema.TaggedError<FilePreviewDecodeError>()(
+  "FilePreviewDecodeError",
+  { code: Schema.Literals(["text-binary", "text-not-utf8"]) },
+) {}
+
+export const isFilePreviewDecodeError = Schema.is(FilePreviewDecodeError);
+
+export const FILE_TEXT_SAMPLE_BYTES = 512;
+
+function isControlByte(byte: number) {
+  return (byte < 32 && byte !== 9 && byte !== 10 && byte !== 12 && byte !== 13) || byte === 127;
+}
+
+export function filePreviewEncoding(bytes: Uint8Array) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+
+  const sample = bytes.subarray(0, FILE_TEXT_SAMPLE_BYTES);
+  if (sample.includes(0)) {
+    // Without a BOM, require at least two complete pairs with alternating NULs.
+    const high = sample[0] === 0 ? 0 : 1;
+    if (
+      sample.length >= 4 &&
+      sample.length % 2 === 0 &&
+      sample.every((byte, i) => (i % 2 === high ? byte === 0 : !isControlByte(byte)))
+    )
+      return high === 0 ? "utf-16be" : "utf-16le";
+    return "binary";
+  }
+  // Binary fields can be valid UTF-8. Allow ordinary whitespace and occasional controls in logs.
+  let controls = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const byte = sample[i]!;
+    // Terminal logs often color each word with an ANSI escape sequence.
+    if (byte === 0x1b && (sample[i + 1] === 0x5b || sample[i + 1] === 0x5d)) continue;
+    if (isControlByte(byte)) controls++;
+  }
+  return controls * 10 > sample.length ? "binary" : "utf-8";
+}
+
+function decodeBoundedText(bytes: Uint8Array, truncated: boolean) {
+  const encoding = filePreviewEncoding(bytes);
+  if (encoding === "binary") return null;
+  // Streaming drops a partial character at the preview cap.
+  const decode = (label: string) =>
+    new TextDecoder(label, { fatal: true }).decode(bytes, { stream: truncated });
   try {
-    return decode("utf-8");
-  } catch {}
+    return decode(encoding);
+  } catch {
+    if (encoding !== "utf-8") return null;
+  }
   try {
     const detector = createLegacyTextEncodingDetector();
-    detector.push(bounded);
+    detector.push(bytes);
     return decode(detector.encoding());
   } catch {
-    return null;
+    throw new FilePreviewDecodeError({ code: "text-not-utf8" });
   }
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
-  if (bounded.some((byte) => byte === 0))
-    throw new Error("This file contains binary data and cannot be shown as text.");
   const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);
-  if (text === null)
-    throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
+  if (text === null || text.includes("\0"))
+    throw new FilePreviewDecodeError({ code: "text-binary" });
   return { text, truncated: isTruncated };
 }
 

@@ -8,6 +8,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import { ChildProcessSpawner } from "effect/process";
+import * as ProcessRunner from "../processRunner.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -207,6 +211,124 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("keeps cold foreground detail reads separate from a reserved background read", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<string>();
+    const releaseBackground = yield* Deferred.make<void>();
+    const releaseForeground = yield* Deferred.make<void>();
+    const backgroundActivity = yield* Deferred.make<void>();
+    let providerCalls = 0;
+    let viewerCalls = 0;
+    let activityCalls = 0;
+    const vcs = yield* VcsProcess.make.pipe(
+      Effect.provideService(
+        ProcessRunner.ProcessRunner,
+        ProcessRunner.ProcessRunner.of({
+          run: (input) =>
+            Effect.gen(function* () {
+              const kind = input.args[0]!;
+              yield* Queue.offer(started, kind);
+              yield* Deferred.await(kind === "foreground" ? releaseForeground : releaseBackground);
+              return {
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+    const run = (name: string) =>
+      vcs.run({ operation: name, command: "offline-host-cli", args: [name], cwd: process.cwd() });
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.gen(function* () {
+              providerCalls++;
+              const background = yield* VcsProcess.Background;
+              if (!background) yield* run("foreground").pipe(Effect.orDie);
+              return hostedChangeRequest(background ? "background" : "foreground");
+            }),
+          getChangeRequestActivity: () =>
+            Effect.gen(function* () {
+              activityCalls++;
+              if (yield* VcsProcess.Background) {
+                yield* Deferred.succeed(backgroundActivity, undefined);
+                yield* Deferred.await(releaseBackground);
+              }
+              return {
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              };
+            }),
+          getViewer: () =>
+            Effect.gen(function* () {
+              viewerCalls++;
+              if (yield* VcsProcess.Background) yield* run("background-viewer").pipe(Effect.orDie);
+              return "octocat";
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const burst = yield* Effect.forEach(
+      [0, 1],
+      () => run("hold").pipe(Effect.provideService(VcsProcess.Background, true)),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild);
+    for (let i = 0; i < 2; i++) assert.equal(yield* Queue.take(started), "hold");
+    const background = yield* vcs.withBackgroundSlot!(
+      Effect.all(
+        [
+          service
+            .detail({ ...ref, allowStale: false })
+            .pipe(
+              Effect.tap((detail) => Effect.sync(() => assert.equal(detail.body, "background"))),
+            ),
+          service.activity(ref, "conversation"),
+        ],
+        { concurrency: 2, discard: true },
+      ),
+    ).pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(started), "background-viewer");
+    yield* Deferred.await(backgroundActivity);
+    assert.deepEqual((yield* service.activity(ref, "conversation")).comments, []);
+    assert.equal(activityCalls, 2);
+    const first = yield* service.detail(ref).pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(started), "foreground");
+    const second = yield* service.detail(ref).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    assert.equal(providerCalls, 2);
+    assert.equal(viewerCalls, 2);
+    yield* Deferred.succeed(releaseForeground, undefined);
+    assert.equal((yield* Fiber.join(first)).body, "foreground");
+    assert.equal((yield* Fiber.join(second)).body, "foreground");
+    yield* Deferred.succeed(releaseBackground, undefined);
+    yield* Fiber.join(background);
+    yield* Fiber.join(burst);
+    assert.equal((yield* service.detail(ref)).body, "foreground");
+    assert.equal(providerCalls, 2);
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,
@@ -389,6 +511,101 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
+
+it.effect("reads each repository as the account its scope names", () =>
+  Effect.gen(function* () {
+    const viewerAsked: Array<string | undefined> = [];
+    const searches: Array<{ readonly viewer: string; readonly repositories: string }> = [];
+    const statsAsked: Array<ReadonlyArray<string>> = [];
+    // Two tokens belong to the personal login; they must still use separate batches.
+    const accountOf = (repository: string | undefined) =>
+      repository === "acme/web" || repository === "acme-labs/api" ? "work" : "personal";
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme-labs/api" }),
+        project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
+        project({ id: "p4", title: "blog", workspaceRoot: "/d", repository: "me/blog" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          // The host's own account is the empty scope.
+          credentialScope: ({ repository }) =>
+            Effect.succeed(
+              repository === "acme/docs"
+                ? "docs-token"
+                : accountOf(repository) === "work"
+                  ? "work"
+                  : "",
+            ),
+          getViewer: (input) =>
+            Effect.sync(() => {
+              viewerAsked.push(input.repository);
+              return accountOf(input.repository);
+            }),
+          listChangeRequestsAcross: (input) =>
+            Effect.sync(() => {
+              searches.push({
+                viewer: input.viewer,
+                repositories: input.repositories.toSorted().join(","),
+              });
+              return {
+                items: input.repositories.map((repository, index) => ({
+                  ...batchedChangeRequest(index + 1, repository, "2026-07-02T00:00:00Z"),
+                  author: { login: accountOf(repository), name: null, avatarUrl: null },
+                })),
+                truncated: false,
+              };
+            }),
+          listChangeRequestStats: (input) =>
+            Effect.sync(() => {
+              statsAsked.push(input.changeRequests.map((entry) => entry.repository));
+              return [];
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "all" });
+    assert.strictEqual(viewerAsked.length, 3);
+    // Each account's repositories share one search, whoever owns them.
+    assert.deepStrictEqual(
+      searches.toSorted((left, right) => left.viewer.localeCompare(right.viewer)),
+      [
+        { viewer: "personal", repositories: "acme/docs" },
+        { viewer: "personal", repositories: "me/blog" },
+        { viewer: "work", repositories: "acme-labs/api,acme/web" },
+      ],
+    );
+    // Every row names who it was read as, so each is "authored" by its own account.
+    assert.deepStrictEqual(
+      result.entries
+        .map((entry) => `${entry.repository} ${entry.viewer} ${entry.author?.login}`)
+        .toSorted(),
+      [
+        "acme-labs/api work work",
+        "acme/docs personal personal",
+        "acme/web work work",
+        "me/blog personal personal",
+      ],
+    );
+    assert.strictEqual(result.providers.length, 1);
+    assert.strictEqual(result.providers[0]?.configured, true);
+
+    yield* service.listStats({
+      refs: result.entries.map(({ projectId, repository, number }) => ({
+        projectId,
+        repository,
+        number,
+      })),
+    });
+    assert.deepStrictEqual(statsAsked.map((repositories) => repositories.toSorted()).toSorted(), [
+      ["acme-labs/api", "acme/web"],
+      ["acme/docs"],
+      ["me/blog"],
+    ]);
+  }),
+);
 
 it.effect("reads nothing from a host with no implementation, but reports it", () =>
   Effect.gen(function* () {
@@ -830,7 +1047,11 @@ it.effect("routing verifies the current account on the requested host without ca
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getRoutingIdentity: (input) => {
-            assert.deepStrictEqual(input, { cwd: "/a", host: "github.example.test" });
+            assert.deepStrictEqual(input, {
+              cwd: "/a",
+              host: "github.example.test",
+              repository: "acme/web",
+            });
             return Effect.succeed({
               viewer,
               accountId: viewer === "first-account" ? "123" : "456",
@@ -2123,6 +2344,31 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
       events.map((event) => event.number),
       [1, 1, 1, 1],
     );
+  }),
+);
+
+it.effect("shares artifact reads only for the same page and revision", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestArtifacts: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { items: [], hasNextPage: false };
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1, page: 1 };
+    yield* Effect.all([service.artifacts(ref), service.artifacts(ref)], { concurrency: 2 });
+    yield* service.artifacts(ref);
+    expect(reads).toBe(1);
+    yield* service.artifacts({ ...ref, page: 2 });
+    yield* service.artifacts({ ...ref, headSha: "a".repeat(40) });
+    expect(reads).toBe(3);
   }),
 );
 

@@ -158,6 +158,22 @@ describe("VcsProcess.run", () => {
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
   });
 
+  it("appends server Git config after inherited entries and updates every count spelling", () => {
+    expect(
+      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
+    ).toEqual({
+      GIT_CONFIG_COUNT: "4",
+      Git_Config_Count: "4",
+      GIT_CONFIG_KEY_1: "safe.bareRepository",
+      GIT_CONFIG_VALUE_1: "explicit",
+      GIT_CONFIG_KEY_2: "maintenance.auto",
+      GIT_CONFIG_VALUE_2: "false",
+      GIT_CONFIG_KEY_3: "gc.auto",
+      GIT_CONFIG_VALUE_3: "0",
+    });
+    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+  });
+
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
@@ -427,6 +443,80 @@ describe("VcsProcess.run", () => {
         Option.isSome(gitResult),
         "git waited behind forge CLI runs that held every VCS process slot",
       ).toBe(true);
+    }),
+  );
+
+  it.effect("reuses a reserved background slot and releases it on interruption", () =>
+    Effect.gen(function* () {
+      const holders = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const starts = yield* Queue.unbounded<string>();
+      const active = yield* Ref.make(0);
+      const peak = yield* Ref.make(0);
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) => {
+              const name = input.args[0]!;
+              const result = {
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+              if (name === "foreground") return Effect.succeed(result);
+              return Effect.acquireUseRelease(
+                Ref.updateAndGet(active, (value) => value + 1),
+                (count) =>
+                  Effect.gen(function* () {
+                    yield* Ref.update(peak, (value) => Math.max(value, count));
+                    yield* Queue.offer(starts, name);
+                    if (name === "hold") yield* Deferred.await(holders);
+                    if (name === "reserved") yield* Deferred.await(cancelled);
+                    return result;
+                  }),
+                () => Ref.update(active, (value) => value - 1),
+              );
+            },
+          }),
+        ),
+      );
+      const command = (name: string) =>
+        service.run({
+          operation: name,
+          command: "offline-host-cli",
+          args: [name],
+          cwd: "/workspace",
+        });
+      const background = (name: string) =>
+        command(name).pipe(Effect.provideService(VcsProcess.Background, true));
+      const burst = yield* Effect.forEach([0, 1], () => background("hold"), {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
+      for (let index = 0; index < 2; index++) expect(yield* Queue.take(starts)).toBe("hold");
+      const reserve = service.withBackgroundSlot!;
+      const nested = yield* reserve(
+        reserve(
+          Effect.forEach([0, 1], () => command("reserved"), {
+            concurrency: "unbounded",
+            discard: true,
+          }),
+        ),
+      ).pipe(Effect.forkChild);
+      expect(yield* Queue.take(starts)).toBe("reserved");
+      yield* command("foreground");
+      expect(yield* Ref.get(active)).toBe(3);
+      yield* Fiber.interrupt(nested);
+      yield* background("replacement");
+      expect(yield* Queue.take(starts)).toBe("replacement");
+      expect(yield* Ref.get(peak)).toBe(3);
+      yield* Deferred.succeed(holders, undefined);
+      yield* Fiber.join(burst);
     }),
   );
 

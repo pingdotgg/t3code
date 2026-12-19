@@ -3,6 +3,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { ReservedBackgroundRead } from "@t3tools/source-control-core/server/SourceControlHost";
+import * as TestClock from "effect/testing/TestClock";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
@@ -121,6 +123,53 @@ function patchedPaths(patch: string): ReadonlyArray<string> {
 }
 
 describe("getChangeRequest", () => {
+  it.effect(
+    "does not wait for a reserved background location during a foreground conversation read",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const read = yield* Deferred.make<void>();
+        let calls = 0;
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              getPullRequest: () =>
+                Effect.gen(function* () {
+                  calls++;
+                  if (yield* ReservedBackgroundRead) {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(release);
+                  }
+                  return PULL_REQUEST;
+                }),
+              listIterations: () => Effect.succeed([]),
+              listPolicyChecks: () => Effect.succeed([]),
+              listLabels: () => Effect.succeed([]),
+              listThreads: () => Effect.succeed([]),
+              ...NO_BLOBS,
+            }),
+          ),
+        );
+        const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+        const detail = yield* provider
+          .getChangeRequest(input)
+          .pipe(Effect.provideService(ReservedBackgroundRead, true), Effect.forkChild);
+        yield* Deferred.await(started);
+        const activity = yield* provider.getChangeRequestActivity(input).pipe(
+          Effect.tap(() => Deferred.succeed(read, undefined)),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const finishedEarly = yield* Deferred.isDone(read);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(activity);
+        yield* Fiber.join(detail);
+        expect(finishedEarly).toBe(true);
+        expect(calls).toBe(2);
+      }),
+  );
+
   it.effect(
     "reads the pull request once for overlapping detail and conversation, then its diff",
     () =>
@@ -330,6 +379,55 @@ describe("getDiff reads", () => {
         ],
       ]);
       expect(reads.toSorted()).toEqual(["base:b.ts", "head:b.ts"]);
+    }),
+  );
+
+  it.effect("keeps a byte-identical binary rename complete without reading it", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () =>
+              Effect.succeed({
+                changes: [
+                  {
+                    path: "new.png",
+                    oldPath: "old.png",
+                    changeKind: "rename-pure",
+                    objectId: "5a1e",
+                    originalObjectId: "5a1e",
+                  },
+                ],
+                truncated: false,
+              }),
+            readBlobs: (input) =>
+              Effect.sync(() => {
+                reads.push(...input.objectIds);
+                return new Map(input.objectIds.map((id) => [id, { contents: "", isBinary: true }]));
+              }),
+            readItemContent: (item) =>
+              Effect.sync(() => {
+                reads.push(item.path);
+                return { contents: "", isBinary: true };
+              }),
+          }),
+        ),
+      );
+
+      const slice = yield* provider.getDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
+      });
+
+      expect(reads).toEqual([]);
+      expect(slice.truncated).toBe(false);
+      expect(slice.patch).toContain("similarity index 100%");
+      expect(slice.patch).not.toContain("Binary files");
     }),
   );
 

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { ReservedBackgroundRead } from "@t3tools/source-control-core/server/SourceControlHost";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
@@ -72,8 +73,19 @@ function recall<V>(cache: Map<string, V>, key: string): V | undefined {
   return held;
 }
 
+/** Equal Git blob IDs prove a pure rename has no changed bytes, even for binary files. */
+function isIdenticalRename(change: AzureDevOpsChangeEntry): boolean {
+  return (
+    change.changeKind === "rename-pure" &&
+    change.originalObjectId !== null &&
+    change.originalObjectId.length > 0 &&
+    change.originalObjectId === change.objectId
+  );
+}
+
 /** The blobs a file's two sides need, as the change list names them. */
 function blobIdsOf(change: AzureDevOpsChangeEntry): ReadonlyArray<string> {
+  if (isIdenticalRename(change)) return [];
   const ids: string[] = [];
   if (change.changeKind !== "new" && change.originalObjectId !== null) {
     ids.push(change.originalObjectId);
@@ -216,13 +228,14 @@ export const make = Effect.gen(function* () {
   >();
 
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
+    Effect.flatMap(ReservedBackgroundRead, (background) => {
       const key = `${input.cwd} ${input.number}`;
       const pending = Deferred.makeUnsafe<
         AzureDevOpsRepositoryLocation | null,
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
       >();
-      pendingLocations.set(key, pending);
+      const flight = background ? `background ${key}` : key;
+      pendingLocations.set(flight, pending);
       return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
           if (pullRequest.location !== null) {
@@ -232,7 +245,7 @@ export const make = Effect.gen(function* () {
         }),
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (pendingLocations.get(key) === pending) pendingLocations.delete(key);
+            if (pendingLocations.get(flight) === pending) pendingLocations.delete(flight);
             Deferred.doneUnsafe(
               pending,
               Exit.map(exit, (pullRequest) => pullRequest.location),
@@ -243,14 +256,14 @@ export const make = Effect.gen(function* () {
     });
 
   const locationOf = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
+    Effect.flatMap(ReservedBackgroundRead, (background) => {
       const key = `${input.cwd} ${input.number}`;
       const held = recall(locations, key);
       if (held !== undefined) return Effect.succeed(held);
       const ownRead = readPullRequest(input).pipe(
         Effect.map((pullRequest) => pullRequest.location),
       );
-      const pending = pendingLocations.get(key);
+      const pending = pendingLocations.get(background ? `background ${key}` : key);
       // A read that failed or was interrupted under another request is retried here.
       return pending === undefined
         ? ownRead
@@ -570,6 +583,7 @@ export const make = Effect.gen(function* () {
         let blobs: ReadonlyMap<string, AzureDevOpsItemContent> = new Map();
         let blobsUntil = index;
         const fromBlobs = (change: AzureDevOpsChangeEntry): AzureDevOpsFileTexts | null => {
+          if (isIdenticalRename(change)) return { oldContents: "", newContents: "", binary: false };
           const side = (id: string | null) =>
             id === null ? undefined : blobs.get(id.toLowerCase());
           const oldItem = change.changeKind === "new" ? EMPTY_ITEM : side(change.originalObjectId);
