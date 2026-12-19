@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
-import { readDesktopPrimaryBearerToken } from "./desktopAuth";
+import { readDesktopPrimaryBearerToken, refreshDesktopPrimaryBearerToken } from "./desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "./target";
 
 function isSameOriginBrowserPrimary(): boolean {
@@ -19,20 +19,40 @@ function isSameOriginBrowserPrimary(): boolean {
 }
 
 function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpClient {
-  return client.pipe(
-    HttpClient.mapRequestEffect((request) =>
-      Effect.tryPromise({
-        try: readDesktopPrimaryBearerToken,
-        catch: (cause) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({ request, cause }),
-          }),
-      }).pipe(
-        Effect.map((bearerToken) =>
-          bearerToken ? HttpClientRequest.bearerToken(request, bearerToken) : request,
-        ),
+  const loadBearerToken = (
+    request: HttpClientRequest.HttpClientRequest,
+    load: () => Promise<string | null>,
+  ) =>
+    Effect.tryPromise({
+      try: load,
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause }),
+        }),
+    });
+
+  return HttpClient.makeWith(
+    (requestEffect: Effect.Effect<HttpClientRequest.HttpClientRequest>) =>
+      Effect.flatMap(requestEffect, (request) =>
+        Effect.gen(function* () {
+          const bearerToken = yield* loadBearerToken(request, readDesktopPrimaryBearerToken);
+          const authorizedRequest = bearerToken
+            ? HttpClientRequest.bearerToken(request, bearerToken)
+            : request;
+          const response = yield* client.execute(authorizedRequest);
+          if (response.status !== 401 || !bearerToken || request.body._tag === "Stream") {
+            return response;
+          }
+          const refreshedToken = yield* loadBearerToken(request, () =>
+            refreshDesktopPrimaryBearerToken(bearerToken),
+          );
+          if (!refreshedToken || refreshedToken === bearerToken) {
+            return response;
+          }
+          return yield* client.execute(HttpClientRequest.bearerToken(request, refreshedToken));
+        }),
       ),
-    ),
+    Effect.succeed,
   );
 }
 
