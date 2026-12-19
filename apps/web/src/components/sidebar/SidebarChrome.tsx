@@ -43,6 +43,7 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { useNewSettingsState } from "../settings/useNewSettings";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -236,6 +237,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const { hasAny: hasNewSettings } = useNewSettingsState();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -294,6 +296,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                   <span
                     aria-hidden
                     className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                  />
+                ) : hasNewSettings ? (
+                  <span
+                    aria-hidden
+                    data-new-setting-dot
+                    className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
                   />
                 ) : null}
               </>

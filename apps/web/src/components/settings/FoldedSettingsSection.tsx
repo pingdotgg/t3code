@@ -4,7 +4,12 @@ import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { useSettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLayout";
+import {
+  NewSettingDot,
+  useSettingsSearchTarget,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
+import { useNewSettingIndicator } from "./useNewSettings";
 
 export function FoldedSettingsSection({
   id,
@@ -27,6 +32,11 @@ export function FoldedSettingsSection({
   const [open, setOpen] = useState(false);
   const searchTargetId = useSettingsSearchTargetId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(id);
+  const { isNew, indicatorRef } = useNewSettingIndicator<HTMLElement>(id);
+  const ref = (node: HTMLElement | null) => {
+    targetRef(node);
+    indicatorRef?.(node);
+  };
   // A search jump lands inside the fold, so open it before the scroll runs.
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   if (seenSearchTargetId !== searchTargetId) {
@@ -36,7 +46,13 @@ export function FoldedSettingsSection({
 
   if (headerPlacement === "outside") {
     return (
-      <section id={id} ref={targetRef} tabIndex={-1} className="outline-none">
+      <section
+        id={id}
+        ref={ref}
+        data-new-setting={isNew ? "true" : undefined}
+        tabIndex={-1}
+        className="outline-none"
+      >
         <Collapsible open={open} onOpenChange={setOpen}>
           <div className="space-y-2.5">
             <div
@@ -55,7 +71,12 @@ export function FoldedSettingsSection({
                   />
                 </CollapsibleTrigger>
               </h2>
-              {control}
+              {control || isNew ? (
+                <div className="flex min-h-7 items-center gap-2">
+                  {control}
+                  {isNew ? <NewSettingDot /> : null}
+                </div>
+              ) : null}
             </div>
             <CollapsiblePanel>
               <SettingsGroup>{children}</SettingsGroup>
@@ -67,7 +88,13 @@ export function FoldedSettingsSection({
   }
 
   return (
-    <section id={id} ref={targetRef} tabIndex={-1} className="outline-none">
+    <section
+      id={id}
+      ref={ref}
+      data-new-setting={isNew ? "true" : undefined}
+      tabIndex={-1}
+      className="outline-none"
+    >
       <Collapsible open={open} onOpenChange={setOpen} render={<SettingsGroup divided={false} />}>
         {/* Controls drop below the title once it and 2.5rem of summary no longer fit beside them. */}
         <div className="flex flex-wrap items-center gap-x-4 px-3 sm:px-4">
@@ -86,8 +113,11 @@ export function FoldedSettingsSection({
               </span>
             ) : null}
           </CollapsibleTrigger>
-          {control ? (
-            <div className="ms-auto flex max-w-full items-center py-1.5">{control}</div>
+          {control || isNew ? (
+            <div className="ms-auto flex max-w-full items-center gap-2 py-1.5">
+              {control}
+              {isNew ? <NewSettingDot /> : null}
+            </div>
           ) : null}
         </div>
         {!open && collapsedContent ? (

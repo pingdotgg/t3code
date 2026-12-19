@@ -44,6 +44,7 @@ import {
   type SettingInheritanceState,
   type SettingOverridingProject,
 } from "./SettingInheritance";
+import { useNewSettingIndicator } from "./useNewSettings";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
 const EMPTY_MANAGED_PATHS: readonly string[] = [];
@@ -178,6 +179,16 @@ export function useSettingsSearchTarget<T extends HTMLElement>(id: string | unde
   return targetRef;
 }
 
+export function NewSettingDot({ className }: { readonly className?: string }) {
+  return (
+    <span
+      aria-hidden
+      data-new-setting-dot
+      className={cn("size-1.5 shrink-0 rounded-full bg-primary", className)}
+    />
+  );
+}
+
 export function SettingsSearchTarget({
   children,
   // `searchableSetting` names the target for search; as an HTML title it shows a native tooltip.
@@ -185,8 +196,18 @@ export function SettingsSearchTarget({
   ...targetProps
 }: ComponentPropsWithoutRef<"div">) {
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(targetProps.id);
+  const { isNew, indicatorRef } = useNewSettingIndicator<HTMLDivElement>(targetProps.id);
+  const ref = (node: HTMLDivElement | null) => {
+    targetRef(node);
+    indicatorRef?.(node);
+  };
   return (
-    <div {...targetProps} ref={targetRef} tabIndex={targetProps.id ? -1 : targetProps.tabIndex}>
+    <div
+      {...targetProps}
+      ref={ref}
+      data-new-setting={isNew ? "true" : undefined}
+      tabIndex={targetProps.id ? -1 : targetProps.tabIndex}
+    >
       {children}
     </div>
   );
@@ -240,11 +261,17 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  const { isNew, indicatorRef } = useNewSettingIndicator<HTMLElement>(sectionProps.id);
+  const ref = (node: HTMLElement | null) => {
+    targetRef(node);
+    indicatorRef?.(node);
+  };
 
   return (
     <section
       {...sectionProps}
-      ref={targetRef}
+      ref={ref}
+      data-new-setting={isNew ? "true" : undefined}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
       className={cn(!hideTitle && "space-y-2.5", className)}
     >
@@ -264,8 +291,11 @@ export function SettingsSection({
             </h2>
             {titleAction}
           </div>
-          {headerAction ? (
-            <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
+          {headerAction || isNew ? (
+            <div className="flex min-h-7 min-w-7 items-center justify-end gap-2">
+              {headerAction}
+              {isNew ? <NewSettingDot /> : null}
+            </div>
           ) : null}
           {description ? (
             <p className="w-full text-xs text-muted-foreground">{description}</p>
@@ -365,6 +395,11 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const { isNew, indicatorRef } = useNewSettingIndicator<HTMLDivElement>(rowProps.id);
+  const ref = (node: HTMLDivElement | null) => {
+    targetRef(node);
+    indicatorRef?.(node);
+  };
   const titleId = useId();
   const {
     reason: inertReason,
@@ -503,9 +538,10 @@ export function SettingsRow({
   return (
     <div
       {...rowProps}
-      ref={targetRef}
+      ref={ref}
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
+      data-new-setting={isNew ? "true" : undefined}
       className={cn(
         "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
         children ? "pt-3 pb-1" : "py-3",
@@ -546,9 +582,10 @@ export function SettingsRow({
             <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
           ) : null}
         </div>
-        {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+        {renderedControl || isNew ? (
+          <div className="flex w-full min-w-0 shrink-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
             {renderedControl}
+            {isNew ? <NewSettingDot /> : null}
           </div>
         ) : null}
       </div>

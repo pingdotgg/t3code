@@ -62,11 +62,14 @@ import {
   searchSettings,
   revealSettingsSearchTarget,
   settingsNavGroups,
+  SETTINGS_DETAIL_PAGE_PARENTS,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
   type SettingsSearchItem,
 } from "./settingsSearch";
+import { computeUnseenSettings } from "./newSettings.logic";
+import { useSeenSettingIds } from "./useNewSettings";
 import {
   useAvailableSettingsSearchItems,
   useHasMcpGatewayEnvironment,
@@ -127,12 +130,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
-// Detail pages without a nav entry highlight the page that links to them.
-const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/diagnostics": "/settings/maintenance",
-  "/settings/open-source-licenses": "/settings/about",
-};
-
 function scrollResultIntoView(row: HTMLElement | null) {
   row?.scrollIntoView({ block: "nearest" });
 }
@@ -159,11 +156,18 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
+  const seenSettingIds = useSeenSettingIds();
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
+  const visibleNavPaths = new Set<SettingsPath>(navGroups.flatMap((group) => group.paths));
+  const { unseenSections } = computeUnseenSettings({
+    seenIds: seenSettingIds,
+    availableItems: searchableItems,
+    visibleNavPaths,
+  });
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -530,10 +534,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                           {group.paths.map((to) => {
                             const Icon = SETTINGS_SECTION_ICONS[to];
                             const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                            const hasNewInSection = unseenSections.has(to);
                             return (
                               <SidebarMenuItem key={to}>
                                 <SidebarMenuButton
                                   data-settings-section={to}
+                                  data-new-setting={hasNewInSection ? "true" : undefined}
                                   aria-current={isActive ? "page" : undefined}
                                   isActive={isActive}
                                   onPointerEnter={() => preloadSection(to)}
@@ -549,6 +555,18 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   >
                                     {m(SETTINGS_NAV_LABELS[to])}
                                   </span>
+                                  {hasNewInSection ? (
+                                    <span
+                                      aria-hidden
+                                      data-new-setting-dot
+                                      className={cn(
+                                        "size-1.5 shrink-0 rounded-full bg-primary",
+                                        compactSearchOpen
+                                          ? "ms-auto"
+                                          : "ms-auto max-md:absolute max-md:top-1 max-md:right-1 max-md:ms-0 max-md:ring-2 max-md:ring-sidebar",
+                                      )}
+                                    />
+                                  ) : null}
                                 </SidebarMenuButton>
                               </SidebarMenuItem>
                             );

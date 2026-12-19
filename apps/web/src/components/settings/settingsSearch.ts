@@ -1741,6 +1741,21 @@ const SETTINGS_SEARCH_ITEMS = [
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 
+/** Detail pages without a nav entry highlight the page that links to them. */
+export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+  "/settings/diagnostics": "/settings/maintenance",
+  "/settings/open-source-licenses": "/settings/about",
+};
+
+/** Deduplicated canonical DOM anchor IDs for all non-secondary settings in this build. */
+export const ALL_TRACKABLE_SETTING_IDS: ReadonlyArray<string> = [
+  ...new Set(
+    SETTINGS_SEARCH_ITEMS.filter((item) => !("secondary" in item && item.secondary)).map((item) =>
+      "targetId" in item && item.targetId ? item.targetId : item.id,
+    ),
+  ),
+];
+
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
