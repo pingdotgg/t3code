@@ -8,18 +8,18 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 
 import {
+  checkTailscaleHttpsEndpoint,
   ensureTailscaleServe,
   manageTailscaleServe,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
-  probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
   TailscaleCommandExitError,
 } from "./tailscale.ts";
@@ -120,14 +120,47 @@ describe("tailscale", () => {
             ),
           ),
         );
-      const probe = (served: string) =>
-        probeTailscaleHttpsEndpoint({
+      const check = (served: string) =>
+        checkTailscaleHttpsEndpoint({
           baseUrl: "https://desktop.example.ts.net",
           environmentId: "this-environment",
         }).pipe(Effect.provideService(HttpClient.HttpClient, answer(served)));
 
-      assert.isTrue(yield* probe("this-environment"));
-      assert.isFalse(yield* probe("another-environment"));
+      assert.strictEqual(yield* check("this-environment"), "this-server");
+      assert.strictEqual(yield* check("another-environment"), "other");
+    }),
+  );
+
+  it.effect("tells a Serve URL this machine cannot connect to from one that answers", () =>
+    Effect.gen(function* () {
+      const check = (client: HttpClient.HttpClient) =>
+        checkTailscaleHttpsEndpoint({
+          baseUrl: "https://desktop.example.ts.net",
+          environmentId: "this-environment",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
+      assert.strictEqual(
+        yield* check(
+          HttpClient.make((request) =>
+            Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({ request }),
+              }),
+            ),
+          ),
+        ),
+        "unreachable",
+      );
+      assert.strictEqual(
+        yield* check(
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+            ),
+          ),
+        ),
+        "other",
+      );
     }),
   );
 
