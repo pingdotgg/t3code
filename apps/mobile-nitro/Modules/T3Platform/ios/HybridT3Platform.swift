@@ -230,7 +230,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func openURL(url: String) throws -> any Promise<Bool> {
     return .async { @MainActor in
-      guard let target = URL(string: url), UIApplication.shared.canOpenURL(target) else { return false }
+      // canOpenURL rejects installed apps whose schemes are absent from Info.plist.
+      guard let target = URL(string: url) else { return false }
       return await UIApplication.shared.open(target)
     }
   }

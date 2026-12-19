@@ -1,5 +1,6 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  isCustomAppLink,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -26,6 +27,7 @@ export type MessageLinkTarget =
   /** A web page: a change request opens its PR screen, anything else the browser. */
   | { readonly kind: "web"; readonly url: string }
   | { readonly kind: "external"; readonly url: string }
+  | { readonly kind: "app"; readonly url: string }
   | { readonly kind: "file"; readonly path: string; readonly line?: number }
   | { readonly kind: "none" };
 
@@ -50,6 +52,7 @@ export function messageLinkTarget(
     return loopback === null ? { kind: "web", url: web } : { kind: "loopback", url: loopback };
   }
   if (EXTERNAL_URL.test(url)) return { kind: "external", url };
+  if (isCustomAppLink(url)) return { kind: "app", url };
   const file = parseMarkdownFileLink(url);
   if (file === null) return { kind: "none" };
   return file.line === undefined

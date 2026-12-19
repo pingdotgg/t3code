@@ -130,7 +130,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { isCustomAppLink, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
@@ -3937,6 +3938,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
+    if (!imageEmbed && isCustomAppLink(href)) {
+      void Dialog.confirm({
+        title: gt`Open link`,
+        message: href,
+        confirmText: gt`Continue`,
+        onConfirm: () => void tryOpenExternalUrl(href, "markdown-link"),
+      });
+      return;
+    }
     const skill = enrichedSkillReference(href, props.skills);
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);

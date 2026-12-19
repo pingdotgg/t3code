@@ -39,6 +39,8 @@ describe("messageLinkTarget", () => {
         "http://localhost:3000/page",
         "http://0.0.0.0:5173",
         "mailto:hello@example.com",
+        "example-editor://open/%2142%20review/src/main.ts?id=abc123#L75",
+        "org.example.notes://document/123?mode=read",
         "/repo/src/http.ts:42",
         "src/http.ts",
         "t3-settings://general",
@@ -64,12 +66,30 @@ describe("messageLinkTarget", () => {
       "loopback http://localhost:3000/page",
       "loopback http://localhost:5173/",
       "external mailto:hello@example.com",
+      "app example-editor://open/%2142%20review/src/main.ts?id=abc123#L75",
+      "app org.example.notes://document/123?mode=read",
       "file /repo/src/http.ts 42",
       "file src/http.ts undefined",
       "none",
       "workflowRun env-there run-1",
       "none",
     ]);
+  });
+
+  it.each([
+    "javascript://host/run",
+    "data://host/text",
+    "intent://host/#Intent;end",
+    "content://host/path",
+    "t3code://settings",
+    "shortcuts://run-shortcut?name=example",
+    "ui://server/widget",
+    "exp://host/--/thread",
+    "example-editor://user@host/file",
+    "example-editor://open/%zz",
+    "example-editor://open/%2E%2E/file",
+  ])("does not hand %s to another app", (url) => {
+    expect(messageLinkTarget(url).kind).toBe("none");
   });
 
   it("opens a localhost page as a web link when the preview tunnel is off", () => {
