@@ -81,7 +81,9 @@ export function usePullRequestCompletions(input: {
       if (trigger === null) return;
       const next = insertPullRequestCompletion(input.value, trigger, completion.token);
       input.onChangeValue(next.text);
-      setAccepted({ text: next.text, start: trigger.rangeStart });
+      setAccepted(
+        next.text[next.cursor] === ")" ? { text: next.text, start: trigger.rangeStart } : null,
+      );
       setSelection({ start: next.cursor, end: next.cursor });
       setPlaced({ start: next.cursor, end: next.cursor });
     },

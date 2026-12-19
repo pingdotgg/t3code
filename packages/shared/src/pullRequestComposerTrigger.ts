@@ -42,13 +42,10 @@ export function detectPullRequestComposerTrigger(
   const next = text[end];
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
-  if (next === ")") {
-    // Only a mention completes inside parentheses: `(#12)` and `(a@b.c)` stay plain text.
-    if (!text.startsWith("(@", start)) return null;
-    start += 1;
-  } else if (next !== undefined && !/\s/.test(next)) {
-    return null;
-  }
+  // Only a mention completes after `(`: `(#12)` and `(a@b.c)` stay plain text.
+  const parenthesized = text.startsWith("(@", start);
+  if (parenthesized) start += 1;
+  if (next !== undefined && !/\s/.test(next) && !(parenthesized && next === ")")) return null;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
   const sigil = match[2];

@@ -113,7 +113,9 @@ export function usePullRequestCompletions(input: {
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
       ref.current?.setText(next.text);
       input.onChangeText(next.text);
-      setAccepted({ text: next.text, start: trigger.rangeStart });
+      setAccepted(
+        next.text[next.cursor] === ")" ? { text: next.text, start: trigger.rangeStart } : null,
+      );
       setCaret({ text: next.text, at: next.cursor });
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);
