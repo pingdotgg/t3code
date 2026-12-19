@@ -70,7 +70,7 @@ describe("reopenClosedView", () => {
       panels.closeSurface(threadRef, expected.id);
       expect(
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
-      ).toEqual([]);
+      ).toEqual([{ id: "files", kind: "files", selectedPath: relativePath }]);
       const entries = useClosedViewStore.getState().entries;
       expect(entries).toEqual([
         { id: expect.any(String), kind: "panel-tab", threadRef, surface: expected },
