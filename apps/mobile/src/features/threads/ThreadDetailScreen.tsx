@@ -88,7 +88,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
-  formatModelSelectionEffort,
+  formatSubagentEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
@@ -2237,11 +2237,14 @@ function ThreadDetailBody(
                           providerSubagentCatalogModel?.name ??
                           formatModelSlugName(props.selectedThread.modelSelection.model)
                         }
-                        effortLabel={formatModelSelectionEffort(
-                          props.selectedThread.modelSelection,
-                          providerSubagentProvider?.models,
-                          reportedModelSelection,
-                        )}
+                        effortLabel={formatSubagentEffort({
+                          modelSlug:
+                            providerSubagentModelSlug ??
+                            props.selectedThread.modelSelection.model.trim(),
+                          modelSelection: props.selectedThread.modelSelection,
+                          provider: providerSubagentProvider,
+                          reportedSelection: reportedModelSelection,
+                        })}
                         status={props.providerSubagentStatus ?? null}
                         inspect={
                           providerSubagentProvider?.driver === "antigravity"

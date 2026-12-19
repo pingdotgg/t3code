@@ -25,6 +25,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
+  formatSubagentEffort,
   isBackgroundWorkStopPending,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
@@ -411,6 +412,102 @@ describe("formatSelectedEffort", () => {
     expect(formatSelectedEffort(selection("effort", "xhigh"), descriptors)).toBe("Extra High");
     expect(formatSelectedEffort(selection("effort", "legacy"), descriptors)).toBe("legacy");
     expect(formatSelectedEffort(selection("thinking", "high"))).toBe("high");
+  });
+});
+
+describe("formatSubagentEffort", () => {
+  const claudeProvider = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    models: [
+      {
+        slug: "claude-opus-4-6",
+        name: "Claude Opus 4.6",
+        aliases: ["claude-opus-4-6-20260301"],
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Effort",
+              type: "select" as const,
+              role: "reasoning" as const,
+              options: [
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it("formats catalog effort labels when the selection uses an alias or dated model id", () => {
+    expect(
+      formatSubagentEffort({
+        modelSlug: "claude-opus-4-6",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-4-6-20260301",
+          options: [{ id: "effort", value: "high" }],
+        },
+        provider: claudeProvider,
+      }),
+    ).toBe("High");
+  });
+
+  it("uses matching reportedSelection effort across aliases and ignores stale models", () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    expect(
+      formatSubagentEffort({
+        modelSlug: "claude-opus-4-6",
+        modelSelection: {
+          instanceId,
+          model: "claude-opus-4-6-20260301",
+        },
+        provider: claudeProvider,
+        reportedSelection: {
+          instanceId,
+          model: "claude-opus-4-6",
+          options: [{ id: "effort", value: "medium" }],
+        },
+      }),
+    ).toBe("Medium");
+
+    expect(
+      formatSubagentEffort({
+        modelSlug: "claude-opus-4-6",
+        modelSelection: {
+          instanceId,
+          model: "claude-opus-4-6-20260301",
+        },
+        provider: claudeProvider,
+        reportedSelection: {
+          instanceId,
+          model: "claude-sonnet-4-6",
+          options: [{ id: "effort", value: "medium" }],
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to raw effort for uncataloged models from selection or matching reportedSelection", () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    expect(
+      formatSubagentEffort({
+        modelSlug: "claude-opus-5[1m]",
+        modelSelection: {
+          instanceId,
+          model: "claude-opus-5[1m]",
+        },
+        provider: claudeProvider,
+        reportedSelection: {
+          instanceId,
+          model: "claude-opus-5[1m]",
+          options: [{ id: "effort", value: "xhigh" }],
+        },
+      }),
+    ).toBe("xhigh");
   });
 });
 
