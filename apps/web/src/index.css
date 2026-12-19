@@ -2979,7 +2979,8 @@ html[data-floating-bot-window="true"] body {
 }
 
 /* The floating feed's scrollbar is the app's 6px one, shown on hover, and its track starts below
-   the box outline's 30px corner. Unlayered like the app's scrollbar rules. */
+   the box outline's 30px corner. Unlayered like the app's scrollbar rules. Firefox has no
+   ::-webkit-scrollbar, so it gets the thin standard one, also shown on hover. */
 .floating-bot-feed:not([data-pane])::-webkit-scrollbar-track {
   margin-top: 30px;
   margin-bottom: var(--floating-bot-feed-overscan);
@@ -2992,6 +2993,17 @@ html[data-floating-bot-window="true"] body {
 
 .floating-bot-feed:not([data-pane], :hover)::-webkit-scrollbar-thumb {
   background: transparent;
+}
+
+@supports (-moz-appearance: none) {
+  .floating-bot-feed:not([data-pane]) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .floating-bot-feed:not([data-pane]):hover {
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
+  }
 }
 
 @layer components {
@@ -3194,7 +3206,8 @@ html[data-floating-bot-window="true"] body {
 
   /*
    * The feed's box overscans its visible edges, so a bubble's shadow fades out there instead of
-   * being cut. FloatingBotFeed moves the four stops as it scrolls; the native glass gets the same.
+   * being cut, except where the scrollbar fills the right overscan. FloatingBotFeed moves the four
+   * stops as it scrolls; the native glass gets the same.
    */
   .floating-bot-feed {
     --floating-bot-feed-overscan: 6px;
