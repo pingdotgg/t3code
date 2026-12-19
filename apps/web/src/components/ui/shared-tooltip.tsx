@@ -268,7 +268,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           safePolygon.current = guard;
           const tracker = trackSafePolygon({
             reference: anchor,
-            referenceRect: active.positionAnchor.getBoundingClientRect(),
+            referenceRect: active.holdPositionOnExit
+              ? active.positionAnchor.getBoundingClientRect()
+              : undefined,
             floating,
             side: resolvePopupSide(floating, active.side ?? "top"),
             origin: { x: event.clientX, y: event.clientY },
