@@ -140,8 +140,10 @@ one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it 
 ### Deployment CI
 
 The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` plans
-the `prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
-`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
+the `prod` stage on every manual run and on every push to `main` that changes the relay's inputs
+since the commit production runs (see
+[`relay-deploy-gate.cjs`](../../.github/scripts/relay-deploy-gate.cjs)); when Alchemy detects
+changes (or `force` is set on `workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
 GitHub environment) and runs `test:live` against it before deploying `prod`. Stable and nightly
 release builds both resolve their static public config from the `production` GitHub environment.
 Labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage, verifies it with
