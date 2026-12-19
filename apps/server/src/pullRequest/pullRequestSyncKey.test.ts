@@ -1,7 +1,7 @@
 import { ProjectId, SourceControlProviderKind, type RepositoryIdentity } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
+import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 describe("pullRequestSyncKey", () => {
   const reference = { projectId: ProjectId.make("project"), repository: "web", number: 7 };
@@ -39,5 +39,96 @@ describe("pullRequestSyncKey", () => {
     expect(
       pullRequestSyncKey({ ...reference, host: "otherorg.visualstudio.com" }, modern),
     ).toBeNull();
+  });
+});
+
+describe("ownPullRequestRepositories", () => {
+  const azureIdentity = (canonicalKey: string, originCanonicalKey: string): RepositoryIdentity => ({
+    canonicalKey,
+    locator: { source: "git-remote", remoteName: "upstream", remoteUrl: `https://${canonicalKey}` },
+    displayName: canonicalKey,
+    provider: SourceControlProviderKind.make("azure-devops"),
+    owner: "acme",
+    name: "web",
+    origin: {
+      canonicalKey: originCanonicalKey,
+      remoteUrl: `https://${originCanonicalKey}`,
+    },
+  });
+
+  it("keeps Azure DevOps origin forks across cloud host aliases", () => {
+    const modernPrimary = azureIdentity(
+      "dev.azure.com/acme/proj/_git/web",
+      "fork.visualstudio.com/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(modernPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: modernPrimary.locator,
+      },
+      {
+        key: { host: "dev.azure.com", repository: "fork/proj/_git/web" },
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://fork.visualstudio.com/proj/_git/web",
+        },
+      },
+    ]);
+
+    const legacyPrimary = azureIdentity(
+      "acme.visualstudio.com/proj/_git/web",
+      "dev.azure.com/fork/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(legacyPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: legacyPrimary.locator,
+      },
+      {
+        key: { host: "dev.azure.com", repository: "fork/proj/_git/web" },
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://dev.azure.com/fork/proj/_git/web",
+        },
+      },
+    ]);
+  });
+
+  it("deduplicates the same Azure DevOps repository across cloud host aliases", () => {
+    const modernPrimary = azureIdentity(
+      "dev.azure.com/acme/proj/_git/web",
+      "acme.visualstudio.com/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(modernPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: modernPrimary.locator,
+      },
+    ]);
+
+    const legacyPrimary = azureIdentity(
+      "acme.visualstudio.com/proj/_git/web",
+      "dev.azure.com/acme/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(legacyPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: legacyPrimary.locator,
+      },
+    ]);
+  });
+
+  it("ignores origin remotes on genuinely different hosts", () => {
+    for (const originKey of ["github.com/acme/web", "azure.example.com/acme/proj/_git/web"]) {
+      const identity = azureIdentity("dev.azure.com/acme/proj/_git/web", originKey);
+      expect(ownPullRequestRepositories(identity)).toEqual([
+        {
+          key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+          locator: identity.locator,
+        },
+      ]);
+    }
   });
 });
