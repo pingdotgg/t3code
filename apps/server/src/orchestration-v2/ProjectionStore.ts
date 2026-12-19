@@ -136,7 +136,10 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
-import { REMOTE_DELEGATED_TASK_CONDITION } from "./remoteDelegatedTask.ts";
+import {
+  OPEN_REMOTE_DELEGATED_TASK,
+  REMOTE_DELEGATED_TASK_CONDITION,
+} from "./remoteDelegatedTask.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -12548,14 +12551,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       SELECT thread_id, subagent_id FROM orchestration_v2_projection_subagents
         INDEXED BY orchestration_v2_projection_subagents_remote_idx
       WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
-        AND (
-          json_type(payload_json, '$.result') = 'null'
-          OR (
-            json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted')
-            AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
-          )
-          OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
-        )
+        AND ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)} = 1
     `.pipe(
       Effect.map((rows) =>
         rows.map((row) => ({
