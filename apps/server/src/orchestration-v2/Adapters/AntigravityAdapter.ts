@@ -28,6 +28,7 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   legacyAntigravityFamily,
@@ -47,7 +48,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  createAntigravitySessionModelTracker,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -192,6 +196,7 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  const sessionModelTracker = createAntigravitySessionModelTracker();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -453,16 +458,33 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
+      startResult,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const applied = yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      if (applied !== undefined) {
+        // A legacy ID such as `gemini-3.8-flash-high` carries its level in the name.
+        const legacySuffix = modelSelection.model.startsWith(`${applied}-`)
+          ? modelSelection.model.slice(applied.length + 1)
+          : undefined;
+        sessionModelTracker.recordSelection(startResult.sessionId, {
+          model: applied,
+          thinkingLevel: runtime.getConfigOptions.pipe(
+            Effect.map(
+              (configOptions) =>
+                antigravityThinkingConfig(configOptions)?.currentValue ?? legacySuffix,
+            ),
+          ),
+        });
+      }
+      return applied;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
@@ -505,7 +527,9 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, {
+              modelTracker: sessionModelTracker,
+            }),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,

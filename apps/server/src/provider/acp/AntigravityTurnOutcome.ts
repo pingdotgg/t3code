@@ -11,7 +11,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
+import {
+  antigravityPlannerStepHasToolCalls,
+  readAntigravityExecutedModel,
+} from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -98,7 +101,76 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly modelConfirmedInSession: boolean;
   readonly plannerFinal: boolean;
+}
+
+export interface AntigravitySessionModelSelection {
+  readonly model: string;
+  readonly thinkingLevel?: string | undefined;
+}
+
+interface SessionModelBoundary {
+  readonly root: string;
+  identity: { readonly dev: number; readonly ino: number } | undefined;
+  readonly selectionKey: string;
+  readonly index: number;
+}
+
+interface TrackedSessionModel {
+  readonly model: string;
+  // Read when the prompt starts: ACP may skip or reject a requested thinking level.
+  readonly thinkingLevel: Effect.Effect<string | undefined>;
+  boundary: SessionModelBoundary | undefined;
+}
+
+export interface AntigravitySessionModelTracker {
+  readonly recordSelection: (
+    sessionId: string,
+    selection: {
+      readonly model: string;
+      readonly thinkingLevel: Effect.Effect<string | undefined>;
+    },
+  ) => void;
+  readonly get: (sessionId: string) => TrackedSessionModel | undefined;
+}
+
+const MAX_TRACKED_MODEL_SESSIONS = 256;
+
+export function createAntigravitySessionModelTracker(): AntigravitySessionModelTracker {
+  const sessions = new Map<string, TrackedSessionModel>();
+  return {
+    recordSelection: (sessionId, selection) => {
+      const model = selection.model.trim();
+      if (model.length === 0) return;
+      const existing = sessions.get(sessionId);
+      sessions.delete(sessionId);
+      sessions.set(sessionId, {
+        model,
+        thinkingLevel: selection.thinkingLevel,
+        boundary: existing?.boundary,
+      });
+      if (sessions.size > MAX_TRACKED_MODEL_SESSIONS) {
+        const oldest = sessions.keys().next().value;
+        if (oldest !== undefined) sessions.delete(oldest);
+      }
+    },
+    get: (sessionId) => sessions.get(sessionId),
+  };
+}
+
+function executedModelMatchesSelection(
+  executedModel: string,
+  selection: AntigravitySessionModelSelection,
+): boolean {
+  const normalizedExecuted = executedModel.trim().toLowerCase();
+  const normalizedModel = selection.model.trim().toLowerCase();
+  if (normalizedExecuted.length === 0 || normalizedModel.length === 0) return false;
+  if (normalizedExecuted === normalizedModel) return true;
+  const thinking = selection.thinkingLevel?.trim().toLowerCase();
+  return thinking !== undefined && thinking.length > 0
+    ? normalizedExecuted === `${normalizedModel}-${thinking}`
+    : false;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -135,9 +207,10 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
-// The final step is the current prompt's own; whether the model answered spans the whole turn.
+// The final step is the current prompt's own; whether the model answered spans the whole turn,
+// and unchanged-model 404 classification also considers earlier turns on the same model.
 const lastStepAfter =
-  (index: number, turnStartIndex: number, steered: boolean) =>
+  (index: number, turnStartIndex: number, modelBoundaryIndex: number, steered: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
     const columns = new Set(
       database
@@ -185,11 +258,18 @@ const lastStepAfter =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const modelConfirmedInSession =
+      reachedModel ||
+      (modelBoundaryIndex < turnStartIndex &&
+        database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+          .get(modelBoundaryIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined);
     return {
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      modelConfirmedInSession,
       plannerFinal,
     };
   };
@@ -348,8 +428,10 @@ function turnFailure(
   }
   const [, httpStatus, message, status] = apiError;
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
-  // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-  const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  // A 404 before this model has answered in the session is an unknown or unentitled model;
+  // after, a transient edge error.
+  const transientNotFound =
+    httpStatus === "404" && (step?.reachedModel === true || step?.modelConfirmedInSession === true);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
@@ -374,10 +456,21 @@ interface PromptBaseline {
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
+  readonly modelBoundaryIndex: number;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+
+function sameSessionLogIdentity(
+  previous: { readonly dev: number; readonly ino: number } | undefined,
+  current: { readonly dev: number; readonly ino: number } | undefined,
+): boolean {
+  return (
+    previous === undefined ||
+    (current !== undefined && previous.dev === current.dev && previous.ino === current.ino)
+  );
+}
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -389,6 +482,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  watchOptions?: { readonly modelTracker?: AntigravitySessionModelTracker },
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -430,17 +524,71 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
-  const turnStartIndex =
+  const matchedTurnBaseline =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
     turnBaseline.sessionId === sessionId &&
     turnBaseline.startIndex <= startIndex &&
-    (turnBaseline.identity === undefined ||
-      (before.identity !== undefined &&
-        turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino))
-      ? turnBaseline.startIndex
-      : startIndex;
+    sameSessionLogIdentity(turnBaseline.identity, before.identity)
+      ? turnBaseline
+      : undefined;
+  const turnStartIndex = matchedTurnBaseline?.startIndex ?? startIndex;
+  let modelBoundaryIndex = matchedTurnBaseline?.modelBoundaryIndex ?? turnStartIndex;
+  if (matchedTurnBaseline === undefined) {
+    const tracked = watchOptions?.modelTracker?.get(sessionId);
+    if (tracked !== undefined) {
+      const thinkingLevel = (yield* tracked.thinkingLevel)?.trim() || undefined;
+      const selection = { model: tracked.model, thinkingLevel };
+      const selectionKey =
+        thinkingLevel === undefined ? tracked.model : `${tracked.model}\0${thinkingLevel}`;
+      const boundary = tracked.boundary;
+      if (
+        boundary !== undefined &&
+        boundary.root === before.root &&
+        boundary.index <= startIndex &&
+        sameSessionLogIdentity(boundary.identity, before.identity)
+      ) {
+        if (boundary.selectionKey === selectionKey) {
+          if (boundary.identity === undefined && before.identity !== undefined) {
+            boundary.identity = before.identity;
+          }
+          modelBoundaryIndex = boundary.index;
+        } else {
+          modelBoundaryIndex = startIndex;
+          tracked.boundary = {
+            root: before.root,
+            identity: before.identity,
+            selectionKey,
+            index: startIndex,
+          };
+        }
+      } else if (startIndex < 0) {
+        modelBoundaryIndex = -1;
+        tracked.boundary = {
+          root: before.root,
+          identity: before.identity,
+          selectionKey,
+          index: -1,
+        };
+      } else {
+        const priorModel = yield* readAntigravityExecutedModel({
+          profileDirectory,
+          sessionId,
+          acrossTurns: true,
+        });
+        modelBoundaryIndex =
+          priorModel !== undefined && executedModelMatchesSelection(priorModel, selection)
+            ? -1
+            : startIndex;
+        tracked.boundary = {
+          root: before.root,
+          identity: before.identity,
+          selectionKey,
+          index: modelBoundaryIndex,
+        };
+      }
+    }
+  }
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
@@ -450,14 +598,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       try: () => antigravityManagedPath(before.root, segments, "file"),
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
-    const sameFile =
-      after !== undefined &&
-      (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+    const sameFile = after !== undefined && sameSessionLogIdentity(before.identity, after.info);
     const step = sameFile
       ? yield* readSteps(
           after.path,
-          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+          lastStepAfter(startIndex, turnStartIndex, modelBoundaryIndex, turnStart !== undefined),
         ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),
@@ -478,6 +623,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     sessionId,
     identity: before.identity,
     startIndex,
+    modelBoundaryIndex,
   });
   return check;
 });
