@@ -1,8 +1,10 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import {
   injectMcpAppDocumentBootstrap,
+  MCP_APP_DEFAULT_HEIGHT,
   MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_DOCUMENT_TIMEOUT_MS,
 } from "@t3tools/shared/mcpApp";
@@ -26,6 +28,23 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
 </script>`,
   DOCUMENT_PROOF,
 );
+
+// Reports its height once the host answers, reports no content when told to collapse, and
+// asks to close when told to.
+const collapsingApp = (initialHeight: number | null) =>
+  injectMcpAppDocumentBootstrap(
+    `<script>
+addEventListener("message", (event) => {
+  const message = event.data;
+  if (message?.id === "init") ${initialHeight === null ? "" : sizeChanged(initialHeight)}
+  else if (message === "collapse") ${sizeChanged(0)}
+  else if (message === "close") parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/request-teardown" }, "*");
+  else if (message?.method === "ui/resource-teardown") parent.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+    DOCUMENT_PROOF,
+  );
 
 // What an app asks its host for: a resource, a tool call and a model-context update.
 const HOST_REQUESTS = `
@@ -157,6 +176,40 @@ describe("McpAppFrame", () => {
 
     await screen.rerender(renderFrame(false));
     await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+  });
+
+  it("hides an app that reports no content and gives it room again when reopened", async () => {
+    setup(collapsingApp(321));
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          prefersBorder: true,
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = () => screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const row = () => frame().parentElement!.parentElement!;
+    // The app resizes only after the host's answer reached it, so it is ready for messages.
+    await expect.element(row()).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    frame().contentWindow!.postMessage("collapse", "*");
+    await expect.element(row()).toHaveStyle({ height: "0px", borderTopWidth: "0px" });
+
+    // The reopened app never reports a height, so the row keeps whatever the host gives it.
+    setup(collapsingApp(null));
+    frame().contentWindow!.postMessage("close", "*");
+    await userEvent.click(screen.getByRole("button", { name: "Show app" }));
+    await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
+    expect(row().style.height).toBe(`${MCP_APP_DEFAULT_HEIGHT}px`);
   });
 
   it("answers an app whose document carries the bootstrap", async () => {

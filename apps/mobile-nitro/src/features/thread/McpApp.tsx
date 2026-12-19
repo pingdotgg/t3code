@@ -14,6 +14,7 @@ import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-de
 import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
 import {
   clampMcpAppHeight,
+  MCP_APP_MIN_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
@@ -504,19 +505,25 @@ export function McpAppFrame(props: {
   };
 
   // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
-  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
+  const framedHeight = app.prefersBorder === true ? height + 2 : height;
+  // Status views need room for their text and buttons even after an app collapsed to 0.
+  const statusHeight = Math.max(framedHeight, MCP_APP_MIN_HEIGHT);
+  const rowHeight =
+    navigatedAway || crashed || unsupported || asset._tag === "Failure"
+      ? statusHeight
+      : height === 0
+        ? 0
+        : framedHeight;
+  const framed = app.prefersBorder === true && !fullscreen && !unsupported && rowHeight > 0;
+  const row = { marginLeft: 16, marginRight: 16 };
+  const statusFrame = { ...row, height: statusHeight, marginBottom: ROW_BOTTOM_MARGIN };
   const frame = fullscreen
     ? { flex: 1 }
-    : {
-        height: app.prefersBorder === true ? height + 2 : height,
-        marginBottom: ROW_BOTTOM_MARGIN,
-        marginLeft: 16,
-        marginRight: 16,
-      };
+    : { ...row, height: rowHeight, marginBottom: rowHeight === 0 ? 0 : ROW_BOTTOM_MARGIN };
 
   if (presentedFullscreen) {
     return (
-      <View layout={frame}>
+      <View layout={statusFrame}>
         <CenteredNote
           bordered
           text={m(msg`The ${{ server: app.server }} app is open full screen`)}
@@ -529,7 +536,7 @@ export function McpAppFrame(props: {
     return (
       <View
         layout={{
-          ...frame,
+          ...statusFrame,
           alignItems: "center",
           justifyContent: "center",
           gap: 8,
