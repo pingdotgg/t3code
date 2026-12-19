@@ -624,6 +624,17 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
+    ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
+  ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
+    const start = line.length - path.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: line.length },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
