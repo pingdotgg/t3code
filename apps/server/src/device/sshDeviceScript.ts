@@ -95,6 +95,7 @@ const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeF
 const startFailure = (reason, dir, status = null) => { throw Error(startFailureMarker + JSON.stringify({ reason, path: dir, status })); };
 // agent-device checks every ancestor and requires private state directories; mkdir mode leaves existing directories unchanged.
 // Only strip group/other write on ~/.t3 (shared with non-device T3 data); never touch above ~/.t3 or unowned directories.
+// A symlinked directory is accepted only when its target already passes, so no mode is ever changed through a link.
 const ensureStateDir = () => {
   if (process.platform === 'win32') {
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -103,25 +104,33 @@ const ensureStateDir = () => {
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
   const dirFlags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
   const openDir = (dir) => {
-    try { return fs.openSync(dir, dirFlags); }
+    try { return { fd: fs.openSync(dir, dirFlags), linked: false }; }
     catch (error) {
       if (error.code === 'ENOENT') return null;
       if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
-        let isLink = error.code === 'ELOOP';
-        if (!isLink) { try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {} }
-        startFailure(isLink ? 'symlink' : 'not_directory', dir);
+        let isLink = false;
+        try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {}
+        if (!isLink) startFailure('not_directory', dir);
+        try { return { fd: fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY), linked: true }; }
+        catch { startFailure('symlink', dir); }
       }
       startFailure('permissions', dir);
     }
   };
   const ensureDir = (dir, policy) => {
-    let fd = openDir(dir);
-    if (fd === null) {
+    let opened = openDir(dir);
+    if (opened === null) {
       try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
       catch { startFailure('permissions', dir); }
-      fd = openDir(dir);
-      if (fd === null) startFailure('permissions', dir);
+      opened = openDir(dir);
+      if (opened === null) startFailure('permissions', dir);
     }
+    const { fd, linked } = opened;
+    const chmod = (nextMode) => {
+      if (linked) startFailure('symlink', dir);
+      try { fs.fchmodSync(fd, nextMode); }
+      catch { startFailure('permissions', dir); }
+    };
     try {
       const info = fs.fstatSync(fd);
       if (!info.isDirectory()) startFailure('not_directory', dir);
@@ -129,8 +138,7 @@ const ensureStateDir = () => {
       if (policy === 'strip-write') {
         if ((info.mode & 0o022) !== 0) {
           if (!owned) startFailure('shared_writable', dir);
-          try { fs.fchmodSync(fd, (info.mode & 0o7777) & ~0o022); }
-          catch { startFailure('permissions', dir); }
+          chmod((info.mode & 0o7777) & ~0o022);
         } else if (!owned && info.uid !== 0) {
           startFailure('foreign_owner', dir);
         }
@@ -141,10 +149,7 @@ const ensureStateDir = () => {
         if ((info.mode & 0o022) !== 0) startFailure('shared_writable', dir);
         return;
       }
-      if ((info.mode & 0o777) !== 0o700) {
-        try { fs.fchmodSync(fd, 0o700); }
-        catch { startFailure('permissions', dir); }
-      }
+      if ((info.mode & 0o777) !== 0o700) chmod(0o700);
     } finally {
       fs.closeSync(fd);
     }
@@ -284,7 +289,8 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  if (mode === 'agent-start') ensureStateDir();
+  // agent-device refuses unsafe state directories on stop too, so repair before any command reaches it.
+  if (mode === 'agent-start' || (mode === 'start' && fs.existsSync(path.join(state, 'daemon.json')))) ensureStateDir();
   else fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');

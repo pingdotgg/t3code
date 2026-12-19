@@ -255,7 +255,7 @@ it.effect(
       if ((yield* HostProcess.Platform) === "win32") return;
       yield* Effect.promise(async () => {
         const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-agent-"));
-        const run = (mode: "agent-start" | "stop") =>
+        const run = (mode: "start" | "agent-start" | "stop") =>
           NodeChildProcess.spawnSync(process.execPath, [], {
             input: remoteDeviceScript("owner", mode),
             env: {
@@ -308,7 +308,8 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
             NodePath.join(agentInstall, ".install-complete"),
             AGENT_DEVICE_VERSION,
           );
-          // Stands in for agent-device@0.22.0: refuses any group/other-writable ancestor or non-0700 state dir.
+          // Stands in for agent-device@0.22.0: on start and stop, refuses any group/other-writable ancestor
+          // (following links) or a non-0700 state dir.
           await NodeFSP.writeFile(
             agentEntry,
             `import * as cp from "node:child_process";
@@ -316,8 +317,24 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 const args = process.argv.slice(2);
+const admit = (stateDir) => {
+  let ancestor = path.dirname(stateDir);
+  while (ancestor !== path.dirname(ancestor)) {
+    const mode = fs.statSync(ancestor).mode;
+    if ((mode & 0o1000) === 0 && (mode & 0o022) !== 0) {
+      console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": " + ancestor + " is writable by group or others, so another account can steer the path. Bearer secret123" } }));
+      process.exit(1);
+    }
+    ancestor = path.dirname(ancestor);
+  }
+  if ((fs.statSync(stateDir).mode & 0o777) !== 0o700) {
+    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": not private" } }));
+    process.exit(1);
+  }
+};
 if (args[0] === "daemon" && args[1] === "stop") {
   const dir = args[args.indexOf("--state-dir") + 1];
+  admit(dir);
   try { process.kill(JSON.parse(fs.readFileSync(path.join(dir, "daemon.json"), "utf8")).pid, "SIGTERM"); } catch {}
   process.exit(0);
 }
@@ -331,19 +348,7 @@ if (args[0] === "--serve-daemon") {
   });
 } else {
   const stateDir = process.env.AGENT_DEVICE_STATE_DIR;
-  let ancestor = path.dirname(stateDir);
-  while (ancestor !== path.dirname(ancestor)) {
-    const mode = fs.lstatSync(ancestor).mode;
-    if ((mode & 0o1000) === 0 && (mode & 0o022) !== 0) {
-      console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": " + ancestor + " is writable by group or others, so another account can steer the path. Bearer secret123" } }));
-      process.exit(1);
-    }
-    ancestor = path.dirname(ancestor);
-  }
-  if ((fs.lstatSync(stateDir).mode & 0o777) !== 0o700) {
-    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": not private" } }));
-    process.exit(1);
-  }
+  admit(stateDir);
   const child = cp.spawn(process.execPath, [process.argv[1], "--serve-daemon", stateDir], { detached: true, stdio: ["ignore", "ignore", "ignore", "pipe"] });
   child.stdio[3].once("data", () => {
     child.stdio[3].destroy();
@@ -389,17 +394,34 @@ if (args[0] === "--serve-daemon") {
             await NodeFSP.readFile(NodePath.join(state, "daemon.json"), "utf8"),
           ).pid;
 
-          run("stop");
+          // A hub-only start after a crash stops the leftover daemon, repairing ~/.t3 first so agent-device admits the stop.
+          await NodeFSP.chmod(t3Dir, 0o775);
+          const restarted = run("start");
+          expect(restarted.status).toBe(0);
+          expect(restarted.stderr).toBe("");
+          expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(0o755);
+          await expect(NodeFSP.access(NodePath.join(state, "daemon.json"))).rejects.toThrow();
           daemonPid = undefined;
 
-          // A symlinked ~/.t3 is refused before creating device state under the link target.
-          await NodeFSP.rm(t3Dir, { recursive: true, force: true });
-          await NodeFSP.symlink(home, t3Dir);
-          const symlinkedRoot = run("agent-start");
-          expect(symlinkedRoot.status).toBe(1);
-          expect(sshStartFailureMessage(symlinkedRoot.stderr)).toBe(
+          // A symlinked ~/.t3 is never chmodded through the link: unsafe targets are refused, safe ones used.
+          const linkedT3 = NodePath.join(home, "dotfiles-t3");
+          await NodeFSP.rename(t3Dir, linkedT3);
+          await NodeFSP.symlink(linkedT3, t3Dir);
+          await NodeFSP.chmod(linkedT3, 0o775);
+          const unsafeLink = run("agent-start");
+          expect(unsafeLink.status).toBe(1);
+          expect(sshStartFailureMessage(unsafeLink.stderr)).toBe(
             `Cannot prepare the device state directory: ${t3Dir} is a symbolic link.`,
           );
+          expect((await NodeFSP.stat(linkedT3)).mode & 0o777).toBe(0o775);
+
+          await NodeFSP.chmod(linkedT3, 0o700);
+          const safeLink = run("agent-start");
+          expect(safeLink.stderr).toBe("");
+          expect(JSON.parse(safeLink.stdout).daemonPort).toBeGreaterThan(0);
+          daemonPid = JSON.parse(
+            await NodeFSP.readFile(NodePath.join(state, "daemon.json"), "utf8"),
+          ).pid;
         } finally {
           if (daemonPid !== undefined) {
             try {
