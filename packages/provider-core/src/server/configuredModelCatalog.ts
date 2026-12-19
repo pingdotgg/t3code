@@ -171,12 +171,12 @@ export const withModelCatalog = Effect.fn("withModelCatalog")(function* (
   yield* Effect.forever(
     Effect.gen(function* () {
       yield* Effect.sleep(REFRESH_MS);
-      if (
-        yield* host.shouldRunBackgroundWork({
-          type: "provider-status",
-          instanceId: (yield* source.getSnapshot).instanceId,
-        })
-      ) {
+      const instanceId = (yield* source.getSnapshot).instanceId;
+      const [genericDemand, instanceDemand] = yield* Effect.all([
+        host.shouldRunBackgroundWork({ type: "provider-status" }),
+        host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+      ]);
+      if (genericDemand || instanceDemand) {
         yield* source.getSnapshot.pipe(Effect.flatMap((base) => update(base)));
       }
     }),

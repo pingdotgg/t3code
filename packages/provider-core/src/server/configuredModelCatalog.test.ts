@@ -16,28 +16,30 @@ import type { ModelCatalogSettings, ServerProviderModel } from "@t3tools/contrac
 import * as Effect from "effect/Effect";
 import { makeModelCatalogResolver, withModelCatalog } from "./configuredModelCatalog.ts";
 
-const testHost = Layer.succeed(
-  ProviderHost.ProviderHost,
-  ProviderHost.ProviderHost.of({
-    compatibility: () => Effect.undefined,
-    paths: {
-      cwd: "/test",
-      baseDir: "/test",
-      stateDir: "/test/state",
-      providerStatusCacheDir: "/test/cache",
-      attachmentsDir: "/test/attachments",
-    },
-    settings: {
-      get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-      withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
-      changes: Stream.empty,
-      subscribe: Effect.succeed(Stream.empty),
-    },
-    shouldRunBackgroundWork: () => Effect.succeed(true),
-    resolveAttachmentPath: () => null,
-    credentials: () => Effect.die("unused"),
-  }),
-);
+const testHost = (activeScope: string | null | undefined) =>
+  Layer.succeed(
+    ProviderHost.ProviderHost,
+    ProviderHost.ProviderHost.of({
+      compatibility: () => Effect.undefined,
+      paths: {
+        cwd: "/test",
+        baseDir: "/test",
+        stateDir: "/test/state",
+        providerStatusCacheDir: "/test/cache",
+        attachmentsDir: "/test/attachments",
+      },
+      settings: {
+        get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+        changes: Stream.empty,
+        subscribe: Effect.succeed(Stream.empty),
+      },
+      shouldRunBackgroundWork: (scope) =>
+        Effect.succeed(scope.type === "provider-status" && scope.instanceId === activeScope),
+      resolveAttachmentPath: () => null,
+      credentials: () => Effect.die("unused"),
+    }),
+  );
 
 const settings: ModelCatalogSettings = {
   modelCatalogUrl: "http://localhost:12345/v1/models",
@@ -188,41 +190,53 @@ describe("configured model catalog", () => {
   );
 });
 
-it.effect("publishes new catalog labels to connected clients without restarting the provider", () =>
-  Effect.gen(function* () {
-    let version = "release-a";
-    const provider: ServerProvider = {
-      instanceId: ProviderInstanceId.make("local-test"),
-      driver: ProviderDriverKind.make("acpRegistry"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00Z",
-      models,
-      slashCommands: [],
-      skills: [],
-    };
-    const source: ManagedServerProvider = {
-      getSnapshot: Effect.succeed(provider),
-      refresh: Effect.succeed(provider),
-      streamChanges: Stream.never,
-      resolveMaintenance: () => Effect.die("unused"),
-      applyUsageLimits: () => Effect.void,
-    };
-    const wrapped = yield* withModelCatalog(source, settings, {}, async () =>
-      response([{ id: version, aliases: ["stable"] }]),
-    );
-    expect((yield* wrapped.getSnapshot).models[0]!.name).toBe("release-a");
-    const next = yield* wrapped.streamChanges.pipe(Stream.runHead, Effect.forkScoped);
-    yield* Effect.yieldNow;
-    version = "release-b";
-    yield* TestClock.adjust("30 seconds");
-    const updated = yield* Fiber.join(next);
-    expect(Option.getOrThrow(updated).models[0]!.name).toBe("release-b");
-    expect(Option.getOrThrow(updated).models.map((model) => model.slug)).toEqual([
-      "harness/stable",
-    ]);
-  }).pipe(Effect.provide(testHost), Effect.scoped),
+it.effect(
+  "refreshes connected clients for global or instance demand and stays idle without demand",
+  () =>
+    Effect.gen(function* () {
+      for (const activeScope of [undefined, "local-test", null]) {
+        yield* Effect.gen(function* () {
+          let requests = 0;
+          let version = "release-a";
+          const provider: ServerProvider = {
+            instanceId: ProviderInstanceId.make("local-test"),
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models,
+            slashCommands: [],
+            skills: [],
+          };
+          const source: ManagedServerProvider = {
+            getSnapshot: Effect.succeed(provider),
+            refresh: Effect.succeed(provider),
+            streamChanges: Stream.never,
+            resolveMaintenance: () => Effect.die("unused"),
+            applyUsageLimits: () => Effect.void,
+          };
+          const wrapped = yield* withModelCatalog(source, settings, {}, async () => {
+            requests++;
+            return response([{ id: version, aliases: ["stable"] }]);
+          });
+          expect((yield* wrapped.getSnapshot).models[0]!.name).toBe("release-a");
+          const next = yield* wrapped.streamChanges.pipe(Stream.runHead, Effect.forkScoped);
+          yield* Effect.yieldNow;
+          version = "release-b";
+          yield* TestClock.adjust("30 seconds");
+          if (activeScope === null) {
+            expect(requests).toBe(1);
+            return;
+          }
+          const updated = yield* Fiber.join(next);
+          expect(Option.getOrThrow(updated).models[0]!.name).toBe("release-b");
+          expect(Option.getOrThrow(updated).models.map((model) => model.slug)).toEqual([
+            "harness/stable",
+          ]);
+        }).pipe(Effect.provide(testHost(activeScope)), Effect.scoped);
+      }
+    }),
 );
