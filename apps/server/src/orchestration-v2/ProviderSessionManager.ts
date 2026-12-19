@@ -362,6 +362,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly lastAttachedThreadId: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -1145,6 +1146,7 @@ export const layerWithOptions = (
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
+        readonly detachedThreadId?: ThreadId;
       }) {
         const now = yield* DateTime.now;
         const {
@@ -1167,9 +1169,13 @@ export const layerWithOptions = (
         const isLatestOpen = Effect.sync(
           () => latestOpenGeneration.get(key) === input.entry.openGeneration,
         );
+        const threadIds =
+          input.entry.attachedThreadIds.size > 0
+            ? input.entry.attachedThreadIds
+            : [input.detachedThreadId ?? input.entry.lastAttachedThreadId];
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
-          threadIds: input.entry.attachedThreadIds,
+          threadIds,
           type: "provider-session.updated",
           payload,
           onlyIf: isLatestOpen,
@@ -2165,6 +2171,7 @@ export const layerWithOptions = (
             updated.set(sessionKey(input.providerSessionId), {
               ...entry,
               attachedThreadIds: new Set([...entry.attachedThreadIds, input.threadId]),
+              lastAttachedThreadId: input.threadId,
             });
             return [entry.runtime, updated] as const;
           }),
@@ -2193,6 +2200,7 @@ export const layerWithOptions = (
           updated.set(key, {
             ...entry,
             attachedThreadIds,
+            lastAttachedThreadId: input.threadId,
             loadedProviderThreadKeyByThread,
           });
           return updated;
@@ -2716,12 +2724,13 @@ export const layerWithOptions = (
                         (other) => other.threadId === input.threadId,
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
-                    if (detach) attachedThreadIds.delete(input.threadId);
+                    const removedAttachment = detach && attachedThreadIds.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
+                        ...(removedAttachment ? { lastAttachedThreadId: input.threadId } : {}),
                       }),
                     ] as const;
                   }),
@@ -3840,6 +3849,7 @@ export const layerWithOptions = (
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
+                lastAttachedThreadId: input.threadId,
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
@@ -4170,6 +4180,7 @@ export const layerWithOptions = (
               const updatedEntry = {
                 ...entry,
                 attachedThreadIds,
+                lastAttachedThreadId: input.threadId,
                 loadedProviderThreadKeyByThread,
                 mcpCredentialIdByThread,
                 idleThreadUnloads,
