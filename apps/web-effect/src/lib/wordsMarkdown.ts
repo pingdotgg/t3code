@@ -867,7 +867,7 @@ interface CodeFrameInput {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX = /^(?:\.{1,2}\/)*[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
 
 /** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
 export function extractFenceTitle(meta: string | null | undefined): string | null {

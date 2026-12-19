@@ -143,6 +143,9 @@ it.each([
   ["title=' ' file=src/main.ts", "src/main.ts"],
   ['title="" app.ts', "app.ts"],
   ['title="My file"', "My file"],
+  ["./src/index.ts", "./src/index.ts"],
+  ["../../package.json", "../../package.json"],
+  ["... metadata", null],
 ])("a fence's info %j titles its code block %j, as apps/web (#56009)", (meta, title) => {
   assert.strictEqual(extractFenceTitle(meta), title);
 });
