@@ -94,7 +94,7 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, supportsWindowGlass } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -484,6 +484,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
+  const glassDesktop = isElectron && supportsWindowGlass(navigator.platform);
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
@@ -497,6 +498,14 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(themeHalves !== null ? [gt`Theme mix`] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? [gt`Contrast`]
+      : []),
+    ...(glassDesktop &&
+    (settings.windowTint !== DEFAULT_UNIFIED_SETTINGS.windowTint ||
+      settings.sidebarTint !== DEFAULT_UNIFIED_SETTINGS.sidebarTint ||
+      settings.sidePanelTint !== DEFAULT_UNIFIED_SETTINGS.sidePanelTint ||
+      settings.windowMaterial !== DEFAULT_UNIFIED_SETTINGS.windowMaterial ||
+      settings.glassBlur !== DEFAULT_UNIFIED_SETTINGS.glassBlur)
+      ? [gt`Window glass`]
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? [gt`Glass opacity`] : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
@@ -744,6 +753,15 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
+      ...(glassDesktop
+        ? {
+            windowMaterial: DEFAULT_UNIFIED_SETTINGS.windowMaterial,
+            windowTint: DEFAULT_UNIFIED_SETTINGS.windowTint,
+            sidebarTint: DEFAULT_UNIFIED_SETTINGS.sidebarTint,
+            sidePanelTint: DEFAULT_UNIFIED_SETTINGS.sidePanelTint,
+            glassBlur: DEFAULT_UNIFIED_SETTINGS.glassBlur,
+          }
+        : {}),
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,

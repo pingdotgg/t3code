@@ -104,6 +104,11 @@ const HyprctlVersionJson = fromLenientJson(
 );
 const decodeHyprctlVersionJson = Schema.decodeSync(HyprctlVersionJson);
 
+// Transparent Electron windows lose their native title-bar buttons. Limit glass to
+// the tiling compositor we have verified, including when launched outside Omarchy.
+export const supportsLinuxWindowGlass = (env: NodeJS.ProcessEnv, ozonePlatform: string) =>
+  ozonePlatform === "wayland" && isHyprlandSession(env);
+
 // Hyprland 0.48.0 rejects advertised set_primaries (hyprwm/Hyprland#9444); 0.51.0 accepts it (hyprwm/Hyprland#11499).
 // Check commits because dev and Nix builds can retain release versions and tags.
 const AFFECTED_HYPRLAND_RELEASE_COMMITS: ReadonlyMap<string, string> = new Map([

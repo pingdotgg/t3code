@@ -1,6 +1,11 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
-import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import {
+  isMacPlatform,
+  isWindowsPlatform,
+  normalizeSearchText,
+  supportsWindowGlass,
+} from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -61,6 +66,7 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
+  readonly windowGlassOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
@@ -391,6 +397,46 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Contrast"),
     to: "/settings/appearance",
     searchTerms: [msg("colors borders interface")],
+  },
+  {
+    id: "setting-window-material",
+    title: msg("Window material"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    windowGlassOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-window-tint",
+    title: msg("Window tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    windowGlassOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-sidebar-tint",
+    title: msg("Sidebar tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    windowGlassOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-side-panel-tint",
+    title: msg("Side panel tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    windowGlassOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-glass-blur",
+    title: msg("Panel blur"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    windowGlassOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
   },
   {
     // Prefixed because the slider control already owns the `glass-opacity` id.
@@ -1921,6 +1967,7 @@ export function settingsForThisPlatform(
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
+      (!item.windowGlassOnly || supportsWindowGlass(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );
 }

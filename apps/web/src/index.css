@@ -1927,6 +1927,136 @@ body {
   overscroll-behavior: auto;
 }
 
+/* Paint sibling columns separately so their tints never stack. */
+@media (prefers-reduced-transparency: no-preference) {
+  html.window-glass,
+  html.window-glass body {
+    /* The browser theme sync writes inline background colors on both elements. */
+    background-color: transparent !important;
+  }
+
+  html.window-glass :is([data-slot="sidebar-inset"], [data-thread-popout]) {
+    background-color: color-mix(in srgb, var(--background) var(--window-tint, 70%), transparent);
+  }
+
+  html.window-glass
+    :is(
+      [data-slot="sidebar-inset"] > .bg-background,
+      [data-chat-workspace],
+      [data-workspace-area="conversation"]
+    ) {
+    background-color: transparent;
+  }
+
+  html.window-glass [data-thread-terminal-drawer] {
+    --terminal-background: transparent;
+    background-color: transparent;
+  }
+
+  html.window-glass
+    :is([data-slot="sidebar-inset"], [data-thread-popout]):has(> [data-chat-workspace]) {
+    background-color: transparent;
+  }
+
+  html.window-glass
+    :is([data-slot="sidebar-inset"], [data-thread-popout])
+    > [data-chat-workspace]
+    > [data-chat-column] {
+    background-color: color-mix(in srgb, var(--background) var(--window-tint, 70%), transparent);
+  }
+
+  html.window-glass [data-chat-workspace] > [data-preview-panel-mode="inline"] {
+    background-color: color-mix(
+      in srgb,
+      var(--background) var(--side-panel-tint, var(--window-tint, 70%)),
+      transparent
+    );
+  }
+
+  /* Clear panel shells, leaving controls, overlays and embedded pages alone. */
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    [data-right-panel-surface-content]
+    :is(.flex.flex-col.bg-background:is(.flex-1, .h-full), [data-surface-subheader].bg-background) {
+    background-color: transparent;
+  }
+
+  /* The explorer keeps its own background even when it fills the Files tab. */
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    [data-right-panel-surface-content]
+    aside:has([data-file-browser-panel]) {
+    background-color: transparent;
+  }
+
+  html.window-glass
+    [data-chat-workspace]
+    > [data-preview-panel-mode="inline"]
+    .file-preview-virtualizer {
+    --code-background: transparent;
+  }
+
+  /* The popup already filters the workspace. A second blur and scrim behind
+     it make even the lowest glass opacity look solid. */
+  html.window-glass [data-app-modal-backdrop] {
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  html.window-glass [data-app-modal] {
+    background-color: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+    -webkit-backdrop-filter: var(
+      --glass-backdrop-filter,
+      blur(var(--glass-blur)) saturate(var(--glass-saturation))
+    );
+    backdrop-filter: var(
+      --glass-backdrop-filter,
+      blur(var(--glass-blur)) saturate(var(--glass-saturation))
+    );
+  }
+
+  /* Paint under the translucent resize border without tinting the sidebar twice. */
+  html.window-glass [data-slot="sidebar-container"] > [data-slot="sidebar-inner"] {
+    background-color: transparent;
+  }
+
+  html.window-glass :is([data-slot="sidebar-container"], [data-workspace-area="settings-nav"]) {
+    background-color: color-mix(in srgb, var(--sidebar) var(--sidebar-tint, 78%), transparent);
+  }
+
+  /* Keep the small footer controls legible over bright or busy wallpaper. Fade
+     in only the tint missing from a low-opacity sidebar. */
+  html.window-glass [data-slot="sidebar-footer"] {
+    --sidebar-icon-color: var(--contrast-sidebar-foreground);
+    background-image: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--sidebar) max(0%, 80% - var(--sidebar-tint, 78%)), transparent) 35%
+    );
+  }
+
+  html.window-glass [data-slot="sidebar-footer"] [data-slot="sidebar-menu-button"] > svg {
+    stroke-width: 2;
+  }
+
+  html.window-glass [data-chat-header] {
+    background-color: color-mix(
+      in srgb,
+      var(--toolbar-background, var(--background)) var(--window-tint, 70%),
+      transparent
+    );
+  }
+}
+
+/* Keep the modal in place and focused while the preview button is held. */
+html.window-glass
+  body:has([data-glass-preview]:active)
+  :is([data-app-modal], [data-app-modal-backdrop]) {
+  opacity: 0;
+  transition: none;
+}
+
 .electron-windows {
   --desktop-window-right-resize-inset: 6px;
 }
