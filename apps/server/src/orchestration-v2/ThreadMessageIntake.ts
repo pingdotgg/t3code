@@ -1,3 +1,4 @@
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
@@ -640,6 +641,15 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
     );
 });
 
+class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
+  "AttachmentSendConflictError",
+  {},
+) {
+  override get message(): string {
+    return "This clientRequestId was already used for another send. Use a new key for a new message.";
+  }
+}
+
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
@@ -657,7 +667,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   return result;
 });
 
-export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
+const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -670,6 +680,30 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
         : Effect.void,
     ),
   );
+});
+
+export const makeAttachmentSender = Effect.gen(function* () {
+  const sends = yield* KeyedLock.make<CommandId>();
+  return Effect.fn("ThreadMessageIntake.sendAttachments")(function* ({
+    retryable,
+    ...input
+  }: ThreadManagement.ThreadManagementSendInput & { readonly retryable: boolean }) {
+    if (!retryable) return yield* sendToThread(input);
+    // Claims happen before dispatch takes the thread lock. Only the first call needs the pending files.
+    return yield* sends.withLock(
+      input.commandId,
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        if (!(yield* threads.hasReceipt(input.commandId))) return yield* sendToThread(input);
+        const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
+          runForMessageId: input.messageId,
+        });
+        const run = runs[0];
+        if (run === undefined) return yield* new AttachmentSendConflictError();
+        return { run };
+      }),
+    );
+  });
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (

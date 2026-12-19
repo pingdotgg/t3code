@@ -81,7 +81,7 @@ const LFS_DOWNLOAD_GUIDANCE =
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 /**
- * Moves a thread to a linked environment with its conversation and git work. One copy stays
+ * Moves a thread to a linked environment with its conversation and files. One copy stays
  * live: this one takes no turns while moving and only reads once moved; a failed move releases
  * it. An agent can only ask, with a card in its thread: the user accepts it and picks the
  * machine. Accepted mid-turn, it waits for the turn to end, and a message before then cancels.
@@ -89,10 +89,13 @@ type HandoffState = OrchestrationV2ThreadHandoff["state"];
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
-    /** Where the thread can go: linked environments with a project of its repository. */
+    /** Where the thread can go: linked environments that can accept the move. */
     readonly options: (
       threadId: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<ThreadHandoffOption>, ThreadHandoffError>;
+    ) => Effect.Effect<
+      { readonly options: ReadonlyArray<ThreadHandoffOption>; readonly scratch: boolean },
+      ThreadHandoffError
+    >;
     /**
      * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
      * until a client answers with `start`; `environmentId` is a suggestion the user may change.
@@ -224,10 +227,10 @@ const decodeUploadInput = Schema.decodeUnknownOption(AttachmentCreateUploadUrlIn
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
-    message: refusesArgument(cause, "subagentBranches")
-      ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-      : refusesArgument(cause, "scratch")
-        ? "Update T3 Code on the other machine before moving a No project thread."
+    message: refusesArgument(cause, "scratch")
+      ? "Update T3 Code on the other machine before moving a No project thread."
+      : refusesArgument(cause, "subagentBranches")
+        ? "Update T3 Code on the other machine before moving a thread with subagent branches."
         : cause.message,
     cause,
   });
@@ -413,7 +416,11 @@ const make = Effect.gen(function* () {
     // The project's own identity reads blank while its cache is cold. Clones match on the
     // key clients group projects by, so a fork with an `upstream` remote still finds its copy.
     const identity =
-      here === undefined ? undefined : yield* repositoryIdentities.resolve(here.workspaceRoot);
+      here === undefined
+        ? undefined
+        : yield* repositoryIdentities
+            .resolve(here.workspaceRoot)
+            .pipe(Effect.orElseSucceed(() => null));
     const key = identity ? repositoryGroupingKeyOf(identity) : undefined;
     if (key === undefined) {
       return {
@@ -704,17 +711,18 @@ const make = Effect.gen(function* () {
         Effect.flatMap((records) =>
           Effect.all([DateTime.now, finalAnswers(threadId, records.messages)]).pipe(
             Effect.map(([now, finals]) => {
-              const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
                 role: "assistant",
                 text,
                 createdAt: DateTime.formatIso(now),
               }));
-              let bytes = messages.reduce(
+              const messages: Array<OrchestratorMcpImportedMessage> = [];
+              let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length === 2_000) break;
+                if (messages.length + chunks.length === 2_000) break;
                 if (
                   message.streaming ||
                   queued.has(message.id) ||
@@ -734,6 +742,12 @@ const make = Effect.gen(function* () {
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
+              }
+              if (chunks.length > 0) {
+                // Both import budgets favor recent messages. Keep the last exchange after the reports.
+                const user = messages.findIndex((message) => message.role === "user");
+                const assistant = messages.findIndex((message) => message.role === "assistant");
+                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
               return messages.reverse();
             }),
@@ -939,7 +953,7 @@ const make = Effect.gen(function* () {
                 ),
               );
       const trackedFolders =
-        handoff.confirmingImport === true
+        projectId === undefined || handoff.confirmingImport === true
           ? []
           : taskFolder !== null
             ? taskFolder.repositories.map(({ worktreePath, name }) => ({
@@ -987,7 +1001,7 @@ const make = Effect.gen(function* () {
       const orSentBundle = <E>(error: E) =>
         handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
       const packed =
-        cwd === undefined
+        projectId === undefined || cwd === undefined
           ? undefined
           : yield* git
               .pack({
@@ -1338,11 +1352,11 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         ));
       // A No project thread takes its own folder to the No project there; no project to match.
-      const scratch = yield* Effect.result(scratchOf(records.thread));
+      const scratchFolder = yield* Effect.result(scratchOf(records.thread));
       const scratchReason =
-        scratch._tag === "Failure"
-          ? scratch.failure.message
-          : scratch.success === null
+        scratchFolder._tag === "Failure"
+          ? scratchFolder.failure.message
+          : scratchFolder.success === null
             ? undefined
             : null;
       // The move would refuse it once accepted, so no destination is offered.
@@ -1351,7 +1365,7 @@ const make = Effect.gen(function* () {
         cwd !== undefined &&
         !(yield* git.canPack(cwd)) &&
         !(yield* restorableWorktree(records.thread));
-      return yield* Effect.forEach(
+      const options = yield* Effect.forEach(
         listed,
         (link) =>
           Effect.gen(function* () {
@@ -1392,6 +1406,8 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
+      // It needs no project there, so a machine still to be linked asks for none.
+      return { options, scratch: scratchReason === null };
     },
   );
 
@@ -1809,10 +1825,12 @@ const make = Effect.gen(function* () {
         yield* ended.pipe(
           Stream.filter(
             (event) =>
-              event.type === "run.updated" &&
-              ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                event.payload.status,
-              ),
+              (event.type === "run.updated" &&
+                ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+                  event.payload.status,
+                )) ||
+              // The sweep above skips archived threads, so their moves resume once unarchived.
+              event.type === "thread.unarchived",
           ),
           Stream.map((event) => event.threadId),
           Stream.merge(

@@ -6,14 +6,13 @@ import {
   type ScopedThreadRef,
   type ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
-import { m } from "~/i18n/messages";
 import { cloneProjectOverSsh } from "~/lib/addProjectToMachine";
-import { useProject, useProjects, useThreadShell } from "~/state/entities";
+import { useProject, useProjects, useThreadWorkspace } from "~/state/entities";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -25,9 +24,10 @@ export function useHandoffProject(
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
+  const m = useMessages();
+  const workspace = useThreadWorkspace(threadRef);
   const source = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
+    workspace ? { environmentId: threadRef.environmentId, projectId: workspace.projectId } : null,
   );
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
