@@ -62,7 +62,7 @@ import {
   UnplugIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
@@ -433,9 +433,10 @@ function RemoteSubagentRow(props: {
 
 /**
  * The thread on a linked environment whose agent delegated this one. It opens
- * there when this client is connected to that environment.
+ * there when this client is connected to that environment. Memoized because the
+ * panel's body is rebuilt on every panel render.
  */
-function DelegatedFromRow(props: {
+const DelegatedFromRow = memo(function DelegatedFromRow(props: {
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
   readonly anyInstanceBadge: boolean;
@@ -533,7 +534,7 @@ function DelegatedFromRow(props: {
       </Tooltip>
     </li>
   );
-}
+});
 
 export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
