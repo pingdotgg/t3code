@@ -668,12 +668,10 @@ function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
   }
 }
 
-/** A check run that has not started: queued, requested, waiting or pending. */
+/** A check run that has not started: pending by its status alone, and not in progress. */
 function isWaitingCheckRun(raw: CheckFields): boolean {
   const status = raw.status?.trim().toUpperCase();
-  return (
-    status !== undefined && status !== "" && status !== "COMPLETED" && status !== "IN_PROGRESS"
-  );
+  return status !== "IN_PROGRESS" && toCheckStatus({ status }) === "pending";
 }
 
 /** GitHub's sentinel for timestamps not reached yet. */

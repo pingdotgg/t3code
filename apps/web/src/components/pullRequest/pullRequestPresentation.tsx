@@ -34,11 +34,8 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  isRunningCheck,
-  isWaitingCheck,
-  type PullRequestReviewOutcome,
-} from "./pullRequestDetail.logic";
+import { isRunningCheck, isWaitingCheck } from "./pullRequestDetail.logic";
+import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
@@ -303,8 +300,11 @@ export function pullRequestCheckStatusLabel(
     : resolve(checkStatusPresentation(check).label);
 }
 
-export function PullRequestCheckStatusIcon(check: Pick<PullRequestCheck, "status" | "waiting">) {
-  const presentation = checkStatusPresentation(check);
+export function PullRequestCheckStatusIcon({
+  status,
+  waiting,
+}: Pick<PullRequestCheck, "status" | "waiting">) {
+  const presentation = checkStatusPresentation({ status, waiting });
   return (
     <presentation.Icon
       aria-hidden
