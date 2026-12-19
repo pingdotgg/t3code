@@ -1061,6 +1061,82 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #47332 Always allow on one subagent's MCP tool card left its siblings asking
+  it.effect.each([
+    { name: "a sibling's open card", decision: "acceptAlways" as const, siblingStartsLater: false },
+    {
+      name: "a sibling started after a session grant",
+      decision: "acceptForSession" as const,
+      siblingStartsLater: true,
+    },
+  ])("an MCP tool approval on one subagent covers $name", ({ decision, siblingStartsLater }) =>
+    Effect.gen(function* () {
+      const replies = new Map<string, unknown>();
+      const { harness } = yield* openCodexHarness({
+        scenario: `shared-mcp-approval-${decision}`,
+        ensureThread: false,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "wiki",
+                mode: "form",
+                message: 'Allow the wiki MCP server to run tool "page_read"?',
+                requestedSchema: { type: "object", properties: {} },
+                _meta: {
+                  codex_approval_kind: "mcp_tool_call",
+                  persist: ["session", "always"],
+                  tool_name: "page_read",
+                },
+              });
+              replies.set(threadId, reply);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const parentThreadId = ThreadId.make("thread-parent");
+      const subagent = (name: string) =>
+        harness.ensureThread({
+          threadId: ThreadId.make(`thread-subagent-${name}`),
+          runtimePolicy: { runtimeMode: "approval-required" },
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentThreadId,
+          },
+        });
+      const first = yield* subagent("first");
+      const sibling = yield* subagent("sibling");
+
+      const firstTurn = yield* first.startTurn("Read the wiki page.");
+      const firstRequest = yield* firstTurn.awaitRequest();
+      const siblingTurn = siblingStartsLater
+        ? undefined
+        : yield* sibling.startTurn("Read the wiki page.");
+      if (siblingTurn !== undefined) yield* siblingTurn.awaitRequest();
+      yield* firstTurn.respond({ requestId: firstRequest.id, decision });
+      yield* firstTurn.awaitTerminal();
+
+      const laterTurn = siblingTurn ?? (yield* sibling.startTurn("Read the wiki page."));
+      const askedAgain = yield* laterTurn
+        .awaitRequest()
+        .pipe(Effect.timeoutOption("1 second"), Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      const stillAsking = yield* Fiber.join(askedAgain);
+      if (Option.isSome(stillAsking)) {
+        yield* laterTurn.respond({ requestId: stillAsking.value.id, decision: "decline" });
+      }
+      yield* laterTurn.awaitTerminal();
+
+      assert.isTrue(Option.isNone(stillAsking), "the sibling subagent still shows its own card");
+      assert.deepInclude(replies.get(sibling.currentProviderThread().nativeThreadRef!.nativeId!), {
+        action: "accept",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { serverName: "t3-code-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },

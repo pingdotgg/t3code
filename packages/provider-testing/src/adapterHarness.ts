@@ -118,6 +118,7 @@ export const appThread = (input: {
   readonly interactionMode?: ProviderInteractionMode;
   readonly worktreePath?: string | null;
   readonly activeProviderThreadId?: OrchestrationV2AppThread["activeProviderThreadId"];
+  readonly lineage?: OrchestrationV2AppThread["lineage"];
 }): OrchestrationV2AppThread => ({
   id: input.threadId,
   createdBy: "user",
@@ -131,7 +132,7 @@ export const appThread = (input: {
   branch: null,
   worktreePath: input.worktreePath ?? null,
   activeProviderThreadId: input.activeProviderThreadId ?? null,
-  lineage: {
+  lineage: input.lineage ?? {
     parentThreadId: null,
     relationshipToParent: null,
     rootThreadId: input.threadId,
@@ -313,6 +314,7 @@ export interface AdapterHarness {
   readonly ensureThread: (options?: {
     readonly threadId?: ThreadId;
     readonly title?: string;
+    readonly lineage?: OrchestrationV2AppThread["lineage"];
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly existingProviderThread?: OrchestrationV2ProviderThread;
@@ -699,6 +701,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         modelSelection,
         now,
         ...(threadOptions.title === undefined ? {} : { title: threadOptions.title }),
+        ...(threadOptions.lineage === undefined ? {} : { lineage: threadOptions.lineage }),
         runtimeMode: policy.runtimeMode,
         interactionMode: policy.interactionMode,
         worktreePath: policy.cwd,
