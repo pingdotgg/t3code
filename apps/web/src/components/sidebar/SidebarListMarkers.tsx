@@ -110,6 +110,23 @@ export function SidebarDragBoundary(props: {
   );
 }
 
+/** The drop line under an open group's last member. It draws nothing and never moves. */
+export function SidebarGroupEnd(props: { id: string }) {
+  const { setNodeRef } = useSortable({
+    id: props.id,
+    disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
+    animateLayoutChanges: animateSidebarLayoutChanges,
+  });
+  return (
+    <li
+      ref={setNodeRef}
+      aria-hidden
+      data-thread-selection-safe
+      className="pointer-events-none mx-0.5 -mb-px h-0 list-none"
+    />
+  );
+}
+
 export function SidebarSectionHeader(props: {
   marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;
