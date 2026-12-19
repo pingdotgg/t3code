@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readHtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -11,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -18,6 +20,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import { HtmlRenderToolkit } from "../mcp/toolkits/html/tools.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 
@@ -66,6 +69,60 @@ describe("HtmlRender", () => {
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes schema-accepted HTML titles without dangling trailing high surrogates", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const decode = Schema.decodeUnknownEffect(
+        HtmlRenderToolkit.tools.html_render.parametersSchema,
+      );
+      const html = "<p>Title fixture</p>";
+      const threadId = ThreadId.make("thread-html-render-title-fixture");
+      const intact = `${"b".repeat(198)}🚀`;
+      const malformed = "a".repeat(199) + "\uD83D";
+      yield* decode({ html, title: `${"a".repeat(199)}🚀`, height: 240 }).pipe(Effect.flip);
+      const good = yield* decode({ html, title: intact, height: 240 });
+      const broken = yield* decode({ html, title: malformed, height: 240 });
+      const valid = yield* htmlRender.publish({
+        localImages: false,
+        threadId,
+        html,
+        title: good.title,
+        height: good.height,
+      });
+      const repaired = yield* htmlRender.publish({
+        localImages: false,
+        threadId,
+        html,
+        title: broken.title,
+        height: broken.height,
+      });
+      expect(valid.title).toBe(intact);
+      expect(repaired.title).toBe("a".repeat(199));
+
+      // The tool schema accepts these short and exact-limit inputs. Publishing
+      // and reading the resulting JSON reference must produce the same title.
+      const fits = "x".repeat(197);
+      for (const [title, expected] of [
+        [fits + "\uD83D \uD83D", fits],
+        ["Heading\uD83D \uD83D", "Heading"],
+        ["\uD83D \t\uD83D", "HTML"],
+      ] as const) {
+        const input = yield* decode({ html, title, height: 240 });
+        const published = yield* htmlRender.publish({
+          localImages: false,
+          threadId,
+          html,
+          title: input.title,
+          height: input.height,
+        });
+        expect(published.title).toBe(expected);
+        expect(readHtmlRenderReference(JSON.parse(JSON.stringify(published)))?.title).toBe(
+          expected,
+        );
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
