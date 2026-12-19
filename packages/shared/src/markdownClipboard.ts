@@ -267,7 +267,14 @@ const INLINE_MARKDOWN =
 const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
-const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
+
+function hasOddPrecedingBackslashes(text: string, offset: number): boolean {
+  let backslashes = 0;
+  for (let index = offset - 1; index >= 0 && text.charCodeAt(index) === 92; index -= 1) {
+    backslashes += 1;
+  }
+  return (backslashes & 1) === 1;
+}
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
 function driveStartOf(word: string): number {
@@ -279,8 +286,14 @@ function driveStartOf(word: string): number {
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
   const formulas = markdownMathRanges(text);
-  const inFormula = (index: number) =>
-    formulas.some(({ start, end }) => index >= start && index < end);
+  let formulaIndex = 0;
+  const inFormula = (index: number) => {
+    while (formulaIndex < formulas.length && formulas[formulaIndex]!.end <= index) {
+      formulaIndex += 1;
+    }
+    const formula = formulas[formulaIndex];
+    return formula !== undefined && index >= formula.start;
+  };
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
     let bypassDrive = false;
@@ -305,7 +318,7 @@ function escapeProse(text: string): string {
         bypassDrive ||=
           match === "\\"
             ? after === undefined || after === "\n"
-            : !(match.length === 1 && ODD_BACKSLASH.test(word.slice(0, offset)));
+            : !(match.length === 1 && hasOddPrecedingBackslashes(word, offset));
       return replacement;
     });
     if (escaped === word) return word;
