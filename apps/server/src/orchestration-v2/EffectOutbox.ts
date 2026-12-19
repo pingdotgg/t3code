@@ -334,7 +334,7 @@ export interface EffectOutboxV2Shape {
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
-    { readonly requeued: number; readonly cancelled: number },
+    { readonly requeued: number; readonly cancelledIds: ReadonlySet<string> },
     EffectOutboxError
   >;
   readonly claimNext: (
@@ -779,7 +779,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (requeuedRows.length > 0 || cancelledRows.length > 0) {
           yield* notifyAvailable(EFFECT_LANES, requeuedRows.length + cancelledRows.length);
         }
-        return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
+        return {
+          requeued: requeuedRows.length,
+          cancelledIds: new Set(cancelledRows.map((row) => row.effect_id)),
+        };
       }).pipe(
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "reconcile-process-loss", cause }),

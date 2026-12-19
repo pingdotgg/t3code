@@ -43,6 +43,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as Digest from "effect/crypto/Digest";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
@@ -260,12 +261,12 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List threads newest first, in one project or with `allProjects`. Omit `projectId` for yours. Page with `cursor`. Home: omit `projectId` to list every project in any environment.",
+    "Newest first by project or `allProjects`. Page with `cursor`. `clientRequestId` finds your active launch (a miss may be in flight). Home: omit `projectId` to list every project in any environment.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [...dependencies, ...homeRoutedDependencies],
+  dependencies: [...dependencies, ...homeRoutedDependencies, Digest.Digest],
 })
   .annotate(Tool.Title, "List T3 threads")
   .annotate(Tool.Readonly, true)

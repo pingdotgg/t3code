@@ -1012,3 +1012,25 @@ it.effect("publishes a catalog whose only change is a field that decides legacy 
     }
   }),
 );
+it("marks a default OpenCode 2 model so clients do not take the alphabetically first one", () => {
+  // OpenCode Go's Beam Contributor sorts first by name, is free, and trains on request data.
+  const catalog: ReadonlyArray<OpenCode2Model> = [
+    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
+    { providerID: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", variants: [] },
+    {
+      providerID: "opencode-go",
+      id: "beam-contributor",
+      name: "Beam Contributor",
+      providerName: "OpenCode Go",
+      variants: [],
+      price: "0/0",
+    },
+  ];
+  const models = openCode2ProviderModels({ customModels: [], modelAliases: {} }, catalog);
+  const resolved =
+    models.find((model) => model.isDefault && !model.isCustom) ??
+    models.find((model) => !model.isCustom);
+
+  NodeAssert.notEqual(resolved?.slug, "opencode-go/beam-contributor");
+  NodeAssert.ok(models.some((model) => model.isDefault));
+});

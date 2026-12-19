@@ -3430,6 +3430,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ThreadLaunchService.ThreadLaunchService.of({
               ...real,
               isNonGitProject: () => Effect.succeed(false),
+              childWorktreeRepositories: () => Effect.undefined,
             }),
           wrapGit: (real) =>
             GitVcsDriver.GitVcsDriver.of({

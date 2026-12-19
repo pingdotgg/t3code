@@ -113,11 +113,12 @@ export function listThreadPage(
   },
 ): FleetResult<"threads.list"> {
   const { actor, environmentId, nowMs } = context;
-  const statuses = input.statuses === undefined ? null : new Set(input.statuses);
+  const statuses = input.statuses?.length ? new Set(input.statuses) : null;
   const titleContains = input.titleContains?.toLocaleLowerCase();
   const filtered = shells.filter(
     (thread) =>
       thread.deletedAt === null &&
+      (input.launchedThreadId === undefined || thread.id === input.launchedThreadId) &&
       (statuses === null || statuses.has(thread.activityRunStatus ?? thread.status)) &&
       (input.settled === undefined || threadSettlement(thread).settled === input.settled) &&
       (input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed) &&
@@ -338,7 +339,10 @@ const make = Effect.gen(function* () {
           "Pass modelSelection; this environment has no default model.",
         );
       }
-      const id = yield* commandId(actor, "launch");
+      const id =
+        input.threadId === undefined
+          ? yield* commandId(actor, "launch")
+          : CommandId.make(`fleet:launch:${input.threadId}`);
       const messageId = MessageId.make(id);
       const strategy = input.workspaceStrategy;
       const workspaceStrategy =
@@ -361,6 +365,9 @@ const make = Effect.gen(function* () {
           projectId,
           title: input.title,
           titleRenamed: true,
+          ...(input.reviewPullRequest === undefined
+            ? {}
+            : { reviewPullRequest: input.reviewPullRequest }),
           modelSelection,
           runtimeMode: input.runtimeMode ?? current.defaultRuntimeMode,
           interactionMode: input.interactionMode ?? "default",

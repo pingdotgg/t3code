@@ -20,6 +20,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
@@ -229,6 +230,21 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: DAY_MS,
       idle: true,
     },
+    ...(["missing", "expired"] as const).flatMap((providerReset) => [
+      {
+        name: `with the provider reset ${providerReset} and an armed retry`,
+        providerReset,
+        autoResume: true,
+        resetIn: 120_000,
+        idle: false,
+      },
+      {
+        name: `with the provider reset ${providerReset} and a cancelled retry`,
+        providerReset,
+        resetIn: 120_000,
+        idle: true,
+      },
+    ]),
   ])(
     "treats a usage-limited thread $name as idle: $idle",
     ({
@@ -238,8 +254,19 @@ describe("V2 storage cleanup eligibility", () => {
       autoResumeSetting = false,
       settled,
       settingsOff,
+      providerReset,
       resetIn,
       idle,
+    }: {
+      autoResume?: boolean;
+      snooze?: boolean;
+      armed?: boolean;
+      autoResumeSetting?: boolean;
+      settled?: boolean;
+      settingsOff?: boolean;
+      providerReset?: "missing" | "expired";
+      resetIn: number;
+      idle: boolean;
     }) => {
       const runId = RunId.make("run-1");
       const resetAt = DateTime.formatIso(at(resetIn));
@@ -249,7 +276,12 @@ describe("V2 storage cleanup eligibility", () => {
             ...candidateWithStatus("failed"),
             latestRunId: runId,
             lastErrorClass: "usage_limit",
-            usageLimitResetAt: resetAt,
+            usageLimitResetAt:
+              providerReset === "missing"
+                ? null
+                : providerReset === "expired"
+                  ? DateTime.formatIso(at(-11 * DAY_MS))
+                  : resetAt,
             settledOverride: settled ? "settled" : null,
             limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
           },
@@ -534,7 +566,7 @@ const cleanupFixture = (
         sqlOverride ??
           (((strings: TemplateStringsArray) =>
             Effect.sync(() =>
-              strings.join("").includes("retained_checkpoint_ancestry")
+              strings.join("").includes("retained_checkpoint_threads")
                 ? []
                 : openSessionCwd !== null &&
                     strings.join("").includes("projection_provider_sessions")
@@ -578,7 +610,7 @@ const cleanupFixture = (
                           : [],
             ).pipe(
               Effect.tap(() =>
-                strings.join("").includes("retained_checkpoint_ancestry")
+                strings.join("").includes("retained_checkpoint_threads")
                   ? Effect.sync(() => checkpointRefQueries++)
                   : Effect.void,
               ),
@@ -827,6 +859,7 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* (
   rules: Partial<StorageCleanupSettings> = {},
+  sqlOverride?: SqlClient.SqlClient,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
@@ -834,7 +867,7 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
   const path = yield* Path.Path;
   const fixture = yield* cleanupFixture(
     { ...DEFAULT_SERVER_SETTINGS.storageCleanup, ...rules },
-    sql,
+    sqlOverride ?? sql,
   );
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
@@ -1562,6 +1595,46 @@ describe("checkpoint ref cleanup", () => {
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
         expect(yield* scopes).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("plans the retained ancestry once and probes deleted threads by key", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const statements: Array<Statement.Statement<unknown>> = [];
+        const { service, addThread, listRefs } = yield* checkpointCleanupFixture(
+          {},
+          new Proxy(sql, {
+            apply(target, thisArg, args) {
+              const statement = Reflect.apply(target, thisArg, args);
+              if (Array.isArray(args[0])) statements.push(statement);
+              return statement;
+            },
+          }),
+        );
+        yield* addThread("root", { deleted: true });
+        yield* addThread("intermediate", { deleted: true, source: "root" });
+        yield* addThread("child", { source: "intermediate" });
+        yield* addThread("deleted", { deleted: true });
+        yield* service.runNow;
+        expect(yield* listRefs()).not.toHaveLength(0);
+        const planOf = (match: (text: string) => boolean) => {
+          const statement = statements.find((candidate) => match(candidate.compile()[0]));
+          expect(statement).toBeDefined();
+          const [text, params] = statement!.compile();
+          return sql
+            .unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)
+            .pipe(Effect.map((rows) => rows.map((row) => row.detail).join("\n")));
+        };
+        // A correlated CO-ROUTINE re-runs the recursive CTE once per deleted thread.
+        const candidates = yield* planOf((text) => text.includes("retained_checkpoint_threads"));
+        expect(candidates).not.toContain("CO-ROUTINE retained_checkpoint_threads");
+        const batchDelete = yield* planOf((text) =>
+          text.includes("DELETE FROM orchestration_v2_projection_checkpoint_scopes"),
+        );
+        expect(batchDelete).not.toMatch(/SCAN orchestration_v2_projection_threads/);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );

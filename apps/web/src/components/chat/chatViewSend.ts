@@ -61,7 +61,7 @@ import {
 } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 // A draft's choices survive navigation, but merely visiting a thread stores nothing.
 const fanoutSelections = Atom.make<ReadonlyMap<string, ReadonlyArray<ModelSelection>>>(

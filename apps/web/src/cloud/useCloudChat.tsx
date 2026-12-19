@@ -65,7 +65,7 @@ import { buildMessageContext, terminalContextReference } from "../lib/composerCo
 import {
   removeInlineContextReference,
   stripInlineContextReferences,
-} from "../lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { TerminalContextDraft } from "../lib/terminalContext";
 import { newMessageId } from "../lib/utils";
 import {

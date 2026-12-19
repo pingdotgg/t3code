@@ -935,23 +935,40 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       });
     }
 
-    const records = yield* store.getThreadRecords(
-      threadId,
-      ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
-      {
-        runStatuses: ["preparing", "starting", "running", "rolled_back"],
-        includeLatestRun: true,
-        providerTurnThreadIds: [selected],
-        latestProviderTurnUsageOnly: true,
-        runtimeRequestStatuses: ["pending"],
-        contextTransferStatuses: ["pending"],
-      },
-    );
+    const usage = traceSqlStatements();
+    const records = yield* store
+      .getThreadRecords(
+        threadId,
+        ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
+        {
+          runStatuses: ["preparing", "starting", "running", "rolled_back"],
+          includeLatestRun: true,
+          providerTurnThreadIds: [selected],
+          latestProviderTurnUsageOnly: true,
+          runtimeRequestStatuses: ["pending"],
+          contextTransferStatuses: ["pending"],
+        },
+      )
+      .pipe(Effect.withTracer(usage.tracer));
     // The failed latest run stays, so a completed earlier run is not mistaken for the latest,
     // and a cancelled queued run never counts as the latest.
     assert.deepEqual(
       records.runs.map((run) => run.id),
       ["run:idle-compaction:rolled-back", "run:idle-compaction:4"],
+    );
+    const usageQuery = usage.statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_provider_turns"),
+    );
+    assert.isDefined(usageQuery);
+    const sql = yield* SqlClient.SqlClient;
+    // The newest usage is the first entry of one index seek, not a sort of the thread's turns.
+    assert.deepEqual(
+      (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${usageQuery}`)).map(
+        (row) => row.detail,
+      ),
+      [
+        "SEARCH orchestration_v2_projection_provider_turns USING INDEX orchestration_v2_projection_provider_turns_usage_idx (provider_thread_id=?)",
+      ],
     );
     const { statements, tracer } = traceSqlStatements();
     const statusOnly = yield* store
@@ -967,7 +984,6 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       statement.includes("FROM orchestration_v2_projection_runs"),
     );
     assert.isDefined(runQuery);
-    const sql = yield* SqlClient.SqlClient;
     // Read only the matching runs, not every run in ordinal order.
     const runPlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${runQuery}`,
@@ -1788,6 +1804,127 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     );
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
+
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads
+      SET payload_json = json_set(payload_json, '$.nativeThreadRef',
+        json_object('driver', 'codex', 'nativeId', 'session', 'strength', 'strong'))
+      WHERE provider_thread_id = ${providerThreadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts
+      SET payload_json = json_set(payload_json, '$.nativeThreadId', 'session')
+      WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET provider_thread_id = ${providerThreadId},
+        payload_json = json_set(payload_json, '$.providerThreadId', ${providerThreadId})
+      WHERE thread_id = ${threadId}`;
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const tracePlanning = Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      statements.push(statement.compile());
+      return Effect.succeed(statement);
+    });
+    const dispatch = yield* store
+      .getThreadRecords(threadId, ["runs", "attempts", "providerTurns", "turnItems"], {
+        recentCommandRuns: {
+          keepRunIds: [runId(7)],
+          keepMessageId: messageId(6),
+          omitOlderCompletedRuns: "dispatch",
+        },
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      dispatch.runs.map((run) => run.ordinal),
+      [1, 3, 6, 7, 10, 13, 14, 15, 16],
+    );
+    assert.lengthOf(dispatch.attempts, 4);
+    assert.include(
+      dispatch.turnItems.map((prompt) => prompt.runId),
+      runId(10),
+    );
+    const delivery = yield* store
+      .getThreadRecords(threadId, ["runs", "providerTurns", "messages"], {
+        mailboxDelivery: { parentRunId: runId(7), messageId: messageId(6) },
+        messageIds: [messageId(6)],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      delivery.runs.map((run) => run.ordinal),
+      [6, 7],
+    );
+    assert.deepEqual(
+      delivery.providerTurns.map((turn) => turn.ordinal),
+      [6],
+    );
+    const outstanding = yield* store
+      .getThreadRecords(threadId, ["runs"], {
+        delegatedDeliveriesOnly: true,
+      })
+      .pipe(tracePlanning);
+    assert.isEmpty(outstanding.runs);
+    const latest = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], {
+        latestProviderTurnOnly: true,
+        providerTurnThreadIds: [providerThreadId],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      latest.providerTurns.map((turn) => turn.ordinal),
+      [15],
+    );
+    const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
+    assert.deepEqual(
+      start.runs.map((run) => run.ordinal),
+      [1, 3, 13, 14, 15, 16],
+    );
+    assert.lengthOf(start.attempts, 5);
+    assert.lengthOf(start.providerTurns, 5);
+
+    const path = "file:/turn-planning-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    copy.exec(`
+      UPDATE orchestration_v2_projection_runs SET ordinal = ordinal + 14000 WHERE ordinal > 1;
+      UPDATE orchestration_v2_projection_provider_turns
+        SET payload_json = json_set(payload_json, '$.tokenUsage', json_object('updatedAt', '2025-01-01T00:00:00.000Z'))
+        WHERE ordinal = 14;
+      UPDATE orchestration_v2_projection_provider_turns SET ordinal = ordinal + 14000;
+    `);
+    const reads = statements.filter(([query]) =>
+      /FROM orchestration_v2_projection_(runs|run_attempts|provider_turns)\b/.test(query),
+    );
+    const measure = () =>
+      reads.map(([query, params]) => {
+        const statement = copy.prepare(query);
+        const rows = statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return { rows: rows.length, steps: statement.stat("vmStep") };
+      });
+    const before = measure();
+    copy.exec(`
+      CREATE TEMP TABLE history AS WITH RECURSIVE n(i) AS (
+        SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14000
+      ) SELECT 'old:' || i AS id, i + 1 AS ordinal FROM n;
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+      SELECT id, '${threadId}', ordinal, 'codex', '${providerThreadId}', 'completed', '0', '0',
+        json_object('startedAt', '0', 'userMessageId', id, 'contextHandoffId', id) FROM history;
+      INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      SELECT id, '${threadId}', id, 1, id, 'codex', '${providerThreadId}', 'completed',
+        json_object('nativeThreadId', 'session') FROM history;
+      INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      SELECT id, '${threadId}', '${providerThreadId}', id, id, ordinal, 'completed',
+        json_object('tokenUsage', json_object('updatedAt', '2020-01-01T00:00:00.000Z')) FROM history;
+      ANALYZE;
+    `);
+    const after = measure();
+    for (const [i, [query, params]] of reads.entries()) {
+      const plan = copy
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+        .map((row) => row.detail);
+      assert.equal(after[i]!.rows, before[i]!.rows, query);
+      assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

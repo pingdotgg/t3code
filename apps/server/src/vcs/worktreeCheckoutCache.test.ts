@@ -231,7 +231,7 @@ const setup = Effect.fn(function* (
     cacheDir: worktreeCheckoutCacheDir,
     // Where the cache keeps checkouts for these worktrees.
     cacheRoot: () => volumeCaches.find((dir) => NodeFS.existsSync(dir)) ?? worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
+    build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
     clearOnly: provide(cache.clear),
     /** Clears the cache and waits until it is done: the cache folder goes last. */
     clear: provide(cache.clear).pipe(

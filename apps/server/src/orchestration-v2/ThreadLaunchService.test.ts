@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -297,11 +298,20 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const request = launchInput({
-          command: "command:launch:concurrent",
-          message: "Race me",
-          workspace: { type: "worktree", baseRef: "main" },
-        });
+        const reviewPullRequest = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+        };
+        const request = {
+          reviewPullRequest,
+          ...launchInput({
+            command: "command:launch:concurrent",
+            message: "Race me",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        };
         const results = yield* Effect.all(
           [launches.launch(request).pipe(Effect.exit), launches.launch(request).pipe(Effect.exit)],
           { concurrency: "unbounded" },
@@ -329,6 +339,16 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.pullRequests, [
+          {
+            ...reviewPullRequest,
+            source: "agent",
+            reviewTarget: true,
+            linkedAt: DateTime.formatIso(projection.thread.createdAt),
+            snapshot: null,
+            stack: null,
+          },
+        ]);
         assert.equal(projection.messages.length, 1);
         assert.equal(projection.runs.length, 1);
         yield* Deferred.await(setupEntered);

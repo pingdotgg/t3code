@@ -48,13 +48,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
   makeGitVcsDriverCore,
-  PATCH_RENDER_PREFIX_ARGS,
   readGitIndexIdentity,
+  PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as CheckpointShadowRepo from "./checkpointShadowRepo.ts";
+import { indexHasFlaggedEntries } from "./gitIndexStat.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import { gitConfigEnv } from "./gitConfigEnv.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -644,6 +645,8 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+// Indexes are hashed on the event loop; larger ones go to Git instead.
+const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_REFS_PER_DELETE = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
@@ -1270,6 +1273,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     };
   });
 
+  // Git can still find populated submodules in the index when .gitmodules is missing on disk.
+  const hasGitlinks = (cwd: string) =>
+    execute({
+      operation: "GitVcsDriver.checkpoints.hasGitlinks",
+      cwd,
+      args: ["ls-files", "--format=%(objectmode)", "-z"],
+      outputMode: "truncate",
+    }).pipe(
+      Effect.match({
+        onFailure: () => true,
+        onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+      }),
+    );
+
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
   const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
     const result = yield* execute({
@@ -1378,24 +1395,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
   };
 
-  const unflaggedIndexIdentityByCwd = new Map<string, string>();
-  const indexIdentityOf = (cwd: string) => readGitIndexIdentity(cwd, path);
+  // Index files known to hold no assume-unchanged or skip-worktree entry, by the checksum Git
+  // writes at the end of the index over its whole content, flags included. A stat can match a
+  // rewritten index (recycled inode, coarse mtime); the checksum cannot.
+  const unflaggedIndexes = new Map<string, string>();
+
+  // Null when the index is too large or in a format only Git reads.
+  const readIndexFlags = Effect.fnUntraced(
+    function* (indexPath: string) {
+      const { size } = yield* fileSystem.stat(indexPath);
+      if (size > IN_PROCESS_INDEX_MAX_BYTES) return null;
+      return indexHasFlaggedEntries(yield* fileSystem.readFile(indexPath));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
+  );
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
   ) {
-    const indexIdentity = yield* indexIdentityOf(cwd);
-    if (indexIdentity !== null && unflaggedIndexIdentityByCwd.get(cwd) === indexIdentity) {
-      return false;
-    }
-    const flagged = yield* scanIndexFlags(cwd);
-    if (flagged) {
-      unflaggedIndexIdentityByCwd.delete(cwd);
-    } else if (indexIdentity !== null && (yield* indexIdentityOf(cwd)) === indexIdentity) {
-      unflaggedIndexIdentityByCwd.set(cwd, indexIdentity);
+    const index = yield* readGitIndexIdentity(cwd, path);
+    if (index !== null && unflaggedIndexes.get(cwd) === index.key) return false;
+    const directFlagged = index === null ? null : yield* readIndexFlags(index.indexPath);
+    const flagged = directFlagged ?? (yield* scanIndexFlags(cwd));
+    if (!flagged && index !== null && (yield* readGitIndexIdentity(cwd, path))?.key === index.key) {
+      unflaggedIndexes.set(cwd, index.key);
     } else {
-      unflaggedIndexIdentityByCwd.delete(cwd);
+      unflaggedIndexes.delete(cwd);
     }
     return flagged;
   });
@@ -1479,7 +1505,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   // One bounded, disposable index per server. Only its HEAD entries and stat cache are reusable.
   // A composer can disappear or submit immediately, so captures never wait for this work.
-  const maxPreparedBytes = 16 * 1024 * 1024;
   let prepared:
     | {
         cwd: string;
@@ -1500,7 +1525,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (!head || !indexPath || prefix !== "") return;
       const source = yield* fileSystem.open(indexPath, { flag: "r" });
       const { size, mtime } = yield* source.stat;
-      if (size < 44n || size > maxPreparedBytes || Option.isNone(mtime)) return;
+      if (size < 44n || size > IN_PROCESS_INDEX_MAX_BYTES || Option.isNone(mtime)) return;
       const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
       if (indexTime <= 0) return;
       const config = yield* readCaptureConfig(cwd, prepareOperation);
@@ -1554,9 +1579,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         args: [...args, "read-tree", "--reset", head],
         env,
       });
-      if (yield* scanIndexFlags(cwd, { args, env })) return;
-      if ((yield* fileSystem.stat(scratch)).size > maxPreparedBytes) return;
+      if ((yield* fileSystem.stat(scratch)).size > IN_PROCESS_INDEX_MAX_BYTES) return;
       const bytes = yield* fileSystem.readFile(scratch);
+      const directFlagged = indexHasFlaggedEntries(bytes);
+      if (directFlagged === true) return;
+      if (directFlagged === null && (yield* scanIndexFlags(cwd, { args, env }))) return;
       prepared = { cwd, indexPath, head, config: config.stdout, checksum, indexTime, bytes };
     },
     (effect) => effect.pipe(Effect.scoped, Effect.ignore),
@@ -1814,6 +1841,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             });
             // read-tree can rewrite the index, so restore its racy timestamp afterward.
             yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
+            if (!sparseCheckout && (yield* readIndexFlags(tempIndexPath)) === false) return true;
             // Manually flagged entries hide edits from add -A, so they are re-added below
             // with no stat cache. Every other entry keeps its stat data and is not rehashed.
             let fallback = false;
@@ -2738,6 +2766,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd: input.cwd,
         args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
         env,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
       });
       const config =
         tracked.stdout.length > 0
@@ -2946,6 +2976,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
       yield* resetIndex;
+      if (!(yield* hasGitlinks(input.cwd))) return true;
 
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
@@ -3370,19 +3401,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           { discard: true },
         );
-        // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
-        const hasGitlinks = yield* execute({
-          operation: "GitVcsDriver.checkpoints.hasGitlinks",
-          cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
-          outputMode: "truncate",
-        }).pipe(
-          Effect.match({
-            onFailure: () => true,
-            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
-          }),
-        );
-        if (!hasGitlinks) return;
+        if (!(yield* hasGitlinks(input.cwd))) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
           yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: uniqueRefs });

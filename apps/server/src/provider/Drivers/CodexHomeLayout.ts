@@ -43,6 +43,10 @@ function isPrivateEntryName(entryName: string): boolean {
   return PRIVATE_ENTRY_NAMES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
 }
 
+// Windows SQLite names -wal/-shm after the path it opens, so a linked database gets a second WAL.
+// Shadow homes open the shared databases in place through CODEX_SQLITE_HOME instead.
+const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
+
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -51,8 +55,6 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
 ]);
-
-const SQLITE_SIDECAR = /^(.+\.sqlite)-(?:wal|shm|journal)$/;
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -99,6 +101,15 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   const override = `-c ${quoteCliArg(setting)}`;
   // User launch args come last so an explicit source still wins.
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+}
+
+export function withCodexSqliteHome(
+  layout: CodexHomeLayout,
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  // A root sqlite_home in the shared config.toml still wins over this, for every instance alike.
+  if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
+  return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
 }
 
 const CodexShadowHomeContext = {
@@ -212,7 +223,7 @@ const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (inpu
   );
 });
 
-const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
+const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
@@ -449,7 +460,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     if (
       !isPrivateEntryName(entryName) &&
       !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
-      !SQLITE_SIDECAR.test(entryName)
+      !SQLITE_ENTRY_PATTERN.test(entryName)
     ) {
       entries.add(entryName);
     }
@@ -459,7 +470,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     shadowEntryNames,
     (entryName) =>
       entryName !== "auth.json" && isPrivateEntryName(entryName)
-        ? removePrivateSymlink({
+        ? removeShadowSymlink({
             fileSystem,
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,
@@ -502,31 +513,10 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
 
   const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
-  const linkedToShared = (entryName: string) =>
-    readLinkState({
-      ...context,
-      entryName,
-      linkPath: path.join(effectiveHomePath, entryName),
-    }).pipe(
-      Effect.map(
-        (state) =>
-          state._tag === "Symlink" &&
-          path.resolve(effectiveHomePath, state.target) ===
-            path.join(layout.sharedHomePath, entryName),
-      ),
-    );
-  const sharedNames = new Set(sharedEntryNames);
-  const staleLinks: Array<{ entryName: string; database: string }> = [];
-  for (const entryName of new Set([...sharedEntryNames, ...shadowEntryNames])) {
-    const database = SQLITE_SIDECAR.exec(entryName)?.[1];
-    if (!database) continue;
-    if (yield* linkedToShared(database)) {
-      if (sharedNames.has(entryName)) yield* ensureSymlink({ ...context, entryName });
-    } else if (yield* linkedToShared(entryName)) {
-      staleLinks.push({ entryName, database });
-    }
-  }
-  if (staleLinks.length > 0) {
+  const sqliteEntries = shadowEntryNames.filter((entryName) =>
+    SQLITE_ENTRY_PATTERN.test(entryName),
+  );
+  if (sqliteEntries.length > 0) {
     // Serialize the recheck and unlink: another setup may already have repaired the link
     // and a running Codex may have created a real WAL in its place.
     const lockPath = path.join(effectiveHomePath, ".t3-sqlite-journals.lock");
@@ -553,24 +543,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       }),
       () =>
         Effect.gen(function* () {
-          for (const { entryName, database } of staleLinks) {
-            if (yield* linkedToShared(database)) continue;
-            if (!(yield* linkedToShared(entryName))) continue;
+          for (const entryName of sqliteEntries) {
             if (lostLock) return yield* lockError(lostLock);
-            const linkPath = path.join(effectiveHomePath, entryName);
-            yield* fileSystem.remove(linkPath, { force: true }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new CodexShadowHomeFileSystemError({
-                    sharedHomePath: layout.sharedHomePath,
-                    effectiveHomePath,
-                    operation: "remove",
-                    path: linkPath,
-                    entryName,
-                    cause,
-                  }),
-              ),
-            );
+            yield* removeShadowSymlink({ ...context, entryName });
           }
         }),
       (release) => Effect.promise(() => release().catch(() => undefined)),

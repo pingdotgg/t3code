@@ -1,8 +1,10 @@
 import type {
+  MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.
@@ -25,15 +27,48 @@ export function isAutomaticCompletionRun(
   );
 }
 
-/** Automatic input does not jump the queue: it joins whichever queued turn starts next. */
 export function queuedRunsInDeliveryOrder(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
-  return projection.runs
-    .filter((run) => run.status === "queued")
-    .toSorted(
-      (left, right) =>
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal,
-    );
+  const queued = projection.runs.filter((run) => run.status === "queued");
+  if (queued.length < 2) return queued;
+
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
+  const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
+  for (const message of projection.messages) {
+    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
+  }
+  queued.sort(
+    (left, right) =>
+      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      left.ordinal - right.ordinal,
+  );
+  const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
+  if (queued.every((run) => laneOf(run) === "message")) return queued;
+  const lanes = LANES.map((lane) => ({
+    runs: queued.filter((run) => laneOf(run) === lane),
+    index: 0,
+  }));
+  // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
+  // hold another back while more of it keeps arriving.
+  const ordered: Array<OrchestrationV2Run> = [];
+  for (;;) {
+    let next:
+      | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
+      | undefined;
+    for (const lane of lanes) {
+      const run = lane.runs[lane.index];
+      if (
+        run !== undefined &&
+        (next === undefined ||
+          (DateTime.Order(run.requestedAt, next.run.requestedAt) ||
+            run.ordinal - next.run.ordinal) < 0)
+      ) {
+        next = { lane, run };
+      }
+    }
+    if (next === undefined) return ordered;
+    ordered.push(next.run);
+    next.lane.index += 1;
+  }
 }

@@ -1407,7 +1407,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, {
-          cancelled: 1,
+          cancelledIds: new Set(["effect:outbox-reclaim-a-provider-start"]),
           requeued: 1,
         });
         assert.equal(

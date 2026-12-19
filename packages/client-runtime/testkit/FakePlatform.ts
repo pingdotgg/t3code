@@ -428,6 +428,16 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               counters.threadSaves += 1;
               threadCache.set(threadKey(environmentId, snapshot.projection.thread.id), snapshot);
             }),
+          saveThreadIfNewer: (environmentId, snapshot, wanted) =>
+            Effect.sync(() => {
+              const key = threadKey(environmentId, snapshot.projection.thread.id);
+              const stored = threadCache.get(key);
+              if (!wanted() || (stored?.snapshotSequence ?? -1) >= snapshot.snapshotSequence)
+                return false;
+              counters.threadSaves += 1;
+              threadCache.set(key, snapshot);
+              return true;
+            }),
           removeThread: (environmentId, threadId) =>
             Effect.sync(() => {
               counters.threadRemoves += 1;
