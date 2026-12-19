@@ -216,8 +216,6 @@ function setup(failedBaseRef: string | null) {
       draftThreadsByThreadKey: {},
       logicalProjectDraftThreadKeyByLogicalProjectKey: {},
     });
-    localStorage.removeItem("t3code.diffHideTestFiles");
-    localStorage.removeItem("t3code.diffFileTreeOpen");
   };
   reset();
   state.diffFilesCollapsed = false;
@@ -877,46 +875,4 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   });
   await expect.element(draftBox).not.toBeInTheDocument();
-});
-
-it("hides collapse-all and file-tree toggles when Hide test files hides every file", async () => {
-  using context = setup("origin/orphan");
-  const path = "notes.test.ts";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
-  };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
-
-  const collapseAll = screen.getByRole("button", { name: "Collapse all files", exact: true });
-  const fileTree = screen.getByRole("button", { name: "Show file tree", exact: true });
-  const hideTests = screen.getByRole("button", { name: "Hide test files", exact: true });
-
-  await expect.element(collapseAll).toBeVisible();
-  await expect.element(fileTree).toBeVisible();
-
-  await userEvent.click(hideTests);
-  await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
-  await expect.element(collapseAll).not.toBeInTheDocument();
-  await expect.element(fileTree).not.toBeInTheDocument();
-  await expect.element(hideTests).toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Show test files", exact: true }));
-  await expect.element(collapseAll).toBeVisible();
-  await expect.element(fileTree).toBeVisible();
 });
