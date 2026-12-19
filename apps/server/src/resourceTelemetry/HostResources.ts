@@ -1021,6 +1021,25 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { disk, disks };
   });
 
+  // File scans can fill memory.high with reclaimable cache. Only discount mild stalls
+  // when both the host and the agents' working set have room.
+  const agentsHaveMemoryHeadroom = Effect.fn("HostResources.agentsHaveMemoryHeadroom")(function* (
+    path: string,
+  ) {
+    const high = yield* readFile(`${path}/memory.high`);
+    const max = yield* readFile(`${path}/memory.max`);
+    const limit = Math.min(
+      high.trim() === "max" ? Infinity : Number(high),
+      max.trim() === "max" ? Infinity : Number(max),
+    );
+    if (!(limit > 0 && Number.isFinite(limit))) return false;
+    const current = cgroupNumber(yield* readFile(`${path}/memory.current`), /^(\d+)$/m);
+    const inactive = cgroupNumber(yield* readFile(`${path}/memory.stat`), /^inactive_file (\d+)$/m);
+    return (
+      current !== null && inactive !== null && (current - inactive) / limit < 1 - SHORT_MEMORY_SHARE
+    );
+  });
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
@@ -1116,9 +1135,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: disk === null ? counts.disk + 1 : 0,
     }));
     const graded = nextPressureLevels(previous, sample);
+    const cachePressure =
+      graded.memory === "elevated" &&
+      agents !== undefined &&
+      sample.agentsMemoryFull !== null &&
+      sample.memoryAvailableShare !== null &&
+      sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
+      (yield* agentsHaveMemoryHeadroom(`${root}${agents.slice}`));
     // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
     const next = {
-      memory: unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
+      memory:
+        cachePressure || unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
       cpu: unread.cpu >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.cpu,
       io: unread.io >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.io,
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
