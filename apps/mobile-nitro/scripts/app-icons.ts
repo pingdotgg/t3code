@@ -9,6 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { T3_FILE_ICON_SPRITE } from "@t3tools/shared/fileTreeIcons";
 
 const mobile = NodePath.join(import.meta.dirname, "../../mobile");
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobile, "package.json"));
@@ -112,9 +113,6 @@ const pierreScript = NodeFS.readFileSync(
 );
 const colors = scriptObject(pierreScript, "colors");
 const customIcons = scriptObject(pierreScript, "customIcons");
-const webIcons = NodeFS.readFileSync(NodePath.join(mobile, "../web/src/pierre-icons.ts"), "utf8");
-const customSprite = webIcons.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
-if (customSprite === undefined) throw new Error("Could not read T3_FILE_ICON_SPRITE");
 const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
   NodeURL.pathToFileURL(NodePath.join(mobile, "node_modules/@pierre/trees/dist/index.js")).href
 );
@@ -135,7 +133,12 @@ const MACHINE_GLYPHS = Object.entries({
     .replace("<svg ", '<svg width="24" height="24" ')
     .replaceAll("currentColor", "#000000"),
 }));
-NodeFS.rmSync(directory, { recursive: true, force: true });
+NodeFS.rmSync(NodePath.join(directory, "files"), { recursive: true, force: true });
+for (const file of NodeFS.readdirSync(directory)) {
+  if (/^(tabler|machine)-.*\.svg$/.test(file)) {
+    NodeFS.unlinkSync(NodePath.join(directory, file));
+  }
+}
 NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
 
 const glyphImports: string[] = [];
@@ -173,7 +176,7 @@ const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].toS
 for (const token of tokens) {
   const symbol =
     customIcons[token] !== undefined
-      ? spriteSymbol(customSprite, customIcons[token])
+      ? spriteSymbol(T3_FILE_ICON_SPRITE, customIcons[token])
       : spriteSymbol(builtInSprite, `file-tree-builtin-${token}`);
   NodeFS.writeFileSync(
     NodePath.join(directory, "files", `${token}.svg`),
