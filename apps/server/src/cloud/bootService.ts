@@ -73,6 +73,8 @@ export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
 const WINDOWS_TASK_NOT_FOUND = 0x80070002;
+/** E_ACCESSDENIED, as `schtasks /HRESULT` reports it. */
+const WINDOWS_ACCESS_DENIED = 0x80070005;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
 const BOOT_SERVICE_TASK_FILE = `${BOOT_SERVICE_NAME}-task.xml`;
 
@@ -219,7 +221,12 @@ export function renderBootServicePlist(
  */
 export function renderBootServiceTask(
   plan: BootServicePlan,
-  options: { readonly userId: string; readonly homeDir: string; readonly conhostPath: string },
+  options: {
+    readonly userId: string;
+    readonly homeDir: string;
+    readonly conhostPath: string;
+    readonly userSid?: string;
+  },
 ): string {
   const launcherArguments = [
     ...plan.program,
@@ -239,6 +246,11 @@ export function renderBootServiceTask(
     `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
     `  <RegistrationInfo>`,
     `    <Description>T3 Code server</Description>`,
+    // Registered from an elevated shell, the task is owned by Administrators and the user can
+    // only read it, so later non-elevated updates could not disable or replace it.
+    ...(options.userSid === undefined
+      ? []
+      : [`    <SecurityDescriptor>D:(A;;FA;;;${options.userSid})</SecurityDescriptor>`]),
     `  </RegistrationInfo>`,
     `  <Triggers>`,
     `    <LogonTrigger>`,
@@ -478,6 +490,8 @@ export interface WindowsSession {
   readonly localAppData: string;
   /** `DOMAIN\user`, the account whose logon starts the task. */
   readonly userId: string;
+  /** Granted full access to the task; unknown when `whoami` fails. */
+  readonly userSid: string | undefined;
   readonly taskName: string;
   readonly systemRoot: string;
 }
@@ -522,6 +536,7 @@ function schtasksManager(input: {
     render: (plan) =>
       renderBootServiceTask(plan, {
         userId: input.session.userId,
+        ...(input.session.userSid === undefined ? {} : { userSid: input.session.userSid }),
         homeDir: input.homeDir,
         conhostPath: input.path.join(input.session.systemRoot, "System32", "conhost.exe"),
       }),
@@ -619,6 +634,20 @@ const readSystemdUnitDirectory = Effect.fn("cloud.boot_service.read_systemd_unit
   Effect.orElseSucceed(() => undefined),
 );
 
+/** The SID of the account this process runs as, from `whoami /user /fo csv /nh`. */
+const readWindowsUserSid = Effect.fn("cloud.boot_service.read_windows_user_sid")(
+  function* (runner: ProcessRunner.ProcessRunner["Service"], systemRoot: string) {
+    const result = yield* runner.run({
+      command: `${systemRoot}\\System32\\whoami.exe`,
+      args: ["/user", "/fo", "csv", "/nh"],
+      timeout: Duration.seconds(5),
+    });
+    if (result.code !== 0) return undefined;
+    return /"(S-1-\d+(?:-\d+)+)"\s*$/.exec(result.stdout)?.[1];
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
 /** Where this platform's service manager keeps the unit, whether or not one is installed. */
 export const bootServiceUnitPath = Effect.fn("cloud.boot_service.unit_path")(function* () {
   const path = yield* Path.Path;
@@ -654,9 +683,14 @@ export class BootServiceCommandError extends Schema.TaggedError<BootServiceComma
     stdoutLength: Schema.optional(Schema.Number),
     stderrLength: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
+    /** Task Scheduler refused a change to a task this user may only read. */
+    accessDenied: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
+    if (this.accessDenied === true) {
+      return `Background setup failed while ${this.step}: the scheduled task was registered from an elevated (Run as administrator) shell, so only administrators can change it. Run \`t3 service uninstall\` once from an elevated shell, then \`t3 service install\` from a normal one.`;
+    }
     return this.exitCode === undefined
       ? `Background setup failed while ${this.step}.`
       : `Background setup failed while ${this.step} (exit code ${this.exitCode}).`;
@@ -947,15 +981,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
+  const windowsSystemRoot =
+    (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows";
   const windowsSession: WindowsSession = {
     localAppData: yield* windowsVariable("LOCALAPPDATA"),
     userId: `${yield* windowsVariable("USERDOMAIN")}\\${yield* windowsVariable("USERNAME")}`,
+    userSid:
+      platform === "win32" ? yield* readWindowsUserSid(runner, windowsSystemRoot) : undefined,
     taskName: serviceTaskName(
       yield* windowsVariable("USERDOMAIN"),
       yield* windowsVariable("USERNAME"),
     ),
-    systemRoot:
-      (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
+    systemRoot: windowsSystemRoot,
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
   const launcherLockPath = (unit: Option.Option<string>) =>
@@ -972,9 +1009,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
-      .run({ command: schtasks, args: [verb, ...windowsTask, flag] })
+      .run({ command: schtasks, args: [verb, ...windowsTask, flag, "/HRESULT"] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return;
+    if (Number(changed.code) >>> 0 === WINDOWS_ACCESS_DENIED) {
+      return yield* new BootServiceCommandError({ step, accessDenied: true });
+    }
     const queried = yield* runner
       .run({
         command: schtasks,
