@@ -4,7 +4,11 @@ import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+  leadingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
@@ -67,7 +71,14 @@ it.each([{ name: "continued typing", selected: "", insertedBefore: "" }])(
   },
 );
 
-it.each([
+it.each<{
+  name: string;
+  content: JSONContent[];
+  select: (editor: Editor) => boolean;
+  chip: boolean;
+  prompt: string;
+  afterType?: string;
+}>([
   {
     name: "a Select All",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Draft" }] }],
@@ -92,7 +103,36 @@ it.each([
     chip: true,
     prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
   },
-])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
+  {
+    name: "the caret at the start of bold text",
+    content: [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "bold", marks: [{ type: "bold" }] }],
+      },
+    ],
+    select: (editor: Editor) => editor.commands.setTextSelection(1),
+    chip: true,
+    prompt: `${formatInlineContextReference(image)} **bold**`,
+    afterType: `${formatInlineContextReference(image)} x**bold**`,
+  },
+  {
+    name: "the caret at the start of bold text after a space",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "hi " },
+          { type: "text", text: "bold", marks: [{ type: "bold" }] },
+        ],
+      },
+    ],
+    select: (editor: Editor) => editor.commands.setTextSelection(4),
+    chip: true,
+    prompt: `hi ${formatInlineContextReference(image)} **bold**`,
+    afterType: `hi ${formatInlineContextReference(image)} x**bold**`,
+  },
+])("replaces $name with the pasted image", ({ content, select, chip, prompt, afterType }) => {
   const editor = createEditor({ type: "doc", content });
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
@@ -106,8 +146,38 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
     expect(editor.state.selection.empty).toBe(true);
     editor.view.dispatch(editor.state.tr.insertText("x"));
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(afterType ?? `${prompt}x`);
   } finally {
     editor.destroy();
+  }
+});
+
+it("omits the leading space only after paired opening Markdown delimiters", () => {
+  const ref = formatInlineContextReference(image);
+  expect(insertInlineContextReference("**bold**", 2, image).prompt).toBe(`**${ref} bold**`);
+  expect(insertInlineContextReference("hi **bold**", 5, image).prompt).toBe(`hi **${ref} bold**`);
+  expect(insertInlineContextReference("*italic*", 1, image).prompt).toBe(`*${ref} italic*`);
+  expect(insertInlineContextReference("~~strike~~", 2, image).prompt).toBe(`~~${ref} strike~~`);
+  expect(insertInlineContextReference("`code`", 1, image).prompt).toBe(`\`${ref} code\``);
+  expect(insertInlineContextReference("***both***", 3, image).prompt).toBe(`***${ref} both***`);
+  expect(insertInlineContextReference("**a *b***", 5, image).prompt).toBe(`**a *${ref} b***`);
+  expect(insertInlineContextReference("hi\n**bold**", 5, image).prompt).toBe(`hi\n**${ref} bold**`);
+
+  for (const [prompt, start] of [
+    ["a*", 2],
+    ["a**", 3],
+    ["2*3", 2],
+    ["a~", 2],
+    ["a~~", 3],
+    ["a`", 2],
+    ["foo_bar", 4],
+    ["**bold**", 8],
+    ["**bold** ", 8],
+    ["**a** **b**", 5],
+    ["hi**bold**", 4],
+    ["**bold**", 4],
+    ["```md\n**bold**\n```", 8],
+  ] as const) {
+    expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
   }
 });
