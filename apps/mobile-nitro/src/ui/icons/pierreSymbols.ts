@@ -107,6 +107,7 @@ import pierre_keyboard_dismiss from "./pierre-android/keyboard_dismiss.svg";
 import pierre_laptop from "./pierre-android/laptop.svg";
 import pierre_layers from "./pierre-android/layers.svg";
 import pierre_link from "./pierre-android/link.svg";
+import pierre_linux from "./pierre-android/linux.svg";
 import pierre_list_bullet from "./pierre-android/list_bullet.svg";
 import pierre_list_number from "./pierre-android/list_number.svg";
 import pierre_lock from "./pierre-android/lock.svg";
@@ -119,6 +120,7 @@ import pierre_menu from "./pierre-android/menu.svg";
 import pierre_merge from "./pierre-android/merge.svg";
 import pierre_mic from "./pierre-android/mic.svg";
 import pierre_mic_slash from "./pierre-android/mic_slash.svg";
+import pierre_mini_pc from "./pierre-android/mini_pc.svg";
 import pierre_minus from "./pierre-android/minus.svg";
 import pierre_paintbrush from "./pierre-android/paintbrush.svg";
 import pierre_paperclip from "./pierre-android/paperclip.svg";
@@ -176,6 +178,7 @@ import pierre_waveform from "./pierre-android/waveform.svg";
 import pierre_webhook from "./pierre-android/webhook.svg";
 import pierre_wifi from "./pierre-android/wifi.svg";
 import pierre_wifi_slash from "./pierre-android/wifi_slash.svg";
+import pierre_workstation from "./pierre-android/workstation.svg";
 import pierre_wrench from "./pierre-android/wrench.svg";
 import pierre_x from "./pierre-android/x.svg";
 
@@ -259,7 +262,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   cpu: pierre_cpu,
   cube: pierre_box,
   "cursorarrow.click": pierre_cursor,
-  desktopcomputer: pierre_laptop,
+  desktopcomputer: pierre_desktop,
   doc: pierre_file,
   "doc.on.clipboard": pierre_copy,
   "doc.on.doc": pierre_copy,
@@ -320,8 +323,10 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   lock: pierre_lock,
   "lock.fill": pierre_lock_fill,
   "lock.open": pierre_unlock,
-  macmini: pierre_server,
-  macstudio: pierre_desktop,
+  "machine.linux": pierre_linux,
+  "machine.mini-pc": pierre_mini_pc,
+  macmini: pierre_mini_pc,
+  macstudio: pierre_workstation,
   magnifyingglass: pierre_magnifying_glass,
   mic: pierre_mic,
   "mic.slash": pierre_mic_slash,

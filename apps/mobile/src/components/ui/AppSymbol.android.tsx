@@ -1,4 +1,4 @@
-import type { Icon } from "@tabler/icons-react-native/types";
+import type { IconProps } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
@@ -159,8 +159,12 @@ import IconWifiOff from "@tabler/icons-react-native/IconWifiOff";
 import IconWorld from "@tabler/icons-react-native/IconWorld";
 import IconX from "@tabler/icons-react-native/IconX";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
+import type { ComponentType } from "react";
 import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
+import { IconLinux, IconMiniPc, IconWorkstation } from "./machineIcons";
+
+type Icon = ComponentType<IconProps>;
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -260,8 +264,10 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "line.3.horizontal.decrease": IconFilter,
   "line.3.horizontal.decrease.circle": IconFilter,
   "line.3.horizontal.decrease.circle.fill": IconFilterFilled,
-  macmini: IconServer,
-  macstudio: IconDeviceDesktop,
+  macmini: IconMiniPc,
+  "machine.linux": IconLinux,
+  "machine.mini-pc": IconMiniPc,
+  macstudio: IconWorkstation,
   magnifyingglass: IconSearch,
   mic: IconMicrophone,
   paintbrush: IconPalette,
@@ -344,7 +350,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.issue"
     | "file.diff"
     | "robot"
-    | "user.exclamation",
+    | "user.exclamation"
+    | "machine.linux"
+    | "machine.mini-pc",
     Icon
   >
 >;
@@ -357,7 +365,9 @@ const SF_ICON_LOOKUP: Partial<
     | "git.issue"
     | "file.diff"
     | "robot"
-    | "user.exclamation",
+    | "user.exclamation"
+    | "machine.linux"
+    | "machine.mini-pc",
     Icon
   >
 > = ANDROID_ICON_BY_SF_SYMBOL;

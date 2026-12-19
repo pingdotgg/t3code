@@ -413,7 +413,8 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
   );
 }
 
-export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
+// Native menus take only SF Symbols; everywhere else draws the web glyphs for these kinds.
+export const ENVIRONMENT_MACHINE_MENU_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
   cloud: "cloud",
   linux: "terminal",
@@ -421,6 +422,12 @@ export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string>
   laptop: "laptopcomputer",
   "mac-mini": "macmini",
   "mac-studio": "macstudio",
+};
+
+export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
+  ...ENVIRONMENT_MACHINE_MENU_SYMBOLS,
+  linux: "machine.linux",
+  "mac-mini": "machine.mini-pc",
 };
 
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);

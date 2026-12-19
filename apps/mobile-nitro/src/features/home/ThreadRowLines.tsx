@@ -28,10 +28,10 @@ const PROJECT_ICON_SIZE = 20;
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
   cloud: "cloud",
-  linux: "terminal",
+  linux: "machine.linux",
   desktop: "desktopcomputer",
   laptop: "laptopcomputer",
-  "mac-mini": "macmini",
+  "mac-mini": "machine.mini-pc",
   "mac-studio": "macstudio",
 };
 
