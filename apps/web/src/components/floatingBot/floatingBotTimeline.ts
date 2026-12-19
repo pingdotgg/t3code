@@ -175,7 +175,8 @@ export function deriveFloatingBotBubbles(input: {
       );
       bubbles.push({
         kind: "user",
-        id: item.id,
+        // The message's own id, as while it was pending: the bubble stays the same one once sent.
+        id: item.messageId,
         messageId: item.messageId,
         text: item.text,
         attachments,
@@ -231,7 +232,7 @@ export function deriveFloatingBotBubbles(input: {
     if (committedMessageIds.has(optimistic.id)) continue;
     bubbles.push({
       kind: "user",
-      id: `optimistic:${optimistic.id}`,
+      id: optimistic.id,
       messageId: optimistic.id,
       text: optimistic.text,
       attachments: optimistic.attachments,

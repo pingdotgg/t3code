@@ -3204,6 +3204,17 @@ html[data-floating-bot-window="true"] body {
   }
 
   /*
+   * FloatingBotFeed draws arriving bubbles below their place and glides them up. Moved bubbles
+   * would lengthen the feed's scroll range; this box, which spans what the feed shows anyway,
+   * clips them instead.
+   */
+  .floating-bot-feed-glide-clip {
+    margin-block: calc(var(--floating-bot-feed-overscan) * -1);
+    padding-block: var(--floating-bot-feed-overscan);
+    overflow-y: clip;
+  }
+
+  /*
    * In a pane of the main window the feed scrolls across the whole pane, its scrollbar at the
    * pane's edge, and its bubbles keep to the chat's column, as wide as the composer below.
    */
@@ -3213,7 +3224,7 @@ html[data-floating-bot-window="true"] body {
     padding: 0;
     scrollbar-gutter: stable both-edges;
 
-    & > * {
+    & > .floating-bot-feed-glide-clip > * {
       box-sizing: content-box;
       max-width: var(--chat-content-max-width);
       margin-inline: auto;
