@@ -68,9 +68,59 @@ permissions:
   contents: read
 
 jobs:
+  # Both Expo and Nitro fingerprints are OS-independent, so one ubuntu-24.04 probe
+  # checks the shared cache before push runs boot 32-vCPU Linux and 12-vCPU macOS runners.
+  check:
+    name: Check native client cache
+    if: github.repository == 'pingdotgg/t3code' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: mobile-dev-client-check-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      android_apps: ${{ steps.cache.outputs.android_apps }}
+      ios_apps: ${{ steps.cache.outputs.ios_apps }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
+
+      # Anything but a confirmed hit builds: a miss, no login, or a probe that fails.
+      - id: cache
+        name: Probe native client cache
+        run: |
+          android=()
+          ios=()
+          for platform in android ios; do
+            for app in expo nitro; do
+              status="$(node scripts/mobile-native-client.ts cached "$platform" --app "$app" | tail -n 1 | jq -r .status || true)"
+              echo "$platform $app: ${status:-error}"
+              if [ "$status" != cached ]; then
+                if [ "$platform" = android ]; then android+=("$app"); else ios+=("$app"); fi
+              fi
+            done
+          done
+          echo "android_apps=$(jq -cn '$ARGS.positional' --args "${android[@]}")" >> "$GITHUB_OUTPUT"
+          echo "ios_apps=$(jq -cn '$ARGS.positional' --args "${ios[@]}")" >> "$GITHUB_OUTPUT"
+
   android:
     name: Android ${{ matrix.abi }}${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'android')
+    needs: [check]
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'pingdotgg/t3code' &&
+      (github.event_name != 'workflow_dispatch' || inputs.platform == 'android') &&
+      (github.event_name != 'push' || needs.check.result != 'success' || needs.check.outputs.android_apps != '[]')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     strategy:
@@ -78,7 +128,12 @@ jobs:
       matrix:
         # Pool emulators are x86_64; a dispatch builds the ABI it asks for.
         abi: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.abi)) || fromJSON('["x86_64"]') }}
-        app: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.app)) || fromJSON('["expo","nitro"]') }}
+        app: >-
+          ${{
+            github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.app)) ||
+            (github.event_name == 'push' && needs.check.result == 'success' && needs.check.outputs.android_apps != '[]' && fromJSON(needs.check.outputs.android_apps)) ||
+            fromJSON('["expo","nitro"]')
+          }}
     concurrency:
       # One run per client: a second request for the same fingerprint waits and finds it
       # in the cache. A shared group would drop every waiting run but the newest.
@@ -242,13 +297,23 @@ jobs:
 
   ios:
     name: iOS simulator${{ matrix.app == 'nitro' && ' (Nitro)' || '' }}
-    if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios')
+    needs: [check]
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'pingdotgg/t3code' &&
+      (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios') &&
+      (github.event_name != 'push' || needs.check.result != 'success' || needs.check.outputs.ios_apps != '[]')
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.app)) || fromJSON('["expo","nitro"]') }}
+        app: >-
+          ${{
+            github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.app)) ||
+            (github.event_name == 'push' && needs.check.result == 'success' && needs.check.outputs.ios_apps != '[]' && fromJSON(needs.check.outputs.ios_apps)) ||
+            fromJSON('["expo","nitro"]')
+          }}
     concurrency:
       group: mobile-dev-client-ios-${{ matrix.app == 'nitro' && 'nitro-' || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.fingerprint || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}

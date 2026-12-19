@@ -1420,10 +1420,39 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
   );
 });
 
+/** Whether the shared cache has this checkout's client, from the response headers alone. */
+const cachedClient = Effect.fn("nativeClient.cached")(function* (
+  home: string,
+  platform: NativePlatform,
+  abi: string | null,
+) {
+  const current = yield* fingerprint(platform);
+  const remote = yield* remoteCache(home);
+  if (!remote) return { status: "missing" as const, fingerprint: current };
+  // Scoped so closing the scope aborts the body instead of downloading the whole client.
+  const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+  const key = clientKey(yield* ClientApp, platform, abi, current);
+  const cached = yield* client
+    .execute(authorized(remote, HttpClientRequest.get(`${remote.url}/${key}`)))
+    .pipe(
+      Effect.map(
+        (response) =>
+          response.status === 200 && /^[a-f0-9]{64}$/.test(response.headers["x-t3-digest"] ?? ""),
+      ),
+      Effect.scoped,
+      Effect.catch((error) =>
+        Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+  return { status: cached ? ("cached" as const) : ("missing" as const), fingerprint: current };
+});
+
 const main = Command.make(
   "mobile-native-client",
   {
-    mode: Argument.Literals("mode", ["check", "ensure"]),
+    mode: Argument.Literals("mode", ["check", "ensure", "cached"]),
     platform: Argument.Literals("platform", ["ios", "android"]),
     device: Argument.String("device").pipe(Argument.optional),
     session: Flag.String("session").pipe(
@@ -1475,6 +1504,21 @@ const main = Command.make(
     expectFingerprint,
   }) {
     const started = yield* Clock.currentTimeMillis;
+    if (mode === "cached") {
+      if (prepare || Option.isSome(requested) || Option.isSome(session))
+        return yield* new NativeClientError({
+          message: "cached needs no device; use it with no device id, --session, or --prepare.",
+        });
+      const environment = yield* HostProcess.Environment;
+      const home = environment.HOME ?? environment.USERPROFILE;
+      if (!home)
+        return yield* new NativeClientError({ message: "HOME or USERPROFILE must be set." });
+      return yield* Console.log(
+        yield* encodeOutput(
+          yield* cachedClient(home, platform, platform === "android" ? sessionAbi : null),
+        ),
+      );
+    }
     if (prepare) {
       if (mode !== "ensure" || Option.isSome(requested) || Option.isSome(session))
         return yield* new NativeClientError({
