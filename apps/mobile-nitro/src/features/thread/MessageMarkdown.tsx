@@ -15,6 +15,9 @@ import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentReplyFile,
+  needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
+  pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -24,6 +27,7 @@ import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
+  isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
@@ -107,6 +111,9 @@ type Navigation = StackNavigationProp<DetailRoutes>;
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const HOME_PATH = /^~[\\/]/;
+const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+// On POSIX `\` is a file name character, so only `/` separates segments there.
+const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
@@ -119,11 +126,19 @@ function threadFilePaths(
   workspaceRoot: string | null,
   homeDirectory: string | undefined,
 ) {
+  const home = HOME_PATH.test(path);
+  const parent = workspaceRoot?.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
   const resolved =
-    HOME_PATH.test(path) && workspaceRoot !== null
-      ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
-      : path;
+    workspaceRoot === null
+      ? path
+      : home
+        ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
+        : parent.test(path) && !isAbsolutePath(path)
+          ? resolveMarkdownLinkPath(path, workspaceRoot)
+          : path;
   if (HOME_PATH.test(resolved)) return null;
+  // Above `/` there is nothing to collapse, so the result keeps its `..`.
+  if (!home && resolved !== path && parent.test(resolved)) return null;
   const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
   const absolute = isAbsolutePath(resolved);
   const relativePath = inside !== null && inside !== "." ? inside : absolute ? null : resolved;
@@ -144,7 +159,8 @@ type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "s
 
 /**
  * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the folders
- * the agent worked in, then its delegates' worktrees. `null` when the workspace has it or none do.
+ * the agent worked in, then its delegates' worktrees, then in a Windows workspace the one file the
+ * path shortens. `null` when the workspace has the path as written or none do.
  */
 async function findReplyFile(
   threadRef: ScopedThreadRef,
@@ -202,7 +218,25 @@ async function findReplyFile(
       }),
       options,
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
-  return findAgentReplyFile(relativePath, [() => visited, delegates], literalFile, searchRoot);
+  const found = await findAgentReplyFile(
+    relativePath,
+    [() => visited, delegates],
+    literalFile,
+    searchRoot,
+  );
+  if (
+    found !== null ||
+    !isWindowsAbsolutePath(workspaceRoot) ||
+    needsWorkspaceBasenameLookup(relativePath) ||
+    workspaceLinkLookupQuery(relativePath, workspaceRoot) === null
+  ) {
+    return found;
+  }
+  const own = await searchRoot(workspaceRoot);
+  const match =
+    pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
+    pickCaseInsensitiveLinkMatch(relativePath, own, []);
+  return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -433,9 +467,13 @@ function openMessageLink(
         open(paths.open);
         return;
       }
+      // The lookup asks the server, and the thread can be left before it answers.
+      const openIfFocused = (filePath: string) => {
+        if (navigation.isFocused()) open(filePath);
+      };
       void findReplyFile(threadRef, reply, path, workspaceRoot).then(
-        (found) => open(found ?? paths.open),
-        () => open(paths.open),
+        (found) => openIfFocused(found ?? paths.open),
+        () => openIfFocused(paths.open),
       );
       return;
     }
@@ -718,6 +756,7 @@ function InlineResolvedMarkdown(props: {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
   readonly onLinkPress: (url: string) => void;
+  readonly onCite?: MessageMarkdownProps["onCite"];
   readonly linkMenusJson: string;
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
@@ -764,6 +803,7 @@ function InlineResolvedMarkdown(props: {
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
+        onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -776,6 +816,7 @@ function InlineResolvedMarkdown(props: {
 }
 
 interface MessageMarkdownProps {
+  readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
@@ -1038,6 +1079,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         inlineAssets={inlineAssets}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
+        onCite={props.onCite}
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -1054,6 +1096,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       streaming={props.streaming}
       onLinkPress={openInlineLink}
       linkMenusJson={linkMenusJson}
+      onCite={props.onCite}
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
       variant={props.variant}

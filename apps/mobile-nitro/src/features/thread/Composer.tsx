@@ -12,6 +12,7 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -32,7 +33,6 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -54,6 +54,7 @@ import {
   type ComposerTrigger,
   detectComposerTrigger,
   isClearComposerCommand,
+  isForkComposerCommand,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
@@ -97,7 +98,6 @@ import {
   addVoiceRecording,
   attachmentSendBlockReason,
   type DraftAttachment,
-  discardAttachmentFiles,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
@@ -111,6 +111,7 @@ import {
   useDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
+import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
@@ -118,9 +119,11 @@ import {
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
+  sentOverSuggestionAtom,
   setComposerDraftText,
   setFreshSessionPending,
   setKeepFullHistory,
+  setSentOverSuggestion,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -646,9 +649,6 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
-  // The run whose suggestion showed when a message went out. The thread looks idle until its new
-  // run arrives, so that run's suggestion stays hidden unless the send fails.
-  const [sentOverSuggestionRunId, setSentOverSuggestionRunId] = useState<RunId | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -752,9 +752,17 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
-  const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
+  const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement) => {
+    latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
+      if (
+        expectedDraftKey !== undefined &&
+        (draftKey !== expectedDraftKey ||
+          !navigation.isFocused() ||
+          menuTrigger !== trigger ||
+          !sameTrigger(triggerAt(draftRef.current, selection.current), menuTrigger))
+      )
+        return false;
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
@@ -762,11 +770,11 @@ export const Composer = memo(function Composer(props: {
         replacement,
       );
       replaceDraft(result.text, result.cursor);
+      return true;
     };
   });
   const [menuEdit] = useState(() => {
-    const edit: ComposerMenuEdit = (menuTrigger, replacement) =>
-      latestMenuEdit.current(menuTrigger, replacement);
+    const edit: ComposerMenuEdit = (...args) => latestMenuEdit.current(...args);
     return edit;
   });
 
@@ -791,6 +799,7 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
     (presentation) => presentation?.connection.phase === "connected",
@@ -1007,13 +1016,14 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
-  // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
+  // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
     holdsOnlyText: attachments.length === 0,
     sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
+    fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
   const presentation = resolveComposerSendPresentation(
@@ -1050,8 +1060,14 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
+    const typed = draftRef.current;
+    const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
+    const sendingReviewCommentIds = new Set(
+      appAtomRegistry
+        .get(pendingReviewCommentsAtom(props.threadRef))
+        .map((comment) => comment.record.contextId),
+    );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1071,13 +1087,41 @@ export const Composer = memo(function Composer(props: {
       setUsageOpenedAt(Date.now());
       return;
     }
+    if (
+      local.handlesFork &&
+      sending.length === 0 &&
+      records.length === 0 &&
+      isForkComposerCommand(text)
+    ) {
+      if (!local.forkLatest) {
+        setError(m(FORK_UNAVAILABLE));
+        return;
+      }
+      await local.forkLatest(() => {
+        if (
+          !navigation.isFocused() ||
+          shownDraftKey.current !== draftKey ||
+          trimMessageText(draftRef.current) !== text ||
+          !attachmentsCurrent()
+        )
+          return false;
+        clearDraft();
+        return true;
+      });
+      return;
+    }
     const sideChat = threadCommand ? parseSideChatCommand(text) : null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
         return;
       }
-      if (sideChat.prompt === "" && sending.length === 0 && records.length === 0) {
+      if (
+        sideChat.prompt === "" &&
+        sending.length === 0 &&
+        records.length === 0 &&
+        sendingReviewCommentIds.size === 0
+      ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
         return;
       }
@@ -1165,18 +1209,26 @@ export const Composer = memo(function Composer(props: {
       settle(failure);
       return;
     }
-    clearDraft();
+    // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
+    if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
+      const reviewComments = takeReviewComments(
+        props.threadRef,
+        sideChat.prompt,
+        sendingReviewCommentIds,
+      );
+      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(sideChat.prompt, references.length > 0),
+        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
-        context,
+        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {
+        reviewComments.restore();
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
@@ -1205,7 +1257,7 @@ export const Composer = memo(function Composer(props: {
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text);
+    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
@@ -1215,7 +1267,7 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
-    setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
+    setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1235,7 +1287,7 @@ export const Composer = memo(function Composer(props: {
           : null;
     if (failure !== null) {
       reviewComments.restore();
-      setSentOverSuggestionRunId(null);
+      setSentOverSuggestion(composerKey, null);
     } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
@@ -1386,9 +1438,10 @@ export const Composer = memo(function Composer(props: {
         const range = liveRange();
         if (!range) return null;
         const updated = serializeAssistantCitation(withAssistantCitationComment(citation, comment));
+        const hasTrailingSpace = range.current[range.end] === " ";
         const next = range.current.slice(0, range.start) + updated + range.current.slice(range.end);
         return assistantCitationDraftWithinLimit(next)
-          ? { next, caret: range.start + updated.length }
+          ? { next, caret: range.start + updated.length + (hasTrailingSpace ? 1 : 0) }
           : null;
       };
       openAssistantCitationSheet({

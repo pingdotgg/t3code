@@ -216,6 +216,21 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: DAY_MS,
       idle: true,
     },
+    ...(["missing", "expired"] as const).flatMap((providerReset) => [
+      {
+        name: `with the provider reset ${providerReset} and an armed retry`,
+        providerReset,
+        autoResume: true,
+        resetIn: 120_000,
+        idle: false,
+      },
+      {
+        name: `with the provider reset ${providerReset} and a cancelled retry`,
+        providerReset,
+        resetIn: 120_000,
+        idle: true,
+      },
+    ]),
   ])(
     "treats a usage-limited thread $name as idle: $idle",
     ({
@@ -225,8 +240,19 @@ describe("V2 storage cleanup eligibility", () => {
       autoResumeSetting = false,
       settled,
       settingsOff,
+      providerReset,
       resetIn,
       idle,
+    }: {
+      autoResume?: boolean;
+      snooze?: boolean;
+      armed?: boolean;
+      autoResumeSetting?: boolean;
+      settled?: boolean;
+      settingsOff?: boolean;
+      providerReset?: "missing" | "expired";
+      resetIn: number;
+      idle: boolean;
     }) => {
       const runId = RunId.make("run-1");
       const resetAt = DateTime.formatIso(at(resetIn));
@@ -236,7 +262,12 @@ describe("V2 storage cleanup eligibility", () => {
             ...candidateWithStatus("failed"),
             latestRunId: runId,
             lastErrorClass: "usage_limit",
-            usageLimitResetAt: resetAt,
+            usageLimitResetAt:
+              providerReset === "missing"
+                ? null
+                : providerReset === "expired"
+                  ? DateTime.formatIso(at(-11 * DAY_MS))
+                  : resetAt,
             settledOverride: settled ? "settled" : null,
             limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
           },
@@ -1007,6 +1038,61 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
             "--is-bare-repository",
           ])).stdout.trim(),
         ).toBe(String(kind === "bare"));
+      }),
+    ),
+);
+
+it.live("removes a clean worktree whose bare-repository fixture is tracked by the parent", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      const fixture = `${repo}/test/data/gitdata`;
+      yield* fs.makeDirectory(`${fixture}/objects/pack`, { recursive: true });
+      yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
+      yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/main\n");
+      yield* fs.writeFileString(`${fixture}/objects/pack/fixture.pack`, "pack\n");
+      yield* fs.writeFileString(`${fixture}/refs/heads/main`, "0".repeat(40) + "\n");
+      yield* command(repo, ["add", "test"]);
+      yield* command(repo, ["commit", "-m", "add bare repository test fixture"]);
+      yield* command(worktree, ["merge", "--ff-only", "main"]);
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+    }),
+  ),
+);
+
+it.live(
+  "keeps a worktree whose tracked bare-repository fixture holds ignored refs and objects",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+        setPolicy("tracked-changes");
+        const fixture = `${repo}/test/data/gitdata`;
+        yield* fs.makeDirectory(`${fixture}/objects/pack`, { recursive: true });
+        yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
+        yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/main\n");
+        yield* fs.writeFileString(`${fixture}/objects/pack/fixture.pack`, "pack\n");
+        yield* fs.writeFileString(`${fixture}/refs/heads/main`, "0".repeat(40) + "\n");
+        yield* fs.writeFileString(`${fixture}/.gitignore`, "/objects/\n/refs/\n");
+        yield* command(repo, ["add", "--force", "test"]);
+        yield* command(repo, ["commit", "-m", "add bare repository test fixture"]);
+        yield* command(worktree, ["merge", "--ff-only", "main"]);
+        const local = `${worktree}/test/data/gitdata`;
+        yield* fs.makeDirectory(`${local}/objects/ab`, { recursive: true });
+        yield* fs.writeFileString(`${local}/objects/ab/cdef`, "only copy of a commit\n");
+        yield* fs.writeFileString(`${local}/refs/heads/private`, "a".repeat(40) + "\n");
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+        expect(yield* fs.readFileString(`${local}/refs/heads/private`)).toBe("a".repeat(40) + "\n");
       }),
     ),
 );

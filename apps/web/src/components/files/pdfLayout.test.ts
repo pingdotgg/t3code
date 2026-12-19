@@ -44,6 +44,13 @@ describe("mixed-height page layout", () => {
 });
 
 describe("pdfFindMatchRuns", () => {
+  it("marks non-overlapping matches across empty spans without crossing whitespace", () => {
+    expect(pdfFindMatchRuns(["a", "", "A", "a"], "aa")).toEqual([true, false, true, false]);
+    expect(pdfFindMatchRuns(["\tA", "a   a", "\na", "a"], "AA")).toEqual([true, true, true, true]);
+    expect(pdfFindMatchRuns(["A", " ", "a"], "aa")).toEqual([false, false, false]);
+    expect(pdfFindMatchRuns(["ab-", "\n", "cd"], "abcd")).toEqual([true, false, true]);
+  });
+
   it("highlights every run a match spans when a word is split across spans", () => {
     expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
       true,
@@ -66,6 +73,20 @@ describe("pdfFindMatchRuns", () => {
 
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
+  });
+
+  it("finds fullwidth codes and pasted ligatures without folding superscripts", () => {
+    expect(pdfFindIncludes("Part ＸＲ１０７", "xr107")).toBe(true);
+    expect(pdfFindIncludes("XR107", "ｘｒ１０７")).toBe(true);
+    expect(pdfFindIncludes("office", "oﬃce")).toBe(true);
+    expect(pdfFindMatchRuns(["an ", "oﬃ", "ce", " job"], "office")).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(pdfFindMatchRuns(["Ｃａｆｅ", "\u0301", " noir"], "café")).toEqual([true, true, false]);
+    expect(pdfFindIncludes("10²", "102")).toBe(false);
   });
 
   it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {

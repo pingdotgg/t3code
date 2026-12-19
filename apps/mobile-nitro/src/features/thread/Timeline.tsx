@@ -99,6 +99,7 @@ import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
+  citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -387,7 +388,12 @@ const WORK_READ_OUTER = { flexDirection: "row", alignItems: "center" } as const;
 const WORK_READ_ROW = { ...WORK_TOGGLE_ROW, flex: 1 } as const;
 const ACTIVITY_GROUP_CONT = { paddingLeft: 20, paddingRight: 16, paddingBottom: 0 } as const;
 const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4 } as const;
-const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
+const SENT_MESSAGE_OUTER = {
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingBottom: 4,
+  gap: 8,
+} as const;
 
 interface TimelineThemeStyles {
   readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
@@ -895,6 +901,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          onCite={
+            canQuote ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
+          }
           reply={message.projectedItem}
         />
       ) : null}
@@ -921,7 +930,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={message.text} size={30} />
+          <CopyButton text={text} size={30} />
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>
@@ -929,7 +938,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                   environmentId: threadRef.environmentId,
                   threadId: threadRef.threadId,
                   messageId: message.id,
-                  markdown: message.text,
+                  markdown: text,
                   onCite: onQuote,
                 })
               }
@@ -1165,7 +1174,11 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         paddingRight: 16,
       }}
     >
-      <ShimmerWorkContent active label={label} icon="brain" />
+      <ShimmerWorkContent
+        active
+        label={label}
+        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+      />
     </View>
   );
 });
@@ -1372,8 +1385,8 @@ function WorkRowDetail(props: {
   const lines = call
     ? [
         call.command,
-        ...(call.args ?? []).map(({ key, text }) =>
-          isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
+        ...(call.args ?? []).map(({ key, text, inlineJson }) =>
+          !inlineJson && isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
         ),
         call.argsText,
       ].filter((line): line is string => Boolean(line))
@@ -1770,6 +1783,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          onCite={
+            canQuote
+              ? citeSelection({ ...threadRef, messageId: MessageId.make(props.planId) }, onQuote)
+              : undefined
+          }
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -2009,7 +2027,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "activity-group":
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
-      return <SentMessageEntry text={entry.text} />;
+      return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -2021,11 +2039,43 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   }
 }
 
-function SentMessageEntry(props: { readonly text: string }) {
-  const { threadRef, workspaceRoot } = useActions();
+function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
+  const theme = useTheme();
+  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
+      <MessageMarkdown
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        onCite={
+          canQuote
+            ? citeSelection({ ...threadRef, messageId: MessageId.make(props.itemId) }, onQuote)
+            : undefined
+        }
+        text={props.text}
+      />
+      {hasText ? (
+        <View layout={ASSISTANT_META_LAYOUT}>
+          <CopyButton text={props.text} size={30} />
+          {canQuote ? (
+            <Pressable
+              onPress={() =>
+                openQuoteAssistantMessageSheet({
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                  messageId: MessageId.make(props.itemId),
+                  markdown: props.text,
+                  onCite: onQuote,
+                })
+              }
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }

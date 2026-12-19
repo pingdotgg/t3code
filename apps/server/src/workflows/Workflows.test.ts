@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
@@ -1143,9 +1144,15 @@ const harness = Effect.fnUntraced(function* (
     use: Effect.Effect<A, E, Workflows.Workflows>,
     registered: ReadonlyArray<WorkflowDefinition> = all,
   ) =>
-    Effect.raceFirst(
-      Effect.scoped(Effect.provide(use, engineOf(registered))),
-      Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+    // A restart takes time. Every boot's in-memory runner gets machine id 0, so a boot at the
+    // same instant as the last one would mint message ids that one already stored.
+    TestClock.adjust("1 second").pipe(
+      Effect.andThen(
+        Effect.raceFirst(
+          Effect.scoped(Effect.provide(use, engineOf(registered))),
+          Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
+        ),
+      ),
     );
   return { counts, failures, latch, boot, agents, forge, clock, database };
 });
@@ -2845,6 +2852,17 @@ it.effect("a daily schedule written another way after a restart keeps its next t
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it("a daily schedule keeps its weekdays when the caller's array changes", () => {
+  const weekdays = [3, 1, 1];
+  const trigger = daily("09:00", { weekdays });
+  weekdays.splice(0, weekdays.length, 0);
+  assert.deepStrictEqual(trigger, {
+    kind: "schedule",
+    id: "daily:09:00:1,3",
+    schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] },
+  });
+});
+
 it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
   Effect.gen(function* () {
     const definition = workflow(
@@ -4090,6 +4108,40 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
         assert.equal(yield* Ref.get(executed), 0);
       }),
       [effects],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the cleanup sweep reads no cancelled run whose version has no onEnd", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // `reading` has no `onEnd`, so nothing is left to clean up once it is cancelled.
+        const { runId } = yield* workflows.start("reading", {}, { idempotencyKey: "r" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        yield* workflows.cancel(runId, "not needed");
+        yield* workflows.waitFor(runId, status("cancelled"));
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        yield* workflows.sweep.pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+        const toEnd = statements.filter(([query]) => query.includes("end_attempts"));
+        const read = yield* Effect.forEach(toEnd, ([query, params]) =>
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            sql.unsafe<{ run_id: string; engine_tag: string }>(query, params),
+          ).pipe(Effect.provide(database)),
+        );
+        assert.deepStrictEqual(
+          read.flat().map((row) => row.engine_tag),
+          [],
+          "each sweep loads the input of a cancelled run it can never clean up",
+        );
+      }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

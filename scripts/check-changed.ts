@@ -65,10 +65,15 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
   while (first < raw.length && raw[first]!.trim() === "") first += 1;
   const lines = raw.slice(first);
   if (lines.length <= maxLines) return lines.join("\n");
-  const stripped = lines.map((line) => line.replace(ANSI_ESCAPE, ""));
-  let firstDiag = stripped.findIndex((line) => PRIMARY_DIAGNOSTIC_LINE.test(line));
-  if (firstDiag < 0) {
-    firstDiag = stripped.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  let firstDiag = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]!;
+    const line = rawLine.includes("\u001b[") ? rawLine.replace(ANSI_ESCAPE, "") : rawLine;
+    if (PRIMARY_DIAGNOSTIC_LINE.test(line)) {
+      firstDiag = index;
+      break;
+    }
+    if (firstDiag < 0 && FALLBACK_DIAGNOSTIC_LINE.test(line)) firstDiag = index;
   }
   if (firstDiag >= 0) {
     const start = Math.min(Math.max(0, firstDiag - 2), Math.max(0, lines.length - maxLines));
@@ -284,6 +289,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+    // A zero distance is optimal; later ties never replace the first candidate.
+    if (ahead === 0) break;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
@@ -389,24 +396,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
       if (Option.isSome(info) && info.value.type === "File") {
-        hash.update(yield* fs.readFile(inRoot(file)));
+        const bytes = yield* fs.readFile(inRoot(file));
+        hash.update(`${bytes.length}\0`).update(bytes);
       }
     }
     return hash.digest("hex");
   });
   const inputSnapshot = Effect.gen(function* () {
-    const diffBytes = yield* git(root, [
-      "diff",
-      "--binary",
-      "--no-renames",
-      "--no-ext-diff",
-      "--no-textconv",
-      base,
-      "--",
-    ]);
-    // Raw bytes of changed files too: .gitattributes normalizes line endings in
-    // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
+    const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
+    // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
+    const records = raw.toString().split("\0");
+    const trailing = records.pop();
+    const paths = records.filter((_, i) => i % 2);
+    const regular =
+      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+    // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
+    const needsPatch =
+      trailing !== "" ||
+      records.length % 2 !== 0 ||
+      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+    const tracked = needsPatch
+      ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
+      : yield* hashFiles(paths, raw);
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
@@ -506,10 +518,24 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
+  const listings = new Map<string, ReadonlyArray<string>>();
+  const presentCode = new Set(code);
+  const deletedSources = files.filter(
+    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  );
+  for (const file of [...code, ...deletedSources]) {
     const dir = path.dirname(file);
+    if (!presentCode.has(file) && !listings.has(dir)) {
+      // A removed source can have a surviving sibling test, but the parent
+      // may have been deleted or replaced by a non-directory in the same diff.
+      const absoluteDir = inRoot(dir);
+      if (!(yield* fs.exists(absoluteDir))) continue;
+      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
+    }
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
+    const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
+    listings.set(dir, entries);
+    for (const entry of entries) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));
       }
