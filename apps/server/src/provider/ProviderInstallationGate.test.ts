@@ -9,6 +9,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -173,4 +174,47 @@ it.effect("waits while another server on the machine replaces the installation i
     assert.strictEqual(log[2], "install finished");
     assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID]);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("releases the gate on drain timeout and never times out a started install", () =>
+  Effect.gen(function* () {
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const sessionScope = yield* Scope.make();
+    const requestIdleRelease = yield* Deferred.make<void>();
+    const sessionClosed = yield* Deferred.make<void>();
+    yield* gate.execute(INSTANCE_ID, Effect.void, {
+      scope: sessionScope,
+      requestIdleRelease,
+      closed: sessionClosed,
+    });
+
+    const timedOut = yield* gate
+      .update([INSTANCE_ID], Effect.succeed("ran"), null, {
+        drainTimeout: "5 seconds",
+        onTimeout: Effect.succeed("timed-out"),
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    const waits: Array<boolean> = [];
+    const queued = yield* gate
+      .execute(INSTANCE_ID, Effect.succeed("later"), undefined, (waiting) =>
+        Effect.sync(() => waits.push(waiting)),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.deepStrictEqual(waits, [true]);
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual(yield* Fiber.join(timedOut), "timed-out");
+    assert.strictEqual(yield* Fiber.join(queued), "later");
+    assert.deepStrictEqual(waits, [true, false]);
+
+    yield* Scope.close(sessionScope, yield* Effect.exit(Effect.void));
+    yield* Deferred.succeed(sessionClosed, undefined);
+    const install = yield* gate
+      .update([INSTANCE_ID], Effect.sleep("1 minute").pipe(Effect.as("installed")), null, {
+        drainTimeout: "5 seconds",
+        onTimeout: Effect.succeed("timed-out"),
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual(yield* Fiber.join(install), "installed");
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );

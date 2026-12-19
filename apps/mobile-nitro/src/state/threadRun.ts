@@ -31,6 +31,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
+import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -40,16 +41,19 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
+  draftAttachmentKeysAtom,
   moveDraftAttachments,
   readDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
+  composerDraftsAtom,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   setComposerDraftText,
 } from "./composerDrafts.ts";
+import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentProjects,
@@ -248,7 +252,7 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
-export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): boolean {
+export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 
@@ -314,6 +318,39 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
+}
+
+const unsentDraftKeysAtom = Atom.make((get) => {
+  const keys = new Set(get(draftAttachmentKeysAtom));
+  for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
+    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+  }
+  return [...keys];
+});
+
+/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+export function installMovedThreadDrafts(): () => void {
+  return subscribeMovedThreadDrafts({
+    registry: appAtomRegistry,
+    draftKeysAtom: unsentDraftKeysAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    move: (from, to) => {
+      const fromKey = threadKey(from);
+      const toKey = threadKey(to);
+      const destination = readComposerDraft(toKey);
+      if (
+        destination.text.trim() !== "" ||
+        destination.records.length > 0 ||
+        readDraftAttachments(toKey).length > 0
+      ) {
+        return;
+      }
+      moveComposerDraft(fromKey, toKey);
+      moveDraftAttachments(fromKey, toKey, to.environmentId);
+    },
+  });
 }
 
 /**
