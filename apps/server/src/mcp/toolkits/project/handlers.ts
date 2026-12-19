@@ -701,10 +701,12 @@ const launchesThread = McpToolAccess.startsThreads(
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
-        yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
-          SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
-        );
+      const group =
+        caller !== undefined && !replaying && !result.resumed
+          ? yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
+              SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
+            )
+          : undefined;
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
@@ -721,6 +723,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(group === undefined ? {} : { group }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.
@@ -754,7 +757,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         )
           return launched;
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
-        yield* SpawnGroup.groupSpawnedThread(
+        const group = yield* SpawnGroup.groupSpawnedThread(
           scope,
           threads,
           caller.id,
@@ -766,7 +769,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             }),
           `${environmentId}:${launched.threadId}`,
         );
-        return launched;
+        return group === undefined ? launched : { ...launched, group };
       }).pipe(Effect.orElseSucceed(() => launched)),
   ),
   t3_thread_import: McpToolAccess.startsThreads(

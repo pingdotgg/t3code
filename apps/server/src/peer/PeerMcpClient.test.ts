@@ -270,6 +270,8 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
     // An answer with neither a result nor an error is the link's problem, not the call's.
     const empty = yield* probe.pipe(Effect.flip);
     expect(outcomes).toEqual([null, null, empty.message]);
+    // The request reached the peer, so the call may have run there.
+    expect(PeerMcpClient.outcomeUnknown(empty)).toBe(true);
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
     expect(sessionHeaders).toEqual([
