@@ -8,6 +8,7 @@ import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
+  type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   resolveReportedProviderEnabled,
@@ -511,7 +512,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           : gt`Auto balance`
     : undefined;
 
-  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
+  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId, checkoutId?: ProjectId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
@@ -519,6 +520,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (env) => env.environmentId === nextEnvironmentId,
     );
     if (!target) return;
+    // The machine picker has a single representative per machine. An explicit folder wins.
+    const targetProjectId = checkoutId ?? target.projectId;
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
@@ -638,12 +641,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
     };
     const knownProject = allProjects.find(
-      (project) =>
-        project.environmentId === target.environmentId && project.id === target.projectId,
+      (project) => project.environmentId === target.environmentId && project.id === targetProjectId,
     );
     // The playbook and context files exist only on the machine that prepared them.
     const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
-    if (target.projectId !== null && !knownProject) {
+    if (targetProjectId !== null && !knownProject) {
       finish();
       return;
     }

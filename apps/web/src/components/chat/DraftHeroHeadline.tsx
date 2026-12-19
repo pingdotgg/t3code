@@ -5,13 +5,14 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { FolderIcon, FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -57,6 +58,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -74,12 +76,16 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly onChooseCheckout: ((environmentId: EnvironmentId, projectId: ProjectId) => void) | null;
+  readonly automaticEnvironment: boolean;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  onChooseCheckout,
+  automaticEnvironment,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -147,6 +153,10 @@ export function DraftHeroHeadline({
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
+  const checkouts = activeProjectGroup?.memberProjects.filter(
+    (member) =>
+      member.environmentId === activeProjectRef?.environmentId && isPickableProjectMember(member),
+  );
 
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
@@ -267,6 +277,42 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
+      {onChooseCheckout && activeProject && !isScratchDraft && checkouts && checkouts.length > 1 ? (
+        <Select<ProjectId>
+          modal={false}
+          value={automaticEnvironment ? null : activeProject.id}
+          onValueChange={(id) => {
+            if (!id) return;
+            pendingScratchRef.current = null;
+            onChooseCheckout(activeProject.environmentId, id);
+          }}
+        >
+          <SelectTrigger
+            variant="ghost"
+            size="sm"
+            aria-label={gt`Project folder`}
+            className="pointer-events-auto mt-2 max-w-full"
+          >
+            <FolderIcon aria-hidden />
+            <SelectValue className="text-start" dir="rtl">
+              <bdi>{automaticEnvironment ? gt`Auto balance` : activeProject.workspaceRoot}</bdi>
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup
+            align="center"
+            alignItemWithTrigger={false}
+            className="max-w-[min(40rem,var(--available-width))]"
+          >
+            {checkouts.map((checkout) => (
+              <SelectItem key={checkout.id} value={checkout.id}>
+                <span dir="auto" className="[overflow-wrap:anywhere]">
+                  {checkout.workspaceRoot}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : null}
       {scratchWorkspaceRoot === null ? null : (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
