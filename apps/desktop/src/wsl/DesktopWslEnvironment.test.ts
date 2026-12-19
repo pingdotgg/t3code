@@ -15,7 +15,7 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   buildWslRuntimeInstallScript,
-  makeIsAvailable,
+  makeWslAvailability,
   makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
@@ -304,12 +304,12 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
     ),
   );
 
-const isAvailable = (
+const availability = (
   policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
   serviceKeys: ReadonlyArray<string> = [STORE_SERVICE],
   registryReader?: WslServiceRegistryReader,
 ) =>
-  makeIsAvailable("win32", "/windows").pipe(
+  makeWslAvailability("win32", "/windows").pipe(
     Effect.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
@@ -367,20 +367,46 @@ const fakeKoffiRegistry = (statusBySubKey: Readonly<Record<string, number>>) => 
   return { reader, closedHandles };
 };
 
-describe("makeIsAvailable", () => {
+describe("makeWslAvailability", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>
     Effect.gen(function* () {
-      assert.isFalse(yield* isAvailable(undefined, []));
-      assert.isTrue(yield* isAvailable(undefined, [INBOX_SERVICE]));
+      assert.deepEqual(yield* availability(undefined, []), {
+        available: false,
+        blockedByPolicy: false,
+      });
+      assert.deepEqual(yield* availability(undefined, [INBOX_SERVICE]), {
+        available: true,
+        blockedByPolicy: false,
+      });
     }),
   );
 
-  it.effect("turns WSL off on a machine with a managed policy, even an invalid one", () =>
+  it.effect("only allows WSL under a managed policy when the policy says so", () =>
     Effect.gen(function* () {
-      assert.isTrue(yield* isAvailable());
-      assert.isFalse(yield* isAvailable({ schemaVersion: 1, organization: "Example Corp" }));
-      assert.isFalse(
-        yield* isAvailable(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+      assert.deepEqual(yield* availability(), { available: true, blockedByPolicy: false });
+      assert.deepEqual(
+        yield* availability({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { allowWsl: true },
+        }),
+        { available: true, blockedByPolicy: false },
+      );
+      assert.deepEqual(yield* availability({ schemaVersion: 1, organization: "Example Corp" }), {
+        available: false,
+        blockedByPolicy: true,
+      });
+      assert.deepEqual(
+        yield* availability({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { allowWsl: false },
+        }),
+        { available: false, blockedByPolicy: true },
+      );
+      assert.deepEqual(
+        yield* availability(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+        { available: false, blockedByPolicy: true },
       );
     }),
   );
@@ -392,7 +418,7 @@ describe("makeIsAvailable", () => {
       );
       const checkWith = (statusBySubKey: Readonly<Record<string, number>>) => {
         const { reader, closedHandles } = fakeKoffiRegistry(statusBySubKey);
-        return makeIsAvailable("win32", "/windows").pipe(
+        return makeWslAvailability("win32", "/windows").pipe(
           Effect.provide(
             Layer.mergeAll(
               FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
@@ -402,7 +428,7 @@ describe("makeIsAvailable", () => {
           ),
           Effect.provideService(WslServiceRegistry, reader),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          Effect.map((available) => ({ available, closedHandles })),
+          Effect.map(({ available }) => ({ available, closedHandles })),
         );
       };
 
@@ -435,8 +461,8 @@ describe("makeIsAvailable", () => {
       const brokenReader = makeWslServiceRegistryReader(() =>
         Promise.reject(new Error("koffi native binding missing")),
       );
-      assert.isTrue(yield* isAvailable(undefined, [STORE_SERVICE], brokenReader));
-      assert.isFalse(yield* isAvailable(undefined, [], brokenReader));
+      assert.isTrue((yield* availability(undefined, [STORE_SERVICE], brokenReader)).available);
+      assert.isFalse((yield* availability(undefined, [], brokenReader)).available);
     }),
   );
 });

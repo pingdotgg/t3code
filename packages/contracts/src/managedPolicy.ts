@@ -68,7 +68,8 @@ export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
 
 /**
  * Restrictions that are not settings: users cannot opt out of them anywhere. For the boolean
- * capabilities, omitted means allowed and only `false` restricts.
+ * capabilities, omitted means allowed and only `false` restricts. `allowWsl` is the exception:
+ * WSL stays blocked unless the policy explicitly opts in.
  */
 export const ManagedPolicyLimits = Schema.Struct({
   /** The broadest runtime mode any thread may be created in, switched to, or run turns in. */
@@ -81,6 +82,11 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
+  /**
+   * `true` lets the Windows desktop run its bundled WSL backend while this policy applies.
+   * The backend reads the distro's policy instead, so Windows policy rules are not enforced there.
+   */
+  allowWsl: Schema.optionalKey(Schema.Boolean),
   /** `false` turns the preview tunnel off: no client reaches this machine's loopback ports. */
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */

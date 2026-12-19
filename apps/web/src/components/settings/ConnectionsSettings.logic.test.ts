@@ -5,6 +5,7 @@ import {
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
   resolveLocalVersionStatusLabel,
+  resolveWslUnavailableDescription,
   selectQrEndpointOption,
   sortDesktopClientSessions,
   summarizeAuthorizedClients,
@@ -78,6 +79,20 @@ describe("selectQrEndpointOption", () => {
   it("skips non-QR-shareable options in the fallback so the panel never opens on loopback", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
+    );
+  });
+});
+
+describe("resolveWslUnavailableDescription", () => {
+  it("names the policy without claiming which policy state stopped WSL", () => {
+    expect(resolveWslUnavailableDescription({ blockedByPolicy: true })).toBe(
+      "WSL is blocked by an administrator's policy or by a policy that couldn't be read, so Windows is running instead. Turn WSL off to clear this preference.",
+    );
+  });
+
+  it("keeps the missing-install message otherwise", () => {
+    expect(resolveWslUnavailableDescription({})).toBe(
+      "WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.",
     );
   });
 });
