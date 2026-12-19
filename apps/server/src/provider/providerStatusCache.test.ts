@@ -55,6 +55,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       ],
     });
     const fallbackCodex = makeProvider(CODEX_DRIVER, {
+      auth: { status: "unknown", subscriptionSharing: true },
       models: [
         {
           slug: "gpt-5.4",
@@ -66,6 +67,11 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       message: "Pending refresh",
     });
 
+    const cliCache = { ...cachedCodex, auth: { status: "authenticated" as const } };
+    assert.strictEqual(
+      hydrateCachedProvider({ cachedProvider: cliCache, fallbackProvider: fallbackCodex }),
+      fallbackCodex,
+    );
     assert.deepStrictEqual(
       hydrateCachedProvider({
         cachedProvider: cachedCodex,
