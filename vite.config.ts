@@ -415,6 +415,7 @@ export default defineConfig({
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
+      "apps/mobile-nitro/Modules/T3Platform/Vendor/**",
       "*.icon/**",
     ],
     sortPackageJson: {},
