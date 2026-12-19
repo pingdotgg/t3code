@@ -172,9 +172,7 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
-  GIT_MAINTENANCE_CONFIG,
   gitMaintenanceEnv,
-  hasExactGitConfigEntries,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -2201,38 +2199,6 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
   );
 }
 
-// Codex can filter the tool shell's env. Pin a complete list only: a count without the
-// inherited entries breaks Git, and those entries may contain secrets we can't put in argv.
-export const codexAppServerGitMaintenanceLaunch = (
-  args: ReadonlyArray<string>,
-  environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): { readonly args: ReadonlyArray<string>; readonly env: NodeJS.ProcessEnv } => {
-  const gitEnv = gitMaintenanceEnv(environment, platform);
-  const env = { ...environment, ...gitEnv };
-  const canPinShellGitEnv =
-    hasExactGitConfigEntries(env, GIT_MAINTENANCE_CONFIG, platform) &&
-    !args.some((arg) => arg.includes("shell_environment_policy.set.GIT_CONFIG_"));
-  if (!canPinShellGitEnv) return { args, env };
-  const shellConfig = [
-    "-c",
-    `shell_environment_policy.set.GIT_CONFIG_COUNT='${GIT_MAINTENANCE_CONFIG.length}'`,
-    ...GIT_MAINTENANCE_CONFIG.flatMap(([key, value], index) => [
-      "-c",
-      `shell_environment_policy.set.GIT_CONFIG_KEY_${index}='${key}'`,
-      "-c",
-      `shell_environment_policy.set.GIT_CONFIG_VALUE_${index}='${value}'`,
-    ]),
-  ];
-  return {
-    args:
-      args[0] === "app-server"
-        ? ["app-server", ...shellConfig, ...args.slice(1)]
-        : [...args, ...shellConfig],
-    env,
-  };
-};
-
 export const openCodexAppServerClient: (
   input: CodexAppServerClientOpenInput,
 ) => Effect.Effect<
@@ -2259,15 +2225,14 @@ export const openCodexAppServerClient: (
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-  const guarded = codexAppServerGitMaintenanceLaunch(
-    args,
-    environment,
-    yield* HostProcess.Platform,
-  );
+  const guardedEnvironment = {
+    ...environment,
+    ...gitMaintenanceEnv(environment, yield* HostProcess.Platform),
+  };
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args: guarded.args,
-    env: guarded.env,
+    args,
+    env: guardedEnvironment,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
   // Finalizers run in reverse order: reap detached work after terminating the app-server.
