@@ -62,6 +62,17 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -70,20 +81,17 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
+    const nestedParents =
+      index === parts.length - 1 ? nestedRefParentsUnder(existingRefs, base) : undefined;
     let candidate = base;
     let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
+    while (existingRefs.has(candidate) || nestedParents?.has(candidate)) {
       candidate = `${base}-${suffix}`;
       suffix += 1;
     }

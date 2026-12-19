@@ -74,8 +74,8 @@ export class DesktopClerk extends Context.Service<
       | ElectronApp.ElectronApp
       | ElectronDialog.ElectronDialog
       | ElectronWindow.ElectronWindow
-      | DesktopWebLinks.DesktopWebLinks
       | DesktopState.DesktopState
+      | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
     >;
   }
@@ -201,7 +201,7 @@ export const make = Effect.gen(function* () {
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      const desktopState = yield* DesktopState.DesktopState;
+      const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
       let channelSwitchPromptOpen = false;
@@ -342,10 +342,28 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
       const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      let relaunchAfterQuit = false;
       handleSecondInstance = (argv, additionalData) => {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
+        // Quit has closed every window but still holds the lock, so this launch already quit.
+        // Electron starts it again once this process exits.
+        if (Ref.getUnsafe(quitClosedWindows)) {
+          if (relaunchAfterQuit) return;
+          relaunchAfterQuit = true;
+          const incoming = decodeLaunchInstanceMetadata(additionalData);
+          void runPromise(
+            electronApp.relaunch({
+              execPath:
+                Option.isSome(incoming) && path.isAbsolute(incoming.value.execPath)
+                  ? incoming.value.execPath
+                  : execPath,
+              args: argv?.slice(1) ?? [],
+            }),
+          );
+          return;
+        }
         if (
           argv?.some(
             (value) =>
@@ -360,8 +378,6 @@ export const make = Effect.gen(function* () {
         if (!hasAppSchemeUrl && promptChannelSwitch(additionalData)) return;
         void runPromise(
           Effect.gen(function* () {
-            // A relaunch must not reshow a window that quit is closing.
-            if (yield* Ref.get(desktopState.quitting)) return;
             const mainWindow = yield* electronWindow.currentMainOrFirst;
             if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
           }),
