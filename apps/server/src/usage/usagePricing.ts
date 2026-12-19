@@ -363,6 +363,41 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
   return table.get(key) ?? null;
 }
 
+const providerNamespacesByTable = new WeakMap<RateTable, ReadonlySet<string>>();
+
+function providerNamespaces(table: RateTable): ReadonlySet<string> {
+  let namespaces = providerNamespacesByTable.get(table);
+  if (namespaces === undefined) {
+    namespaces = new Set(
+      [...table.keys()].flatMap((key) => {
+        const slash = key.indexOf("/");
+        return slash === -1 ? [] : [key.slice(0, slash)];
+      }),
+    );
+    providerNamespacesByTable.set(table, namespaces);
+  }
+  return namespaces;
+}
+
+/**
+ * The listed model a gateway's name prices as when the name has no rate: route segments the table
+ * does not use as a provider drop (`team/model`), and a dotted version reads dashed (`model-5.2`).
+ * A listed provider's unlisted model stays unpriced.
+ */
+export function gatewayRateModel(table: RateTable, model: string): string | undefined {
+  if (lookupRate(table, model) !== null) return undefined;
+  const namespaces = providerNamespaces(table);
+  let name = stripVariantSuffix(normalizeRateKey(model));
+  let slash = name.indexOf("/");
+  while (slash !== -1 && !namespaces.has(name.slice(0, slash))) {
+    name = name.slice(slash + 1);
+    if (lookupRate(table, name) !== null) return name;
+    slash = name.indexOf("/");
+  }
+  const dashed = name.replaceAll(".", "-");
+  return slash === -1 && dashed !== name && lookupRate(table, dashed) !== null ? dashed : undefined;
+}
+
 export type PricedRecord = Pick<
   UsageRecord,
   | "model"

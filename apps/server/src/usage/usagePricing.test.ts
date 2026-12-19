@@ -3,6 +3,7 @@ import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
   cacheSavingsUsd,
   createOverrideRateTable,
+  gatewayRateModel,
   lookupRate,
   parseRateTable,
   priceUsage,
@@ -270,6 +271,23 @@ describe("usage pricing", () => {
       lookupRate(table, "claude-fable-5-1"),
     );
     expect(lookupRate(table, "anthropic/Claude-Fable-5-1[1m]")).toBeNull();
+  });
+
+  it("prices a gateway's name for a listed model at that model, never at another provider's", () => {
+    const table = parseRateTable({
+      "example-model-5-2": rate(1),
+      "example-model-6.3": rate(2),
+      "reseller/example-model-5-2": rate(3),
+    });
+
+    expect(gatewayRateModel(table, "team/Example-Model-5-2[1m]")).toBe("example-model-5-2");
+    expect(gatewayRateModel(table, "remote/team/example-model-6.3")).toBe("example-model-6.3");
+    expect(gatewayRateModel(table, "team/example-model-5.2")).toBe("example-model-5-2");
+    expect(gatewayRateModel(table, "team/reseller/example-model-5-2")).toBe(
+      "reseller/example-model-5-2",
+    );
+    expect(gatewayRateModel(table, "reseller/example-model-6.3")).toBeUndefined();
+    expect(gatewayRateModel(table, "team/house-alias-5.2")).toBeUndefined();
   });
 
   it("adds a bare alias when every qualified entry has the same rate", () => {
