@@ -10239,7 +10239,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             settledOverride: sqlShell.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
-            snoozedUntil: sqlShell.snoozedUntil,
           });
         } else assert.isUndefined(candidate);
         assert.isUndefined(candidates.find((row) => row.id === otherThreadId));
@@ -10469,14 +10468,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isDefined(wakeQuery);
       const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${wakeQuery}`,
-        [DateTime.formatIso(now), DateTime.formatIso(now)],
+        [DateTime.formatIso(now)],
       ))
         .map((row) => row.detail)
         .join("\n");
       assert.include(wakePlan, "orchestration_v2_projection_threads_limit_recovery_wake_idx");
       const wakeBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
         `EXPLAIN ${wakeQuery}`,
-        [DateTime.formatIso(now), DateTime.formatIso(now)],
+        [DateTime.formatIso(now)],
       );
       assert.isFalse(
         wakeBytecode.some(
@@ -10501,15 +10500,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(DateTime.add(reset, { minutes: 1 }))})
         WHERE thread_id = ${threadId}`;
-      assert.isUndefined(
+      assert.isDefined(
         (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(
-        yield* store.getLimitRecoveryWakeAt(reset),
-        DateTime.toEpochMillis(DateTime.add(reset, { minutes: 1 })),
-      );
+      assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', NULL, '$.limitRecovery.autoResume', json('false'))
         WHERE thread_id = ${threadId}`;

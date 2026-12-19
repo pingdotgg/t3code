@@ -155,6 +155,31 @@ describe("effectiveSnoozed", () => {
     },
   );
 
+  it("stays snoozed through a usage limit only while its auto-resume is armed for that run", () => {
+    const failedAt = "2026-04-10T10:00:00.000Z";
+    const limited: ThreadSnoozeShell = {
+      ...makeShell({ snoozedUntil: FUTURE_WAKE }),
+      runtime: {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        updatedAt: "2026-04-10T11:00:00.000Z",
+      },
+      latestRun: { runId: RunId.make("run-limited"), status: "failed", completedAt: failedAt },
+      limitRecovery: { runId: RunId.make("run-limited"), autoResume: true },
+    };
+    expect(effectiveSnoozed(limited, { now: NOW })).toBe(true);
+    expect(threadWokeAt(limited, { now: NOW })).toBeNull();
+
+    for (const shell of [
+      { ...limited, limitRecovery: { runId: RunId.make("run-limited"), autoResume: false } },
+      { ...limited, limitRecovery: { runId: RunId.make("run-older"), autoResume: true } },
+      { ...limited, runtime: { ...limited.runtime!, lastErrorClass: "provider_error" } },
+    ]) {
+      expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
+      expect(threadWokeAt(shell, { now: NOW })).toBe(failedAt);
+    }
+  });
+
   it("stays snoozed when a run requested after the snooze completes", () => {
     const shell = {
       ...makeShell({ snoozedUntil: FUTURE_WAKE }),

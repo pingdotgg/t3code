@@ -5544,6 +5544,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "stop",
     "manual-snooze",
+    "snooze-race",
     "auto-settle",
     "auto-settle-disabled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
@@ -5758,6 +5759,16 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       assert.isNotNull(resume);
+      let snoozedWakeAt: string | null = null;
+      if (scenario === "snooze-race") {
+        snoozedWakeAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("recovery:raced-snooze"),
+          threadId,
+          snoozedUntil: snoozedWakeAt,
+        });
+      }
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -5776,10 +5787,48 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes =
+        scenario === "resume" || scenario === "auto-settle" || scenario === "snooze-race";
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
+      }
+      if (snoozedWakeAt !== null) {
+        assert.equal(DateTime.formatIso(after.thread.snoozedUntil!), snoozedWakeAt);
+      }
+      if (scenario === "archive") {
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`recovery:unarchive:${scenario}`),
+          threadId,
+        });
+        const unarchivedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const retry = limitRecoveryCommand(
+          unarchivedShell,
+          true,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        );
+        assert.isNotNull(retry);
+        assert.notEqual(retry!.commandId, resume!.commandId);
+        yield* orchestrator.dispatch(resume!);
+        yield* orchestrator.dispatch({
+          ...resume!,
+          commandId: CommandId.make(`recovery:stale:${scenario}`),
+          ...(resume!.type === "message.dispatch"
+            ? { messageId: MessageId.make(`recovery:stale:${scenario}`) }
+            : {}),
+        });
+        assert.lengthOf(
+          (yield* orchestrator.getThreadProjection(threadId)).runs,
+          before.runs.length,
+        );
+        yield* orchestrator.dispatch(retry!);
+        yield* orchestrator.dispatch(retry!);
+        const retried = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(retried.runs, before.runs.length + 1);
+        assert.equal(retried.runs.at(-1)?.status, "starting");
       }
     }),
   );

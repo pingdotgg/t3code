@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
+import type { OrchestrationV2LimitRecovery } from "@t3tools/contracts";
 import {
   DEFAULT_SNOOZE_PRESETS,
   INDEFINITE_SNOOZE_UNTIL,
@@ -11,6 +12,7 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 interface SettlementRunLike {
+  readonly runId?: unknown;
   readonly turnId?: unknown;
   readonly assistantMessageId?: unknown;
   readonly status?: string;
@@ -26,6 +28,7 @@ interface SettlementRuntimeLike {
   readonly runtimeMode?: unknown;
   readonly activeTurnId?: unknown;
   readonly lastError?: unknown;
+  readonly lastErrorClass?: unknown;
   readonly status: string;
   readonly updatedAt?: string;
 }
@@ -77,6 +80,7 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
+  readonly limitRecovery?: Pick<OrchestrationV2LimitRecovery, "runId" | "autoResume"> | null;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -127,6 +131,14 @@ function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
   const runtime = shell.runtime ?? shell.session ?? null;
   if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
   const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
+  if (
+    runtime.lastErrorClass === "usage_limit" &&
+    shell.limitRecovery?.autoResume === true &&
+    latestRun?.runId != null &&
+    shell.limitRecovery.runId === latestRun.runId
+  ) {
+    return undefined;
+  }
   if (latestRun?.status === "failed") {
     return latestRun.completedAt ?? null;
   }

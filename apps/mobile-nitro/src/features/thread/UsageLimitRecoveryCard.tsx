@@ -63,15 +63,6 @@ function UsageLimitRecoveryCardContent(props: {
   const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
-    canSchedule &&
-    scheduled &&
-    resetAt &&
-    thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
-      ? thread.snoozedUntil
-      : resetAt;
-  const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -83,9 +74,8 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
-  const resumesUpcoming = canSchedule && scheduled && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const resumesUpcoming = canSchedule && scheduled && !resetPassed;
+  const resetDate = resetAt ? formatResetDate(resetAt) : null;
   const resetText =
     resetDate === null
       ? null
