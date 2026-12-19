@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { reviewPositionInPatch } from "./pullRequestReviewPosition.ts";
+import { reviewPositionsInPatch } from "./pullRequestReviewPosition.ts";
 
 const patch = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -87,9 +87,22 @@ describe("reviewPositionInPatch", () => {
     ["a line outside every hunk", "src/a.ts", 30, "new", null],
     ["a line of a file the patch lacks", "src/b.ts", 11, "new", null],
   ] as const)("places %s", (_name, path, line, side, expected) => {
-    expect(reviewPositionInPatch(patch, path, line, side)).toStrictEqual(expected);
-    expect(reviewPositionInPatch(patch.replaceAll("\n", "\r\n"), path, line, side)).toStrictEqual(
-      expected,
-    );
+    for (const page of [patch, patch.replaceAll("\n", "\r\n")]) {
+      const locate = reviewPositionsInPatch(page, [{ path, line, side }]);
+      expect(locate(path, line, side)).toStrictEqual(expected);
+    }
+  });
+
+  it("keeps both sides of requested ranges separate on the same page", () => {
+    const locate = reviewPositionsInPatch(patch, [
+      { path: "src/a.ts", startLine: 10, line: 11 },
+      { path: "src/a.ts", startLine: 10, line: 11, side: "old" },
+      { path: "added.ts", line: 1 },
+    ]);
+    expect(locate("src/a.ts", 10, "new")?.position).toMatchObject({ side: "right" });
+    expect(locate("src/a.ts", 10, "old")?.position).toMatchObject({ side: "left" });
+    expect(locate("src/a.ts", 11, "old")?.position.kind).toBe("deleted");
+    expect(locate("src/a.ts", 11, "new")?.position.kind).toBe("added");
+    expect(locate("added.ts", 1, "new")?.position.kind).toBe("added");
   });
 });

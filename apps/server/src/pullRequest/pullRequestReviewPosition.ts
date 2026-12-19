@@ -1,6 +1,7 @@
+import { patchCoordinates } from "@mattbusel/throng-review/coordinates";
 import type { PullRequestReviewPosition } from "@t3tools/contracts";
 
-import { HUNK_HEADER, headerPath } from "./pullRequestReviewGuideNormalize.ts";
+import { headerPath } from "./pullRequestReviewGuideNormalize.ts";
 
 /** `new` numbers a line in the PR's head, `old` in its base. */
 export type ReviewLineSide = "new" | "old";
@@ -11,62 +12,63 @@ export interface ReviewPatchPosition {
   readonly oldPath?: string;
 }
 
-/** Where a line of `path` sits in a unified patch, or null when the patch does not show it. */
-export function reviewPositionInPatch(
-  patch: string,
-  path: string,
-  line: number,
-  side: ReviewLineSide,
-): ReviewPatchPosition | null {
-  let oldPath: string | null = null;
-  let renamedFrom: string | undefined;
-  let inFile = false;
-  let inHunks = false;
-  let oldLine = 0;
-  let newLine = 0;
-  const located = (position: PullRequestReviewPosition): ReviewPatchPosition =>
-    renamedFrom === undefined ? { position } : { position, oldPath: renamedFrom };
-  for (let start = 0, end = 0; start < patch.length; start = end + 1) {
-    const newline = patch.indexOf("\n", start);
-    end = newline === -1 ? patch.length : newline;
-    const text = patch.slice(start, newline !== -1 && patch[end - 1] === "\r" ? end - 1 : end);
-    if (text.startsWith("diff --git ")) {
-      oldPath = null;
-      renamedFrom = undefined;
-      inFile = false;
-      inHunks = false;
-    } else if (!inHunks && text.startsWith("--- ")) {
-      oldPath = headerPath(text, "a/");
-    } else if (!inHunks && text.startsWith("+++ ")) {
-      inFile = (headerPath(text, "b/") ?? oldPath) === path;
-      renamedFrom = inFile && oldPath !== null && oldPath !== path ? oldPath : undefined;
-    } else if (text.startsWith("@@")) {
-      // Every file's hunks count, so another file's `+++ ` source line is never a header.
-      const header = HUNK_HEADER.exec(text);
-      if (header === null) continue;
-      inHunks = true;
-      oldLine = Number(header[1]);
-      newLine = Number(header[3]);
-    } else if (inFile && inHunks) {
-      if (text.startsWith("+")) {
-        if (side === "new" && newLine === line) return located({ kind: "added", newLine });
-        newLine += 1;
-      } else if (text.startsWith("-")) {
-        if (side === "old" && oldLine === line) return located({ kind: "deleted", oldLine });
-        oldLine += 1;
-      } else if (text.startsWith(" ")) {
-        if ((side === "new" ? newLine : oldLine) === line) {
-          return located({
-            kind: "context",
-            oldLine,
-            newLine,
-            side: side === "new" ? "right" : "left",
-          });
-        }
-        oldLine += 1;
-        newLine += 1;
+interface ReviewTarget {
+  readonly path: string;
+  readonly line: number;
+  readonly startLine?: number | undefined;
+  readonly side?: ReviewLineSide | undefined;
+}
+
+/** Walk a page once and retain only the requested endpoints, not the whole diff. */
+export function reviewPositionsInPatch(patch: string, comments: ReadonlyArray<ReviewTarget>) {
+  type Lines = Map<number, ReviewPatchPosition | null>;
+  const targets = new Map<string, { old: Lines; new: Lines }>();
+  for (const comment of comments) {
+    let file = targets.get(comment.path);
+    if (!file) {
+      file = { old: new Map(), new: new Map() };
+      targets.set(comment.path, file);
+    }
+    const lines = file[comment.side ?? "new"];
+    lines.set(comment.line, null);
+    if (comment.startLine !== undefined) lines.set(comment.startLine, null);
+  }
+
+  for (const section of patch.split(/^diff --git /m)) {
+    // Read only the first header pair. Source lines starting with -- or ++ can look like headers.
+    const headers = /^(--- [^\r\n]*)\r?\n(\+\+\+ [^\r\n]*)/m.exec(section);
+    if (!headers?.[1] || !headers[2]) continue;
+    const oldPath = headerPath(headers[1], "a/");
+    const path = headerPath(headers[2], "b/") ?? oldPath;
+    if (path === null) continue;
+    const file = targets.get(path);
+    if (!file) continue;
+    const located = (position: PullRequestReviewPosition): ReviewPatchPosition =>
+      oldPath !== null && oldPath !== path ? { position, oldPath } : { position };
+    for (const row of patchCoordinates(section)) {
+      const { oldLine, newLine } = row;
+      if (oldLine !== null && file.old.get(oldLine) === null) {
+        file.old.set(
+          oldLine,
+          located(
+            newLine === null
+              ? { kind: "deleted", oldLine }
+              : { kind: "context", oldLine, newLine, side: "left" },
+          ),
+        );
+      }
+      if (newLine !== null && file.new.get(newLine) === null) {
+        file.new.set(
+          newLine,
+          located(
+            oldLine === null
+              ? { kind: "added", newLine }
+              : { kind: "context", oldLine, newLine, side: "right" },
+          ),
+        );
       }
     }
   }
-  return null;
+  return (path: string, line: number, side: ReviewLineSide) =>
+    targets.get(path)?.[side].get(line) ?? null;
 }
