@@ -3567,6 +3567,7 @@
   "0917c826a5fdee5a": "al ritmo",
   "6cd96f5df77bdddd": "por debajo del ritmo",
   "0d005f86cce397b6": "Este proveedor no informa de límites actualmente.",
+  "1e604c61fc0627bd": ["Créditos: ", ["credits"]],
   "809a44f7d19a7a67": "Gestionar uso",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
   "df92dd799e6892c1": "No se pudo confirmar la bifurcación",
@@ -10548,6 +10549,14 @@
   "83f1507db48c66df": "se restablece ahora",
   "39adbae8d6cc5a6e": ["en ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " crédito"], "other": [["balance"], " créditos"] }]
+  ],
+  "51b7a4502718bb66": "Ilimitado",
+  "11772e979cf263b8": "Créditos ilimitados",
+  "0e36da0aa64af528": [["balance"], " créditos"],
+  "8ac7383058617d75": "Disponible",
+  "880771454aa34557": "Créditos disponibles",
   "5a9071da109c45cb": "Ese archivo de tema no es un JSON válido.",
   "891e0ec4c7b45484": "Tema de VS Code",
   "a7bcc4ed3e4e3383": "Ese tema de VS Code no tiene el color \"editor.background\", así que no hay nada a partir de lo que crear una paleta.",
@@ -13396,6 +13405,7 @@
     },
     "% del total"
   ],
+  "66cfee6901962843": ["Créditos: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Créditos de restablecimiento",
   "79846f578813afa9": "Ocultar la etiqueta de la cuenta",
   "405bf172f0f71621": "Mostrar la etiqueta de la cuenta",

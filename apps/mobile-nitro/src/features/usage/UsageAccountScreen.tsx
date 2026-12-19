@@ -17,13 +17,13 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { formatUsageCredits, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -173,6 +173,7 @@ export function UsageAccountScreen() {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { accountKey, windowId, windowKind, environmentIds } = useRoute()
     .params as UsageRoutes["UsageAccount"];
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -190,6 +191,10 @@ export function UsageAccountScreen() {
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const usageCreditsLabel = formatUsageCredits(account?.limits.credits, m, {
+    omitUnit: true,
+    locale,
+  });
 
   return (
     <ScrollPage
@@ -260,6 +265,11 @@ export function UsageAccountScreen() {
             {reset && reset.restoresPercent > 0 ? (
               <Text fontSize={14} color={theme.secondary}>
                 {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
+              </Text>
+            ) : null}
+            {usageCreditsLabel ? (
+              <Text fontSize={14} color={theme.secondary}>
+                {m(msg`Credits: ${{ credits: usageCreditsLabel }}`)}
               </Text>
             ) : null}
           </Card>

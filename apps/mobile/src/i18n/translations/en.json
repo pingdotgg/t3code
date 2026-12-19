@@ -3506,6 +3506,7 @@
   "0917c826a5fdee5a": "on pace",
   "6cd96f5df77bdddd": "under pace",
   "0d005f86cce397b6": "This provider does not currently report limits.",
+  "1e604c61fc0627bd": ["Credits: ", ["credits"]],
   "809a44f7d19a7a67": "Manage usage",
   "6742616f8bdf1698": [["title"], " fork"],
   "df92dd799e6892c1": "Could not confirm fork",
@@ -10362,6 +10363,14 @@
   "83f1507db48c66df": "resets now",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " credit"], "other": [["balance"], " credits"] }]
+  ],
+  "51b7a4502718bb66": "Unlimited",
+  "11772e979cf263b8": "Unlimited credits",
+  "0e36da0aa64af528": [["balance"], " credits"],
+  "8ac7383058617d75": "Available",
+  "880771454aa34557": "Credits available",
   "5a9071da109c45cb": "That theme file is not valid JSON.",
   "891e0ec4c7b45484": "VS Code theme",
   "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
@@ -13171,6 +13180,7 @@
     },
     "% of the pool"
   ],
+  "66cfee6901962843": ["Credits: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Reset credits",
   "79846f578813afa9": "Hide account label",
   "405bf172f0f71621": "Reveal account label",

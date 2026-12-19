@@ -3542,6 +3542,7 @@
   "0917c826a5fdee5a": "im Tempo",
   "6cd96f5df77bdddd": "unter dem Tempo",
   "0d005f86cce397b6": "Dieser Anbieter meldet derzeit keine Limits.",
+  "1e604c61fc0627bd": ["Guthaben: ", ["credits"]],
   "809a44f7d19a7a67": "Nutzung verwalten",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
   "df92dd799e6892c1": "Fork konnte nicht bestätigt werden",
@@ -10581,6 +10582,14 @@
   "83f1507db48c66df": "wird jetzt zurückgesetzt",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " Guthaben"], "other": [["balance"], " Guthaben"] }]
+  ],
+  "51b7a4502718bb66": "Unbegrenzt",
+  "11772e979cf263b8": "Unbegrenztes Guthaben",
+  "0e36da0aa64af528": [["balance"], " Guthaben"],
+  "8ac7383058617d75": "Verfügbar",
+  "880771454aa34557": "Guthaben verfügbar",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "891e0ec4c7b45484": "VS-Code-Design",
   "a7bcc4ed3e4e3383": "Dieses VS-Code-Design hat keine Farbe „editor.background“, daher lässt sich keine Palette daraus erstellen.",
@@ -13434,6 +13443,7 @@
     },
     " % des Kontingents wieder her"
   ],
+  "66cfee6901962843": ["Guthaben: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Reset-Guthaben",
   "79846f578813afa9": "Kontobezeichnung ausblenden",
   "405bf172f0f71621": "Kontobezeichnung anzeigen",

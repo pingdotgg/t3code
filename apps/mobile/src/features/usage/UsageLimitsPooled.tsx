@@ -19,6 +19,8 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatPoolCredits,
+  formatUsageCredits,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -32,6 +34,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
@@ -559,6 +562,7 @@ export function UsageLimitsSection({
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
@@ -611,6 +615,7 @@ export function UsageLimitsSection({
           count > 0
             ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
             : undefined;
+        const poolCreditsLabel = formatPoolCredits(pool.accounts, m, locale);
         const accountLabel = [provider, account === provider ? null : account, credits]
           .filter(Boolean)
           .join(", ");
@@ -625,6 +630,9 @@ export function UsageLimitsSection({
                 </Text>
               ) : null}
             </View>
+            {poolCreditsLabel ? (
+              <Text className="text-xs tabular-nums text-foreground-muted">{poolCreditsLabel}</Text>
+            ) : null}
             {count > 0 ? (
               <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
                 <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
@@ -747,6 +755,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const usageCreditsLabel = formatUsageCredits(account?.limits.credits, m, {
+    omitUnit: true,
+    locale,
+  });
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -830,6 +844,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <Text className="text-sm text-foreground-muted">
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool
+                  </T>
+                </Text>
+              ) : null}
+              {usageCreditsLabel ? (
+                <Text className="text-sm tabular-nums text-foreground-muted">
+                  <T>
+                    Credits: <Var>{usageCreditsLabel}</Var>
                   </T>
                 </Text>
               ) : null}

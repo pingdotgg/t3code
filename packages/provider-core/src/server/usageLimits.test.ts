@@ -72,6 +72,44 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
+
+  it("updates, preserves, and clears provider credits without reallocating on no-op ticks", () => {
+    const credits = { hasCredits: true, unlimited: false, balance: "41426.55" };
+    const withCredits = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits },
+    });
+    expect(withCredits).toEqual({
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [session, weekly],
+      credits,
+    });
+    expect(
+      applyUsageLimitsUpdate({
+        previous: withCredits,
+        checkedAt: "2026-09-03T12:00:10.000Z",
+        update: { windows: [], credits: { ...credits } },
+      }),
+    ).toBe(withCredits);
+
+    const cleared = applyUsageLimitsUpdate({
+      previous: withCredits,
+      checkedAt: "2026-09-03T12:00:15.000Z",
+      update: { windows: [], credits: null },
+    });
+    expect(cleared).toEqual({
+      checkedAt: "2026-09-03T12:00:15.000Z",
+      windows: [session, weekly],
+    });
+    expect(
+      applyUsageLimitsUpdate({
+        previous: undefined,
+        checkedAt: "2026-09-03T12:00:20.000Z",
+        update: { windows: [], credits: null },
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {
@@ -110,5 +148,73 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+  });
+
+  it("keeps a fresher streamed credit update or clear over an older in-flight probe", () => {
+    const live = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits: { hasCredits: true, unlimited: false, balance: "50" } },
+    });
+    const probed = {
+      ...published,
+      checkedAt: "2026-09-03T12:00:02.000Z",
+      credits: { hasCredits: true, unlimited: false, balance: "75" },
+    };
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed })?.credits).toEqual({
+      hasCredits: true,
+      unlimited: false,
+      balance: "50",
+    });
+
+    const cleared = applyUsageLimitsUpdate({
+      previous: live,
+      checkedAt: "2026-09-03T12:00:08.000Z",
+      update: { windows: [], credits: null },
+    });
+    expect(resolveUsageLimitsAfterProbe({ published: cleared, probed })?.credits).toBeUndefined();
+
+    // An older probe finishing after a newer full probe must not roll back or resurrect credits.
+    const newerProbe = { ...published, checkedAt: "2026-09-03T12:00:10.000Z" };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: newerProbe, probed })?.credits,
+    ).toBeUndefined();
+
+    // A no-op credit clear recorded on a snapshot with no credits still blocks an older probe's balance.
+    const noCreditPublished = { checkedAt: "2026-09-03T12:00:00.000Z", windows: [session, weekly] };
+    const afterNoOpClear = applyUsageLimitsUpdate({
+      previous: noCreditPublished,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits: null },
+    });
+    expect(afterNoOpClear).toBe(noCreditPublished);
+    expect(
+      resolveUsageLimitsAfterProbe({ published: afterNoOpClear, probed })?.credits,
+    ).toBeUndefined();
+
+    // A window change paired with an explicit credit clear (or equal balance) also records its timestamp.
+    const afterWindowAndClear = applyUsageLimitsUpdate({
+      previous: { checkedAt: "2026-09-03T12:00:00.000Z", windows: [session, weekly] },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }], credits: null },
+    });
+    expect(
+      resolveUsageLimitsAfterProbe({ published: afterWindowAndClear, probed })?.credits,
+    ).toBeUndefined();
+
+    const sameBalancePublished = {
+      checkedAt: "2026-09-03T12:00:00.000Z",
+      windows: [session, weekly],
+      credits: { hasCredits: true, unlimited: false, balance: "50" },
+    };
+    const afterEqualBalance = applyUsageLimitsUpdate({
+      previous: sameBalancePublished,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits: { hasCredits: true, unlimited: false, balance: "50" } },
+    });
+    expect(afterEqualBalance).toBe(sameBalancePublished);
+    expect(resolveUsageLimitsAfterProbe({ published: afterEqualBalance, probed })?.credits).toEqual(
+      { hasCredits: true, unlimited: false, balance: "50" },
+    );
   });
 });

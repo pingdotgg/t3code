@@ -3565,6 +3565,7 @@
   "0917c826a5fdee5a": "no ritmo",
   "6cd96f5df77bdddd": "abaixo do ritmo",
   "0d005f86cce397b6": "Este provedor não informa limites no momento.",
+  "1e604c61fc0627bd": ["Créditos: ", ["credits"]],
   "809a44f7d19a7a67": "Gerenciar uso",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "df92dd799e6892c1": "Não foi possível confirmar a ramificação",
@@ -10542,6 +10543,14 @@
   "83f1507db48c66df": "renova agora",
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " crédito"], "other": [["balance"], " créditos"] }]
+  ],
+  "51b7a4502718bb66": "Ilimitado",
+  "11772e979cf263b8": "Créditos ilimitados",
+  "0e36da0aa64af528": [["balance"], " créditos"],
+  "8ac7383058617d75": "Disponível",
+  "880771454aa34557": "Créditos disponíveis",
   "5a9071da109c45cb": "Esse arquivo de tema não é um JSON válido.",
   "891e0ec4c7b45484": "Tema do VS Code",
   "a7bcc4ed3e4e3383": "Esse tema do VS Code não tem a cor \"editor.background\", então não há base para criar uma paleta.",
@@ -13388,6 +13397,7 @@
     },
     "% do total"
   ],
+  "66cfee6901962843": ["Créditos: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Créditos de redefinição",
   "79846f578813afa9": "Ocultar rótulo da conta",
   "405bf172f0f71621": "Mostrar rótulo da conta",

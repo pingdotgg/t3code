@@ -4,6 +4,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  codexCreditsToContract,
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
@@ -248,5 +249,98 @@ describe("codexMessageResetAt", () => {
         "2026-11-01T06:31:00.000Z",
       );
     }
+  });
+});
+
+describe("codex credits", () => {
+  it("maps remaining credit balances and unlimited plans onto usage limits", () => {
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {
+          planType: "pro",
+          primary: { usedPercent: 100, windowDurationMins: 10080 },
+          credits: { hasCredits: true, unlimited: false, balance: "41426.5503375000" },
+        },
+      }),
+    ).toEqual({
+      checkedAt,
+      windows: [
+        {
+          id: "primary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 100,
+          windowDurationMins: 10080,
+        },
+      ],
+      credits: { hasCredits: true, unlimited: false, balance: "41426.5503375000" },
+    });
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {
+          limitId: "codex_bengalfox",
+          credits: { hasCredits: true, unlimited: false, balance: "99" },
+        },
+        rateLimitsByLimitId: {
+          codex: {
+            limitId: "codex",
+            primary: { usedPercent: 25, windowDurationMins: 10080 },
+          },
+        },
+      }).credits,
+    ).toBeUndefined();
+
+    expect(codexCreditsToContract({ hasCredits: false, unlimited: true, balance: null })).toEqual({
+      hasCredits: false,
+      unlimited: true,
+    });
+  });
+
+  it("omits empty zero snapshots, emits changed updates, and clears exhausted credits", () => {
+    expect(
+      codexCreditsToContract({ hasCredits: false, unlimited: false, balance: null }),
+    ).toBeUndefined();
+    expect(
+      codexCreditsToContract({ hasCredits: false, unlimited: false, balance: "0" }),
+    ).toBeUndefined();
+
+    const exhausted = {
+      limitId: "codex",
+      credits: { hasCredits: false, unlimited: false, balance: "0" },
+    };
+    // First exhausted tick with no prior session snapshot still clears stale probed credits.
+    expect(codexRateLimitsToUpdate(exhausted)).toEqual({ windows: [], credits: null });
+    expect(codexRateLimitsToUpdate(exhausted, exhausted)).toBeUndefined();
+
+    const previous = {
+      limitId: "codex",
+      credits: { hasCredits: true, unlimited: false, balance: "420.5" },
+    };
+    expect(codexRateLimitsToUpdate(previous, previous)).toBeUndefined();
+    expect(
+      codexRateLimitsToUpdate(
+        { limitId: "codex", credits: { hasCredits: true, unlimited: false, balance: "418.25" } },
+        previous,
+      ),
+    ).toEqual({
+      windows: [],
+      credits: { hasCredits: true, unlimited: false, balance: "418.25" },
+    });
+    expect(codexRateLimitsToUpdate(exhausted, previous)).toEqual({
+      windows: [],
+      credits: null,
+    });
+    expect(
+      codexRateLimitsToUpdate(
+        {
+          limitId: "codex_bengalfox",
+          credits: { hasCredits: true, unlimited: false, balance: "9" },
+        },
+        previous,
+      ),
+    ).toBeUndefined();
   });
 });

@@ -3537,6 +3537,7 @@
   "0917c826a5fdee5a": "i takt",
   "6cd96f5df77bdddd": "under takten",
   "0d005f86cce397b6": "Leverantören rapporterar för närvarande inga gränser.",
+  "1e604c61fc0627bd": ["Krediter: ", ["credits"]],
   "809a44f7d19a7a67": "Hantera användning",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "df92dd799e6892c1": "Kunde inte bekräfta forken",
@@ -10463,6 +10464,14 @@
   "83f1507db48c66df": "återställs nu",
   "39adbae8d6cc5a6e": ["om ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    ["count", "plural", { "one": [["balance"], " kredit"], "other": [["balance"], " krediter"] }]
+  ],
+  "51b7a4502718bb66": "Obegränsat",
+  "11772e979cf263b8": "Obegränsade krediter",
+  "0e36da0aa64af528": [["balance"], " krediter"],
+  "8ac7383058617d75": "Tillgängligt",
+  "880771454aa34557": "Krediter tillgängliga",
   "5a9071da109c45cb": "Temafilen är inte giltig JSON.",
   "891e0ec4c7b45484": "VS Code-tema",
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
@@ -13269,6 +13278,7 @@
     },
     " % av poolen"
   ],
+  "66cfee6901962843": ["Krediter: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Återställningskrediter",
   "79846f578813afa9": "Dölj kontoetikett",
   "405bf172f0f71621": "Visa kontoetikett",

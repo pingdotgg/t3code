@@ -1,3 +1,4 @@
+import "./testing/i18n.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -24,6 +25,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { formatPoolCredits, formatUsageCredits } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -387,6 +389,7 @@ describe("pools", () => {
       usageLimits: {
         checkedAt,
         windows: [{ ...window, usedPercent: 40 }],
+        credits: { hasCredits: true, unlimited: false, balance: "50" },
         resetCredits: { availableCount: 2 },
       },
     });
@@ -419,9 +422,36 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
+    expect(account?.limits.credits).toEqual({
+      hasCredits: true,
+      unlimited: false,
+      balance: "50",
+    });
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
+
+    // A fresher native read with cleared credits must not resurrect the older native balance.
+    const clearedNative = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude"),
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:20:00.000Z",
+        windows: [{ ...window, usedPercent: 50 }],
+      },
+    });
+    const withClear = new Map([
+      ...input,
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: { providers: [clearedNative], usageLimitSources: [] },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(withClear)[0]?.limits.credits).toBeUndefined();
   });
 
   it("redeems on the environment whose snapshot supplied the credits on show", () => {
@@ -1316,5 +1346,71 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("formatUsageCredits and formatPoolCredits", () => {
+  it("formats numeric balances, omitUnit mode, currency balances, unlimited, and generic credits", () => {
+    expect(
+      formatUsageCredits(
+        { hasCredits: true, unlimited: false, balance: "41426.5503375000" },
+        undefined,
+        {
+          locale: "en-US",
+        },
+      ),
+    ).toBe("41,426.55 credits");
+    expect(
+      formatUsageCredits(
+        { hasCredits: true, unlimited: false, balance: "41426.5503375000" },
+        undefined,
+        { omitUnit: true, locale: "en-US" },
+      ),
+    ).toBe("41,426.55");
+    expect(
+      formatUsageCredits({ hasCredits: true, unlimited: false, balance: "1" }, undefined, {
+        locale: "en-US",
+      }),
+    ).toBe("1 credit");
+    expect(formatUsageCredits({ hasCredits: true, unlimited: false, balance: "$12.50" })).toBe(
+      "$12.50",
+    );
+    expect(formatUsageCredits({ hasCredits: false, unlimited: true })).toBe("Unlimited credits");
+    expect(
+      formatUsageCredits({ hasCredits: false, unlimited: true }, undefined, { omitUnit: true }),
+    ).toBe("Unlimited");
+    expect(formatUsageCredits({ hasCredits: true, unlimited: false })).toBe("Credits available");
+    expect(formatUsageCredits(undefined)).toBeNull();
+  });
+
+  it("sums numeric credit balances across accounts in a pool", () => {
+    const account = (credits: NonNullable<LimitAccount["limits"]["credits"]>): LimitAccount => ({
+      key: `codex:${credits.balance ?? "u"}`,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: { checkedAt: "2026-09-03T12:00:00.000Z", windows: [], credits },
+    });
+    expect(
+      formatPoolCredits(
+        [
+          account({ hasCredits: true, unlimited: false, balance: "100.5" }),
+          account({ hasCredits: true, unlimited: false, balance: "49.5" }),
+        ],
+        undefined,
+        "en-US",
+      ),
+    ).toBe("150 credits");
+    expect(
+      formatPoolCredits([
+        account({ hasCredits: true, unlimited: false, balance: "100" }),
+        account({ hasCredits: false, unlimited: true }),
+      ]),
+    ).toBe("Unlimited credits");
   });
 });

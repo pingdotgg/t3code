@@ -1,9 +1,10 @@
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { formatUsageCredits, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { mSource, msg, T, Var, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -137,6 +138,7 @@ function UsageLimitsBannerBody({
   readonly environmentId: EnvironmentId;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const now = Date.parse(report.createdAt);
   return (
     <ComposerBanner.Scroll>
@@ -146,6 +148,10 @@ function UsageLimitsBannerBody({
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
           const notice = limitsNotice(account.limits, messages);
+          const creditsLabel = formatUsageCredits(account.limits.credits, messages, {
+            omitUnit: true,
+            locale,
+          });
           const externalUsage = account.limits.externalUsage;
           return (
             <div key={account.id} className="flex min-w-0 flex-col gap-1">
@@ -165,6 +171,16 @@ function UsageLimitsBannerBody({
                   now={now}
                 />
               )}
+              {creditsLabel ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  <T>
+                    Credits:{" "}
+                    <span className="font-medium text-foreground">
+                      <Var>{creditsLabel}</Var>
+                    </span>
+                  </T>
+                </span>
+              ) : null}
               {externalUsage ? (
                 <Button
                   size="sm"

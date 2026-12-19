@@ -3689,6 +3689,7 @@
   "0917c826a5fdee5a": "w tempie",
   "6cd96f5df77bdddd": "poniżej tempa",
   "0d005f86cce397b6": "Ten dostawca obecnie nie zgłasza limitów.",
+  "1e604c61fc0627bd": ["Kredyty: ", ["credits"]],
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
   "df92dd799e6892c1": "Nie udało się potwierdzić forka",
@@ -11331,6 +11332,23 @@
   "83f1507db48c66df": "resetuje się teraz",
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "85a23fe67672017d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["balance"], " kredyt"],
+        "few": [["balance"], " kredyty"],
+        "many": [["balance"], " kredytów"],
+        "other": [["balance"], " kredytu"]
+      }
+    ]
+  ],
+  "51b7a4502718bb66": "Bez limitu",
+  "11772e979cf263b8": "Nielimitowane kredyty",
+  "0e36da0aa64af528": [["balance"], " kredytów"],
+  "8ac7383058617d75": "Dostępne",
+  "880771454aa34557": "Kredyty dostępne",
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
@@ -14463,6 +14481,7 @@
     },
     "% puli"
   ],
+  "66cfee6901962843": ["Kredyty: ", { "i": 1, "v": "v" }],
   "427c46cf712e8cb6": "Kredyty resetu",
   "79846f578813afa9": "Ukryj etykietę konta",
   "405bf172f0f71621": "Odkryj etykietę konta",

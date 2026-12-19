@@ -1,6 +1,7 @@
 import type {
   ProviderUsageLimitsUpdate,
   ServerProvider,
+  ServerProviderUsageCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -58,6 +59,10 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+const creditUpdates = new WeakMap<
+  ServerProviderUsageLimits["windows"],
+  { readonly checkedAt: string; readonly credits: ServerProviderUsageCredits | undefined }
+>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -100,8 +105,16 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    (update.windows.length === 0 && update.credits === undefined) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
+  }
+  const nextCredits =
+    update.credits === undefined ? previous?.credits : (update.credits ?? undefined);
+  if (previous === undefined && update.windows.length === 0 && nextCredits === undefined) {
+    return undefined;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
@@ -124,7 +137,16 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
+  const creditsChanged =
+    update.credits !== undefined && !usageCreditsEquals(previous?.credits, nextCredits);
+  if (creditsChanged) {
+    changed = true;
+  }
   if (!changed && previous !== undefined) {
+    // Still record explicit credit observations without reallocating so an older in-flight probe cannot restore stale credits.
+    if (update.credits !== undefined) {
+      creditUpdates.set(previous.windows, { checkedAt: input.checkedAt, credits: nextCredits });
+    }
     return previous;
   }
   const unavailable =
@@ -132,12 +154,29 @@ export function applyUsageLimitsUpdate(input: {
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
+  const trackedCreditUpdate =
+    update.credits !== undefined
+      ? { checkedAt: input.checkedAt, credits: nextCredits }
+      : previous && creditUpdates.get(previous.windows);
+  if (trackedCreditUpdate) {
+    creditUpdates.set(limits.windows, trackedCreditUpdate);
+  }
   return {
     ...limits,
+    ...(nextCredits !== undefined ? { credits: nextCredits } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
+}
+
+function usageCreditsEquals(
+  a: ServerProviderUsageCredits | undefined,
+  b: ServerProviderUsageCredits | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.hasCredits === b.hasCredits && a.unlimited === b.unlimited && a.balance === b.balance;
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
@@ -181,26 +220,50 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") return published;
-  if (
-    probed &&
-    !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    // A tick during a probe only supersedes the windows it updated.
-    if (
-      previous !== undefined &&
-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
-    ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
-      for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+  if (probed && !probed.unavailable && !probed.needsUsageAccess) {
+    const creditUpdate = creditUpdates.get(published.windows);
+    const fresherCredits =
+      creditUpdate && Date.parse(creditUpdate.checkedAt) > Date.parse(probed.checkedAt)
+        ? creditUpdate
+        : undefined;
+    const withCredits = (
+      base: ServerProviderUsageLimits,
+      credits: ServerProviderUsageCredits | undefined,
+    ): ServerProviderUsageLimits => {
+      const { credits: _dropped, ...rest } = base;
+      return credits !== undefined ? { ...rest, credits } : rest;
+    };
+    if (Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)) {
+      // A tick during a probe only supersedes the windows (and credits) it updated.
+      if (
+        previous !== undefined &&
+        (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
+      ) {
+        const merged = new Map(probed.windows.map((window) => [window.id, window]));
+        for (const window of published.windows) {
+          if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+        }
+        const windows = sortWindows(merged.values());
+        probes.set(windows, probed);
+        if (fresherCredits) creditUpdates.set(windows, fresherCredits);
+        return withCredits(
+          { ...probed, checkedAt: published.checkedAt, windows },
+          fresherCredits ? fresherCredits.credits : probed.credits,
+        );
       }
-      const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return withCredits(
+        {
+          ...probed,
+          checkedAt: published.checkedAt,
+          windows: published.windows,
+        },
+        fresherCredits ? fresherCredits.credits : published.credits,
+      );
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    if (fresherCredits) {
+      creditUpdates.set(probed.windows, fresherCredits);
+      return withCredits(probed, fresherCredits.credits);
+    }
   }
   return probed;
 }

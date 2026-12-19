@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatPoolCredits,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -27,7 +28,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -405,8 +406,10 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const theme = useTheme();
   const colors = useProviderColors();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
   const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const poolCreditsLabel = formatPoolCredits(pool.accounts, m, locale);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -420,6 +423,11 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
           </Text>
         ) : null}
       </View>
+      {poolCreditsLabel ? (
+        <Text fontSize={12} color={theme.secondary}>
+          {poolCreditsLabel}
+        </Text>
+      ) : null}
       {single?.email ? <AccountChip email={single.email} /> : null}
       {single ? <CreditCount account={single} /> : null}
     </View>
