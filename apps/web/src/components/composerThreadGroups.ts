@@ -159,11 +159,25 @@ export const ComposerThreadGroupExtension = Extension.create<
     return { groupOf: () => null };
   },
   addProseMirrorPlugins() {
-    const storage = this.storage;
+    const { editor, storage } = this;
     return [
       new Plugin({
+        props: {
+          handleDOMEvents: {
+            // Chips never change under an IME. ProseMirror tags the flush after compositionend
+            // as composition too, so reconcile once it settles.
+            compositionend: (view) => {
+              setTimeout(() => {
+                if (view.isDestroyed || view.composing) return;
+                const tr = reconcileThreadGroups(view.state, storage.groupOf);
+                if (tr) view.dispatch(tr.setMeta("addToHistory", false));
+              });
+              return false;
+            },
+          },
+        },
         appendTransaction: (transactions, _, state) =>
-          transactions.some((tr) => tr.docChanged)
+          !editor.view.composing && transactions.some((tr) => tr.docChanged)
             ? reconcileThreadGroups(state, storage.groupOf)
             : null,
       }),
