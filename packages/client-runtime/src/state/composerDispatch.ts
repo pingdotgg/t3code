@@ -22,9 +22,12 @@ export function resolveComposerDispatchMode(input: {
   readonly activeTurnDefault?: ActiveTurnComposerAction;
   /** False while the active turn cannot take steering input, such as an explicit /compact. */
   readonly canSteer?: boolean;
+  /** The bot takes every message while it works, so neither the default nor the modifier queues one. */
+  readonly alwaysSteer?: boolean;
 }): ComposerDispatchMode {
   if (!input.running) return "auto";
   if (input.canSteer === false) return "queue";
+  if (input.alwaysSteer) return "steer";
   const defaultAction = input.activeTurnDefault ?? "steer";
   if (input.alternateModifier) return defaultAction === "queue" ? "steer" : "queue";
   return defaultAction;
