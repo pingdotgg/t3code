@@ -2,14 +2,18 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, type PointerEvent, type MouseEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  type useEnvironmentSpeechInput,
+  useVoiceTranscriptionDestination,
+} from "~/speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
   SILENT_LEVEL_HISTORY,
@@ -95,6 +99,7 @@ type SpeechControlsProps = {
   onStop(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
+  microphoneHover?: ReturnType<typeof useEnvironmentSpeechInput>["microphoneHover"];
 };
 
 /**
@@ -105,6 +110,22 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
+  const pressed = useRef(false);
+  const mouseRecording = useRef<{ ownerKey: string; stopped: boolean } | null>(null);
+  const hover = props.microphoneHover;
+  const attach = useStableCallback((button: HTMLButtonElement | null) => {
+    if (!button || !hover) return;
+    // Stop turns back into the mic under a stationary mouse, without a new pointerenter.
+    const take = mouseRecording.current;
+    mouseRecording.current = null;
+    if (take?.stopped && take.ownerKey === hover.ownerKey && button.matches(":hover"))
+      hover.enter("repeat");
+    return hover.leave;
+  });
+  const leave = () => {
+    mouseRecording.current = null;
+    hover?.leave();
+  };
   if (phase === "error" && !props.floatingStatus) return null;
   const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
@@ -129,15 +150,22 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const onClick = () => {
-    if (recording) props.onStop();
-    else if (idle && !props.disabled) props.onStart();
+  const onClick = (event: MouseEvent) => {
+    if (pressed.current && event.detail > 0) {
+      pressed.current = false;
+      return;
+    }
+    if (recording) {
+      if (mouseRecording.current) mouseRecording.current.stopped = event.detail > 0;
+      props.onStop();
+    } else if (idle && !props.disabled) props.onStart();
   };
 
   return (
     <SharedTooltipTrigger
       render={
         <Button
+          ref={hover ? attach : undefined}
           type="button"
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
@@ -145,8 +173,19 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
           disabled={idle && props.disabled}
-          onPointerDown={keepFocus}
-          onPointerEnter={idle ? props.onPrewarm : undefined}
+          onPointerDown={(event) => {
+            keepFocus(event);
+            pressed.current =
+              event.pointerType === "mouse" && event.button === 0 && hover?.press() === true;
+            if (pressed.current && hover)
+              mouseRecording.current = { ownerKey: hover.ownerKey, stopped: false };
+          }}
+          onPointerEnter={(event) => {
+            if (idle) props.onPrewarm?.();
+            if (event.pointerType === "mouse" && event.buttons === 0) hover?.enter("pointer");
+          }}
+          onPointerLeave={leave}
+          onPointerCancel={leave}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
           className="shrink-0"

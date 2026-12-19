@@ -22,18 +22,39 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly emitChunk = (pcm: Float32Array, count: number) => {
     this.append(pcm, count);
   };
+  private preRoll: Float32Array | undefined;
+  private preRollSamples = 0;
+  private readonly bufferPreRoll = (pcm: Float32Array, count: number) => {
+    const buffer = this.preRoll;
+    if (!buffer) return;
+    for (let i = 0; i < count; i++) buffer[this.preRollSamples++ % buffer.length] = pcm[i]!;
+  };
 
-  constructor(options?: { readonly processorOptions?: { readonly meterOnly?: boolean } }) {
+  constructor(options?: {
+    readonly processorOptions?: { readonly meterOnly?: boolean; readonly prewarm?: boolean };
+  }) {
     super();
     this.meterOnly = options?.processorOptions?.meterOnly === true;
+    if (options?.processorOptions?.prewarm && !this.meterOnly)
+      this.preRoll = new Float32Array(16_000 * 0.3);
     this.port.onmessage = ({ data }) => {
-      if (data === "start") this.recording = true;
+      if (data === "start") {
+        this.recording = true;
+        if (this.preRoll) {
+          const next = this.preRollSamples % this.preRoll.length;
+          if (this.preRollSamples >= this.preRoll.length)
+            this.append(this.preRoll.subarray(next), this.preRoll.length - next);
+          this.append(this.preRoll, next);
+          this.preRoll = undefined;
+        }
+      }
       if (data === "stop") {
-        this.recording = false;
-        if (!this.meterOnly && !this.flushed) {
+        if (this.recording && !this.meterOnly && !this.flushed) {
           const tail = this.resampler.flush();
           if (tail.length > 0) this.append(tail, tail.length);
         }
+        this.preRoll = undefined;
+        this.recording = false;
         this.flushed = true;
         if (this.length) this.publish();
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
@@ -61,7 +82,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][]): boolean {
-    if (!this.recording) return true;
+    if (!this.recording && !this.preRoll) return true;
     const channels = inputs[0];
     const firstChannel = channels?.[0];
     if (!firstChannel) return true;
@@ -78,6 +99,10 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         const channel = channels[ch]!;
         for (let i = 0; i < frames; i++) mono[i]! += channel[i]! * scale;
       }
+    }
+    if (this.preRoll) {
+      this.resampler.pushInto(mono, this.bufferPreRoll);
+      return true;
     }
     // Metering must not wait for the transcription chunks.
     for (let i = 0; i < frames; i++) {

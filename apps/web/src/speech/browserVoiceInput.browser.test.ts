@@ -27,6 +27,7 @@ vi.mock("../connection/runtime", async () => {
 function capture() {
   let receive: ((event: { data: Float32Array | "stopped" }) => void) | undefined;
   const stopTrack = vi.fn();
+  const connected = Promise.withResolvers<void>();
   const resources = new DisposableStack();
   resources.use(
     stubGlobal(
@@ -54,7 +55,9 @@ function capture() {
           },
           close() {},
         };
-        connect() {}
+        connect() {
+          connected.resolve();
+        }
         disconnect() {}
       },
     ),
@@ -67,6 +70,7 @@ function capture() {
   );
   return {
     feed: (data: Float32Array) => receive?.({ data }),
+    connected: connected.promise,
     stopTrack,
     media,
     getUserMedia,
@@ -198,6 +202,47 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledTimes(2));
   expect(requests).toHaveLength(2);
   expect(platform.recorder.uri).toBeNull();
+});
+
+it("warms only a granted microphone and reuses it only on press", async () => {
+  using microphone = capture();
+  const permission = Object.assign(new EventTarget(), { state: "prompt" }) as PermissionStatus;
+  using query = vi.spyOn(navigator.permissions, "query").mockResolvedValue(permission);
+  const prepare = vi.fn(async () => ({ locale: "en", transcribe: async () => "" }));
+  const platform = createBrowserPcmCapture(
+    { getMicrophoneId: () => "", onLevel: vi.fn(), onError: vi.fn() },
+    prepare,
+  );
+  const start = async () => {
+    const { signal } = new AbortController();
+    await platform.transcriber.prepare({ signal });
+    await platform.recorder.prepareToRecordAsync(signal);
+    platform.recorder.record();
+  };
+  const ungranted = platform.prewarmMicrophone(start, window);
+  await query.mock.results[0]?.value;
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  ungranted.cancel();
+  Object.assign(permission, { state: "granted" });
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const popout = frame.contentWindow!;
+  const abandoned = platform.prewarmMicrophone(start, popout);
+  await microphone.connected;
+  expect(prepare).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event("blur"));
+  expect(microphone.stopTrack).not.toHaveBeenCalled();
+  popout.dispatchEvent(new Event("blur"));
+  expect(microphone.stopTrack).toHaveBeenCalledOnce();
+  abandoned.cancel();
+  const warm = platform.prewarmMicrophone(start, window);
+  await warm.press();
+  window.dispatchEvent(new Event("blur"));
+  expect(microphone.stopTrack).toHaveBeenCalledOnce();
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenCalledOnce();
+  await platform.recorder.stop();
+  expect(microphone.stopTrack).toHaveBeenCalledTimes(2);
 });
 
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {

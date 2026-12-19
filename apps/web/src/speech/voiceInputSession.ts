@@ -28,6 +28,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
+import type { MicrophoneWarmup } from "./browserPcmCapture";
 import {
   createAppleSpeechVoiceInputPlatform,
   createBrowserVoiceInputPlatform,
@@ -126,6 +127,7 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
  */
 export class VoiceInputSession {
   readonly key: SessionKey;
+  readonly prewarmMicrophone: (start: () => Promise<void>, view: Window) => MicrophoneWarmup | null;
   private readonly controller: VoiceInputController;
   private target: VoiceInputTarget | null = null;
   private pendingSubmission: {
@@ -221,6 +223,10 @@ export class VoiceInputSession {
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
+    this.prewarmMicrophone = (start, view) =>
+      !this.disposed && this.state.phase === "idle" && hasAudioConsent()
+        ? platform.prewarmMicrophone(start, view)
+        : null;
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,

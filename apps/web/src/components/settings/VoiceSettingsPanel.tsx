@@ -1532,6 +1532,7 @@ export function VoiceSettingsPanel() {
   const advancedTargetIds = [
     "voice-input",
     "voice-microphone",
+    "voice-prewarm-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
     "speech-silence-filtering",
@@ -1886,6 +1887,21 @@ export function VoiceSettingsPanel() {
                 </DeviceEditorLock>
               </div>
             </SettingsRow>
+            <SettingsRow
+              {...setting("voice-prewarm-microphone")}
+              devicePreference
+              title={gt`Warm up microphone on hover`}
+              description={gt`Buffers audio on hover so you can speak right away.`}
+              control={
+                <Switch
+                  aria-label={gt`Warm up microphone on hover`}
+                  checked={settings.voicePrewarmMicrophone}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ voicePrewarmMicrophone: checked })
+                  }
+                />
+              }
+            />
             <MicrophoneTest
               key={selectedMicrophone}
               microphoneId={selectedMicrophone}

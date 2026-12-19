@@ -33,6 +33,7 @@ import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { toastManager } from "../components/ui/toast";
 
 import {
@@ -45,6 +46,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import type { MicrophoneWarmup } from "./browserPcmCapture";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -224,6 +226,7 @@ const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 export function useEnvironmentSpeechInput(input: HookInput) {
   const m = useStableCallback(useMessages());
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
@@ -302,6 +305,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     press.settle();
   };
   const latestSetupRef = useRef(setup);
+  const hoverRef = useRef<MicrophoneWarmup | null>(null);
+  const transcriptCommitted = useRef(false);
+  const cancelHover = useStableCallback(() => {
+    hoverRef.current?.cancel();
+    hoverRef.current = null;
+  });
   const latest = {
     input,
     cleanupPrepared,
@@ -312,6 +321,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
+    if (
+      latestRef.current.input.ownerKey !== input.ownerKey ||
+      latestRef.current.destinationSession !== destinationSession
+    )
+      cancelHover();
     // Let a download or an already open setup dialog finish loading in the background.
     if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open)
       startRequestRef.current += 1;
@@ -459,6 +473,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
         if (latestRef.current.input.disabled) return;
         latestRef.current.input.commitDraft(text, selection);
+        transcriptCommitted.current = true;
       },
       readContext: () => (live() ? readContext() : startContext),
     };
@@ -735,6 +750,32 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           (cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
+  const canWarmMicrophone =
+    clientSettings.voicePrewarmMicrophone &&
+    !rawAudio &&
+    destinationSession &&
+    input.presented !== false &&
+    !input.disabled &&
+    !busyElsewhere &&
+    state.phase === "idle" &&
+    !setup.downloading &&
+    (onDevice ||
+      cloudProvider ||
+      (currentStatus?.supported && currentStatus.state !== "missing-model"));
+  const enterHover = useStableCallback((reason: "pointer" | "repeat") => {
+    if (reason === "repeat" && !transcriptCommitted.current) return;
+    if (!canWarmMicrophone || !view.document.hasFocus() || view.document.hidden) return;
+    cancelHover();
+    hoverRef.current = destinationSession.prewarmMicrophone(start, view);
+  });
+  const pressHover = useStableCallback(() => {
+    const hover = hoverRef.current;
+    if (!hover) return false;
+    hoverRef.current = null;
+    transcriptCommitted.current = false;
+    void hover.press();
+    return true;
+  });
   return {
     available:
       (rawAudio || destinationReady) &&
@@ -787,6 +828,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       voiceInputBlocksSubmission(state) && (!input.allowDraftEdits || snapshot.sendPending),
     start,
     rawAudio,
+    microphoneHover: canWarmMicrophone
+      ? { ownerKey: input.ownerKey, enter: enterHover, leave: cancelHover, press: pressHover }
+      : undefined,
     prewarm: useStableCallback(() => {
       if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
         return;

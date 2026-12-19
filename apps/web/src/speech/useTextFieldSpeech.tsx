@@ -91,6 +91,7 @@ export function TextFieldSpeechControls({
           disabled={disabled}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}
+          microphoneHover={speech.microphoneHover}
           onStop={() => void speech.stop()}
           onCancel={speech.cancel}
           onSkipPostProcessing={speech.skipPostProcessing}
