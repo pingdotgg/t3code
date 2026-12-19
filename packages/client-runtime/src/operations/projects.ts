@@ -22,6 +22,7 @@ import {
   isExplicitRelativePath,
   isHostPath,
   newProjectFolderName,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -280,12 +281,8 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  * so this is the `/`-separated folder the project opens at once cloned ("" when none).
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  if (!repositoryRoot) return "";
-  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
+  const subdirectory = workspaceRelativeFilePath(workspaceRoot, repositoryRoot);
+  return subdirectory === null || subdirectory === "." ? "" : subdirectory;
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
