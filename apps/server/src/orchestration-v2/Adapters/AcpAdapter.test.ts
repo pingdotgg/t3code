@@ -966,7 +966,7 @@ describe("AcpAdapter", () => {
         assert.equal(wsCmd.prompt, "  /repro-skill");
         assert.equal(wsCmd.textBlockCount, 1);
 
-        const firstDef = yield* runTurn("First default request.");
+        const firstDef = yield* runTurn("/src/app.ts crashes on startup.");
         assert.equal(firstDef.textBlockCount, 2);
         assert.include(firstDef.prompt, "T3 Code interaction mode: Default");
         assert.notInclude(firstDef.prompt, "## T3 Code browser");
@@ -5030,7 +5030,8 @@ describe("AcpAdapter", () => {
         assert.notInclude(slash.prompt, "external_mcp_app_item-1");
 
         assert.include(
-          (yield* runTurn("What did the app report?", "Created Jira issue PROJ-42")).prompt,
+          (yield* runTurn("  /tmp/build.log shows a failure.", "Created Jira issue PROJ-42"))
+            .prompt,
           tag("Created Jira issue PROJ-42"),
         );
         assert.notInclude(
@@ -5294,7 +5295,7 @@ describe("AcpAdapter", () => {
           Exit.isFailure(yield* Effect.exit(t1.steer("Failed", { appContext: ctx("Note B") }))),
         );
         assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
-        yield* t1.steer("Retry Note B", { appContext: ctx("Note B") });
+        yield* t1.steer("/src/other.ts too", { appContext: ctx("Note B") });
         assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
         yield* t1.steer("After Note B", { appContext: ctx("Note B") });
         assert.equal(steeredTexts.at(-1), "After Note B");
