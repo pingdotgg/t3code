@@ -335,6 +335,7 @@ export function IssueTrackerProjectRows(props: {
         <SettingsRow
           icon="folder"
           label={project.title}
+          description={project.workspaceRoot}
           valuePosition="trailing"
           value={
             value.length === 0
