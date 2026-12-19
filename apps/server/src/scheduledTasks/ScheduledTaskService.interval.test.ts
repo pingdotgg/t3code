@@ -461,3 +461,71 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
     }).pipe(Effect.provide(gatedLayer));
   }),
 );
+
+it.effect.each([
+  { name: "a due run found after its window closed", gateMovesTo: null },
+  { name: "a run whose gate passes after its window closed", gateMovesTo: "20:05" },
+] as const)("reschedules $name to the next opening without starting it", ({ gateMovesTo }) =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    // July 6 2026 in Los Angeles; 19:30 PDT is 02:30Z the next day.
+    yield* TestClock.setTime(Date.parse("2026-07-07T01:30:00.000Z"));
+    const launched = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const layer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: () =>
+          Ref.update(launched, (count) => count + 1).pipe(Effect.andThen(Effect.die("synthetic"))),
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+      // Capture the poll pass so the test drives the tick directly.
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      processRunner: {
+        run: () =>
+          (gateMovesTo === null
+            ? Effect.void
+            : TestClock.setTime(Date.parse("2026-07-07T03:05:00.000Z"))
+          ).pipe(Effect.as(processRunOutput(0))),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          ...(gateMovesTo === null ? {} : { gateScript: "test -f ready" }),
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: {
+            type: "interval",
+            everyMs: 3_600_000,
+            window: { start: "10:00", end: "20:00" },
+          },
+        }),
+      );
+      expect(task.nextRunAt).toBe("2026-07-07T02:30:00.000Z");
+      // The server wakes after 20:00, or the gate runs past it.
+      yield* TestClock.setTime(
+        Date.parse(gateMovesTo === null ? "2026-07-07T04:00:00.000Z" : "2026-07-07T02:30:00.142Z"),
+      );
+      yield* Effect.flatten(Ref.get(runDueWork));
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.nextRunAt !== task.nextRunAt),
+        Stream.runHead,
+      );
+      const [after] = (yield* service.list()).tasks;
+      expect(after?.nextRunAt).toBe("2026-07-07T17:00:00.000Z");
+      expect(after?.lastRunStatus).toBe("never");
+      expect(yield* Ref.get(launched)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }),
+);
