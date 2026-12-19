@@ -20,6 +20,7 @@ import {
   applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
   applyShellStreamThreadPatch,
+  getShellArrayReplacementIndex,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
@@ -303,6 +304,23 @@ describe("applyShellStreamEvents", () => {
     expect(batched.threads[0]?.visibleItemCount).toBe(3);
     expect(batched.threads[0]?.lastVisitedAt).toEqual(later);
     expect(batched.threads[0]?.providerInstanceHistory).toEqual([ProviderInstanceId.make("codex")]);
+  });
+
+  it("keeps the single-row replacement fast path when a cursor heartbeat shares the batch", () => {
+    const seed = { ...v2ShellSnapshot, snapshotSequence: 4, threads: [a, b, unchanged] };
+    const applied = applyShellStreamEventsWithStatus(seed, [
+      { kind: "cursor", sequence: 5 },
+      {
+        kind: "thread.patched",
+        sequence: 6,
+        location: "active",
+        threadId: b.id,
+        patch: { title: "Renamed" },
+      },
+    ]);
+    expect(applied.snapshot.snapshotSequence).toBe(6);
+    expect(applied.snapshot.threads[1]?.title).toBe("Renamed");
+    expect(getShellArrayReplacementIndex(seed.threads, applied.snapshot.threads)).toBe(1);
   });
 
   it("flags missing active thread.patched targets without advancing snapshotSequence past them", () => {
