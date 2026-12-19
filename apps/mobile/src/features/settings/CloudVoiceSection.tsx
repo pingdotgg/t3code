@@ -28,11 +28,11 @@ import {
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useState } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Chip } from "../../components/ui/Chip";
@@ -414,7 +414,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   ))}
                 </View>
               )}
-              <TextInput
+              <AppTextInput
                 key={sourceId ?? "literal"}
                 accessibilityLabel={
                   sourceId
@@ -437,7 +437,6 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 onSubmitEditing={submit}
                 value={draft}
                 onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
               />
             </View>
           </ListSection>
