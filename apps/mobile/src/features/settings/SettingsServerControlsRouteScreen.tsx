@@ -7,6 +7,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import {
   type AgentFeedbackMode,
+  type EnvironmentId,
   isManagedSettingPath,
   type ResponseStreamingMode,
   type ServerSettings,
@@ -691,7 +692,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
-                {!projectSelected ? <AgentFeedbackSection targets={selectedTargets} /> : null}
+                {!projectSelected ? (
+                  <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
+                ) : null}
               </>
             ) : null}
           </>
@@ -720,13 +723,18 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
 ];
 
 /** One choice list per connected machine that offers it, since each machine's own setting decides. */
-function AgentFeedbackSection({ targets }: { readonly targets: readonly SettingsTarget[] }) {
+function AgentFeedbackSection({
+  targets,
+  writable,
+}: {
+  readonly targets: readonly SettingsTarget[];
+  readonly writable: ReadonlySet<EnvironmentId>;
+}) {
   const gt = useGT();
   const m = useMessages();
   const supported = targets.filter(
     (environment) => environment.serverConfig.environment.capabilities.agentFeedback === true,
   );
-  const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "agentFeedback update",
     reportFailure: true,

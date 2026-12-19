@@ -697,15 +697,10 @@ export const t3SystemAppend = (
  * The context T3's SubagentStart hooks give a native subagent, which gets none of the append.
  * Empty when T3 registers no such hook.
  */
-export const t3SubagentContext = async (
-  model: Model,
-  device = true,
-  browser = true,
-  agentFeedback = defaultAgentFeedback,
-) => {
-  const hooks = (
-    claudeQueryOptions(model, device, browser, agentFeedback).hooks?.SubagentStart ?? []
-  ).flatMap((m) => m.hooks);
+export const t3SubagentContext = async (model: Model, device = true, browser = true) => {
+  const hooks = (claudeQueryOptions(model, device, browser).hooks?.SubagentStart ?? []).flatMap(
+    (m) => m.hooks,
+  );
   const input = {
     hook_event_name: "SubagentStart" as const,
     session_id: "mcp-tool-use-eval",
@@ -3656,7 +3651,7 @@ const main = Effect.gen(function* () {
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
-                  t3SubagentContext(flags.model, deviceAccess, browserAccess, agentFeedback),
+                  t3SubagentContext(flags.model, deviceAccess, browserAccess),
                 ).pipe(Effect.map((subagentContext): Base => ({ ...built, subagentContext })))
               : Effect.succeed(built);
           }),
