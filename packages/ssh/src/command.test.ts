@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Result from "effect/Result";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -14,6 +15,27 @@ import { parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.
 import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
+const identityFile = "private-identity-file";
+const remoteCommand = "private-remote-command";
+const privateArgs = {
+  preHostArgs: ["-i", identityFile],
+  remoteCommandArgs: [remoteCommand],
+};
+
+function captureWarnings() {
+  const warnings: Array<unknown> = [];
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Warn") warnings.push(message);
+  });
+  return {
+    layer: Logger.layer([logger]),
+    assertPrivate(event: string, ...markers: string[]) {
+      const logged = JSON.stringify(warnings);
+      assert.include(logged, event);
+      for (const marker of markers) assert.notInclude(logged, marker);
+    },
+  };
+}
 
 const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: string }) => {
   const stdoutStream = Stream.make(encoder.encode(input.stdout));
@@ -53,6 +75,7 @@ describe("ssh command", () => {
   );
 
   it.effect("passes an option-shaped alias to ssh as the destination", () => {
+    const warnings = captureWarnings();
     const spawned: Array<ReadonlyArray<string>> = [];
     const spawner = ChildProcessSpawner.make((command) => {
       if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
@@ -63,12 +86,17 @@ describe("ssh command", () => {
       { remoteCommandArgs: ["sh", "-s"] },
     ).pipe(
       Effect.flip,
-      Effect.map(() => {
+      Effect.map((failure) => {
         assert.deepEqual(spawned[0]?.slice(-4), ["--", "-oProxyCommand=false", "sh", "-s"]);
+        assert.instanceOf(failure, SshCommandError);
+        assert.equal(failure.stderr, "bad hostname\n");
+        warnings.assertPrivate("ssh.command.failed", "bad hostname");
       }),
       Effect.provide(
-        Layer.merge(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          warnings.layer,
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
       ),
@@ -100,11 +128,17 @@ describe("ssh command", () => {
   );
 
   it.effect("redacts credentials from stdout in non-zero command failures", () => {
+    const warnings = captureWarnings();
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout: '{"credential":"pairing-secret"}\n' })),
     );
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
-    const layerProcess = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner);
+    const layerProcess = Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      layerSpawner,
+      warnings.layer,
+    );
 
     return Effect.gen(function* () {
       const result = yield* Effect.result(
@@ -115,7 +149,7 @@ describe("ssh command", () => {
             username: "julius",
             port: 2222,
           },
-          { remoteCommandArgs: ["sh", "-s"] },
+          privateArgs,
         ),
       );
 
@@ -124,11 +158,13 @@ describe("ssh command", () => {
         assert.instanceOf(result.failure, SshCommandError);
         assert.equal(result.failure.message, '{"credential":"[redacted]"}');
         assert.equal(result.failure.stdout, '{"credential":"[redacted]"}\n');
+        warnings.assertPrivate("ssh.command.failed", "credential", identityFile, remoteCommand);
       }
     }).pipe(Effect.provide(layerProcess));
   });
 
   it.effect("keeps redacted output the command emitted before timing out", () => {
+    const warnings = captureWarnings();
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(
         ChildProcessSpawner.makeHandle({
@@ -158,7 +194,7 @@ describe("ssh command", () => {
     return Effect.gen(function* () {
       const fiber = yield* runSshCommand(
         { alias: "devbox", hostname: "devbox", username: null, port: null },
-        { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000, keepErrorOutputTail: true },
+        { ...privateArgs, timeoutMs: 1_000, keepErrorOutputTail: true },
       ).pipe(Effect.flip, Effect.forkChild);
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
@@ -167,6 +203,17 @@ describe("ssh command", () => {
       assert.equal(failure.exitCode, null);
       assert.equal(failure.stdout, 'PROGRESS: extracting\n{"credential":"[redacted]"}\n');
       assert.equal(failure.stderr, "REMOTE: waiting for archive extraction\n");
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)));
+      warnings.assertPrivate(
+        "ssh.command.timedOut",
+        "extracting",
+        "waiting for archive extraction",
+        identityFile,
+        remoteCommand,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, warnings.layer),
+      ),
+    );
   });
 });
