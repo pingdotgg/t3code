@@ -60,7 +60,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { RelativeTime } from "~/components/RelativeTime";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -812,10 +812,8 @@ export function IssueDetailPanel({
     event.preventDefault();
     void openLink(detail.url, { event }).catch(console.error);
   };
-  const openedAtLabel = formatRelativeTimeLabel(detail.createdAt, undefined, messages);
-  const closedAtLabel = detail.closedAt
-    ? formatRelativeTimeLabel(detail.closedAt, undefined, messages)
-    : null;
+  const openedAt = <RelativeTime timestamp={detail.createdAt} />;
+  const closedAt = detail.closedAt ? <RelativeTime timestamp={detail.closedAt} /> : null;
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -997,13 +995,13 @@ export function IssueDetailPanel({
                 <PullRequestActorLabel actor={detail.author} />
                 <span>
                   <T>
-                    opened <Var>{openedAtLabel}</Var>
+                    opened <Var>{openedAt}</Var>
                   </T>
                 </span>
-                {closedAtLabel ? (
+                {closedAt ? (
                   <span>
                     <T>
-                      closed <Var>{closedAtLabel}</Var>
+                      closed <Var>{closedAt}</Var>
                     </T>
                   </span>
                 ) : null}
@@ -1267,11 +1265,11 @@ export function IssueDetailPanel({
                             void openLink(item.comment.url!, { event }).catch(console.error);
                           }}
                         >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </InlineButton>
                       ) : (
                         <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </span>
                       )}
                     </PullRequestMetaLine>
@@ -1304,7 +1302,9 @@ export function IssueDetailPanel({
                     sentence={issueEventSentence(item.event, messages)}
                     onOpen={openEventSource}
                   />
-                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
+                  <span>
+                    <RelativeTime timestamp={item.event.createdAt} />
+                  </span>
                 </PullRequestMetaLine>
               ),
             )}

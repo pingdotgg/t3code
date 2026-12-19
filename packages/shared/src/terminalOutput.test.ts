@@ -34,6 +34,13 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
+  it("applies C1 next line to live and resumed output", () => {
+    const first = feed(["web: FAIL\u0085"]);
+    const expected = "web: FAIL\napi: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
@@ -115,6 +122,15 @@ describe("appendTerminalOutput", () => {
   it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
     expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
+  });
+
+  it("scrolls command output without moving the cursor on a redraw", () => {
+    const rows = "compile: FAIL\nunit: PASS\nlint: PASS\u001b[2;1H";
+    const down = feed([rows, "\u001b[", "T"]);
+    expect(feed([rows, "\u001b[0S"]).text).toBe("unit: PASS\nlint: PASS");
+    expect(feed([terminalOutputResumeText(down), "all: PASS\u001b[K"]).text).toBe(
+      "\nall: PASS\nunit: PASS\nlint: PASS",
+    );
   });
 
   it("reverse-index at the top scrolls output down without moving the cursor column", () => {
