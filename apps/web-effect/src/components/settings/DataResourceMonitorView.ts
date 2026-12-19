@@ -560,7 +560,8 @@ export const VirtualTable = <M, Row extends View.PartTarget<"tr">>(
     readonly columnWidths: ReadonlyArray<string>;
     readonly head: View.Content<M>;
     readonly keys: ReadonlyArray<string>;
-    readonly empty: View.Content<M>;
+    /** The row with no rows to show; null while they load, which claims nothing yet. */
+    readonly empty: View.Content<M> | null;
     readonly row: (index: number) => Row;
   },
 ) =>
@@ -583,7 +584,9 @@ export const VirtualTable = <M, Row extends View.PartTarget<"tr">>(
             .children(
               colgroup(h, options.columnWidths),
               options.head,
-              options.keys.length === 0 ? h.tbody.children(options.empty) : null,
+              options.keys.length === 0 && options.empty !== null
+                ? h.tbody.children(options.empty)
+                : null,
               list
                 .list(h.tbody.class("divide-y divide-border/50"))
                 .children(
@@ -601,12 +604,16 @@ const emptyRow = <M>(h: Html.H<M>, colSpan: number, label: string, py = "py-5") 
       .children(label),
   );
 
+/** `loaded` is null while the history loads, which claims no empty window yet. */
 const HistoryProcessTable = <M>(
   h: Html.H<M>,
-  processes: ReadonlyArray<ResourceTelemetryProcessSummary>,
+  loaded: ReadonlyArray<ResourceTelemetryProcessSummary> | null,
   m: Messages,
-) =>
-  h.div.class("border-t border-border/60").children(
+) => {
+  const processes = loaded ?? [];
+  const empty =
+    loaded === null ? null : emptyRow(h, 9, m(msg("No retained process samples in this window.")));
+  return h.div.class("border-t border-border/60").children(
     VirtualTable(h, {
       key: "telemetry-history-processes",
       viewportClass: "max-h-[28rem] w-full max-w-full",
@@ -638,7 +645,7 @@ const HistoryProcessTable = <M>(
           ),
         ),
       keys: processes.map(processIdentityKey),
-      empty: emptyRow(h, 9, m(msg("No retained process samples in this window."))),
+      empty,
       row: (index) => {
         const process = processes[index]!;
         return h.tr
@@ -669,6 +676,7 @@ const HistoryProcessTable = <M>(
       },
     }),
   );
+};
 
 export interface ResourceMonitorState {
   readonly snapshot: ResourceTelemetrySnapshot | null;
@@ -1074,7 +1082,7 @@ export const ResourceMonitorSections = <M>(
         .children(
           state.timelineError ? ErrorBanner(h, state.timelineError, "border-b") : null,
           ResourceHistoryChart(h, state.timeline?.buckets ?? [], m),
-          HistoryProcessTable(h, state.timeline?.topProcesses ?? [], m),
+          HistoryProcessTable(h, state.timeline?.topProcesses ?? null, m),
         ),
     ],
   });
@@ -1218,7 +1226,7 @@ export const ResourceMonitorSections = <M>(
                 ),
               ),
             ),
-          AttributionTable(h, snapshot?.attribution.entries ?? [], m),
+          AttributionTable(h, snapshot?.attribution.entries ?? null, m),
         ),
     ],
   });
@@ -1226,9 +1234,10 @@ export const ResourceMonitorSections = <M>(
   return [footprint, hostAndCollection, timeline, tree, attribution] as const;
 };
 
+/** `entries` is null until the first snapshot, which claims no empty record yet. */
 const AttributionTable = <M>(
   h: Html.H<M>,
-  entries: ReadonlyArray<ResourceAttributionEntry>,
+  entries: ReadonlyArray<ResourceAttributionEntry> | null,
   m: Messages,
 ) =>
   h.div.class("overflow-x-auto border-t border-border/60").children(
@@ -1249,10 +1258,10 @@ const AttributionTable = <M>(
           ),
         ),
       h.tbody.class("divide-y divide-border/50").children(
-        entries.length === 0
+        entries !== null && entries.length === 0
           ? emptyRow(h, 6, m(msg("No instrumented application I/O has been recorded yet.")))
           : null,
-        entries.map((entry) =>
+        (entries ?? []).map((entry) =>
           h.tr
             .key(`${entry.component}:${entry.operation}`)
             .class("hover:bg-muted/20")
