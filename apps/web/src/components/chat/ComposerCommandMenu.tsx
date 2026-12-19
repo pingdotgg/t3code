@@ -126,7 +126,7 @@ function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget |
 
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
-  composerFormRef?: RefObject<HTMLFormElement | null>;
+  composerFormRef: RefObject<HTMLFormElement | null>;
   items: ComposerCommandItem[];
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
@@ -135,7 +135,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
-  onDismiss?: () => void;
+  onDismiss: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -187,19 +187,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   }, [props.activeItemId, props.listId]);
 
   const onOutsidePointerDown = useEffectEvent((event: PointerEvent) => {
-    const dismiss = props.onDismiss;
-    const list = listRef.current;
-    if (!dismiss || !list) return;
     const path = event.composedPath();
-    const composerForm = props.composerFormRef?.current;
-    if (
-      path.includes(list) ||
-      (composerForm != null && path.includes(composerForm)) ||
-      isOwnFocusTarget(list, props.listId, event.target)
-    ) {
-      return;
-    }
-    dismiss();
+    const list = listRef.current;
+    const composerForm = props.composerFormRef.current;
+    if ((list && path.includes(list)) || (composerForm && path.includes(composerForm))) return;
+    props.onDismiss();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the portaled tooltip on modal/focus loss and dismisses the drawer on outside pointer down
