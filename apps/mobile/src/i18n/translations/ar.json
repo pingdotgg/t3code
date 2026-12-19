@@ -2587,11 +2587,11 @@
       "count",
       "plural",
       {
-        "one": [["count"], " السحب"],
-        "other": [["count"], " السحب"],
+        "one": [["count"], " نسخة عمل"],
+        "other": [["count"], " نسخة عمل"],
         "two": [["count"], " نسخ عمل"],
         "few": [["count"], " نسخ عمل"],
-        "many": [["count"], " السحب"]
+        "many": [["count"], " نسخة عمل"]
       }
     ]
   ],
