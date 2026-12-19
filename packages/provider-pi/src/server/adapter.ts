@@ -2351,9 +2351,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
           const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
           const message = turn.turnInput.message;
-          // Continuations and commands such as /compact are not conversation the user continues.
+          // Extensions can consume plain input without adding anything to the conversation.
           if (
             !interrupted &&
+            turn.sawAgentActivity &&
             sessionFile != null &&
             !(message.createdBy === "agent" && message.creationSource === "provider") &&
             !isDelegatedAppThread(turn.turnInput.appThread) &&
