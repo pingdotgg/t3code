@@ -34,6 +34,7 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { desktopAssetDownloadDedupeKey } from "../files/desktopAssetDownload";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
@@ -104,7 +105,18 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
-    await downloadMedia(await actionUrl(), mediaFileName(source));
+    const url = await actionUrl();
+    const downloadAsset =
+      typeof window === "undefined" ? undefined : window.desktopBridge?.downloadAsset;
+    if (source.asset && downloadAsset) {
+      await downloadAsset({
+        url,
+        fileName: mediaFileName(source),
+        dedupeKey: desktopAssetDownloadDedupeKey(source.asset.environmentId, source.asset.resource),
+      });
+      return;
+    }
+    await downloadMedia(url, mediaFileName(source));
   };
   const copyImage = async () => {
     assertCanReadMedia();
