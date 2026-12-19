@@ -245,6 +245,16 @@ function AudioChip(props: AudioPreviewProps) {
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
+            onKeyDown={(event) => {
+              const player = audio.current;
+              if (!player || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                return;
+              const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              player.currentTime = Math.max(0, Math.min(total, player.currentTime + delta));
+              setElapsed(player.currentTime);
+            }}
             onChange={(event) => {
               if (!audio.current) return;
               audio.current.currentTime = event.target.valueAsNumber;
