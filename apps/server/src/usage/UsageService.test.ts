@@ -1588,6 +1588,57 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("prices OpenCode Go's deepseek-v4.1-flash-fast like its published Go rate", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const directory = NodePath.join(home, "opencode", "storage", "message", "session-1");
+      yield* Effect.promise(() => NodeFSP.mkdir(directory, { recursive: true }));
+      for (const modelID of ["deepseek-v4.1-flash", "deepseek-v4.1-flash-fast"]) {
+        const message = yield* encodeUnknownJson({
+          id: `msg-${modelID}`,
+          sessionID: "session-1",
+          role: "assistant",
+          providerID: "opencode-go",
+          modelID,
+          time: { created: Date.parse("2026-08-01T10:00:00Z") },
+          cost: 0,
+          tokens: { input: 1000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+        });
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(NodePath.join(directory, `msg-${modelID}.json`), message),
+        );
+      }
+      // The LiteLLM table lists only the base model under OpenCode Go (fetched 2026-12-19).
+      const rates = {
+        "opencode_go/deepseek-v4.1-flash": {
+          litellm_provider: "opencode_go",
+          mode: "chat",
+          input_cost_per_token: 3e-7,
+          output_cost_per_token: 1.2e-6,
+          cache_read_input_token_cost: 6e-9,
+        },
+      };
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-opencode-go-fast",
+            home,
+            settings: withDefaultInstances(settings, "opencode"),
+            ratesDocument: rates,
+          }),
+        ),
+      );
+      assert.deepStrictEqual(
+        Object.fromEntries(summary.buckets.map((bucket) => [bucket.model, bucket.costSource])),
+        { "deepseek-v4.1-flash": "modelPriced", "deepseek-v4.1-flash-fast": "modelPriced" },
+      );
+    }),
+  );
+
   it.effect("reads Antigravity history from the default instance's T3-managed profile", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
