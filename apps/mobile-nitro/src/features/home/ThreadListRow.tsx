@@ -6,6 +6,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -1503,7 +1504,9 @@ function ThreadListRowView(props: ThreadRowData) {
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
-  const customButtons = hasDefaultThreadSwipes(context.threadSwipes)
+  const useDefaults =
+    hasDefaultThreadSwipes(context.threadSwipes) && !threadRuntimeIsActive(thread.runtime);
+  const resolvedButtons = useDefaults
     ? null
     : resolveThreadSwipeButtons(
         resolveSwipeActions().actions,
@@ -1513,12 +1516,14 @@ function ThreadListRowView(props: ThreadRowData) {
         context.pinningSupported,
       );
   const canSwipe =
-    (customButtons?.primary !== null || customButtons.secondary !== null) &&
+    (resolvedButtons === null ||
+      resolvedButtons.primary !== null ||
+      resolvedButtons.secondary !== null) &&
     (canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary)));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
     if (!canSwipe) return [];
     const { actions: defaults, snoozeGateNow } = resolveSwipeActions();
-    const buttons = customButtons ?? defaults;
+    const buttons = resolvedButtons ?? defaults;
     const action = (
       id: keyof typeof SWIPE_BUTTONS,
       tone: SwipeActionSpec["tone"],
@@ -1898,7 +1903,7 @@ function ThreadListRowView(props: ThreadRowData) {
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${customButtons?.primary}:${customButtons?.secondary}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${resolvedButtons?.primary}:${resolvedButtons?.secondary}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }

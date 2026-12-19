@@ -20,7 +20,11 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadProviderStack,
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
@@ -302,9 +306,12 @@ export function resolveThreadSwipeButtons(
   canOperate: boolean,
   pinningSupported: boolean,
 ) {
-  if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
+  const hideSettle = defaults.primary === "settle" && threadRuntimeIsActive(thread.runtime);
+  if (defaults.primary === "unsnooze" || (!hideSettle && hasDefaultThreadSwipes(preferences))) {
+    return defaults;
+  }
   function resolve(id: ThreadSwipePreferences["full"]) {
-    if (id === "settle") return defaults.primary;
+    if (id === "settle") return hideSettle ? null : defaults.primary;
     if (id === "snooze") return defaults.secondary;
     if (!canOperate) return null;
     if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;

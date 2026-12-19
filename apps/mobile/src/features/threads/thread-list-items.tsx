@@ -2137,15 +2137,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const secondaryAction = buttons.primary === null ? null : swipeButton(buttons.secondary);
   const canUseMenu =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
+  const snoozeOnly = (buttons.primary ?? buttons.secondary) === "snooze" && !secondaryAction;
+  const snoozeAccessibilityActions =
+    canUseMenu && snoozeOnly && !props.preview
+      ? snoozePresetActions.flatMap(({ id, title, subtitle }) =>
+          id === undefined
+            ? []
+            : [
+                {
+                  name: id,
+                  label: subtitle
+                    ? gt`Snooze (${{ option: title }}, ${{ time: subtitle }})`
+                    : gt`Snooze (${{ option: title }})`,
+                },
+              ],
+        )
+      : [];
   const swipeAccessibilityHint =
     !canUseMenu || !primaryAction
       ? gt`Opens the thread`
-      : primaryAction === defaultAction &&
-          (secondaryAction === null || buttons.secondary === "snooze")
-        ? secondaryAction === null
-          ? defaultAction.swipeHint
-          : defaultAction.swipeSnoozeHint
-        : gt`Opens the thread. Swipe left for ${{ actions: [primaryAction.label, secondaryAction?.label].filter(Boolean).join(", ") }}.`;
+      : snoozeAccessibilityActions.length > 0
+        ? gt`Opens the thread. Snooze options are available as actions.`
+        : primaryAction === defaultAction &&
+            (secondaryAction === null || buttons.secondary === "snooze")
+          ? secondaryAction === null
+            ? defaultAction.swipeHint
+            : defaultAction.swipeSnoozeHint
+          : gt`Opens the thread. Swipe left for ${{ actions: [primaryAction.label, secondaryAction?.label].filter(Boolean).join(", ") }}.`;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const muteTitle =
@@ -2404,6 +2422,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.style;
 
+  const handleSnoozeAccessibilityAction = (actionName: string, close: () => void) => {
+    if (!snoozeAccessibilityActions.some((action) => action.name === actionName)) return;
+    close();
+    handleMenuAction({ nativeEvent: { event: actionName } });
+  };
   // Without a swipeable, Pressable treats a drag across the row as a tap.
   const pressStartX = useRef<number | null>(null);
   const rowPress = (close: () => void) => ({
@@ -2441,7 +2464,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityActions.length === 0
+              ? rowAccessibilityActions
+              : [...rowAccessibilityActions, ...snoozeAccessibilityActions]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
@@ -2449,6 +2478,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
@@ -2491,13 +2523,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityActions.length === 0
+              ? slimAccessibilityActions
+              : [...slimAccessibilityActions, ...snoozeAccessibilityActions]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
             : (event) => {
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
