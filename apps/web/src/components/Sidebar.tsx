@@ -3163,6 +3163,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     selectedBefore: ReadonlySet<string>,
     completed: ReadonlySet<string>,
   ) => {
+    if (!useThreadSelectionStore.getState().hasSelection()) return;
     removeFromSelection(
       getThreadKeysToDeselectAfterDelete([...selectedBefore], completed, (key) => {
         const ref = parseScopedThreadKey(key);
