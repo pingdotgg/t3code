@@ -8029,6 +8029,7 @@
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
+  "2c9a9539e606d4fd": "Aucun fil dans les environnements sélectionnés",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
   "5a1318ba39deca58": [
     {
@@ -9000,6 +9001,17 @@
   "3b890173a6021412": "Mettez à jour le serveur de cet environnement pour réordonner les fils actifs.",
   "54604e3f4e62f601": ["Désépingler le groupe « ", ["name"], " » ?"],
   "a7c968e6e1d16e87": "Les fils du groupe seront retirés de votre section des épinglés.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
