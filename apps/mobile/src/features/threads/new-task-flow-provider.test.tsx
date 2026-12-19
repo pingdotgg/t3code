@@ -358,6 +358,47 @@ it("does not send a saved draft to another project after its project is removed"
   expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
 });
 
+it("does not send a new draft to another project after its chosen project is removed", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const chosen = screen.projects[1]!;
+  await screen.render(true);
+  const draftKey = screen.current.draftKey!;
+  await act(async () => screen.current.setProject(chosen));
+  mocks.writeSettings(draftKey, {
+    text: "Review project b",
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  expect(screen.current.selectedProject).toEqual(chosen);
+
+  mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== chosen));
+  await screen.render(true);
+
+  expect(screen.current.selectedProject).toBeNull();
+  expect(
+    screen.current.buildPendingTaskMessage({
+      commandId: "command-1",
+      messageId: "message-1",
+      threadId: "thread-1",
+      createdAt: "2026-10-26T00:00:00Z",
+    }),
+  ).toBeNull();
+});
+
 it("keeps the first line's indentation in a multiline first message", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
