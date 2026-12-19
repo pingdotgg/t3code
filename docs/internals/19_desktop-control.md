@@ -1,8 +1,8 @@
 # Desktop control (Tandem)
 
 Desktop control, called Tandem in the product, lets an agent in one of the owner's threads see the Mac the server runs on, use it
-like a person at the keyboard, and draw on the screen to show the person things. It exists only
-when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`. With the flag, the
+like a person at the keyboard, and draw on the screen to show the person things. It is enabled by
+default; setting `desktop_control=0` in `T3CODE_FEATURE_FLAGS` removes it. The
 `enableDesktopControl` server setting (Settings > Labs, on by default) turns it off and on again
 without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
 

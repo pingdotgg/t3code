@@ -17,7 +17,7 @@ const config = Config.all({
   /** Agent-made phone Home Screen widgets, which only the unreleased Nitro app can place yet. */
   homeWidgets: Config.Boolean("home_widgets").pipe(Config.withDefault(false)),
   /** Agents may see and control this Mac (docs/internals/19_desktop-control.md). */
-  desktopControl: Config.Boolean("desktop_control").pipe(Config.withDefault(false)),
+  desktopControl: Config.Boolean("desktop_control").pipe(Config.withDefault(true)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
 });

@@ -6,9 +6,8 @@ Let your agents use your Mac like a person at the keyboard. They look at the scr
 
 Tandem lets your agents see and use your Mac. It is in beta and works in the TruHub desktop app on a Mac.
 
-1. Start TruHub with the `desktop_control` feature flag, for example `T3CODE_FEATURE_FLAGS=desktop_control`.
-2. Check **Settings → Labs → Tandem**. It's on by default once the flag is set, and you can turn it off there at any time.
-3. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+2. Check **Settings → Labs → Tandem**. It's on by default, and you can turn it off there at any time.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
