@@ -21,6 +21,10 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  ANTIGRAVITY_SHARED_STORE_DIR_NAME,
+  ANTIGRAVITY_SHARED_STORE_DIRECTORIES,
+} from "./acp/AntigravityProfilePaths.ts";
+import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -179,6 +183,7 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
 
 export interface AntigravityInstanceDirectories {
   readonly profile: string;
+  readonly sharedStore: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
 }
@@ -192,6 +197,7 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
   return {
     profile: path.join(stateDir, "providers", "antigravity", key),
+    sharedStore: path.join(stateDir, "providers", ANTIGRAVITY_SHARED_STORE_DIR_NAME),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;
 });
@@ -617,8 +623,223 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+const MAX_MIGRATION_DEDUPE_BYTES = 16 * 1024 * 1024;
+
+function nodeErrorCode(error: unknown): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
+async function filesHaveIdenticalBytes(
+  left: string,
+  right: string,
+  size: number,
+): Promise<boolean> {
+  if (size > MAX_MIGRATION_DEDUPE_BYTES) return false;
+  const [leftBytes, rightBytes] = await Promise.all([
+    NodeFSP.readFile(left),
+    NodeFSP.readFile(right),
+  ]);
+  return leftBytes.equals(rightBytes);
+}
+
+/**
+ * Moves entries from a legacy per-profile directory into the shared store without overwriting
+ * existing files. Identical duplicates (e.g. content-addressed media_cas blobs) are dropped from
+ * the source; any conflicting entry aborts so caller leaves the directory intact.
+ */
+async function mergeDirectoryEntriesInto(
+  path: Path.Path,
+  sourceDir: string,
+  destDir: string,
+): Promise<boolean> {
+  const entries = await NodeFSP.readdir(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const src = path.join(sourceDir, entry.name);
+    const dst = path.join(destDir, entry.name);
+    if (entry.isSymbolicLink()) return false;
+    if (entry.isDirectory()) {
+      const dstInfo = await NodeFSP.lstat(dst).catch(() => undefined);
+      if (dstInfo === undefined) {
+        const moved = await NodeFSP.rename(src, dst).then(
+          () => true,
+          (error) => {
+            const code = nodeErrorCode(error);
+            if (code === "EEXIST" || code === "ENOTEMPTY") return false;
+            throw error;
+          },
+        );
+        if (moved) continue;
+      }
+      const existingDst = await NodeFSP.lstat(dst).catch(() => undefined);
+      if (existingDst === undefined || existingDst.isSymbolicLink() || !existingDst.isDirectory()) {
+        return false;
+      }
+      if (!(await mergeDirectoryEntriesInto(path, src, dst))) return false;
+      await NodeFSP.rmdir(src);
+      continue;
+    }
+    if (!entry.isFile()) return false;
+    const linked = await NodeFSP.link(src, dst).then(
+      () => "linked" as const,
+      (error) => {
+        const code = nodeErrorCode(error);
+        if (code === "EEXIST") return "exists" as const;
+        if (code === "EPERM" || code === "ENOTSUP" || code === "EXDEV" || code === "EINVAL") {
+          return "fallback" as const;
+        }
+        throw error;
+      },
+    );
+    if (linked === "linked") {
+      await NodeFSP.unlink(src);
+      continue;
+    }
+    if (linked === "fallback") {
+      const dstInfo = await NodeFSP.lstat(dst).catch(() => undefined);
+      if (dstInfo === undefined) {
+        await NodeFSP.rename(src, dst);
+        continue;
+      }
+    }
+    const [srcInfo, dstInfo] = await Promise.all([
+      NodeFSP.lstat(src),
+      NodeFSP.lstat(dst).catch(() => undefined),
+    ]);
+    if (
+      dstInfo === undefined ||
+      dstInfo.isSymbolicLink() ||
+      !dstInfo.isFile() ||
+      srcInfo.size !== dstInfo.size ||
+      !(await filesHaveIdenticalBytes(src, dst, srcInfo.size))
+    ) {
+      return false;
+    }
+    await NodeFSP.unlink(src);
+  }
+  return true;
+}
+
+class AntigravitySharedStoreError extends Schema.TaggedError<AntigravitySharedStoreError>()(
+  "AntigravitySharedStoreError",
+  {
+    directory: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {}
+
+export interface AntigravitySharedStoreResult {
+  readonly linked: boolean;
+  readonly canonicalSharedStore: string;
+}
+
+/**
+ * Shares conversation state (`conversations`, `brain`, `annotations`, `media_cas`, `implicit`)
+ * across Antigravity accounts while keeping auth tokens, settings, logs, MCP state, and
+ * `conversation_summaries.db*` private to each profile.
+ */
+export const linkAntigravitySharedStore = Effect.fn("linkAntigravitySharedStore")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sharedStoreDirectory: string;
+    readonly platform?: NodeJS.Platform;
+  }): Effect.fn.Return<AntigravitySharedStoreResult, never, FileSystem.FileSystem | Path.Path> {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = input.platform ?? (yield* HostProcess.Platform);
+    const geminiHome = path.resolve(input.profileDirectory);
+    const acpDirectory = path.join(geminiHome, "antigravity-acp");
+    const sharedRoot = path.resolve(input.sharedStoreDirectory);
+    const directoryType = platform === "win32" ? "junction" : "dir";
+
+    const ensureDirectory = (directory: string) =>
+      fs
+        .makeDirectory(directory, { recursive: true, mode: 0o700 })
+        .pipe(Effect.andThen(platform === "win32" ? Effect.void : fs.chmod(directory, 0o700)));
+
+    const setup = yield* Effect.gen(function* () {
+      for (const directory of [sharedRoot, geminiHome, acpDirectory]) {
+        yield* ensureDirectory(directory);
+      }
+      const canonicalSharedStore = yield* fs
+        .realPath(sharedRoot)
+        .pipe(Effect.orElseSucceed(() => sharedRoot));
+      let allLinked = true;
+      for (const subdir of ANTIGRAVITY_SHARED_STORE_DIRECTORIES) {
+        const targetDir = path.join(sharedRoot, subdir);
+        const linkPath = path.join(acpDirectory, subdir);
+        const linked = yield* Effect.gen(function* () {
+          yield* ensureDirectory(targetDir);
+          const canonicalTarget = yield* fs
+            .realPath(targetDir)
+            .pipe(Effect.orElseSucceed(() => targetDir));
+          return yield* Effect.tryPromise({
+            try: async () => {
+              const matchesTarget = async () => {
+                const info = await NodeFSP.lstat(linkPath).catch(() => undefined);
+                if (info === undefined || !info.isSymbolicLink()) return false;
+                const resolved = await NodeFSP.realpath(linkPath).catch(() => undefined);
+                return resolved === canonicalTarget;
+              };
+              const existing = await NodeFSP.lstat(linkPath).catch(() => undefined);
+              if (existing !== undefined) {
+                if (existing.isSymbolicLink()) {
+                  return matchesTarget();
+                }
+                if (!existing.isDirectory()) return false;
+                const merged = await mergeDirectoryEntriesInto(path, linkPath, targetDir);
+                if (!merged) return false;
+                await NodeFSP.rmdir(linkPath);
+              }
+              try {
+                await NodeFSP.symlink(targetDir, linkPath, directoryType);
+                return true;
+              } catch (error) {
+                if (nodeErrorCode(error) === "EEXIST") {
+                  return matchesTarget();
+                }
+                throw error;
+              }
+            },
+            catch: (cause) => new AntigravitySharedStoreError({ directory: linkPath, cause }),
+          });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Antigravity shared conversation store could not be linked.", {
+              linkPath,
+              targetDir,
+              error,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+        if (!linked) allLinked = false;
+      }
+      return { linked: allLinked, canonicalSharedStore } satisfies AntigravitySharedStoreResult;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity shared conversation store could not be prepared.", {
+          profileDirectory: geminiHome,
+          sharedStoreDirectory: sharedRoot,
+          error,
+        }).pipe(
+          Effect.as({
+            linked: false,
+            canonicalSharedStore: sharedRoot,
+          } satisfies AntigravitySharedStoreResult),
+        ),
+      ),
+    );
+    return setup;
+  },
+);
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
+  readonly sharedStoreDirectory?: string | undefined;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
@@ -732,6 +953,13 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
           ),
         );
     }
+  }
+  if (input.sharedStoreDirectory !== undefined) {
+    yield* linkAntigravitySharedStore({
+      profileDirectory: geminiHome,
+      sharedStoreDirectory: input.sharedStoreDirectory,
+      platform,
+    });
   }
   yield* fs
     .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))

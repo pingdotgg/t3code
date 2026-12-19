@@ -8,6 +8,9 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+
+import { linkAntigravitySharedStore } from "../antigravityAuthSupport.ts";
 import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
@@ -642,6 +645,53 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "detects prompt failures through a linked shared conversation store",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-outcome-shared-" });
+        const sharedStoreDirectory = path.join(root, "providers", "antigravity-shared");
+        const profileA = path.join(root, "providers", "antigravity", "account-a");
+        const profileB = path.join(root, "providers", "antigravity", "account-b");
+        const sessionId = "6c496215-6170-4810-9c7e-1db2c02c2765";
+
+        yield* linkAntigravitySharedStore({ profileDirectory: profileA, sharedStoreDirectory });
+        yield* linkAntigravitySharedStore({ profileDirectory: profileB, sharedStoreDirectory });
+
+        const dbPath = path.join(sharedStoreDirectory, "conversations", `${sessionId}.db`);
+        const database = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+            .run(0, USER_INPUT, 3, 0, Buffer.from("turn 1 on account A"));
+        } finally {
+          database.close();
+        }
+
+        const check = yield* watchAntigravityPromptOutcome(profileB, sessionId);
+        const dbAfter = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          dbAfter
+            .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+            .run(1, ERROR_MESSAGE, 4, 0, QUOTA_ERROR);
+        } finally {
+          dbAfter.close();
+        }
+
+        const outcome = yield* check({ stopReason: "end_turn" });
+        assert.isDefined(outcome);
+        assert.notEqual(outcome, "completed");
+        if (outcome !== undefined && outcome !== "completed") {
+          assert.equal(outcome.failure.class, "usage_limit");
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

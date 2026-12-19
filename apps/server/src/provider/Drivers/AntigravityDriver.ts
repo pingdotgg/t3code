@@ -72,6 +72,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  linkAntigravitySharedStore,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -489,10 +490,26 @@ export const AntigravityDriver: ProviderDriver<
       );
       yield* Effect.forkScoped(removeRetired);
     }
-    const continuationIdentity = defaultProviderContinuationIdentity({
-      driverKind: DRIVER,
-      instanceId,
-    });
+    const sharedStore = settings.enabled
+      ? yield* linkAntigravitySharedStore({
+          profileDirectory,
+          sharedStoreDirectory: directories.sharedStore,
+          platform: hostPlatform,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )
+      : undefined;
+    const continuationIdentity =
+      sharedStore?.linked === true
+        ? {
+            driverKind: DRIVER,
+            continuationKey: `antigravity:store:${sharedStore.canonicalSharedStore}`,
+          }
+        : defaultProviderContinuationIdentity({
+            driverKind: DRIVER,
+            instanceId,
+          });
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER,
@@ -656,6 +673,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
+        sharedStoreDirectory: directories.sharedStore,
         baseEnv: processEnvironment,
         auth,
         userHome,

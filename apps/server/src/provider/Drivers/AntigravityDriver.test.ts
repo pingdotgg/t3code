@@ -53,6 +53,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
+import { decideProviderSessionTransition } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -335,7 +336,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
-    enabled: true,
+    enabled: options.config?.enabled ?? true,
     ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
@@ -1561,5 +1562,73 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect(
+    "assigns enabled Antigravity accounts the same continuationKey so switching plans restart_and_resume",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const first = yield* makeHarness();
+        const second = yield* makeHarness();
+
+        expect(first.instance.instanceId).not.toBe(second.instance.instanceId);
+        expect(first.instance.continuationIdentity.continuationKey).toBe(
+          second.instance.continuationIdentity.continuationKey,
+        );
+        expect(first.instance.continuationIdentity.continuationKey).toMatch(/^antigravity:store:/);
+
+        const firstSnapshot = yield* first.instance.snapshot.getSnapshot;
+        const secondSnapshot = yield* second.instance.snapshot.getSnapshot;
+        expect(firstSnapshot.continuation?.groupKey).toBe(
+          first.instance.continuationIdentity.continuationKey,
+        );
+        expect(secondSnapshot.continuation?.groupKey).toBe(
+          first.instance.continuationIdentity.continuationKey,
+        );
+
+        const transition = decideProviderSessionTransition({
+          current: {
+            driver: first.instance.driverKind,
+            continuationIdentity: first.instance.continuationIdentity,
+            modelSelection: {
+              instanceId: first.instance.instanceId,
+              model: "gemini-4-neon",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspace: "/workspace",
+          },
+          target: {
+            driver: second.instance.driverKind,
+            continuationIdentity: second.instance.continuationIdentity,
+            modelSelection: {
+              instanceId: second.instance.instanceId,
+              model: "gemini-4-neon",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspace: "/workspace",
+            available: true,
+          },
+        });
+        expect(transition).toEqual({ type: "restart_and_resume" });
+
+        // Disabled instances keep an isolated key and do not link the shared store.
+        const disabled = yield* makeHarness({ config: { enabled: false } });
+        expect(disabled.instance.continuationIdentity.continuationKey).toBe(
+          `antigravity:instance:${disabled.instance.instanceId}`,
+        );
+        expect(
+          yield* fs.exists(
+            path.join(disabled.profileDirectory, "antigravity-acp", "conversations"),
+          ),
+        ).toBe(false);
+
+        yield* first.assertClosed;
+        yield* second.assertClosed;
+        yield* disabled.assertClosed;
+      }),
   );
 });
