@@ -3277,13 +3277,32 @@ html[data-floating-bot-window="true"] body {
     outline: 1px solid rgb(0 0 0 / 22%);
     opacity: 0;
     transition: opacity 200ms ease-out;
+    /* Behind the islands, the main process fills the outline with native blur. */
+    z-index: -1;
 
     [data-pointer-inside] > & {
       opacity: 1;
     }
 
+    /* Without native glass the page fills it. The window is transparent, so there is nothing to blur. */
+    [data-floating-bot-surface]:not([data-native-glass="liquid"], [data-native-glass="vibrancy"])
+      & {
+      background: color-mix(in srgb, var(--background) 72%, transparent);
+    }
+
     @media (prefers-reduced-motion: reduce) {
       transition: none;
     }
+  }
+
+  /* The air that moves the panel shows a hand; a press there holds it until the move ends. */
+  [data-floating-bot-surface][data-over-air],
+  [data-floating-bot-surface][data-over-air] * {
+    cursor: grab;
+  }
+
+  [data-floating-bot-surface][data-moving],
+  [data-floating-bot-surface][data-moving] * {
+    cursor: grabbing;
   }
 }

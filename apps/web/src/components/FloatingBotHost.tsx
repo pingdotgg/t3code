@@ -108,6 +108,9 @@ const DOCK_CONTROL_SELECTOR =
   "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
 const NOT_AIR_SELECTOR = `[data-floating-glass-rect], [data-floating-bot-resize], ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
+// Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
+const BOX_OUTLINE_INSET_PX = 6;
+const BOX_OUTLINE_RADIUS_PX = 30;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 10px thick: 8px outside the islands' box, so it spans the outline 6px out, and
 // 2px over the box's edge.
@@ -354,6 +357,18 @@ function FloatingBotAirFloatShell({
   const shellRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const isAirAt = useStableCallback((target: Element, clientX: number, clientY: number) => {
+    const box = boxRef.current?.getBoundingClientRect();
+    return (
+      box !== undefined &&
+      stackRef.current?.contains(target) === true &&
+      target.closest(NOT_AIR_SELECTOR) === null &&
+      clientX >= box.left &&
+      clientX <= box.right &&
+      clientY >= box.top &&
+      clientY <= box.bottom
+    );
+  });
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
   const optimisticMessagesRef = useRef<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
 
@@ -363,6 +378,11 @@ function FloatingBotAirFloatShell({
   const lastFrameTimeRef = useRef<number | null>(null);
   const lastGlassFrameRef = useRef<FloatingBotGlassFrame | null>(null);
   const lastIgnoreMouseRef = useRef<boolean | null>(null);
+  const pointerRef = useRef<{
+    readonly x: number;
+    readonly y: number;
+    readonly buttons: number;
+  } | null>(null);
   const feedFadeRef = useRef<FloatingBotFeedFade>(NO_FLOATING_BOT_FEED_FADE);
   const pointerSessionRef = useRef<PanelDragSession | null>(null);
   const gestureRef = useRef<FloatingBotGesture | null>(null);
@@ -400,6 +420,7 @@ function FloatingBotAirFloatShell({
     const gesture = gestureRef.current;
     if (gesture === null) return;
     gestureRef.current = null;
+    stackRef.current?.removeAttribute("data-moving");
     window.desktopBridge?.setFloatingBotGesture?.(null);
     if (gesture !== "move") void commitFloatingBotResize(resizeStartSizeRef.current);
   });
@@ -407,6 +428,17 @@ function FloatingBotAirFloatShell({
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
   const readReducedMotion = () =>
     ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+  // Returns whether the box's attribute changed.
+  const markPointerInside = useStableCallback((inside: boolean) => {
+    if (!inside) stackRef.current?.removeAttribute("data-over-air");
+    const boxElement = boxRef.current;
+    if (boxElement === null || boxElement.hasAttribute("data-pointer-inside") === inside) {
+      return false;
+    }
+    boxElement.toggleAttribute("data-pointer-inside", inside);
+    return true;
+  });
 
   const syncGlassFrameNow = useStableCallback((openValue: number) => {
     const stack = stackRef.current;
@@ -464,7 +496,32 @@ function FloatingBotAirFloatShell({
           }
         : null;
 
-    const box = boxRef.current?.getBoundingClientRect();
+    const boxElement = boxRef.current;
+    const box = boxElement?.getBoundingClientRect();
+    const pointer = pointerRef.current;
+    // A scroll, a new bubble or a height toggle moves the content under a resting pointer, and
+    // that sends no pointermove.
+    if (
+      box !== undefined &&
+      pointer !== null &&
+      pointer.buttons === 0 &&
+      gestureRef.current === null &&
+      pointerSessionRef.current === null
+    ) {
+      markPointerInside(
+        isClientPointInsideBox(
+          pointer.x,
+          pointer.y,
+          { x: box.left, y: box.top, width: box.width, height: box.height },
+          CLICK_THROUGH_APPROACH_PAD_PX,
+        ),
+      );
+      const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
+      stack.toggleAttribute(
+        "data-over-air",
+        target !== null && isAirAt(target, pointer.x, pointer.y),
+      );
+    }
     const frame = buildFloatingBotGlassFrame({
       elements,
       feedClip,
@@ -472,6 +529,16 @@ function FloatingBotAirFloatShell({
         box === undefined
           ? null
           : { x: box.left, y: box.top, width: box.width, height: box.height },
+      backdrop:
+        box === undefined || boxElement?.hasAttribute("data-pointer-inside") !== true
+          ? null
+          : {
+              x: box.left - BOX_OUTLINE_INSET_PX,
+              y: box.top - BOX_OUTLINE_INSET_PX,
+              width: box.width + BOX_OUTLINE_INSET_PX * 2,
+              height: box.height + BOX_OUTLINE_INSET_PX * 2,
+              cornerRadius: BOX_OUTLINE_RADIUS_PX,
+            },
       openOpacity: visuals.opacity,
       isDark: readIsDark(),
     });
@@ -486,6 +553,10 @@ function FloatingBotAirFloatShell({
       geometryRafIdRef.current = null;
       syncGlassFrameNow(openSpringRef.current.x);
     });
+  });
+
+  const setPointerInside = useStableCallback((inside: boolean) => {
+    if (markPointerInside(inside)) scheduleGeometrySync();
   });
 
   const syncGeometryNow = useStableCallback(() => {
@@ -552,8 +623,9 @@ function FloatingBotAirFloatShell({
     lastIgnoreMouseRef.current = null;
     if (!open) {
       pointerSessionRef.current = null;
+      pointerRef.current = null;
       endGesture();
-      boxRef.current?.removeAttribute("data-pointer-inside");
+      setPointerInside(false);
     }
     openSpringRef.current.target = open ? 1 : 0;
     kickSpringLoop();
@@ -564,7 +636,7 @@ function FloatingBotAirFloatShell({
       return () => ownerWindow.clearTimeout(focusTimer);
     }
     return undefined;
-  }, [open, ownerWindow, kickSpringLoop, endGesture]);
+  }, [open, ownerWindow, kickSpringLoop, endGesture, setPointerInside]);
 
   const shellReady = shell !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer once a freshly bootstrapped bot thread mounts its textarea
@@ -721,6 +793,7 @@ function FloatingBotAirFloatShell({
 
     const onPointerMove = (event: PointerEvent) => {
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
+      pointerRef.current = { x: event.clientX, y: event.clientY, buttons: event.buttons };
       if (event.buttons === 0) clearStaleGesture();
       const held = gestureRef.current !== null || pointerSessionRef.current !== null;
       const inside = isClientPointInsideBox(
@@ -729,18 +802,25 @@ function FloatingBotAirFloatShell({
         lastGlassFrameRef.current?.interactiveRect ?? null,
         CLICK_THROUGH_APPROACH_PAD_PX,
       );
-      boxRef.current?.toggleAttribute("data-pointer-inside", held || inside);
+      setPointerInside(held || inside);
+      // Settled on hover only: a press keeps the cursor it started with until the move begins.
+      if (!held && event.buttons === 0) {
+        stackRef.current?.toggleAttribute(
+          "data-over-air",
+          isElementOfAnyWindow(event.target) && isAirAt(event.target, event.clientX, event.clientY),
+        );
+      }
       if (held || event.buttons !== 0) {
         setIgnoreMouse(false);
         return;
       }
-      if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
-        setIgnoreMouse(false);
-        return;
-      }
-      // Nothing is drawn in the headroom the window keeps above the box.
+      // Nothing is drawn in the headroom the window keeps above the box, popups included.
       if (event.clientY < (shellRef.current?.getBoundingClientRect().top ?? 0)) {
         setIgnoreMouse(true);
+        return;
+      }
+      if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
+        setIgnoreMouse(false);
         return;
       }
       if (rafIdRef.current !== null) {
@@ -756,7 +836,8 @@ function FloatingBotAirFloatShell({
     };
     const onPointerLeave = () => {
       lastIgnoreMouseRef.current = null;
-      boxRef.current?.removeAttribute("data-pointer-inside");
+      pointerRef.current = null;
+      setPointerInside(false);
     };
     const onWindowFocus = () => {
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
@@ -803,7 +884,7 @@ function FloatingBotAirFloatShell({
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
       }
     };
-  }, [ownerWindow, popupContainer, desktopPanel, endGesture]);
+  }, [ownerWindow, popupContainer, desktopPanel, endGesture, setPointerInside, isAirAt]);
 
   // A menu opened from the dock is its child in React, so its events arrive here, but it is not
   // inside the dock's element. Capturing the pointer for it would swallow the click on its item.
@@ -820,20 +901,10 @@ function FloatingBotAirFloatShell({
 
   // The air inside the box moves the panel like a dock's bare surface. An island keeps its own
   // clicks and selection, and the feed its scrollbar, which lies outside the box.
-  const isAir = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-    const box = boxRef.current?.getBoundingClientRect();
-    return (
-      targetEl !== null &&
-      box !== undefined &&
-      event.currentTarget.contains(targetEl) &&
-      targetEl.closest(NOT_AIR_SELECTOR) === null &&
-      event.clientX >= box.left &&
-      event.clientX <= box.right &&
-      event.clientY >= box.top &&
-      event.clientY <= box.bottom
-    );
-  };
+  const isAir = (event: ReactPointerEvent<HTMLDivElement>) =>
+    isElementOfAnyWindow(event.target) &&
+    event.currentTarget.contains(event.target) &&
+    isAirAt(event.target, event.clientX, event.clientY);
 
   const startPanelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -877,6 +948,7 @@ function FloatingBotAirFloatShell({
     if (distance < DRAG_THRESHOLD_PX) return;
     session.dragging = true;
     gestureRef.current = "move";
+    stackRef.current?.setAttribute("data-moving", "");
     window.desktopBridge?.setFloatingBotGesture?.("move");
   };
 
@@ -1042,7 +1114,7 @@ function FloatingBotAirFloatShell({
         onPointerCancel={finishPanelDrag}
         onLostPointerCapture={finishPanelDrag}
         className={cn(
-          "relative flex h-full w-full flex-col gap-1.5 text-foreground outline-none will-change-[transform,opacity]",
+          "relative isolate flex h-full w-full flex-col gap-1.5 text-foreground outline-none will-change-[transform,opacity]",
           !desktopPanel && "px-3 py-1.5",
         )}
         style={desktopPanel ? { padding: PANEL_PADDING } : undefined}
@@ -1051,7 +1123,7 @@ function FloatingBotAirFloatShell({
           <div
             ref={boxRef}
             aria-hidden
-            className="pointer-events-none absolute z-10"
+            className="pointer-events-none absolute"
             style={{ inset: PANEL_PADDING }}
           >
             <div className="floating-bot-box-outline" />
@@ -1063,7 +1135,7 @@ function FloatingBotAirFloatShell({
                 onPointerUp={finishResizePointer}
                 onPointerCancel={finishResizePointer}
                 onLostPointerCapture={finishResizePointer}
-                className={cn("pointer-events-auto absolute", className)}
+                className={cn("pointer-events-auto absolute z-10", className)}
               />
             ))}
           </div>

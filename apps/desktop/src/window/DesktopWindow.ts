@@ -2052,13 +2052,17 @@ export const make = Effect.gen(function* () {
               bounds.width !== display.bounds.width ||
               bounds.height !== display.bounds.height,
           );
-        const landed = placeFloatingBot(
-          panel,
-          box,
-          environment.platform === "darwin"
-            ? floatingBotShownHeadroom(box, area, otherDisplays)
-            : 0,
-        );
+        // A shown panel keeps its window: placing it again would resize it while visible.
+        const landed =
+          panel.isVisible() && floatingBotBox !== null
+            ? floatingBotBox
+            : placeFloatingBot(
+                panel,
+                box,
+                environment.platform === "darwin"
+                  ? floatingBotShownHeadroom(box, area, otherDisplays)
+                  : 0,
+              );
         stopFloatingBotHoverWatch();
         // A click in the empty headroom must reach the app below before the pointer has moved.
         const overHeadroom =

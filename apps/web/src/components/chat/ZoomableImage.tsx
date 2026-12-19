@@ -23,9 +23,17 @@ import { isPressMove } from "~/lib/pressPointer";
 
 const MAX_ZOOM = 8;
 
-// Subtract the caption strip, matching dialog CSS's --native-titlebar-height.
+// Subtract the caption strip, matching dialog CSS's --native-titlebar-height. The floating bot
+// panel sets that on its root to the empty headroom its window keeps above the page.
 function readViewerSize(view: Window) {
-  return { width: view.innerWidth, height: view.innerHeight - windowControlsOverlayHeight(view) };
+  const headroom =
+    Number.parseFloat(
+      view.document.documentElement.style.getPropertyValue("--native-titlebar-height"),
+    ) || 0;
+  return {
+    width: view.innerWidth,
+    height: view.innerHeight - windowControlsOverlayHeight(view) - headroom,
+  };
 }
 
 const viewerSizes = new WeakMap<Window, ReturnType<typeof readViewerSize>>();
