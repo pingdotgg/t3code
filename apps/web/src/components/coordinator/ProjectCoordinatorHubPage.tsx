@@ -28,11 +28,13 @@ import {
   CopyIcon,
   FileDiffIcon,
   GitBranchIcon,
+  PanelBottomIcon,
   PanelRightOpenIcon,
   PlusIcon,
   SettingsIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  TerminalSquareIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -74,6 +76,7 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
+import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
 import { RightPanelSheet } from "../RightPanelSheet";
@@ -85,6 +88,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BackgroundThreadContext, HiddenThreadContext } from "../chat/backgroundThread";
+import { ChatTerminalDrawers } from "../chat/ChatTerminalDrawers";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { ChildPendingThreadSource } from "../chat/ChildThreadUserInputs";
 import { Badge } from "../ui/badge";
@@ -105,6 +109,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Toggle } from "../ui/toggle";
 import {
   coordinatorAttachTitleUpdate,
   decodeProjectKeyParam,
@@ -144,8 +149,8 @@ import {
 } from "./coordinatorNavigation";
 import { HubCloudEnvironment } from "../settings/ProjectCloudEnvSettings";
 import { CoordinatorRolloverControls } from "./CoordinatorRolloverControls";
+import { useCoordinatorTerminal } from "./useCoordinatorTerminal";
 
-const NO_OP_RUN_SHELL = () => {};
 const HOOK_INSTALL_COMMAND =
   "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/coordinator/install-antigravity-coordinator-hook.ps1";
 
@@ -828,6 +833,20 @@ export function ProjectCoordinatorHubPage(props: {
     ownerWindow.addEventListener("pointercancel", onUp);
   };
 
+  const coordinatorTerminal = useCoordinatorTerminal({
+    projectKey: currentProjectKey,
+    background,
+    coordinatorRef,
+    coordinatorShell: coordinatorThread,
+    rightPaneMode,
+    allThreadShellByKey,
+    allProjects,
+    ownEnvironmentsById,
+    onBeforeOpenFromWorker: () => {
+      if (!boardFits && sheetOpen) setSheetOpen(false);
+    },
+  });
+
   const hubParentPanel: SideChatParentPanel | null =
     coordinatorRef !== null
       ? {
@@ -837,7 +856,8 @@ export function ProjectCoordinatorHubPage(props: {
             openRightBoard();
             setRightPaneMode({ kind: "diff", workerRef: coordinatorRef });
           },
-          runShellCommand: NO_OP_RUN_SHELL,
+          runShellCommand: (command: string) =>
+            coordinatorTerminal.onRunShellCommand(coordinatorRef, command),
         }
       : null;
 
@@ -921,8 +941,12 @@ export function ProjectCoordinatorHubPage(props: {
         data-testid="project-coordinator-hub"
         className="flex h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh"
       >
-        <div className="@container/hub-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <div
+          data-chat-column
+          className="@container/hub-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+        >
           <WorkspacePageHeader
+            data-chat-header
             electron={isElectron}
             reserveNativeControls={isElectron && !boardDocked}
             className="gap-2 bg-background"
@@ -1107,6 +1131,29 @@ export function ProjectCoordinatorHubPage(props: {
                   />
                 )
               ) : null}
+
+              <SharedTooltipTrigger
+                render={<span className="flex shrink-0" />}
+                label={coordinatorTerminal.toggleTooltipLabel}
+                side="bottom"
+              >
+                <Toggle
+                  pressed={coordinatorTerminal.terminalOpen}
+                  onPointerEnter={
+                    coordinatorTerminal.drawerAvailable ? preloadThreadTerminalDrawer : undefined
+                  }
+                  onFocus={
+                    coordinatorTerminal.drawerAvailable ? preloadThreadTerminalDrawer : undefined
+                  }
+                  onPressedChange={coordinatorTerminal.onToggleTerminal}
+                  aria-label={gt`Toggle terminal drawer`}
+                  variant="ghost"
+                  size="xs"
+                  disabled={coordinatorTerminal.toggleDisabled}
+                >
+                  <PanelBottomIcon aria-hidden className="size-3.5" />
+                </Toggle>
+              </SharedTooltipTrigger>
 
               <SharedTooltipTrigger
                 render={
@@ -1450,6 +1497,53 @@ export function ProjectCoordinatorHubPage(props: {
               </div>
             </div>
           )}
+
+          {coordinatorTerminal.workerContextBanner !== null ? (
+            <div
+              data-testid="coordinator-terminal-context-bar"
+              className="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-muted/35 px-3 py-1 text-2xs text-muted-foreground"
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <TerminalSquareIcon aria-hidden className="size-3 shrink-0 text-foreground/80" />
+                <span className="truncate font-medium text-foreground">
+                  {coordinatorTerminal.workerContextBanner.title}
+                </span>
+                {coordinatorTerminal.workerContextBanner.environmentLabel ? (
+                  <span className="shrink-0 rounded-full bg-info/12 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
+                    {coordinatorTerminal.workerContextBanner.environmentLabel}
+                  </span>
+                ) : null}
+                {coordinatorTerminal.workerContextBanner.worktreeLabel ? (
+                  <span className="hidden min-w-0 max-w-40 truncate font-mono text-3xs text-muted-foreground sm:inline">
+                    {coordinatorTerminal.workerContextBanner.worktreeLabel}
+                  </span>
+                ) : null}
+              </span>
+              {coordinatorTerminal.workerContextBanner.canSwitchToCoordinator ? (
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  onClick={coordinatorTerminal.onSwitchToCoordinatorTerminal}
+                >
+                  <T>Coordinator terminal</T>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          <ChatTerminalDrawers
+            activeThreadKey={coordinatorTerminal.activeTerminalKey}
+            activeTerminalOpen={coordinatorTerminal.terminalOpen}
+            composerHeight={coordinatorThread !== null ? 140 : 0}
+            launchContext={coordinatorTerminal.launchContext}
+            onTerminalOpenChange={coordinatorTerminal.onTerminalOpenChange}
+            toggleShortcutLabel={coordinatorTerminal.toggleShortcutLabel}
+            splitShortcutLabel={coordinatorTerminal.splitShortcutLabel}
+            splitVerticalShortcutLabel={coordinatorTerminal.splitVerticalShortcutLabel}
+            newShortcutLabel={coordinatorTerminal.newShortcutLabel}
+            closeShortcutLabel={coordinatorTerminal.closeShortcutLabel}
+            keybindings={coordinatorTerminal.keybindings}
+            onAddTerminalContext={coordinatorTerminal.onAddTerminalContext}
+          />
         </div>
 
         {boardDocked ? (
@@ -1491,6 +1585,7 @@ export function ProjectCoordinatorHubPage(props: {
                 stoppingCardId={stoppingCardId}
                 canOperate={canOperate}
                 parentPanel={hubParentPanel}
+                onRunShellCommand={coordinatorTerminal.onRunShellCommand}
                 contextEnvironmentId={targetEnvironmentId}
                 contextProjectId={targetProjectId}
                 environments={libraryEnvironments}
@@ -1541,6 +1636,7 @@ export function ProjectCoordinatorHubPage(props: {
               stoppingCardId={stoppingCardId}
               canOperate={canOperate}
               parentPanel={hubParentPanel}
+              onRunShellCommand={coordinatorTerminal.onRunShellCommand}
               contextEnvironmentId={targetEnvironmentId}
               contextProjectId={targetProjectId}
               environments={libraryEnvironments}

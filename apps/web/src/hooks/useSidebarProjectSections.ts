@@ -4,7 +4,7 @@ import {
   type SidebarProjectSectionsConfig,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { create } from "zustand";
+import { create, useStore } from "zustand";
 
 import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
 import { useUpdatePrimarySettings } from "./useSettings";
@@ -222,7 +222,7 @@ export function useSidebarProjectSections(): {
   ) => void;
 } {
   const serverConfig = useAtomValue(primarySidebarProjectSectionsAtom);
-  const pendingConfig = defaultOptimisticController.store((state) => state.pendingConfig);
+  const pendingConfig = useStore(defaultOptimisticController.store, (state) => state.pendingConfig);
   const updatePrimarySettings = useUpdatePrimarySettings();
 
   const effectiveConfig = pendingConfig ?? normalizeSidebarProjectSections(serverConfig);

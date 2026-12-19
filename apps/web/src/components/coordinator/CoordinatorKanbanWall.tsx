@@ -81,7 +81,6 @@ import { ProjectLibraryPanel, type LibraryEnvironmentOption } from "./ProjectLib
 
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const NO_OP_RUN_SHELL = () => {};
 
 export type { CoordinatorFilePreviewTarget, CoordinatorRightPaneMode };
 
@@ -235,6 +234,7 @@ function WorkerProviderGlyph(props: { readonly entry: ProviderInstanceEntry | un
 function ConnectedWorkerThreadPane(props: {
   readonly workerRef: ScopedThreadRef;
   readonly onOpenDiff: (target: ToolCallDiffTarget) => void;
+  readonly onRunShellCommand: (sourceRef: ScopedThreadRef, command: string) => void;
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.workerRef);
@@ -243,7 +243,8 @@ function ConnectedWorkerThreadPane(props: {
   const workerPanel: SideChatParentPanel = {
     hostRef: props.workerRef,
     openToolDiff: props.onOpenDiff,
-    runShellCommand: NO_OP_RUN_SHELL,
+    runShellCommand: (command) => props.onRunShellCommand(props.workerRef, command),
+    runShellCommandTargetsOwnCheckout: true,
   };
 
   return (
@@ -331,6 +332,7 @@ export interface CoordinatorKanbanWallProps {
   readonly stoppingCardId: string | null;
   readonly canOperate: boolean;
   readonly parentPanel: SideChatParentPanel | null;
+  readonly onRunShellCommand: (sourceRef: ScopedThreadRef, command: string) => void;
   readonly contextEnvironmentId: EnvironmentId | null;
   readonly contextProjectId: ProjectId | null;
   readonly environments: ReadonlyArray<LibraryEnvironmentOption>;
@@ -1258,7 +1260,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               }}
               parentPanel={{
                 hostRef: props.parentPanel.hostRef,
-                runShellCommand: props.parentPanel.runShellCommand,
+                runShellCommand: (command: string) =>
+                  props.onRunShellCommand(mode.workerRef, command),
+                runShellCommandTargetsOwnCheckout: true,
                 openToolDiff: (target: ToolCallDiffTarget) => {
                   useDiffPanelStore.getState().selectToolCall(mode.workerRef, target);
                   props.onModeChange({
@@ -1278,6 +1282,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <ConnectedWorkerThreadPane
               key={scopedThreadKey(mode.workerRef)}
               workerRef={mode.workerRef}
+              onRunShellCommand={props.onRunShellCommand}
               onOpenDiff={(target: ToolCallDiffTarget) => {
                 useDiffPanelStore.getState().selectToolCall(mode.workerRef, target);
                 props.onModeChange({

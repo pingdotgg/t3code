@@ -18,6 +18,7 @@ import {
   delegatedThreads,
   coordinatorAttachTitleUpdate,
   coordinatorRowRuntime,
+  coordinatorTerminalWorktreeLabel,
   buildCoordinatorThreadTitle,
   classifyWorkerKanbanColumn,
   deriveProjectWorkerCards,
@@ -29,6 +30,8 @@ import {
   resolveCoordinatorHubRouteForThread,
   resolveCoordinatorLibraryFilePreviewTarget,
   resolveCoordinatorProviderCandidate,
+  resolveCoordinatorShellTarget,
+  resolveCoordinatorTerminalCapability,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   selectAttachableCoordinatorRootThreads,
@@ -1459,5 +1462,158 @@ describe("Coordinator attachment server eligibility", () => {
       eligibleReadonly.id,
       ordinaryOperable.id,
     ]);
+  });
+});
+
+describe("Coordinator Hub terminal target & capability resolution", () => {
+  const REMOTE_ENV = EnvironmentId.make("env-remote");
+  const coordRef = { environmentId: ENV, threadId: ThreadId.make("t-coord") };
+  const localWorkerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker-local") };
+  const remoteWorkerRef = { environmentId: REMOTE_ENV, threadId: ThreadId.make("t-worker-remote") };
+
+  it("isolates remote and worktree workers while reusing the project terminal for same-checkout workers", () => {
+    expect(
+      resolveCoordinatorShellTarget({
+        sourceRef: coordRef,
+        coordinatorRef: coordRef,
+        sourceWorktreePath: null,
+        coordinatorWorktreePath: null,
+      }),
+    ).toEqual(coordRef);
+
+    expect(
+      resolveCoordinatorShellTarget({
+        sourceRef: localWorkerRef,
+        coordinatorRef: coordRef,
+        sourceWorktreePath: "/repo/.worktrees/fix-17",
+        coordinatorWorktreePath: null,
+      }),
+    ).toEqual(localWorkerRef);
+
+    expect(
+      resolveCoordinatorShellTarget({
+        sourceRef: localWorkerRef,
+        coordinatorRef: coordRef,
+        sourceWorktreePath: null,
+        coordinatorWorktreePath: null,
+      }),
+    ).toEqual(coordRef);
+
+    expect(
+      resolveCoordinatorShellTarget({
+        sourceRef: remoteWorkerRef,
+        coordinatorRef: coordRef,
+        sourceWorktreePath: null,
+        coordinatorWorktreePath: null,
+      }),
+    ).toEqual(remoteWorkerRef);
+
+    expect(
+      resolveCoordinatorShellTarget({
+        sourceRef: localWorkerRef,
+        coordinatorRef: null,
+        sourceWorktreePath: null,
+        coordinatorWorktreePath: null,
+      }),
+    ).toEqual(localWorkerRef);
+  });
+
+  it("distinguishes offline, missing workspace, no permission, read-only, and full terminal access", () => {
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: false,
+        connected: true,
+        hasWorkspace: true,
+        canReadTerminal: true,
+        canOperateTerminal: true,
+      }),
+    ).toEqual({
+      drawerStatus: "no_target",
+      runStatus: "no_target",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    });
+
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: true,
+        connected: false,
+        hasWorkspace: true,
+        canReadTerminal: true,
+        canOperateTerminal: true,
+      }),
+    ).toEqual({
+      drawerStatus: "offline",
+      runStatus: "offline",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    });
+
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: true,
+        connected: true,
+        hasWorkspace: false,
+        canReadTerminal: true,
+        canOperateTerminal: true,
+      }),
+    ).toEqual({
+      drawerStatus: "no_workspace",
+      runStatus: "no_workspace",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    });
+
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: true,
+        connected: true,
+        hasWorkspace: true,
+        canReadTerminal: false,
+        canOperateTerminal: false,
+      }),
+    ).toEqual({
+      drawerStatus: "no_permission",
+      runStatus: "no_permission",
+      canOpenDrawer: false,
+      canRunCommand: false,
+    });
+
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: true,
+        connected: true,
+        hasWorkspace: true,
+        canReadTerminal: true,
+        canOperateTerminal: false,
+      }),
+    ).toEqual({
+      drawerStatus: "read_only",
+      runStatus: "no_permission",
+      canOpenDrawer: true,
+      canRunCommand: false,
+    });
+
+    expect(
+      resolveCoordinatorTerminalCapability({
+        hasTarget: true,
+        connected: true,
+        hasWorkspace: true,
+        canReadTerminal: true,
+        canOperateTerminal: true,
+      }),
+    ).toEqual({
+      drawerStatus: "ready",
+      runStatus: "ready",
+      canOpenDrawer: true,
+      canRunCommand: true,
+    });
+  });
+
+  it("formats Unix and Windows worktree labels cleanly", () => {
+    expect(coordinatorTerminalWorktreeLabel("/repo/.worktrees/fix-17/")).toBe("fix-17");
+    expect(coordinatorTerminalWorktreeLabel("C:\\Users\\dev\\.worktrees\\feat-a\\")).toBe("feat-a");
+    expect(coordinatorTerminalWorktreeLabel("   ")).toBeNull();
+    expect(coordinatorTerminalWorktreeLabel(null)).toBeNull();
   });
 });

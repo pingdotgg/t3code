@@ -34,6 +34,8 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
+  /** True when `runShellCommand` targets the embedded thread's own checkout instead of `hostRef`. */
+  readonly runShellCommandTargetsOwnCheckout?: boolean;
 }
 
 /**
