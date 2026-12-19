@@ -770,6 +770,8 @@ export class GhosttyTerminalSurface {
   // It holds the cursor's line for screen readers only while keys come from a hardware keyboard,
   // which the terminal encodes itself; an on-screen keyboard or IME would edit a mirrored line.
   private hardwareKeys = false;
+  // The cursor's line when Up or Down was sent to the shell, until the shell redraws it.
+  private lineBeforeHistoryKey: string | null = null;
   private inputMirrored = false;
   // Firefox pastes PRIMARY after a middle click the terminal already pasted or reported.
   private middleClickHandled = false;
@@ -796,6 +798,7 @@ export class GhosttyTerminalSurface {
     input: HTMLTextAreaElement,
     private readonly accessibleOutput: HTMLPreElement,
     private readonly accessibleLine: HTMLDivElement,
+    private readonly lineAnnouncement: HTMLDivElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -876,7 +879,20 @@ export class GhosttyTerminalSurface {
     accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
     accessibleLine.hidden = true;
     input.setAttribute("aria-describedby", accessibleLine.id);
-    mount.replaceChildren(canvas, accessibleOutput, accessibleLine, input, scrollbar);
+    // Speaks a recalled command: the shell redraws the line after the screen reader has
+    // already read the focused input for the arrow key.
+    const lineAnnouncement = document.createElement("div");
+    lineAnnouncement.className = "sr-only";
+    lineAnnouncement.setAttribute("aria-live", "polite");
+    lineAnnouncement.setAttribute("aria-atomic", "true");
+    mount.replaceChildren(
+      canvas,
+      accessibleOutput,
+      accessibleLine,
+      lineAnnouncement,
+      input,
+      scrollbar,
+    );
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -917,6 +933,7 @@ export class GhosttyTerminalSurface {
         input,
         accessibleOutput,
         accessibleLine,
+        lineAnnouncement,
         scrollbar,
         scrollbarThumb,
         context,
@@ -1372,6 +1389,7 @@ export class GhosttyTerminalSurface {
       this.canvas.remove();
       this.accessibleOutput.remove();
       this.accessibleLine.remove();
+      this.lineAnnouncement.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1381,6 +1399,7 @@ export class GhosttyTerminalSurface {
     // A consumed repeat still owes the original encoded press a release.
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
     this.setHardwareKeys(isTerminalHardwareKey(event, this.composing));
+    this.clearLineAnnouncement();
     if (isTerminalAltGraphText(event) || !this.options.beforeKey(event)) return;
     // IME candidates belong to the textarea, even if the key also resembles
     // a local shortcut. Safari signals the initial composition with code 229.
@@ -1521,6 +1540,22 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
+    const snapshot = this.snapshot;
+    if (
+      snapshot &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !this.core.isAlternateScreen()
+    ) {
+      this.lineBeforeHistoryKey = terminalCursorLine(
+        snapshot.rowData,
+        snapshot.cursorX,
+        snapshot.cursorY,
+      ).text;
+    }
     this.options.onData(data);
   };
 
@@ -1654,6 +1689,11 @@ export class GhosttyTerminalSurface {
     this.clearInputMirror();
   };
 
+  private clearLineAnnouncement(): void {
+    this.lineBeforeHistoryKey = null;
+    if (this.lineAnnouncement.textContent !== "") this.lineAnnouncement.textContent = "";
+  }
+
   private clearInputMirror(): void {
     if (!this.inputMirrored) return;
     this.inputMirrored = false;
@@ -1665,6 +1705,11 @@ export class GhosttyTerminalSurface {
     const { text, caret } = this.focused
       ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
       : { text: "", caret: 0 };
+    if (!this.focused) this.clearLineAnnouncement();
+    if (this.lineBeforeHistoryKey !== null && text !== this.lineBeforeHistoryKey) {
+      this.lineBeforeHistoryKey = null;
+      this.lineAnnouncement.textContent = text;
+    }
     // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
     const description = this.hardwareKeys ? "" : text;
     if (this.accessibleLine.textContent !== description) {

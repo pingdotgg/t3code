@@ -323,6 +323,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       selectionEnd: number;
     };
     const description = harness.mount.children.find((child) => child.id.length > 0);
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
     surface.focus();
     surface.write("$ echo hi");
     harness.flushFrame();
@@ -334,12 +335,20 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.flushFrame();
     expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["$ echo hi", 8, 8]);
     expect(description?.textContent).toBe("");
+    expect(announcement?.textContent).toBe("");
 
     // History recall redraws the line; a trailing space before the cursor is part of it.
     key(surface, "ArrowUp", "ArrowUp");
     surface.write("\r\x1b[K$ echo 界 ");
     harness.flushFrame();
     expect([input.value, input.selectionStart]).toEqual(["$ echo 界 ", 9]);
+    // The redraw comes after the key, so the recalled line is announced; later output is not.
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    surface.write("x");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    key(surface, "x", "KeyX");
+    expect(announcement?.textContent).toBe("");
 
     // A soft-wrapped command is one line.
     const wrapped = "x".repeat(harness.renderedSnapshot.cols + 2);
