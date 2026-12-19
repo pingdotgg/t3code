@@ -1146,7 +1146,6 @@ export const layerWithOptions = (
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
-        readonly detachedThreadId?: ThreadId;
       }) {
         const now = yield* DateTime.now;
         const {
@@ -1169,10 +1168,11 @@ export const layerWithOptions = (
         const isLatestOpen = Effect.sync(
           () => latestOpenGeneration.get(key) === input.entry.openGeneration,
         );
+        // Idle unload can detach every thread before the release; the status still needs a thread.
         const threadIds =
           input.entry.attachedThreadIds.size > 0
             ? input.entry.attachedThreadIds
-            : [input.detachedThreadId ?? input.entry.lastAttachedThreadId];
+            : [input.entry.lastAttachedThreadId];
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
           threadIds,
