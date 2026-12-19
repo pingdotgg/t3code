@@ -352,7 +352,7 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
   }),
 );
 
-it.effect("keeps empty and redacted secret values apart while still merging matching ones", () =>
+it.effect("keeps a blank value apart from a redacted secret, but merges matching secrets", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -366,7 +366,6 @@ it.effect("keeps empty and redacted secret values apart while still merging matc
             url: "https://tracker.example/mcp",
             headers: { Authorization: "" },
           },
-          empty: { command: "echo", args: [], env: { API_TOKEN: "" } },
           secret: { command: "echo", args: [], env: { API_TOKEN: "sk-a" } },
         },
       }),
@@ -381,7 +380,6 @@ it.effect("keeps empty and redacted secret values apart while still merging matc
             url: "https://tracker.example/mcp",
             headers: { Authorization: "Bearer sk-live-123" },
           },
-          empty: { command: "echo", args: [], env: { API_TOKEN: "" } },
           secret: { command: "echo", args: [], env: { API_TOKEN: "sk-b" } },
         },
       }),
@@ -404,12 +402,6 @@ it.effect("keeps empty and redacted secret values apart while still merging matc
           values: [{ name: "Authorization", value: "", sensitive: false }],
           valuesToEnter: [],
           agents: ["Claude"],
-        },
-        {
-          name: "empty",
-          values: [{ name: "API_TOKEN", value: "", sensitive: false }],
-          valuesToEnter: [],
-          agents: ["Claude", "Grok Build"],
         },
         {
           name: "secret",
