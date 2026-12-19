@@ -132,11 +132,18 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 // Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
-try {
-  initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+// Compile and instantiate lazily on first markdown render rather than synchronously at module import time.
+let wordsInitialized = false;
+function ensureWordsInitialized(): void {
+  if (wordsInitialized) return;
+  wordsInitialized = true;
+  try {
+    initWords(new WebAssembly.Module(wordsWasm));
+  } catch {}
+}
 
 function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
+  ensureWordsInitialized();
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {
