@@ -51,6 +51,7 @@ import {
   type AnimationEvent,
   type MouseEvent,
   type ReactElement,
+  memo,
 } from "react";
 import { cn } from "../lib/utils";
 import { textDirection } from "../textDirection";
@@ -1368,7 +1369,12 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   );
 }
 
-export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
+// Palette items rebuild whenever any of their inputs change, often with the same thread.
+export const ThreadRowTrailingStatus = memo(function ThreadRowTrailingStatus({
+  thread,
+}: {
+  thread: SidebarThreadSummary;
+}) {
   const gt = useGT();
   const m = useMessages();
   const runningTerminalIds = useThreadRunningTerminalIds({
@@ -1425,7 +1431,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
       ) : null}
     </span>
   );
-}
+});
 
 function settledPrHoverColorClass(state: ThreadPullRequestBadge["state"]): string {
   switch (state) {
