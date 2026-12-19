@@ -908,6 +908,34 @@ const rtfCodePageLabel = (codePage: number) =>
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
 
+type RtfDecoder = Pick<TextDecoder, "decode" | "encoding">;
+
+// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
+// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+const dosRtfDecoder = (encoding: string, high: string): RtfDecoder => ({
+  encoding,
+  decode: (input) => {
+    let text = "";
+    for (const byte of input as Uint8Array)
+      text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+    return text;
+  },
+});
+const RTF_DOS_DECODERS: Record<number, RtfDecoder> = {
+  437: dosRtfDecoder(
+    "ibm437",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+      "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0",
+  ),
+  850: dosRtfDecoder(
+    "ibm850",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
+      "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0",
+  ),
+};
+const rtfCodePageDecoder = (codePage: number): RtfDecoder =>
+  RTF_DOS_DECODERS[codePage] ?? new TextDecoder(rtfCodePageLabel(codePage), { ignoreBOM: true });
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -932,12 +960,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontTable: false,
     fontFile: false,
     listText: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: new TextDecoder("windows-1252") as RtfDecoder,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fontCharsets = new Map<number, TextDecoder>();
-  const fontCodePages = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
   let defaultFont = 0;
@@ -1170,10 +1198,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fontCodePages.set(
-            state.font,
-            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
-          );
+          fontCodePages.set(state.font, rtfCodePageDecoder(arg));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1214,9 +1239,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       )
         state.skip = true;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
+      else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
+      else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
+          state.decoder = rtfCodePageDecoder(arg);
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }
