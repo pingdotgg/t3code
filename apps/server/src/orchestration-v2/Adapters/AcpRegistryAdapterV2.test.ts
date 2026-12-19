@@ -805,6 +805,7 @@ describe("AcpRegistryAdapterV2", () => {
         ...(input.storedOptions === undefined ? {} : { options: input.storedOptions }),
       };
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
+      const modelChanges: Array<unknown> = [];
       yield* Effect.gen(function* () {
         const runtime = yield* adapter.openSession({
           threadId,
@@ -847,6 +848,9 @@ describe("AcpRegistryAdapterV2", () => {
                 if (event.type === "turn.terminal") {
                   assert.equal(event.status, "completed", event.failure?.message);
                 }
+                if (event.type === "thread_model_selection.updated" && event.modelChange) {
+                  modelChanges.push(event.modelChange);
+                }
               }),
             ),
           );
@@ -872,7 +876,7 @@ describe("AcpRegistryAdapterV2", () => {
       );
       yield* Effect.all(agentExits, { discard: true });
       yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
-      return { configurations };
+      return { configurations, modelChanges };
     });
 
     it.effect("switches an agent that only advertises modes with session/set_mode", () =>
@@ -1180,7 +1184,7 @@ describe("AcpRegistryAdapterV2", () => {
     // regression: #19519 models come from session model state, not a hardcoded list
     it.effect("keeps unadvertised default and auto selections agent-controlled", () =>
       Effect.gen(function* () {
-        const { configurations } = yield* openWithStoredPicks({
+        const { configurations, modelChanges } = yield* openWithStoredPicks({
           setup: {
             models: {
               currentModelId: "hermes",
@@ -1224,6 +1228,7 @@ describe("AcpRegistryAdapterV2", () => {
           configurations.map((configuration) => configuration?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
+        assert.deepEqual(modelChanges, []);
       }).pipe(Effect.provide(layerTest)),
     );
     it.effect(

@@ -607,6 +607,27 @@ function makeMockRuntime(input: {
     });
 }
 
+const openMockAcpHarness = Effect.fn("AcpAdapterV2.test.openMockAcpHarness")(function* (input: {
+  readonly modelSelection: ModelSelection;
+  readonly wrapRuntime: NonNullable<Parameters<typeof makeMockRuntime>[0]["wrapRuntime"]>;
+}) {
+  const adapter = yield* makeAcpAdapterV2({
+    instanceId: input.modelSelection.instanceId,
+    flavor: {
+      driver: ACP_TEST_DRIVER,
+      capabilities: AcpProviderCapabilitiesV2,
+      makeRuntime: makeMockRuntime({
+        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        mockAgentPath: yield* bundledMockAgentPath,
+        wrapRuntime: input.wrapRuntime,
+      }),
+    },
+    selfInvocation: yield* resolveSelfInvocation(),
+  });
+  const harness = yield* AdapterHarness.open(adapter, { modelSelection: input.modelSelection });
+  return { ...harness, thread: yield* harness.ensureThread() };
+});
+
 it.effect("detaches owned ACP processes on POSIX hosts but not on Windows", () =>
   Effect.gen(function* () {
     for (const [platform, expected] of [
@@ -3388,39 +3409,28 @@ describe("AcpAdapterV2", () => {
         options: ["auto", "medium", "high"].map((value) => ({ value, name: value })),
       });
       const prompts: Array<string> = [];
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-            mockAgentPath: yield* bundledMockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              getConfigOptions: runtime.getConfigOptions.pipe(
-                Effect.map((options) => [...options, effortOption()]),
-              ),
-              setConfigOption: (id, value) =>
-                id === "effort"
-                  ? Effect.sync(() => {
-                      effort = String(value);
-                      return { configOptions: [effortOption()] };
-                    })
-                  : runtime.setConfigOption(id, value),
-              prompt: (payload, options) => {
-                prompts.push(
-                  payload.prompt.map((block) => (block.type === "text" ? block.text : "")).join(""),
-                );
-                return runtime.prompt(payload, options);
-              },
-            }),
-          }),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
+      const { thread } = yield* openMockAcpHarness({
+        modelSelection: pick("high"),
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          getConfigOptions: runtime.getConfigOptions.pipe(
+            Effect.map((options) => [...options, effortOption()]),
+          ),
+          setConfigOption: (id, value) =>
+            id === "effort"
+              ? Effect.sync(() => {
+                  effort = String(value);
+                  return { configOptions: [effortOption()] };
+                })
+              : runtime.setConfigOption(id, value),
+          prompt: (payload, options) => {
+            prompts.push(
+              payload.prompt.map((block) => (block.type === "text" ? block.text : "")).join(""),
+            );
+            return runtime.prompt(payload, options);
+          },
+        }),
       });
-      const harness = yield* AdapterHarness.open(adapter, { modelSelection: pick("high") });
-      const thread = yield* harness.ensureThread();
       for (const value of ["high", "high", "medium", "auto"]) {
         yield* thread.turn("next", { modelSelection: pick(value) });
       }
@@ -3431,6 +3441,38 @@ describe("AcpAdapterV2", () => {
             : undefined,
         ),
         ["high", undefined, "medium", "unnamed"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // The agent declines a model change it must confirm and keeps reporting its own model.
+  it.live("reports a model the agent kept so a declined change is not replayed", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-declined-model");
+      const modelOption: EffectAcpSchema.SessionConfigOption = {
+        id: "model",
+        name: "Agent",
+        category: "model",
+        type: "select",
+        currentValue: "agent",
+        options: [
+          { value: "agent", name: "Current" },
+          { value: "beta", name: "Beta" },
+        ],
+      };
+      const acp = yield* openMockAcpHarness({
+        modelSelection: { instanceId, model: "agent" },
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          getConfigOptions: Effect.succeed([modelOption]),
+          setConfigOption: () => Effect.succeed({ configOptions: [modelOption] }),
+        }),
+      });
+      yield* acp.thread.turn("first", { modelSelection: { instanceId, model: "agent" } });
+      yield* acp.thread.turn("second", { modelSelection: { instanceId, model: "beta" } });
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((event) => event.modelChange),
+        [{ from: "beta", to: "agent" }],
       );
     }).pipe(Effect.provide(layerTest)),
   );
