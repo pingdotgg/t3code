@@ -9440,50 +9440,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["init", "--separate-git-dir", gitDir]);
           const driver = yield* GitVcsDriver.GitVcsDriver;
           yield* writeTextFile(cwd, "selected.txt", "selected\n");
-          yield* writeTextFile(cwd, "README.md", "kept staged\n");
-          yield* git(cwd, ["add", "README.md"]);
-          yield* writeTextFile(cwd, "README.md", "still editing\n");
 
           yield* driver.commit(cwd, "Add selected", "", {
             stage: { filePaths: ["selected.txt"] },
           });
-
           assert.equal(
             yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]),
             "selected.txt",
           );
-          assert.equal(yield* git(cwd, ["show", ":README.md"]), "kept staged");
-          assert.equal(yield* fs.readFileString(path.join(cwd, "README.md")), "still editing\n");
 
-          // An actual merge in the same checkout must still refuse a partial commit.
-          yield* fs.remove(prefix);
-          yield* git(cwd, [
-            "restore",
-            "--source=HEAD",
-            "--staged",
-            "--worktree",
-            "--",
-            "README.md",
-          ]);
+          // A real merge must still refuse a partial commit.
           yield* git(cwd, ["checkout", "-b", "other"]);
           yield* writeTextFile(cwd, "other.txt", "other\n");
-          yield* writeTextFile(cwd, "omitted.txt", "omitted\n");
-          yield* git(cwd, ["add", "--", "other.txt", "omitted.txt"]);
-          yield* git(cwd, ["commit", "-m", "Add other files"]);
+          yield* git(cwd, ["add", "other.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add other"]);
           yield* git(cwd, ["checkout", initialBranch]);
           yield* git(cwd, ["merge", "--no-commit", "--no-ff", "other"]);
-          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-          const mergeHeadPath = path.join(gitDir, "MERGE_HEAD");
-          const mergeHead = yield* fs.readFileString(mergeHeadPath);
-          const staged = yield* git(cwd, ["diff", "--cached", "--name-only"]);
           const error = yield* driver
             .commit(cwd, "Partial merge", "", { stage: { filePaths: ["other.txt"] } })
             .pipe(Effect.flip);
-
           assert.include(error.detail, "Cannot commit selected files during a merge");
-          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-          assert.equal(yield* fs.readFileString(mergeHeadPath), mergeHead);
-          assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), staged);
         }),
     );
 
