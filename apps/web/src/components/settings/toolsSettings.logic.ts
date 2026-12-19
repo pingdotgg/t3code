@@ -227,17 +227,29 @@ export function isAgentMcpServerInT3(
   );
 }
 
-export function sortAgentMcpServers(
+/**
+ * One list per server name, in the order the list shows them: what T3 can add first, then what it
+ * already holds, then what it can't run. Agents that start one server different ways, such as
+ * through `npx` and through a URL, get a row each under the name.
+ */
+export function groupAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,
   configs: Readonly<Record<string, McpServerConfig>>,
-): ReadonlyArray<AgentMcpServer> {
+): ReadonlyArray<readonly [AgentMcpServer, ...ReadonlyArray<AgentMcpServer>]> {
   const rank = (server: AgentMcpServer) => {
     if (server.transport === undefined) return 2;
     return isAgentMcpServerInT3(server, configs) ? 1 : 0;
   };
-  return servers.toSorted(
+  const sorted = servers.toSorted(
     (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),
   );
+  const groups = new Map<string, [AgentMcpServer, ...Array<AgentMcpServer>]>();
+  for (const server of sorted) {
+    const group = groups.get(server.name);
+    if (group === undefined) groups.set(server.name, [server]);
+    else group.push(server);
+  }
+  return [...groups.values()];
 }
 
 /** Short label for the From column, using project folder names instead of full paths. */

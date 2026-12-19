@@ -2,15 +2,19 @@ import {
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
+  type McpServerTransport,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { groupAgentMcpServers, isAgentMcpServerInT3 } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
-const agentServer = (name: string): AgentMcpServer => ({
+const agentServer = (
+  name: string,
+  serverTransport: McpServerTransport | null = transport,
+): AgentMcpServer => ({
   name,
-  transport,
+  ...(serverTransport === null ? { unsupported: "sse" } : { transport: serverTransport }),
   valuesToEnter: [],
   dropped: [],
   sources: [],
@@ -32,5 +36,39 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("groupAgentMcpServers", () => {
+  const npx: McpServerTransport = {
+    type: "stdio",
+    command: "npx",
+    args: ["-y", "some-server"],
+    env: [],
+  };
+
+  it("orders names by what T3 can add, then holds, then can't run, and keeps variants under their name", () => {
+    const configs: Readonly<Record<string, McpServerConfig>> = { alpha: saved, beta: saved };
+    const groups = groupAgentMcpServers(
+      [
+        agentServer("gran", null),
+        agentServer("beta"),
+        agentServer("alpha"),
+        agentServer("alpha", npx),
+        agentServer("zeta"),
+      ],
+      configs,
+    );
+    expect(
+      groups.map((group) => group.map((server) => [server.name, server.transport?.type])),
+    ).toEqual([
+      [
+        ["alpha", "stdio"],
+        ["alpha", "http"],
+      ],
+      [["zeta", "http"]],
+      [["beta", "http"]],
+      [["gran", undefined]],
+    ]);
   });
 });
