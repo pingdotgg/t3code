@@ -91,7 +91,7 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 
 Archiving or deleting a thread also affects its subagents, including nested ones and those in side chats that follow the parent. Forks stay independent. The action skips subagents you moved to another project and any subagents under a moved subagent or side chat. Restoring the parent brings back only the subagents archived with it. Subagents you archived separately stay archived.
 
-When an agent makes the change, it skips any subagent or side chat above its permission limit. An agent in Plan mode also skips subagents and side chats in Build mode. Everything under a skipped subagent or side chat stays as it is.
+When an agent makes the change, it skips any subagent or side chat above its permission limit. An agent in Plan mode also skips subagents and side chats outside Plan mode. Everything under a skipped subagent or side chat stays as it is.
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
