@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1567,6 +1568,104 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           after.messages.map((message) => message.id),
           deliverable ? [wakeMessageId] : [],
         );
+      }),
+  );
+
+  it.effect(
+    "stops watching and wakes once on the first forbidden detail read while keeping transient failures watching",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const forbiddenThread = yield* createWatchedThread("forbidden-first-read");
+        const transientThread = yield* createWatchedThread("transient-keeps-watching");
+        const forbiddenProjectId = ProjectId.make(`${forbiddenThread.threadId}-project`);
+        const transientProjectId = ProjectId.make(`${transientThread.threadId}-project`);
+        let forbiddenReads = 0;
+        let transientReads = 0;
+
+        const host = layerWatchSource({
+          detail: (reference) => {
+            if (reference.projectId === forbiddenProjectId) {
+              forbiddenReads += 1;
+              return Effect.fail(
+                new PullRequestOperationError({
+                  operation: "detail",
+                  detail: "Resource not accessible by personal access token",
+                  cause: new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "getPullRequestDetail",
+                    reason: "forbidden",
+                    detail: "Resource not accessible by personal access token",
+                  }),
+                }),
+              );
+            }
+            if (reference.projectId === transientProjectId) {
+              transientReads += 1;
+            }
+            return Effect.fail(
+              new PullRequestOperationError({
+                operation: "detail",
+                detail: "upstream timeout",
+                cause: new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "getPullRequestDetail",
+                  reason: "failed",
+                  detail: "upstream timeout",
+                }),
+              }),
+            );
+          },
+        });
+
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, host)),
+        );
+        yield* reactor.sweep;
+        yield* worker.drain();
+
+        const forbiddenShell = yield* orchestrator.getThreadShell(forbiddenThread.threadId);
+        const forbiddenLink = forbiddenShell?.pullRequests?.[0];
+        assert.strictEqual(forbiddenReads, 1);
+        assert.isUndefined(forbiddenLink?.watch);
+        assert.isNull(forbiddenLink?.snapshot);
+
+        const forbiddenWakes = (yield* orchestrator.getThreadRecords(forbiddenThread.threadId, [
+          "messages",
+        ])).messages.filter((message) => message.notification != null);
+        assert.lengthOf(forbiddenWakes, 1);
+        assert.strictEqual(forbiddenWakes[0]!.notification?.outcome, "failed");
+        assert.include(forbiddenWakes[0]!.notification?.summary.toLowerCase() ?? "", "permission");
+        assert.include(forbiddenWakes[0]!.text.toLowerCase(), "denied permission");
+        assert.notInclude(forbiddenWakes[0]!.text, "8 times");
+
+        const transientShell = yield* orchestrator.getThreadShell(transientThread.threadId);
+        assert.strictEqual(transientReads, 1);
+        assert.isDefined(transientShell?.pullRequests?.[0]?.watch);
+        const transientWakes = (yield* orchestrator.getThreadRecords(transientThread.threadId, [
+          "messages",
+        ])).messages.filter((message) => message.notification != null);
+        assert.lengthOf(transientWakes, 0);
+
+        // A later sweep neither re-reads the stopped forbidden watch nor duplicates its wake.
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.strictEqual(forbiddenReads, 1);
+        const wakesAfterSecondSweep = (yield* orchestrator.getThreadRecords(
+          forbiddenThread.threadId,
+          ["messages"],
+        )).messages.filter((message) => message.notification != null);
+        assert.lengthOf(wakesAfterSecondSweep, 1);
+
+        // Clean up the transient watch so it does not affect later tests in this shared layer.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${transientThread.threadId}-stop`),
+          threadId: transientThread.threadId,
+          ...transientThread.key,
+          watching: false,
+        });
       }),
   );
 });
