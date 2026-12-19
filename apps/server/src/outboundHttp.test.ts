@@ -5,12 +5,15 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Undici from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
 import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  keepOutboundFetchOnHttp1,
+  makeHttp1Dispatcher,
+  shouldUseEnvProxy,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -50,6 +53,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   Undici.setGlobalDispatcher(defaultDispatcher);
   NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(defaultAttemptTimeout);
 });
@@ -90,6 +94,48 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+
+  it("keepOutboundFetchOnHttp1 installs the env proxy agent when the environment names a proxy", () => {
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+  });
+
+  it("keeps loopback requests off an automatic env proxy when NO_PROXY is unset", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(await versionViaGlobalDispatcher()).toBe("1.1");
+  });
+
+  it("keeps loopback requests off an automatic env proxy in a derived dispatcher", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    const derived = makeHttp1Dispatcher(Undici);
+    try {
+      const response = await Undici.request(origin, { dispatcher: derived });
+      expect(await response.body.text()).toBe("1.1");
+    } finally {
+      await derived.destroy();
+    }
+  });
+
+  it("shouldUseEnvProxy requires a proxy variable and no explicit NODE_USE_ENV_PROXY", () => {
+    expect(shouldUseEnvProxy({})).toBe(false);
+    expect(shouldUseEnvProxy({ http_proxy: "http://proxy:3128" })).toBe(true);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "  " })).toBe(false);
+    expect(shouldUseEnvProxy({ NODE_USE_ENV_PROXY: "1" })).toBe(false);
+    expect(shouldUseEnvProxy({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://proxy:3128" })).toBe(
+      false,
+    );
+  });
 });
 
 describe("ignoreMacosTypeOfServiceEinval", () => {
