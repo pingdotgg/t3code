@@ -213,6 +213,7 @@ const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+const LINE_AND_COLUMN_END_PATTERN = /(?::\d+){2}$/u;
 // The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name,
@@ -498,7 +499,8 @@ function collectMatches(
         ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
         : undefined) ??
       (cut !== undefined &&
-      (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) || /(?::\d+){2}$/u.test(cut))
+      (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) ||
+        LINE_AND_COLUMN_END_PATTERN.test(cut))
         ? cut
         : undefined);
     const text =
