@@ -185,6 +185,46 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("prices Antigravity Gemini 3.1 Pro and its effort variants at the preview rate", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      yield* seedDatabase(path.join(dir, "pro.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1016), ...protoNumber(2, 10)])),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            1,
+            new Uint8Array(protoBytes(1, protoText(19, "Gemini 3.1 Pro (High)"))),
+          ]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            1,
+            new Uint8Array(protoBytes(9, protoNumber(2, 20))),
+          ]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result).map((record) => [record.model, record.rateModel]),
+        [
+          ["gemini-3.1-pro", "gemini-3.1-pro-preview"],
+          ["gemini-3.1-pro-high", "gemini-3.1-pro-preview"],
+        ],
+      );
+      const table = parseRateTable({
+        "gemini-3.1-pro-preview": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+      });
+      assert.deepStrictEqual(
+        records(result).map((record) => priceUsage(table, record).costSource),
+        ["modelPriced", "modelPriced"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("prices Antigravity effort and routing variants at their base model", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
