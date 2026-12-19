@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -45,9 +46,10 @@ import {
   GitForkIcon,
   SquareIcon,
 } from "lucide-react";
-import { createContext, Fragment, use, useState, type ReactNode } from "react";
+import { createContext, Fragment, use, useRef, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -77,7 +79,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { ScrollArea } from "../ui/scroll-area";
+import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -122,6 +124,14 @@ interface PanelCtxValue {
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
+  readonly recallRow: (key: string) => RowMemory | undefined;
+  readonly rememberRow: (key: string, memory: RowMemory) => void;
+}
+
+// Rows unmount when scrolled out of view, so toggles the user made live here.
+interface RowMemory {
+  readonly workflowExpanded?: boolean;
+  readonly phaseOpen?: ReadonlyMap<number, boolean>;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -444,9 +454,11 @@ function SubagentRowItem(props: {
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
   const [workflowExpanded, setWorkflowExpanded] = useState(
-    workflowGroup !== null && row.subtreeActive,
+    () => ctx.recallRow(row.key)?.workflowExpanded ?? (workflowGroup !== null && row.subtreeActive),
   );
-  const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(
+    () => ctx.recallRow(row.key)?.phaseOpen ?? new Map(),
+  );
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -731,7 +743,8 @@ function SubagentRowItem(props: {
               }
               onClick={(event) => {
                 event.stopPropagation();
-                setWorkflowExpanded((value) => !value);
+                setWorkflowExpanded(!workflowExpanded);
+                ctx.rememberRow(row.key, { workflowExpanded: !workflowExpanded });
               }}
             >
               <ChevronDownIcon
@@ -790,9 +803,11 @@ function SubagentRowItem(props: {
                 <button
                   type="button"
                   aria-expanded={isOpen}
-                  onClick={() =>
-                    setPhaseOpen((current) => new Map(current).set(phase.index, !isOpen))
-                  }
+                  onClick={() => {
+                    const next = new Map(phaseOpen).set(phase.index, !isOpen);
+                    setPhaseOpen(next);
+                    ctx.rememberRow(row.key, { phaseOpen: next });
+                  }}
                   style={{ paddingLeft: `${0.5 + Math.min(depth + 1, 3) * 1.25}rem` }}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                 >
@@ -860,6 +875,17 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const rowMemory = useRef(new Map<string, RowMemory>());
+  const listRef = useRef<LegendListRef | null>(null);
+  const [fadeTop, setFadeTop] = useState(false);
+  const [fadeBottom, setFadeBottom] = useState(false);
+  const updateScrollFade = () => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    setFadeTop(!state.isAtStart);
+    setFadeBottom(!state.isAtEnd);
+  };
+  const listCallbackRef = useLegendListRef(listRef, updateScrollFade);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
@@ -980,17 +1006,23 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
+          recallRow: (key) => rowMemory.current.get(key),
+          rememberRow: (key, memory) =>
+            void rowMemory.current.set(key, { ...rowMemory.current.get(key), ...memory }),
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
-            <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
-              {familyReadState === "failed" ? (
+          {/* A long-running orchestrator can own thousands of subagents; only the rows in view
+            are mounted. */}
+          <LegendList<ThreadSubagentOverviewRow>
+            ref={listCallbackRef}
+            data={overview.rows}
+            keyExtractor={(row) => row.key}
+            renderItem={({ item: row }) => <SubagentRowItem row={row} />}
+            role="list"
+            aria-label={gt`Subagents`}
+            ListFooterComponent={
+              familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     <T>Could not load subagents</T>
@@ -1003,9 +1035,19 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                     <T>Retry</T>
                   </Button>
                 </div>
-              ) : null}
-            </div>
-          </ScrollArea>
+              ) : null
+            }
+            estimatedItemSize={48}
+            drawDistance={480}
+            onScroll={updateScrollFade}
+            // Legend counts style padding (not class padding) in its size and end state.
+            style={{ paddingTop: 6, paddingBottom: 6 }}
+            contentContainerClassName="px-1.5"
+            className={cn(
+              "min-h-0 flex-1 overscroll-contain",
+              getVirtualizedScrollFadeClassName({ top: fadeTop, bottom: fadeBottom }),
+            )}
+          />
 
           <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 truncate tabular-nums">
