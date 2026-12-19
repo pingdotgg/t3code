@@ -84,7 +84,10 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
-import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  resolveCodexHomeLayout,
+  withCodexSqliteHome,
+} from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -355,7 +358,7 @@ interface TerminalSessionState {
   outputDeltaEvictedThroughSequence: number;
   outputDeltaBasePending: boolean;
   outputDeltaTrailingHighSurrogate: boolean;
-  pendingHistoryControlSequence: string;
+  pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
@@ -1679,7 +1682,7 @@ function unfinishedSequenceReplay(held: string): string {
 
 function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
   const history = session.history.value();
-  const held = session.pendingHistoryControlSequence;
+  const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
   if (
@@ -1699,15 +1702,64 @@ function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequence
     : { history: closedHistory, historySequenceState: state };
 }
 
+// An OSC, DCS, PM or APC string still waiting for its end, kept as the chunks it arrived in.
+// Joining them on every chunk would copy all the held text each time, because reading a
+// concatenated string makes V8 flatten it.
+class HeldString {
+  private readonly chunks: string[];
+  private readonly isOsc: boolean;
+  private lastCodeUnit: string;
+  length: number;
+
+  private constructor(held: string) {
+    this.chunks = [held];
+    this.isOsc = held.charCodeAt(1) === 0x5d;
+    this.lastCodeUnit = held.slice(-1);
+    this.length = held.length;
+  }
+
+  /** Holds `data` in `held` when the string goes on past it, as the full scan would. */
+  static append(held: PendingHistorySequence, data: string): HeldString | undefined {
+    const string =
+      typeof held !== "string" ? held : /^\u001b[\]P^_]/.test(held) ? new HeldString(held) : null;
+    if (
+      string === null ||
+      string.length + data.length > MAX_HELD_SEQUENCE_LENGTH ||
+      // Only the held text's final code unit, an ESC or a high surrogate, can begin an end.
+      findStringEnd(string.lastCodeUnit + data, 0, string.isOsc) !== null
+    ) {
+      return undefined;
+    }
+    if (data.length > 0) {
+      string.chunks.push(data);
+      string.lastCodeUnit = data.slice(-1);
+      string.length += data.length;
+    }
+    return string;
+  }
+
+  toString(): string {
+    const text = this.chunks.join("");
+    this.chunks.splice(0, this.chunks.length, text);
+    return text;
+  }
+}
+
+/** Held text of an unfinished sequence. A `HeldString` passed in is reused for the result. */
+export type PendingHistorySequence = string | HeldString;
+
 /** `omitted` collects the complete control sequences history leaves out, such as queries. */
 export function sanitizeTerminalHistoryChunk(
-  pendingControlSequence: string,
+  pending: PendingHistorySequence,
   data: string,
   omitted?: string[],
-): { visibleText: string; pendingControlSequence: string } {
-  if (pendingControlSequence.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
+): { visibleText: string; pendingControlSequence: PendingHistorySequence } {
+  if (pending.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
   }
+  const heldString = HeldString.append(pending, data);
+  if (heldString) return { visibleText: "", pendingControlSequence: heldString };
+  const pendingControlSequence = String(pending);
 
   const resumesOversized = pendingControlSequence.startsWith(OVERSIZED_SEQUENCE);
   const held = resumesOversized ? pendingControlSequence.slice(1) : pendingControlSequence;
@@ -2103,11 +2155,25 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
       vendorCli = config.value.setupMode !== "managed";
-      const layout = yield* resolveCodexHomeLayout(config.value).pipe(
-        Effect.provideService(Path.Path, input.path),
-      );
+      // The terminal overlays `resolved` on the host env; decide as the driver does, on both.
+      const effective = yield* mergeProviderInstanceEnvironment(instance.environment, {
+        ...(yield* HostProcess.Environment),
+        ...input.env,
+      });
+      const environmentHome = effective.CODEX_HOME?.trim();
+      const layout = yield* resolveCodexHomeLayout(
+        // Only a shadow needs the shared home; a direct terminal keeps an inherited CODEX_HOME as is.
+        !config.value.homePath.trim() && config.value.shadowHomePath.trim() && environmentHome
+          ? { ...config.value, homePath: environmentHome }
+          : config.value,
+      ).pipe(Effect.provideService(Path.Path, input.path));
+      const sqliteHome = withCodexSqliteHome(layout, effective).CODEX_SQLITE_HOME;
       if (layout.effectiveHomePath)
-        resolved = { ...resolved, CODEX_HOME: layout.effectiveHomePath };
+        resolved = {
+          ...resolved,
+          ...(sqliteHome !== effective.CODEX_SQLITE_HOME ? { CODEX_SQLITE_HOME: sqliteHome } : {}),
+          CODEX_HOME: layout.effectiveHomePath,
+        };
     }
   } else if (instance.driver === "claudeAgent") {
     vendorCli = true;
@@ -4868,8 +4934,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.
-        if (session.pendingHistoryControlSequence.startsWith("\u001b[")) {
-          session.pendingHistoryControlSequence = session.pendingHistoryControlSequence.replace(
+        const pendingHistoryControlSequence = String(session.pendingHistoryControlSequence);
+        if (pendingHistoryControlSequence.startsWith("\u001b[")) {
+          session.pendingHistoryControlSequence = pendingHistoryControlSequence.replace(
             /[\x00-\x0f]/g,
             "",
           );
@@ -4880,7 +4947,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const eventStamp = advanceEventSequence(session);
         resetSessionGeneration(session);
         const pendingControlSequence = unfinishedSequenceReplay(
-          session.pendingHistoryControlSequence,
+          String(session.pendingHistoryControlSequence),
         );
         // A drain waits for the key to go idle, which never happens while the shell keeps
         // printing; every reader of the file flushes it first.
