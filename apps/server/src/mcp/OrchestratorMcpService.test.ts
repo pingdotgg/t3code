@@ -2642,6 +2642,54 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("rescans a named project and lists its own models for a caller outside a thread", () =>
+    Effect.gen(function* () {
+      const workspaceRoot = "/work/local-models";
+      const opencode = providerSnapshot({
+        instanceId: ProviderInstanceId.make("opencode"),
+        driver: ProviderDriverKind.make("opencode"),
+        model: "oc/shared",
+      });
+      const scanned = (models: ServerProvider["models"]) => {
+        const snapshot = { cwd: workspaceRoot, checkedAt: opencode.checkedAt, models };
+        return [
+          { ...opencode, workspaceSnapshots: [{ ...snapshot, slashCommands: [], skills: [] }] },
+        ];
+      };
+      // The project's config gained a model after the last scan.
+      let providers = scanned(opencode.models);
+      const rescanned = scanned([{ ...opencode.models[0]!, slug: "uni/medium-gpt" }]);
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const outside = { ...scope, thread: undefined };
+        const listed = ({ providers }: OrchestratorMcpCapabilitiesResult) =>
+          providers[0]?.models.map(({ id }) => id);
+        assert.deepEqual(listed(yield* service.capabilities(outside)), ["oc/shared"]);
+        assert.deepEqual(listed(yield* service.capabilities(outside, { projectId })), [
+          "uni/medium-gpt",
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Effect.sync(() => providers),
+                refreshWorkspaceSnapshot: () => Effect.sync(() => (providers = rescanned)),
+              }),
+            adapterInstanceIds: [opencode.instanceId],
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+                workspaceScanDirectory: Effect.succeed,
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",
