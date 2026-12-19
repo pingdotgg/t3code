@@ -169,6 +169,7 @@ export function useStartSideChat() {
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: source.environmentId,
+      threadId: targetThreadId,
       threadTitle: titleSeed || sideChat.title,
       projectTitle:
         appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment

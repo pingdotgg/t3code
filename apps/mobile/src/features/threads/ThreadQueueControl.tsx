@@ -298,6 +298,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               }
               armAgentAwarenessLiveActivityForLocalWork({
                 environmentId: target.environmentId,
+                threadId: target.threadId,
                 threadTitle: threadShell?.title ?? "",
                 projectTitle:
                   appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
