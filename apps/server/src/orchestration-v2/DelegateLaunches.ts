@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -165,6 +166,8 @@ interface QuotaHold {
   readonly candidateUntil?: number;
   /** A full usage report showed the limit, not just a failed turn. */
   readonly confirmed?: true;
+  /** The model whose failure set an account hold, to find its hub routes. */
+  readonly failedModel?: string;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -265,7 +268,8 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
-      ...(confirmed && { confirmed: true }),
+      // A partial update can extend a confirmed limit without confirming the new one.
+      ...((confirmed || next?.confirmed) && { confirmed: true }),
     };
   }
   return next;
@@ -427,6 +431,9 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  const hubs = Option.getOrUndefined(
+    yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
@@ -670,6 +677,44 @@ const make = Effect.gen(function* () {
             }
           }
           yield* signal;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+  // A pooled hub can refill (a redeemed credit, a new account) before the
+  // reset it reported when the turn failed.
+  if (hubs)
+    yield* hubs.streamChanges.pipe(
+      Stream.runForEach((sources) =>
+        Effect.gen(function* () {
+          if (!accounts.size) return;
+          const now = yield* Clock.currentTimeMillis;
+          let changed = false;
+          for (const { instanceId, snapshot } of yield* instances.listInstances) {
+            const provider = yield* snapshot.getSnapshot;
+            const endpoint = provider.auth.endpoint;
+            const routed = sources.filter((source) => source.origin === endpoint);
+            if (!endpoint || !routed.length) continue;
+            const { key } = yield* accountKey(instanceId, provider);
+            const account = accounts.get(key);
+            if (!account) continue;
+            const open = (hold: QuotaHold, model: string | undefined) =>
+              UsageLimitSources.hubRouteOpen(routed, provider.driver, model ?? null, hold.at, now);
+            const { quota } = account;
+            if (quota && typeof quota.model !== "object" && open(quota, quota.failedModel)) {
+              delete account.quota;
+              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+              changed = true;
+            }
+            for (const [id, hold] of account.modelResets) {
+              if (typeof hold.model !== "string" || !open(hold, hold.model)) continue;
+              account.modelResets.delete(id);
+              limit(account, now);
+              changed = true;
+            }
+          }
+          if (changed) yield* signal;
         }),
       ),
       Effect.forkScoped,
@@ -928,7 +973,8 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const observedModel = restoring ? item.model : context?.model;
+      const key = launchKey(source.key, observedModel);
       const current = latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
@@ -956,6 +1002,7 @@ const make = Effect.gen(function* () {
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
+        ...(observedModel && { failedModel: observedModel }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,

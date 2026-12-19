@@ -9,10 +9,16 @@ import {
   RunAttemptId,
   RunId,
   type ServerProvider,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +39,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -198,7 +205,14 @@ it.effect(
       const instanceId = ProviderInstanceId.make("codex");
       const reportChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
       const reports = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
-      const report = (usedPercent: number, resetsAt: DateTime.Utc) =>
+      const window = (id: "session" | "weekly", usedPercent: number, resetsAt: DateTime.Utc) =>
+        ({ id, kind: id, label: id, usedPercent, resetsAt: DateTime.formatIso(resetsAt) }) as const;
+      const publish = (
+        usageLimits: (
+          checkedAt: string,
+          previous?: ServerProviderUsageLimits,
+        ) => ServerProviderUsageLimits,
+      ) =>
         Effect.gen(function* () {
           const checkedAt = DateTime.formatIso(yield* DateTime.now);
           const snapshot = [
@@ -214,24 +228,20 @@ it.effect(
               models: [],
               slashCommands: [],
               skills: [],
-              usageLimits: {
-                checkedAt,
-                windows: [
-                  {
-                    id: "weekly",
-                    kind: "weekly",
-                    label: "Weekly",
-                    usedPercent,
-                    resetsAt: DateTime.formatIso(resetsAt),
-                  },
-                ],
-              },
+              usageLimits: usageLimits(checkedAt, (yield* Ref.get(reports))[0]?.usageLimits),
             },
           ] satisfies ReadonlyArray<ServerProvider>;
           yield* Ref.set(reports, snapshot);
           yield* PubSub.publish(reportChanges, snapshot);
           yield* TestClock.adjust(1);
         });
+      const report = (...windows: ReadonlyArray<ServerProviderUsageWindow>) =>
+        publish((checkedAt) => ({ checkedAt, windows }));
+      // A streamed rate-limit update, which cannot confirm a limit by itself.
+      const update = (...windows: ReadonlyArray<ServerProviderUsageWindow>) =>
+        publish((checkedAt, previous) =>
+          applyUsageLimitsUpdate({ previous, update: { windows }, checkedAt })!,
+        );
       const layer = DelegateLaunches.layer.pipe(
         Layer.provide(
           Layer.merge(
@@ -300,16 +310,149 @@ it.effect(
         yield* launches.finish(RunAttemptId.make("after-failure"), true);
 
         yield* limitHit;
-        const refill = DateTime.add(yield* DateTime.now, { days: 3 });
-        yield* report(100, refill);
+        const now = yield* DateTime.now;
+        const session = DateTime.add(now, { hours: 2 });
+        const weekly = DateTime.add(now, { days: 3 });
+        yield* report(window("session", 100, session), window("weekly", 50, weekly));
+        yield* update(window("weekly", 100, weekly));
         const afterReport = yield* delegate("after-report");
         yield* succeed("spark-after-report", DateTime.toEpochMillis(yield* DateTime.now));
         yield* TestClock.adjust("1 minute");
         assert.isUndefined(afterReport.pollUnsafe());
-        yield* report(0, refill);
+        yield* report(window("session", 0, session), window("weekly", 0, weekly));
         assert.isTrue(yield* Fiber.join(afterReport));
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("a hub refill releases a held model before the reset it reported", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex-hub");
+    const endpoint = "http://hub.test";
+    const driver = ProviderDriverKind.make("codex");
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      snapshot: {
+        getSnapshot: Effect.succeed({
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated", type: "customEndpoint", endpoint },
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+          models: [],
+          slashCommands: [],
+          skills: [],
+        } satisfies ServerProvider),
+      },
+    } as unknown as ProviderInstance;
+    const hubChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+    const hub = (usedPercent: number, resetsAt: DateTime.Utc) =>
+      Effect.gen(function* () {
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* PubSub.publish(hubChanges, [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            origin: endpoint,
+            checkedAt,
+            accounts: [
+              {
+                id: "pooled",
+                driver,
+                models: ["gpt-a"],
+                usageLimits: {
+                  checkedAt,
+                  windows: [
+                    {
+                      id: "weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent,
+                      resetsAt: DateTime.formatIso(resetsAt),
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]);
+        yield* TestClock.adjust(1);
+      });
+    const layer = DelegateLaunches.layer.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.effect(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            Effect.map(PubSub.unbounded<void>(), (changes) =>
+              ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                getInstance: () => Effect.succeed(instance),
+                listInstances: Effect.succeed([instance]),
+                listUnavailable: Effect.succeed([]),
+                streamChanges: Stream.fromPubSub(changes),
+                subscribeChanges: PubSub.subscribe(changes),
+              }),
+            ),
+          ),
+          Layer.succeed(
+            UsageLimitSources.UsageLimitSources,
+            UsageLimitSources.UsageLimitSources.of({
+              current: Effect.succeed([]),
+              streamChanges: Stream.fromPubSub(hubChanges),
+              refresh: Effect.void,
+              consumeResetCredit: () => Effect.die("unused"),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const failedAt = yield* DateTime.now;
+      const reset = DateTime.add(failedAt, { hours: 3 });
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("hub-usage-limit"),
+          providerThreadId,
+          startedAt: failedAt,
+          updatedAt: failedAt,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "You've hit your usage limit.",
+            retryable: false,
+            resetAt: DateTime.formatIso(reset),
+          },
+        },
+        { timedRetries: new Map(), model: "gpt-a" },
+      );
+      yield* TestClock.adjust(1);
+      const delegate = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("hub-delegate"),
+          { capacity: 1, release: Effect.void },
+          "gpt-a",
+        )
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* hub(100, reset);
+      assert.isUndefined(delegate.pollUnsafe());
+      yield* hub(0, reset);
+      assert.isDefined(delegate.pollUnsafe());
+      assert.isTrue(yield* Fiber.join(delegate));
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const lockedIndexMessage =
