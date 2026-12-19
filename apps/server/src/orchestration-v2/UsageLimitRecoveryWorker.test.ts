@@ -492,7 +492,7 @@ describe("automatic account failover", () => {
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("antigravity");
         const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
-        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const agyPersonal = ProviderInstanceId.make("antigravity_personal");
         const model = "gemini-4-neon";
         const cwd = yield* checkpointWorkspace("failover-agy-mid-turn");
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -514,7 +514,7 @@ describe("automatic account failover", () => {
         });
         const providers = [
           makeServerProvider(agyBerlin, driver, "agy-berlin", model, 100),
-          makeServerProvider(agyPersonal, driver, "agy-mvnevesbrb", model, 15),
+          makeServerProvider(agyPersonal, driver, "agy-personal", model, 15),
         ];
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -922,7 +922,7 @@ describe("automatic account failover", () => {
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("antigravity");
         const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
-        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const agyPersonal = ProviderInstanceId.make("antigravity_personal");
         const model = "gemini-4-neon";
         const cwd = yield* checkpointWorkspace("failover-subagent");
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -944,7 +944,7 @@ describe("automatic account failover", () => {
         });
         const providers = [
           makeServerProvider(agyBerlin, driver, "agy-berlin", model, 100),
-          makeServerProvider(agyPersonal, driver, "agy-mvnevesbrb", model, 10),
+          makeServerProvider(agyPersonal, driver, "agy-personal", model, 10),
         ];
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -1127,7 +1127,7 @@ describe("automatic account failover", () => {
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("antigravity");
         const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
-        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const agyPersonal = ProviderInstanceId.make("antigravity_personal");
         const model = "gemini-4-neon";
         const cwd = yield* checkpointWorkspace("failover-subagent-success");
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -1149,7 +1149,7 @@ describe("automatic account failover", () => {
         });
         const providers = [
           makeServerProvider(agyBerlin, driver, "agy-berlin", model, 100),
-          makeServerProvider(agyPersonal, driver, "agy-mvnevesbrb", model, 10),
+          makeServerProvider(agyPersonal, driver, "agy-personal", model, 10),
         ];
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -1366,7 +1366,7 @@ describe("automatic account failover", () => {
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("antigravity");
         const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
-        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const agyPersonal = ProviderInstanceId.make("antigravity_personal");
         const model = "gemini-4-neon";
         const cwd = yield* checkpointWorkspace("failover-subagent-exhausted");
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -1409,7 +1409,7 @@ describe("automatic account failover", () => {
           adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapterA, adapterB]),
           providerRegistry: ProviderRegistryMock.layer([
             exhaustedProvider(agyBerlin, "agy-berlin"),
-            exhaustedProvider(agyPersonal, "agy-mvnevesbrb"),
+            exhaustedProvider(agyPersonal, "agy-personal"),
           ]),
           settings: {
             autoResumeLimitedThreads: false,
@@ -1822,6 +1822,204 @@ describe("automatic account failover", () => {
           assert.lengthOf(projAAfter.runs, 2);
           const handoffMsg = projAAfter.messages.at(-1)!;
           assert.include(handoffMsg.text, "inspect current workspace and git state");
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "preserves ADR 0032 parking (autoResume=false) after side effects when autoSwitchOnUsageLimit is false and no quota pool is enabled",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("antigravity");
+        const agyA = ProviderInstanceId.make("antigravity_adr_a");
+        const agyB = ProviderInstanceId.make("antigravity_adr_b");
+        const model = "gemini-4-neon";
+        const cwd = yield* checkpointWorkspace("adr-0032-park");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapterA = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyA,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const adapterB = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyB,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        const base = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-adr-0032-",
+          name: "adr-0032",
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapterA, adapterB]),
+          providerRegistry: ProviderRegistryMock.layer([
+            makeServerProvider(agyA, driver, "agy-a", model, 100),
+            makeServerProvider(agyB, driver, "agy-b", model, 10),
+          ]),
+          settings: {
+            autoResumeLimitedThreads: true,
+            providerInstances: {
+              [agyA]: { driver, enabled: true },
+              [agyB]: { driver, enabled: true },
+            },
+            providerQuotaPools: {},
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [agyA, agyB],
+              autoSwitchOnUsageLimit: false,
+            },
+          },
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:adr-0032"),
+            "ADR 0032",
+          ),
+        });
+        const layerQuota = ProviderQuotaPoolService.layer.pipe(Layer.provideMerge(base));
+        const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                }),
+            }),
+          ),
+          Layer.provideMerge(layerQuota),
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadId = ThreadId.make("thread:adr-0032");
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-adr-0032"),
+            threadId,
+            projectId: ProjectId.make("project:adr-0032"),
+            title: "ADR 0032 Park",
+            modelSelection: { instanceId: agyA, model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const turnRunning = yield* watch(
+            (event) =>
+              event.threadId === threadId &&
+              event.type === "provider-turn.updated" &&
+              event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-adr-0032"),
+            threadId,
+            messageId: MessageId.make("message:start-adr-0032"),
+            text: "Execute command then hit limit",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(turnRunning);
+
+          const initial = turns[0]!;
+          const projectionBefore = yield* orchestrator.getThreadProjection(threadId);
+          const providerTurn = projectionBefore.providerTurns[0]!;
+          const rootRun = projectionBefore.runs[0]!;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              turnItemUpdatedEvent(
+                "event:adr-0032:cmd",
+                {
+                  id: TurnItemId.make("item:adr-0032:cmd"),
+                  threadId,
+                  runId: rootRun.id,
+                  nodeId: rootRun.rootNodeId!,
+                  providerThreadId: providerTurn.providerThreadId,
+                  providerTurnId: providerTurn.id,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "completed",
+                  title: "Run side effect",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "command_execution",
+                  input: "echo side-effect",
+                },
+                now,
+              ),
+            ],
+          });
+
+          const runFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === rootRun.id &&
+              event.payload.status === "failed",
+          );
+          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+          yield* Queue.offer(initial.events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...providerTurn, status: "failed", completedAt: now },
+          });
+          yield* Queue.offer(initial.events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: providerTurn.providerThreadId,
+            providerTurnId: providerTurn.id,
+            runOrdinal: initial.turn.runOrdinal,
+            failureItemOrdinal: 3,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Quota exhausted.",
+              code: "QUOTA_EXHAUSTED",
+              retryable: true,
+              resetAt,
+            },
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(runFailed);
+          yield* worker.drain();
+
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(after.runs, 1);
+          assert.equal(after.thread.providerInstanceId, agyA);
+          assert.equal(after.thread.limitRecovery?.autoResume, false);
         }).pipe(Effect.provide(layerTest));
       }),
   );

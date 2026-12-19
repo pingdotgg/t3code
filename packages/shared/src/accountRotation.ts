@@ -444,15 +444,18 @@ export function chooseRotatedProviderInstance(input: AccountRotationInput): Prov
     }
   }
 
-  const excludedIdentities = new Set<string>();
-  if (input.excludedInstanceIds) {
-    for (const instanceId of input.excludedInstanceIds) {
+  const hasExclusions =
+    input.excludedInstanceIds !== undefined && input.excludedInstanceIds.size > 0;
+  const excludedIdentities = hasExclusions ? new Set<string>() : undefined;
+  if (hasExclusions && excludedIdentities !== undefined) {
+    for (const instanceId of input.excludedInstanceIds!) {
       excludedIdentities.add(identities.get(instanceId) ?? `instance:${instanceId}`);
     }
   }
   const isExcluded = (instanceId: ProviderInstanceId): boolean =>
-    input.excludedInstanceIds?.has(instanceId) === true ||
-    excludedIdentities.has(identities.get(instanceId) ?? `instance:${instanceId}`);
+    hasExclusions &&
+    (input.excludedInstanceIds!.has(instanceId) ||
+      excludedIdentities!.has(identities.get(instanceId) ?? `instance:${instanceId}`));
 
   // The selection goes first, so a full tie keeps it and then the provider
   // list's own order. A selection that cannot start the thread (or is excluded) gives way.

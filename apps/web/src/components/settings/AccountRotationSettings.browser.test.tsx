@@ -1,4 +1,7 @@
+import { RegistryContext } from "@effect/atom-react";
 import {
+  AuthSettingsWriteScope,
+  type AuthSessionState,
   DEFAULT_ACCOUNT_ROTATION_CONFIG,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -8,13 +11,28 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { environmentSession } from "../../state/session";
 import { AccountRotationSettings } from "./AccountRotationSettings";
 
 const environmentId = EnvironmentId.make("env-1");
+
+const makeSettingsRegistry = () =>
+  AtomRegistry.make({
+    initialValues: [
+      [
+        environmentSession.sessionStateAtom(environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          scopes: [AuthSettingsWriteScope],
+        } as unknown as AuthSessionState),
+      ],
+    ],
+  });
 const codexA = ProviderInstanceId.make("codex");
 const codexB = ProviderInstanceId.make("codex_alias");
 const codexOff = ProviderInstanceId.make("codex_disabled");
@@ -78,53 +96,60 @@ describe("AccountRotationSettings", () => {
       }),
     ];
 
-    await using _screen = await render(
-      <AccountRotationSettings
-        environmentId={environmentId}
-        settings={settings}
-        serverProviders={serverProviders}
-        readOnly={false}
-        updateSettings={updateSettings}
-        instances={[
-          {
-            instanceId: codexA,
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex A",
-            enabled: true,
-            email: "dev@example.com",
-            workspaceId: "ws-berlin",
-          },
-          {
-            instanceId: codexB,
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex B",
-            enabled: true,
-            email: "dev@example.com",
-          },
-          {
-            instanceId: codexOff,
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex Old",
-            enabled: false,
-          },
-          {
-            instanceId: pi,
-            driver: ProviderDriverKind.make("pi"),
-            displayName: "Pi",
-            enabled: true,
-          },
-        ]}
-      />,
-    );
+    const registry = makeSettingsRegistry();
+    try {
+      await using _screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <AccountRotationSettings
+            environmentId={environmentId}
+            settings={settings}
+            serverProviders={serverProviders}
+            readOnly={false}
+            updateSettings={updateSettings}
+            instances={[
+              {
+                instanceId: codexA,
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex A",
+                enabled: true,
+                email: "dev@example.com",
+                workspaceId: "ws-berlin",
+              },
+              {
+                instanceId: codexB,
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex B",
+                enabled: true,
+                email: "dev@example.com",
+              },
+              {
+                instanceId: codexOff,
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex Old",
+                enabled: false,
+              },
+              {
+                instanceId: pi,
+                driver: ProviderDriverKind.make("pi"),
+                displayName: "Pi",
+                enabled: true,
+              },
+            ]}
+          />
+        </RegistryContext.Provider>,
+      );
 
-    await expect.element(page.getByText("Codex A · Codex")).toBeVisible();
-    await expect.element(page.getByText(/dev@example\.com/).first()).toBeVisible();
-    await expect.element(page.getByText("Codex Old · Codex")).toBeVisible();
-    await expect.element(page.getByText("Disabled")).toBeVisible();
-    await expect.element(page.getByText("opencode-go/deepseek-v4.1-flash")).toBeVisible();
+      await expect.element(page.getByText("Codex A · Codex")).toBeVisible();
+      await expect.element(page.getByText(/dev@example\.com/).first()).toBeVisible();
+      await expect.element(page.getByText("Codex Old · Codex")).toBeVisible();
+      await expect.element(page.getByText("Disabled")).toBeVisible();
+      await expect.element(page.getByText("opencode-go/deepseek-v4.1-flash").first()).toBeVisible();
 
-    await userEvent.click(page.getByRole("button", { name: "Remove fallback" }));
-    expect(patches).toEqual([{ accountRotation: { fallbackChain: [] } }]);
+      await userEvent.click(page.getByRole("button", { name: "Remove fallback" }));
+      expect(patches).toEqual([{ accountRotation: { fallbackChain: [] } }]);
+    } finally {
+      registry.dispose();
+    }
   });
 
   it("auto-seeds multi-account groups when enabling rotation with no marked accounts", async () => {
@@ -135,41 +160,48 @@ describe("AccountRotationSettings", () => {
       makeProvider(pi, "pi", "Pi", "opencode-go/deepseek-v4.1-flash"),
     ];
 
-    await using _screen = await render(
-      <AccountRotationSettings
-        environmentId={environmentId}
-        settings={DEFAULT_SERVER_SETTINGS}
-        serverProviders={serverProviders}
-        readOnly={false}
-        updateSettings={updateSettings}
-        instances={[
-          {
-            instanceId: codexA,
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex A",
-            enabled: true,
-          },
-          {
-            instanceId: codexB,
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex B",
-            enabled: true,
-          },
-          {
-            instanceId: pi,
-            driver: ProviderDriverKind.make("pi"),
-            displayName: "Pi",
-            enabled: true,
-          },
-        ]}
-      />,
-    );
+    const registry = makeSettingsRegistry();
+    try {
+      await using _screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <AccountRotationSettings
+            environmentId={environmentId}
+            settings={DEFAULT_SERVER_SETTINGS}
+            serverProviders={serverProviders}
+            readOnly={false}
+            updateSettings={updateSettings}
+            instances={[
+              {
+                instanceId: codexA,
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex A",
+                enabled: true,
+              },
+              {
+                instanceId: codexB,
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex B",
+                enabled: true,
+              },
+              {
+                instanceId: pi,
+                driver: ProviderDriverKind.make("pi"),
+                displayName: "Pi",
+                enabled: true,
+              },
+            ]}
+          />
+        </RegistryContext.Provider>,
+      );
 
-    await userEvent.click(
-      page.getByRole("switch", { name: "Rotate accounts & auto-switch on usage limits" }),
-    );
-    expect(updateSettings).toHaveBeenCalledWith({
-      accountRotation: { enabled: true, instanceIds: [codexA, codexB] },
-    });
+      await userEvent.click(
+        page.getByRole("switch", { name: "Rotate accounts & auto-switch on usage limits" }),
+      );
+      expect(updateSettings).toHaveBeenCalledWith({
+        accountRotation: { enabled: true, instanceIds: [codexA, codexB] },
+      });
+    } finally {
+      registry.dispose();
+    }
   });
 });

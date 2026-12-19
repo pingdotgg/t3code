@@ -111,6 +111,16 @@ const makeSweep = Effect.gen(function* () {
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const due = DueHint.make();
   const suppressedFailovers = new Map<string, string>();
+  const permanentlySettledFailovers = new Set<string>();
+  const markPermanentlySettled = (threadId: ThreadId, runId: RunId) => {
+    const key = `${threadId}:${runId}`;
+    permanentlySettledFailovers.delete(key);
+    permanentlySettledFailovers.add(key);
+    if (permanentlySettledFailovers.size > 1_000) {
+      const oldest = permanentlySettledFailovers.values().next().value;
+      if (oldest !== undefined) permanentlySettledFailovers.delete(oldest);
+    }
+  };
   const failoverAttempts = new Map<string, number>();
   const waitingDelegatedFailovers = new Map<ThreadId, RunId>();
   let settingsRevision = 0;
@@ -118,7 +128,11 @@ const makeSweep = Effect.gen(function* () {
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
       if (!affectsLimitRecovery(event)) return Effect.void;
-      if (event.type.startsWith("thread.") || event.type === "runtime-request.updated") {
+      if (
+        event.type === "thread.unsnoozed" ||
+        event.type === "thread.unarchived" ||
+        event.type === "runtime-request.updated"
+      ) {
         const prefix = `${event.threadId}:`;
         for (const key of suppressedFailovers.keys()) {
           if (key.startsWith(prefix)) suppressedFailovers.delete(key);
@@ -177,6 +191,7 @@ const makeSweep = Effect.gen(function* () {
             failoverFailedSinceMs;
         if (!stillEligible) {
           waitingDelegatedFailovers.delete(threadId);
+          markPermanentlySettled(threadId, runId);
           yield* orchestrator.settleUsageLimitFailover({ threadId, runId }).pipe(Effect.ignore);
         }
       }
@@ -235,7 +250,10 @@ const makeSweep = Effect.gen(function* () {
             }
             // Never fall through to ordinary recovery arming, which would overwrite manual snooze.
             continue;
-          } else if (suppressedFailovers.get(suppressionKey) !== suppressionStamp) {
+          } else if (
+            !permanentlySettledFailovers.has(suppressionKey) &&
+            suppressedFailovers.get(suppressionKey) !== suppressionStamp
+          ) {
             const failoverOutcome = yield* Effect.gen(function* () {
               const detail = yield* projections
                 .getThreadProjection(thread.id)
@@ -247,6 +265,7 @@ const makeSweep = Effect.gen(function* () {
                 suppressedFailovers.set(suppressionKey, suppressionStamp);
                 waitingDelegatedFailovers.delete(thread.id);
                 if (thread.lineage.relationshipToParent === "subagent") {
+                  markPermanentlySettled(thread.id, failedRun.id);
                   yield* orchestrator
                     .settleUsageLimitFailover({
                       threadId: thread.id,
@@ -287,6 +306,7 @@ const makeSweep = Effect.gen(function* () {
                 } else {
                   waitingDelegatedFailovers.delete(thread.id);
                   if (thread.lineage.relationshipToParent === "subagent") {
+                    markPermanentlySettled(thread.id, failedRun.id);
                     yield* orchestrator
                       .settleUsageLimitFailover({
                         threadId: thread.id,
@@ -334,6 +354,7 @@ const makeSweep = Effect.gen(function* () {
                       thread.latestRunId !== null
                       ? Effect.sync(() => {
                           waitingDelegatedFailovers.delete(thread.id);
+                          markPermanentlySettled(thread.id, thread.latestRunId!);
                         }).pipe(
                           Effect.andThen(
                             orchestrator
@@ -379,16 +400,9 @@ const makeSweep = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           let effectiveLimitRecovery = command.limitRecovery;
-          if (
-            !preferences.accountRotation.enabled &&
-            Option.isSome(quotaPool) &&
-            thread.latestRunId !== null
-          ) {
+          if (!failoverEnabled && Option.isSome(quotaPool) && thread.latestRunId !== null) {
             const providerConfig = preferences.providerInstances[thread.providerInstanceId];
-            if (
-              providerConfig !== undefined &&
-              preferences.providerQuotaPools[providerConfig.driver]?.enabled === true
-            ) {
+            if (providerConfig !== undefined) {
               const decision = yield* quotaPool.value
                 .selectFailoverInstance({
                   provider: providerConfig.driver,

@@ -87,14 +87,19 @@ groups with two or more accounts. You can also add an ordered **Cross-provider f
   applicable usage left, keeping your model and model options. Tied accounts take turns, and
   duplicate logins share recency and their freshest usage report. When every marked account in
   the group is exhausted, the ordered fallback chain runs next (rotating marked accounts inside
-  each chain entry's group too).
-- **Active and delegated threads**: When a running turn hits a usage limit (even without a
-  reported reset time), the server automatically continues the thread via context handoff on
-  the next healthy marked account in the same group, then walks the cross-provider fallback
-  chain if the whole group is exhausted. If tools ran before the limit hit, the continuation
-  prompt asks the next account to check workspace and git state before repeating actions.
-  Explicitly stopped threads and threads manually snoozed by you are never auto-switched, and
-  each failure chain stops after `maxAutoSwitchesPerChain` switches (default `5`).
+  each chain entry's group too). If a legacy **Fallback model** is configured, it is appended
+  after the fallback chain.
+- **Active and delegated threads**: When both account rotation and **auto-switch on usage
+  limits** are enabled and a running turn hits a usage limit (even without a reported reset
+  time), the server automatically continues the thread via context handoff on the next healthy
+  marked account in the same group, then walks the cross-provider fallback chain (followed by
+  the legacy **Fallback model**, if set) if the whole group is exhausted. If tools ran before
+  the limit hit, the continuation prompt asks the next account to check workspace and git state
+  before repeating actions. When rotation or auto-switch is off, completed or running
+  side-effecting tools still park the thread without auto-resuming (ADR 0032). Explicitly
+  stopped threads and threads manually snoozed by you are never auto-switched, cooldowns derived
+  from far-future `resetAt` values are capped at 7 days, and each failure chain stops after
+  `maxAutoSwitchesPerChain` switches (default `5`).
 
 Pick an account manually in the model picker to override a new draft. An unmarked account inside
 a group that rotates other accounts is never rotated onto or away from.

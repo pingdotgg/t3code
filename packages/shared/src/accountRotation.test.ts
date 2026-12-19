@@ -24,7 +24,7 @@ const CLAUDE_A = ProviderInstanceId.make("claude_berlin");
 const CLAUDE_B = ProviderInstanceId.make("claude_personal");
 const PI = ProviderInstanceId.make("pi");
 const AGY_A = ProviderInstanceId.make("antigravity_berlin");
-const AGY_B = ProviderInstanceId.make("antigravity_mvnevesbrb");
+const AGY_B = ProviderInstanceId.make("antigravity_personal");
 
 const win = (usedPercent: number, overrides: Partial<ServerProviderUsageWindow> = {}) =>
   ({

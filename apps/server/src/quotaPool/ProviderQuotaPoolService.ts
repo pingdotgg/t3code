@@ -22,8 +22,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSettings from "../serverSettings.ts";
 
 const DEFAULT_COOLDOWN_FALLBACK_MS = 15 * 60_000;
+const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
 
-// Honors agentes.chat ADR 0032: any completed or running side-effecting tool blocks auto-failover.
+// Honors agentes.chat ADR 0032 when automatic account rotation failover is disabled:
+// any completed or running side-effecting tool blocks auto-failover and auto-resume.
+// When accountRotation.enabled && accountRotation.autoSwitchOnUsageLimit are both on,
+// UsageLimitRecoveryWorker performs an explicit handoff failover with a workspace/git warning.
 const SIDE_EFFECT_ITEM_TYPES = [
   "command_execution",
   "file_change",
@@ -90,7 +94,7 @@ const computeCooldownUntilMs = (
   if (typeof resetAtIso === "string" && resetAtIso.trim().length > 0) {
     const parsed = Date.parse(resetAtIso);
     if (Number.isFinite(parsed) && parsed > nowMs) {
-      return parsed;
+      return Math.min(parsed, nowMs + MAX_COOLDOWN_MS);
     }
   }
   return nowMs + fallbackMs;
@@ -251,7 +255,7 @@ const make = Effect.gen(function* () {
         const parsed = Date.parse(input.resetAtIso);
         if (Number.isFinite(parsed)) {
           if (parsed <= now) return;
-          yield* setCooldownUntil(input.instanceId, parsed);
+          yield* setCooldownUntil(input.instanceId, Math.min(parsed, now + MAX_COOLDOWN_MS));
           return;
         }
       }

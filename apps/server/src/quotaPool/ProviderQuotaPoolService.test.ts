@@ -506,6 +506,31 @@ it.effect(
         yield* pool.hasExecutedSideEffects("run-failed-only", { includeFailed: true }),
         true,
       );
+
+      // Far-future resetAtIso values are clamped to at most 7 days from now.
+      const sevenDaysMs = 7 * 24 * 60 * 60_000;
+      const farFuture = DateTime.formatIso(
+        DateTime.makeUnsafe(BASE_NOW_MS + 365 * 24 * 60 * 60_000),
+      );
+      const codexC = ProviderInstanceId.make("codex-far-future");
+      yield* pool.recordUsageLimit({
+        instanceId: codexC,
+        resetAtIso: farFuture,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(yield* pool.isInCooldown(codexC, BASE_NOW_MS + sevenDaysMs - 1_000), true);
+      assert.equal(yield* pool.isInCooldown(codexC, BASE_NOW_MS + sevenDaysMs), false);
+
+      const codexD = ProviderInstanceId.make("codex-far-future-failover");
+      yield* pool.selectFailoverInstance({
+        provider: CODEX_DRIVER,
+        failedInstanceId: codexD,
+        failedRunId: "run-far-future",
+        resetAtIso: farFuture,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(yield* pool.isInCooldown(codexD, BASE_NOW_MS + sevenDaysMs - 1_000), true);
+      assert.equal(yield* pool.isInCooldown(codexD, BASE_NOW_MS + sevenDaysMs), false);
     }).pipe(
       Effect.provide(
         makeTestLayer(

@@ -20500,18 +20500,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     settleUsageLimitFailover: Effect.fn("OrchestratorV2.settleUsageLimitFailover")(
       function (input) {
         markUsageLimitFailoverSettled(input.runId);
-        return syncDelegatedParentTask(input.threadId, {
-          syncRunId: input.runId,
-          retry: false,
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.limit-failover.settle-failed", {
-              threadId: input.threadId,
-              runId: input.runId,
-              cause,
-            }),
-          ),
-        );
+        return updateDelegatedParentTask(input.threadId, input.runId);
       },
     ),
     searchThreadStream: (input) =>
