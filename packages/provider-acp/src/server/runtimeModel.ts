@@ -217,6 +217,70 @@ export function applyAcpAgentTerminalUpdate(
   return next;
 }
 
+// Late ACP patches may follow exit, so exited terminals keep their metadata. Only the
+// eight most recent keep output: together their tails stay within a 10 MiB UTF-8 budget.
+const MAX_RECENT_TERMINALS = 8;
+
+const replacesOutput = (update: AcpAgentTerminalUpdate) =>
+  update.sessionUpdate === "terminal_update" &&
+  update.output !== undefined &&
+  (update.output === null ||
+    decodeTerminalOutputChunk(undefined, update.output.data) !== undefined);
+
+export function makeAcpAgentTerminals() {
+  const active = new Map<string, AcpAgentTerminalState>();
+  const recent = new Map<string, AcpAgentTerminalState>();
+  const history = new Map<string, AcpAgentTerminalState>();
+  const get = (key: string) => active.get(key) ?? recent.get(key) ?? history.get(key);
+
+  return {
+    get,
+    // An evicted terminal whose output cannot be recovered stays evicted, and `outputKnown`
+    // tells the caller not to project its empty output over what is already shown.
+    update(
+      key: string,
+      update: AcpAgentTerminalUpdate,
+      readProjectedOutput: () => string | undefined = () => undefined,
+    ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
+      let previous = get(key);
+      if (history.has(key) && !replacesOutput(update)) {
+        const output = readProjectedOutput();
+        if (output === undefined) {
+          const next = applyAcpAgentTerminalUpdate(previous, update);
+          if (next.exitStatus !== undefined) {
+            history.set(key, { ...next, output: "", outputBytes: 0 });
+          } else {
+            history.delete(key);
+            active.set(key, next);
+          }
+          return { state: next, outputKnown: false };
+        }
+        previous = { ...previous!, output, outputBytes: Buffer.byteLength(output) };
+      }
+      const next = applyAcpAgentTerminalUpdate(previous, update);
+      recent.delete(key);
+      history.delete(key);
+      if (next.exitStatus === undefined) {
+        active.set(key, next);
+        return { state: next, outputKnown: true };
+      }
+      active.delete(key);
+      recent.set(key, next);
+      if (recent.size > MAX_RECENT_TERMINALS) {
+        const [oldest, state] = recent.entries().next().value!;
+        recent.delete(oldest);
+        history.set(oldest, { ...state, output: "", outputBytes: 0 });
+      }
+      return { state: next, outputKnown: true };
+    },
+    clear() {
+      active.clear();
+      recent.clear();
+      history.clear();
+    },
+  };
+}
+
 export type AcpPlanUpdate =
   | {
       readonly nativePlanId: string;

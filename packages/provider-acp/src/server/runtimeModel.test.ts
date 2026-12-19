@@ -7,6 +7,7 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
+  makeAcpAgentTerminals,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
@@ -1184,6 +1185,62 @@ describe("AcpRuntimeModel", () => {
       outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
+  });
+
+  it("releases exited terminal output but keeps metadata and live output", () => {
+    const terminals = makeAcpAgentTerminals();
+    const finish = (terminalId: string) =>
+      terminals.update(terminalId, {
+        sessionUpdate: "terminal_update",
+        terminalId,
+        command: "pnpm test",
+        output: { data: Buffer.from("done").toString("base64") },
+        exitStatus: { exitCode: 0 },
+      });
+
+    finish("old");
+    terminals.update("running", {
+      sessionUpdate: "terminal_update",
+      terminalId: "running",
+      output: { data: Buffer.from("live").toString("base64") },
+    });
+    for (let index = 0; index < 300; index += 1) finish(String(index));
+
+    expect(terminals.get("old")).toEqual({
+      command: "pnpm test",
+      exitStatus: { exitCode: 0 },
+      output: "",
+      outputBytes: 0,
+    });
+    expect(terminals.get("running")?.output).toBe("live");
+    expect(terminals.get("299")?.output).toBe("done");
+
+    const unrecoverable = terminals.update("old", {
+      sessionUpdate: "terminal_update",
+      terminalId: "old",
+      cwd: "/tmp",
+    });
+    expect(unrecoverable.outputKnown).toBe(false);
+    expect(terminals.get("old")?.exitStatus).toEqual({ exitCode: 0 });
+
+    const rejected = terminals.update(
+      "old",
+      { sessionUpdate: "terminal_update", terminalId: "old", output: { data: "b2s-" } },
+      () => "done",
+    );
+    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done" } });
+    const late = terminals.update("old", {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "old",
+      data: Buffer.from("!").toString("base64"),
+    });
+    expect(late).toMatchObject({
+      outputKnown: true,
+      state: { output: "done!", exitStatus: { exitCode: 0 } },
+    });
+    terminals.clear();
+    expect(terminals.get("running")).toBeUndefined();
+    expect(terminals.get("old")).toBeUndefined();
   });
 
   it("ignores terminal output frames outside the Base64 alphabet", () => {
