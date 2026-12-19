@@ -1262,6 +1262,9 @@ function xml(
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
   const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
+  // The runs holding a form field's added check box mark or drop-down choice, until the next text settles them.
+  let formMark: XmlNode | undefined;
+  let formChoice: XmlNode | undefined;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1842,6 +1845,38 @@ function xml(
       if (wordRunHidden)
         parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
+    }
+    // The next visible text settles an open form field: a drop-down result that already holds the
+    // choice (Word) replaces the added one, and a space after a check box replaces the mark's own.
+    if (extension === ".docx" && node.name === "r" && !stack.some((c) => c.name === "del")) {
+      const shown = children(node).find((c) => c.name === "t")?.children[0];
+      if (typeof shown === "string") {
+        if (formChoice && /\S/.test(shown)) formChoice = void formChoice.children.shift();
+        if (formMark && /^\s/.test(shown))
+          formMark.children[0] = (formMark.children[0] as string).trimEnd();
+        formMark = undefined;
+      }
+      if (children(node).some((c) => c.name === "fldChar" && c.attrs.fldCharType === "end"))
+        formChoice = undefined;
+    }
+    // Legacy form fields keep the shown check box state or drop-down choice in ffData; Word fills a
+    // drop-down's result with the choice, LibreOffice leaves it empty, and a check box has none.
+    if (extension === ".docx" && node.name === "r") {
+      const begin = children(node).find(
+        (c) => c.name === "fldChar" && c.attrs.fldCharType === "begin",
+      );
+      const data = childNamed(begin, "ffData");
+      const box = childNamed(data, "checkBox");
+      const list = childNamed(data, "ddList");
+      const state = childNamed(box, "checked") ?? childNamed(box, "default");
+      const choice = childNamed(list, "result") ?? childNamed(list, "default");
+      const value = box
+        ? (state && wordVanish(state.attrs) ? "☒" : "☐") + " "
+        : children(list).filter((c) => c.name === "listEntry")[Number(choice?.attrs.val ?? 0)]
+            ?.attrs.val;
+      if (value) node.children.unshift(value);
+      if (box) formMark = node;
+      else if (value) formChoice = node;
     }
     if (
       extension === ".docx" &&
