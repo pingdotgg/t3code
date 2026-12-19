@@ -192,12 +192,35 @@ export function useCoordinatorTerminal(
     );
   };
 
-  const validPinnedRef = (() => {
-    if (pinnedTarget === null || projectKey === null || pinnedTarget.projectKey !== projectKey) {
-      return null;
-    }
-    return findShellForRef(pinnedTarget.threadRef) !== null ? pinnedTarget.threadRef : null;
-  })();
+  const candidatePinnedRef =
+    pinnedTarget !== null &&
+    projectKey !== null &&
+    pinnedTarget.projectKey === projectKey &&
+    findShellForRef(pinnedTarget.threadRef) !== null
+      ? pinnedTarget.threadRef
+      : null;
+  const candidatePinnedOpen = useTerminalUiStateStore((state) =>
+    candidatePinnedRef !== null
+      ? selectThreadTerminalUiState(state.terminalUiStateByThreadKey, candidatePinnedRef)
+          .terminalOpen
+      : false,
+  );
+  const inspectedWorkerKey =
+    rightPaneMode.kind === "thread" || rightPaneMode.kind === "diff"
+      ? scopedThreadKey(rightPaneMode.workerRef)
+      : null;
+  const candidatePinnedKey =
+    candidatePinnedRef !== null ? scopedThreadKey(candidatePinnedRef) : null;
+  // Once a worker terminal is closed and the user leaves that worker pane, fall back to Coordinator
+  // so a stale (or offline remote) worker pin cannot hijack or lock the Coordinator terminal toggle.
+  const staleClosedPinnedTarget =
+    candidatePinnedRef !== null &&
+    !candidatePinnedOpen &&
+    inspectedWorkerKey !== candidatePinnedKey;
+  if (staleClosedPinnedTarget && pinnedTarget !== null) {
+    setPinnedTarget(null);
+  }
+  const validPinnedRef = staleClosedPinnedTarget ? null : candidatePinnedRef;
 
   const activeTerminalRef = validPinnedRef ?? coordinatorRef;
   const activeTerminalKey = activeTerminalRef !== null ? scopedThreadKey(activeTerminalRef) : null;
@@ -370,9 +393,10 @@ export function useCoordinatorTerminal(
     },
   ) => {
     if (!readEnvironmentScope(ref.environmentId, AuthTerminalOperateScope)) return null;
+    if (ownEnvironmentsById.get(ref.environmentId)?.connected !== true) return null;
     const shell = findShellForRef(ref);
     const project = findProjectForShell(ref, shell);
-    if (!project) return null;
+    if (!project || project.workspaceRoot.trim().length === 0) return null;
     const worktreePath = shell?.worktreePath ?? null;
     const cwd = projectScriptCwd({
       project: { cwd: project.workspaceRoot },
@@ -395,6 +419,22 @@ export function useCoordinatorTerminal(
       },
     });
     return { terminalId, cwd, worktreePath, result };
+  };
+
+  const watchTerminalOpenResult = (
+    result: Promise<Awaited<ReturnType<typeof openTerminalCommand>>>,
+  ) => {
+    void result.then((openResult) => {
+      if (openResult._tag === "Failure" && !isAtomCommandInterrupted(openResult)) {
+        const error = squashAtomCommandFailure(openResult);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not open terminal`,
+          description:
+            thrownErrorMessage(error, messages) ?? gt`Failed to start the terminal session.`,
+        });
+      }
+    });
   };
 
   const writeToTerminalFor = async (ref: ScopedThreadRef, terminalId: string, data: string) => {
@@ -467,17 +507,7 @@ export function useCoordinatorTerminal(
       });
       if (launched) {
         focusTerminal(ref, launched.terminalId);
-        void launched.result.then((openResult) => {
-          if (openResult._tag === "Failure" && !isAtomCommandInterrupted(openResult)) {
-            const error = squashAtomCommandFailure(openResult);
-            toastManager.add({
-              type: "error",
-              title: gt`Could not open terminal`,
-              description:
-                thrownErrorMessage(error, messages) ?? gt`Failed to start the terminal session.`,
-            });
-          }
-        });
+        watchTerminalOpenResult(launched.result);
         return;
       }
     }
@@ -633,7 +663,6 @@ export function useCoordinatorTerminal(
 
   const switchToCoordinatorTerminal = () => {
     if (coordinatorRef === null) return;
-    setPinnedTarget(null);
     const envMeta = ownEnvironmentsById.get(coordinatorRef.environmentId);
     const shell = findShellForRef(coordinatorRef);
     const project = findProjectForShell(coordinatorRef, shell);
@@ -650,6 +679,7 @@ export function useCoordinatorTerminal(
       reportDrawerBlocked(coordCapability.drawerStatus, envMeta?.label ?? null);
       return;
     }
+    setPinnedTarget(null);
     openOrReuseTerminalFor(coordinatorRef);
   };
   const switchToCoordinatorTerminalStable = useStableCallback(switchToCoordinatorTerminal);
@@ -669,7 +699,15 @@ export function useCoordinatorTerminal(
   const addTerminalContextStable = useStableCallback(addTerminalContext);
 
   const splitActiveTerminal = (direction: "horizontal" | "vertical") => {
-    if (activeTerminalRef === null || !canOperateActiveTerminal) return false;
+    if (activeTerminalRef === null) return false;
+    if (!capability.canRunCommand) {
+      reportRunBlocked(
+        capability.runStatus,
+        activeTerminalEnvMeta?.label ?? null,
+        canReadActiveTerminal,
+      );
+      return false;
+    }
     const store = useTerminalUiStateStore.getState();
     const uiState = selectThreadTerminalUiState(
       store.terminalUiStateByThreadKey,
@@ -682,7 +720,6 @@ export function useCoordinatorTerminal(
       ) ??
       null;
     if ((activeGroup?.terminalIds.length ?? 0) >= MAX_TERMINALS_PER_GROUP) return false;
-    if (!uiState.terminalOpen) store.setTerminalOpen(activeTerminalRef, true);
     const launched = launchTerminalFor(activeTerminalRef, {
       place: (terminalId) =>
         direction === "vertical"
@@ -691,24 +728,27 @@ export function useCoordinatorTerminal(
     });
     if (!launched) return false;
     focusTerminal(activeTerminalRef, launched.terminalId);
-    void launched.result;
+    watchTerminalOpenResult(launched.result);
     return true;
   };
 
   const createNewActiveTerminal = () => {
-    if (activeTerminalRef === null || !canOperateActiveTerminal) return false;
+    if (activeTerminalRef === null) return false;
+    if (!capability.canRunCommand) {
+      reportRunBlocked(
+        capability.runStatus,
+        activeTerminalEnvMeta?.label ?? null,
+        canReadActiveTerminal,
+      );
+      return false;
+    }
     const store = useTerminalUiStateStore.getState();
-    const uiState = selectThreadTerminalUiState(
-      store.terminalUiStateByThreadKey,
-      activeTerminalRef,
-    );
-    if (!uiState.terminalOpen) store.setTerminalOpen(activeTerminalRef, true);
     const launched = launchTerminalFor(activeTerminalRef, {
       place: (terminalId) => store.newTerminal(activeTerminalRef, terminalId),
     });
     if (!launched) return false;
     focusTerminal(activeTerminalRef, launched.terminalId);
-    void launched.result;
+    watchTerminalOpenResult(launched.result);
     return true;
   };
 

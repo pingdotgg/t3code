@@ -17,6 +17,7 @@ import {
   type TerminalWriteInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,7 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  overrideFakeEnvironmentScopes,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -1408,14 +1410,96 @@ it("routes worktree worker shell code blocks to the worker terminal and switches
   await expect.element(contextBar.getByText("Fix terminal drawer")).toBeVisible();
   await expect.element(contextBar.getByText("fix-17")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Coordinator terminal" }));
-  await expect.element(contextBar).not.toBeInTheDocument();
   const coordKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, coordinator.id));
+  const workerKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, worker.id));
+
+  // P1-1 regression: closing the worker terminal on the worker pane and returning to Desks
+  // must release the stale worker pin so toggling opens Coordinator's terminal instead.
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+    ).toBe(false);
+  });
+  await userEvent.click(page.getByRole("button", { name: "Back to Desks" }));
+  await expect.element(workerPane).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
   await vi.waitFor(() => {
     expect(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
     ).toBe(true);
   });
+  expect(
+    useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+  ).toBe(false);
+  await expect.element(contextBar).not.toBeInTheDocument();
+
+  // Close Coordinator terminal, re-open worker terminal, then verify switching back to Coordinator
+  // works when available and preserves the worker pin when Coordinator terminal is unavailable (P2-1).
+  await userEvent.click(page.getByRole("button", { name: "Toggle terminal drawer" }));
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+    ).toBe(false);
+  });
+
+  await router.navigate({
+    to: "/coordinator/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+    search: { pane: "thread", workerEnv: ENVIRONMENT_ID, workerId: worker.id },
+  });
+  await expect.element(workerPane).toBeVisible();
+  await userEvent.click(workerPane.getByRole("button", { name: "Run in terminal" }));
+  await expect.element(contextBar).toBeVisible();
+  await vi.waitFor(() => {
+    expect(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+    ).toBe(true);
+  });
+
+  const noTerminalScopes = AuthStandardClientScopes.filter(
+    (scope) => scope !== AuthTerminalReadScope && scope !== AuthTerminalOperateScope,
+  );
+  try {
+    {
+      using _restricted = overrideFakeEnvironmentScopes(noTerminalScopes);
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(false);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await userEvent.click(page.getByRole("button", { name: "Coordinator terminal" }));
+      await expect.element(page.getByText("Terminal access required")).toBeVisible();
+      await expect.element(contextBar).toBeVisible();
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[workerKey]?.terminalOpen,
+      ).toBe(true);
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+      ).toBe(false);
+    }
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await vi.waitFor(() => {
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Coordinator terminal" }));
+    await expect.element(contextBar).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen,
+      ).toBe(true);
+    });
+  } finally {
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await vi.waitFor(() => {
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
+    });
+  }
 });
 
 it("shows explicit permission feedback in Coordinator Hub when terminal scopes are missing", async () => {
@@ -1459,59 +1543,143 @@ it("shows explicit permission feedback in Coordinator Hub when terminal scopes a
   const noTerminalScopes = AuthStandardClientScopes.filter(
     (scope) => scope !== AuthTerminalReadScope && scope !== AuthTerminalOperateScope,
   );
+  const keybindingsWithGlobalTerminalActions = [
+    ...DEFAULT_RESOLVED_KEYBINDINGS,
+    {
+      command: "terminal.new" as const,
+      shortcut: {
+        key: "n",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    },
+    {
+      command: "terminal.split" as const,
+      shortcut: {
+        key: "d",
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        modKey: false,
+      },
+    },
+  ];
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
   const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const coordKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, coordinator.id));
 
-  {
-    using _environment = installFakeEnvironment([coordinator], { scopes: readOnlyScopes });
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+  try {
+    {
+      using _environment = installFakeEnvironment([coordinator], {
+        scopes: readOnlyScopes,
+        keybindings: keybindingsWithGlobalTerminalActions,
+      });
+      const router = getRouter(
+        createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
+      );
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await expect
+        .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+        .toBeEnabled();
+      // P1-2 regression: terminal.new / terminal.split shortcuts must not open the drawer or emit terminal.open when blocked.
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "n",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "d",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await expect
+        .element(page.getByText("Terminal write permission required").first())
+        .toBeVisible();
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen ??
+          false,
+      ).toBe(false);
+      expect(openCalls).toHaveLength(0);
+
+      await userEvent.click(page.getByRole("button", { name: "Run in terminal" }).first());
+      await expect
+        .element(page.getByText("Terminal write permission required").first())
+        .toBeVisible();
+      expect(openCalls).toHaveLength(0);
+      expect(writeCalls).toHaveLength(0);
+    }
+
+    {
+      using _environment = installFakeEnvironment([coordinator], {
+        scopes: noTerminalScopes,
+        keybindings: keybindingsWithGlobalTerminalActions,
+      });
+      const router = getRouter(
+        createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
+      );
+      await router.load();
+      await using _app = await render(<AppRoot router={router} />, { router: false });
+      await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      await vi.waitFor(() => {
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(false);
+        expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      });
+
+      await expect
+        .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
+        .toBeDisabled();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await expect.element(page.getByText("Terminal access required")).toBeVisible();
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "n",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey[coordKey]?.terminalOpen ??
+          false,
+      ).toBe(false);
+      expect(openCalls).toHaveLength(0);
+      expect(writeCalls).toHaveLength(0);
+    }
+  } finally {
+    using _restore = installFakeEnvironment([]);
     appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
     await vi.waitFor(() => {
       expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(true);
-      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(true);
     });
-
-    await expect
-      .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
-      .toBeEnabled();
-    await userEvent.click(page.getByRole("button", { name: "Run in terminal" }).first());
-    await expect.element(page.getByText("Terminal write permission required")).toBeVisible();
-    expect(openCalls).toHaveLength(0);
-    expect(writeCalls).toHaveLength(0);
-  }
-
-  {
-    using _environment = installFakeEnvironment([coordinator], { scopes: noTerminalScopes });
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [`/coordinator/${projectKey}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
-    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
-    await vi.waitFor(() => {
-      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalReadScope)).toBe(false);
-      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthTerminalOperateScope)).toBe(false);
-    });
-
-    await expect
-      .element(page.getByRole("button", { name: "Toggle terminal drawer" }))
-      .toBeDisabled();
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }),
-    );
-    await expect.element(page.getByText("Terminal access required")).toBeVisible();
-    expect(openCalls).toHaveLength(0);
-    expect(writeCalls).toHaveLength(0);
   }
 });
 
