@@ -1,0 +1,254 @@
+{
+  "conversion": {
+    "maxDimension": 1100,
+    "format": "WebP (quality 90, RGBA)",
+    "changes": [
+      "Trimmed exterior transparent padding while preserving hardware buttons and bezel edges.",
+      "Composited AOSP display masks onto their chassis backgrounds into single transparent-cutout overlays.",
+      "Normalized landscape-default bezels to portrait orientation and recorded exact screen cutout ratios."
+    ]
+  },
+  "bezels": [
+    {
+      "id": "iphone-18-pro",
+      "file": "iphone-18-pro.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-18.dmg",
+      "sourceEntry": "PNG/iPhone 18 Pro/iPhone 18 Pro - Black - Portrait.png",
+      "sourceSha256": "b27e827d156c9646048c2462cbba1c55c4267917083d8d43141086ea285d1792"
+    },
+    {
+      "id": "iphone-18-pro-max",
+      "file": "iphone-18-pro-max.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-18.dmg",
+      "sourceEntry": "PNG/iPhone 18 Pro Max/iPhone 18 Pro Max - Black - Portrait.png",
+      "sourceSha256": "b27e827d156c9646048c2462cbba1c55c4267917083d8d43141086ea285d1792"
+    },
+    {
+      "id": "iphone-17-pro",
+      "file": "iphone-17-pro.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-17.dmg",
+      "sourceEntry": "PNG/iPhone 17 Pro/iPhone 17 Pro - Silver - Portrait.png",
+      "sourceSha256": "d82865f755b94576a61ee29e306193de600b6a4aba81315f6651fd4b652ce222"
+    },
+    {
+      "id": "iphone-17-pro-max",
+      "file": "iphone-17-pro-max.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-17.dmg",
+      "sourceEntry": "PNG/iPhone 17 Pro Max/iPhone 17 Pro Max - Silver - Portrait.png",
+      "sourceSha256": "d82865f755b94576a61ee29e306193de600b6a4aba81315f6651fd4b652ce222"
+    },
+    {
+      "id": "iphone-17",
+      "file": "iphone-17.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-17.dmg",
+      "sourceEntry": "PNG/iPhone 17/iPhone 17 - Black - Portrait.png",
+      "sourceSha256": "d82865f755b94576a61ee29e306193de600b6a4aba81315f6651fd4b652ce222"
+    },
+    {
+      "id": "iphone-air",
+      "file": "iphone-air.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-17.dmg",
+      "sourceEntry": "PNG/iPhone Air/iPhone Air - Space Black - Portrait.png",
+      "sourceSha256": "d82865f755b94576a61ee29e306193de600b6a4aba81315f6651fd4b652ce222"
+    },
+    {
+      "id": "iphone-16-pro",
+      "file": "iphone-16-pro.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-16.dmg",
+      "sourceEntry": "PNG/iPhone 16 Pro/iPhone 16 Pro - Natural Titanium - Portrait.png",
+      "sourceSha256": "215af02c6cb651f3f5dc57bcd01537b07356917d6caf2edfd418dbeb4a675512"
+    },
+    {
+      "id": "iphone-16-pro-max",
+      "file": "iphone-16-pro-max.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-16.dmg",
+      "sourceEntry": "PNG/iPhone 16 Pro Max/iPhone 16 Pro Max - Natural Titanium - Portrait.png",
+      "sourceSha256": "215af02c6cb651f3f5dc57bcd01537b07356917d6caf2edfd418dbeb4a675512"
+    },
+    {
+      "id": "iphone-16",
+      "file": "iphone-16.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-16.dmg",
+      "sourceEntry": "PNG/iPhone 16/iPhone 16 - Black - Portrait.png",
+      "sourceSha256": "215af02c6cb651f3f5dc57bcd01537b07356917d6caf2edfd418dbeb4a675512"
+    },
+    {
+      "id": "iphone-16-plus",
+      "file": "iphone-16-plus.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-16.dmg",
+      "sourceEntry": "PNG/iPhone 16 Plus/iPhone 16 Plus - Black - Portrait.png",
+      "sourceSha256": "215af02c6cb651f3f5dc57bcd01537b07356917d6caf2edfd418dbeb4a675512"
+    },
+    {
+      "id": "iphone-duo",
+      "file": "iphone-duo.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-Duo.dmg",
+      "sourceEntry": "PNG/iPhone Duo - Star White - Inner Open Portrait.png",
+      "sourceSha256": "6d623163830ea86c9298f37f1f32d4fe29810be05c9155b7dcd3ca3805d76cc2"
+    },
+    {
+      "id": "ipad-pro-13",
+      "file": "ipad-pro-13.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Pro-(M5).dmg",
+      "sourceEntry": "PNG/iPad Pro (M5) 13\" - Space Black - Portrait.png",
+      "sourceSha256": "ebde5f7249d416ad83d2d14881c31a0ae3ed8343643d26a0fbf61195aeb06f0f"
+    },
+    {
+      "id": "ipad-pro-11",
+      "file": "ipad-pro-11.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Pro-(M5).dmg",
+      "sourceEntry": "PNG/iPad Pro (M5) 11\" - Space Black - Portrait.png",
+      "sourceSha256": "ebde5f7249d416ad83d2d14881c31a0ae3ed8343643d26a0fbf61195aeb06f0f"
+    },
+    {
+      "id": "ipad-air-13",
+      "file": "ipad-air-13.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Air-(M4).dmg",
+      "sourceEntry": "PNG/iPad Air 13\" (M4) - Space Gray - Portrait.png",
+      "sourceSha256": "3dd91fa89ee07cd5d6c1e5348875b41dec2ba9e86f5910d5e5c1c130100ac8dc"
+    },
+    {
+      "id": "ipad-air-11",
+      "file": "ipad-air-11.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Air-(M4).dmg",
+      "sourceEntry": "PNG/iPad Air 11\" (M4) - Space Gray - Portrait.png",
+      "sourceSha256": "3dd91fa89ee07cd5d6c1e5348875b41dec2ba9e86f5910d5e5c1c130100ac8dc"
+    },
+    {
+      "id": "ipad-mini",
+      "file": "ipad-mini.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-mini-(A20-Pro).dmg",
+      "sourceEntry": "PNG/iPad mini (A20 Pro) - Midnight - Portrait.png",
+      "sourceSha256": "9451133456a376534c238201b0d0b06851b39100d8d8b9c286537aa7e2cf2bdd"
+    },
+    {
+      "id": "ipad-a16",
+      "file": "ipad-a16.webp",
+      "author": "Apple Inc.",
+      "sourceUrl": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-(A16).dmg",
+      "sourceEntry": "PNG/iPad (A16) - Silver - Portrait.png",
+      "sourceSha256": "4b825fb7ea1133ea7296949418a1760807ad46bd0e0565b55da8c3fdfae5c131"
+    },
+    {
+      "id": "iphone-14-pro",
+      "file": "iphone-14-pro.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPhone%2014%20Pro%20Black.png",
+      "sourceSha256": "db732322293499099c931bef9a328f1623f6930526a26408be8a6ff4945b1060"
+    },
+    {
+      "id": "iphone-14",
+      "file": "iphone-14.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPhone%2014%20Midnight.png",
+      "sourceSha256": "512f0b6fb8e0afb1f6f58e779be495ed3d4e3fa924d17c06f282c3bdcde0bb31"
+    },
+    {
+      "id": "iphone-13",
+      "file": "iphone-13.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPhone%2013%20Midnight.png",
+      "sourceSha256": "fa43323e4d1f50346a9c4517d82e73fdc516fcdbd6520edc30f0e79df902b737"
+    },
+    {
+      "id": "iphone-12-pro",
+      "file": "iphone-12-pro.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPhone%2012%20Pro%20Graphite.png",
+      "sourceSha256": "7d64305f898a91381053e77400b83a4959afd6f674bb9246158fa54b2699485b"
+    },
+    {
+      "id": "iphone-se",
+      "file": "iphone-se.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPhone%20SE%20(2nd%20generation)%20Black.png",
+      "sourceSha256": "76945937061ab0b58d674f117e8386bbea7b8c7bb4f4ce0e113e8c03332fc741"
+    },
+    {
+      "id": "ipad-classic",
+      "file": "ipad-classic.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Apple%20iPad%2010.2%20Space%20Gray.png",
+      "sourceSha256": "7c6f9282e5635c2d20afa8fe3d87d9ccec40291f3437916eaef5d26d36e406a9"
+    },
+    {
+      "id": "galaxy-ultra",
+      "file": "galaxy-ultra.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Samsung%20Galaxy%20S21%20Ultra%205G%20Black.png",
+      "sourceSha256": "3ed51e32bca35f82694ed33e0fd72bdd352e555f6ce3b172356cd23902036048"
+    },
+    {
+      "id": "galaxy",
+      "file": "galaxy.webp",
+      "author": "fastlane/frameit-frames",
+      "sourceUrl": "https://raw.githubusercontent.com/fastlane/frameit-frames/gh-pages/latest/Samsung%20Galaxy%20S21%205G%20Black.png",
+      "sourceSha256": "4536e48488b522384403a05ddfce3225288453a4ac6a7e2ec90e42fde4477d10"
+    },
+    {
+      "id": "pixel-10-pro",
+      "file": "pixel-10-pro.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_10_pro/",
+      "sourceSha256": "e21487b8a953f84c685478f609747bb8c3c51350451d1152594746fe41aa7903"
+    },
+    {
+      "id": "pixel-10-pro-xl",
+      "file": "pixel-10-pro-xl.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_10_pro_xl/",
+      "sourceSha256": "fc48dbc8140a5fff31bd5b0106858286d239a9d7e0f429b316678e733a7d224c"
+    },
+    {
+      "id": "pixel-9-pro",
+      "file": "pixel-9-pro.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_9_pro/",
+      "sourceSha256": "f4f11252c4b97eadcfc82178fd56f8f73aa088036055ed040879a30e8854b715"
+    },
+    {
+      "id": "pixel-9-pro-xl",
+      "file": "pixel-9-pro-xl.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_9_pro_xl/",
+      "sourceSha256": "c8b43443d7e4512937feb0d613bcdf8b4f35f828f1c88c08c1e762bf2674cf7c"
+    },
+    {
+      "id": "pixel-9-pro-fold",
+      "file": "pixel-9-pro-fold.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_9_pro_fold/default/",
+      "sourceSha256": "3732758960b0beca3ef4a5a7f865f3e10505b6735291ca6fb72130986fe1f02f"
+    },
+    {
+      "id": "pixel-8-pro",
+      "file": "pixel-8-pro.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_8_pro/",
+      "sourceSha256": "dcd52899d29f057f6c28333f4afa3e47be38e08eb328a00fd8291009b49771db"
+    },
+    {
+      "id": "pixel-tablet",
+      "file": "pixel-tablet.webp",
+      "author": "Google LLC (Android Open Source Project, Apache-2.0)",
+      "sourceUrl": "https://android.googlesource.com/platform/tools/adt/idea/+/refs/heads/mirror-goog-studio-main/artwork/resources/device-art-resources/pixel_tablet/",
+      "sourceSha256": "d692ee75a15ce7222738f4ce0729f5d4035a167ba574fac3c618e40981f6e057"
+    }
+  ]
+}

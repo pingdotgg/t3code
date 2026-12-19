@@ -199,7 +199,7 @@ it("renders the 2D device frame by default when allowPhoneView is enabled and le
   );
   await act(async () => input.configure());
   await expect.element(screen.getByRole("button", { name: "Hide frame" })).toBeVisible();
-  expect(screen.container.querySelector('[data-device-bezel="iphone-pro"]')).not.toBeNull();
+  expect(screen.container.querySelector('[data-device-bezel="iphone-17-pro"]')).not.toBeNull();
 
   await userEvent.click(screen.getByRole("button", { name: "Hide frame" }));
   await expect.element(screen.getByRole("button", { name: "Show frame" })).toBeVisible();
@@ -215,6 +215,6 @@ it("renders the 2D device frame by default when allowPhoneView is enabled and le
 
   await userEvent.click(screen.getByRole("button", { name: "Show frame" }));
   await expect.element(screen.getByRole("button", { name: "Hide frame" })).toBeVisible();
-  expect(screen.container.querySelector('[data-device-bezel="iphone-pro"]')).not.toBeNull();
+  expect(screen.container.querySelector('[data-device-bezel="iphone-17-pro"]')).not.toBeNull();
   localStorage.removeItem("t3code:device-flat-frame:v1");
 });

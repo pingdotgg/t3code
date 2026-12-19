@@ -1,353 +1,377 @@
 import type { DevicePlatform } from "@t3tools/contracts";
 
+import galaxyUltraUrl from "./bezels/galaxy-ultra.webp?url";
+import galaxyUrl from "./bezels/galaxy.webp?url";
+import ipadA16Url from "./bezels/ipad-a16.webp?url";
+import ipadAir11Url from "./bezels/ipad-air-11.webp?url";
+import ipadAir13Url from "./bezels/ipad-air-13.webp?url";
+import ipadClassicUrl from "./bezels/ipad-classic.webp?url";
+import ipadMiniUrl from "./bezels/ipad-mini.webp?url";
+import ipadPro11Url from "./bezels/ipad-pro-11.webp?url";
+import ipadPro13Url from "./bezels/ipad-pro-13.webp?url";
+import iphone12ProUrl from "./bezels/iphone-12-pro.webp?url";
+import iphone13Url from "./bezels/iphone-13.webp?url";
+import iphone14ProUrl from "./bezels/iphone-14-pro.webp?url";
+import iphone14Url from "./bezels/iphone-14.webp?url";
+import iphone16PlusUrl from "./bezels/iphone-16-plus.webp?url";
+import iphone16ProMaxUrl from "./bezels/iphone-16-pro-max.webp?url";
+import iphone16ProUrl from "./bezels/iphone-16-pro.webp?url";
+import iphone16Url from "./bezels/iphone-16.webp?url";
+import iphone17ProMaxUrl from "./bezels/iphone-17-pro-max.webp?url";
+import iphone17ProUrl from "./bezels/iphone-17-pro.webp?url";
+import iphone17Url from "./bezels/iphone-17.webp?url";
+import iphone18ProMaxUrl from "./bezels/iphone-18-pro-max.webp?url";
+import iphone18ProUrl from "./bezels/iphone-18-pro.webp?url";
+import iphoneAirUrl from "./bezels/iphone-air.webp?url";
+import iphoneDuoUrl from "./bezels/iphone-duo.webp?url";
+import iphoneSeUrl from "./bezels/iphone-se.webp?url";
+import pixel10ProUrl from "./bezels/pixel-10-pro.webp?url";
+import pixel10ProXlUrl from "./bezels/pixel-10-pro-xl.webp?url";
+import pixel8ProUrl from "./bezels/pixel-8-pro.webp?url";
+import pixel9ProFoldUrl from "./bezels/pixel-9-pro-fold.webp?url";
+import pixel9ProUrl from "./bezels/pixel-9-pro.webp?url";
+import pixel9ProXlUrl from "./bezels/pixel-9-pro-xl.webp?url";
+import pixelTabletUrl from "./bezels/pixel-tablet.webp?url";
+
 type DeviceBezelId =
-  | "iphone-pro"
-  | "iphone-pro-max"
+  | "iphone-18-pro"
+  | "iphone-18-pro-max"
+  | "iphone-17-pro"
+  | "iphone-17-pro-max"
+  | "iphone-17"
   | "iphone-air"
-  | "iphone-island"
-  | "iphone-14-pro"
-  | "iphone-notch-narrow"
-  | "iphone-notch-wide"
-  | "iphone-se"
+  | "iphone-16-pro"
+  | "iphone-16-pro-max"
+  | "iphone-16"
+  | "iphone-16-plus"
   | "iphone-duo"
-  | "ipad-pro"
+  | "iphone-14-pro"
+  | "iphone-14"
+  | "iphone-13"
+  | "iphone-12-pro"
+  | "iphone-se"
+  | "ipad-pro-13"
+  | "ipad-pro-11"
+  | "ipad-air-13"
+  | "ipad-air-11"
   | "ipad-mini"
+  | "ipad-a16"
   | "ipad-classic"
-  | "pixel"
-  | "pixel-fold"
+  | "pixel-10-pro"
+  | "pixel-10-pro-xl"
+  | "pixel-9-pro"
+  | "pixel-9-pro-xl"
+  | "pixel-9-pro-fold"
+  | "pixel-8-pro"
+  | "pixel-tablet"
   | "galaxy-ultra"
-  | "galaxy"
-  | "android-fold"
-  | "android-phone"
-  | "android-tablet";
-
-type DeviceBezelCutout =
-  | "dynamic-island"
-  | "notch-narrow"
-  | "notch-wide"
-  | "classic-home"
-  | "punch-hole"
-  | "bezel-camera-top"
-  | "bezel-camera-landscape"
-  | "none";
-
-export type DeviceBezelFinish =
-  | "natural-titanium"
-  | "dark-titanium"
-  | "polished-titanium"
-  | "silver-aluminum"
-  | "midnight-aluminum"
-  | "stainless-dark"
-  | "graphite-aluminum";
-
-export interface DeviceBezelButton {
-  readonly edge: "left" | "right" | "top";
-  /** Fractional position along the edge from top (or left for top edge), 0..1. */
-  readonly start: number;
-  /** Fractional length relative to the edge length. */
-  readonly length: number;
-  /** Optional recessed style (e.g. iPhone Camera Control). */
-  readonly recessed?: boolean;
-}
+  | "galaxy";
 
 /**
- * All geometric dimensions are expressed as ratios of the device's physical
- * portrait screen width (short edge S), so bezels stay physically consistent
- * across panel sizes and portrait/landscape rotations.
+ * Bezel padding ratios measured directly from each portrait bezel asset's transparent
+ * screen opening: `left`/`right` relative to portrait screen width, `top`/`bottom`
+ * relative to portrait screen height, and `screenRadius` relative to the short edge.
  */
 export interface DeviceBezelSpec {
   readonly id: DeviceBezelId;
-  readonly finish: DeviceBezelFinish;
-  readonly bezelTop: number;
-  readonly bezelBottom: number;
-  readonly bezelSide: number;
-  readonly frameWidth: number;
+  readonly imageUrl: string;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
   readonly screenRadius: number;
-  readonly cutout: DeviceBezelCutout;
-  readonly antennaBands: boolean;
-  readonly buttons: ReadonlyArray<DeviceBezelButton>;
 }
 
-const IPHONE_16_PLUS_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "left", start: 0.165, length: 0.042 },
-  { edge: "left", start: 0.24, length: 0.072 },
-  { edge: "left", start: 0.33, length: 0.072 },
-  { edge: "right", start: 0.265, length: 0.105 },
-  { edge: "right", start: 0.625, length: 0.068, recessed: true },
-];
-
-const IPHONE_ACTION_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "left", start: 0.165, length: 0.042 },
-  { edge: "left", start: 0.24, length: 0.072 },
-  { edge: "left", start: 0.33, length: 0.072 },
-  { edge: "right", start: 0.265, length: 0.105 },
-];
-
-const IPHONE_MUTE_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "left", start: 0.155, length: 0.032 },
-  { edge: "left", start: 0.23, length: 0.072 },
-  { edge: "left", start: 0.32, length: 0.072 },
-  { edge: "right", start: 0.255, length: 0.105 },
-];
-
-const IPAD_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "top", start: 0.84, length: 0.085 },
-  { edge: "right", start: 0.06, length: 0.05 },
-  { edge: "right", start: 0.125, length: 0.05 },
-];
-
-const PIXEL_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "right", start: 0.245, length: 0.062 },
-  { edge: "right", start: 0.34, length: 0.125 },
-];
-
-const GALAXY_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "right", start: 0.22, length: 0.125 },
-  { edge: "right", start: 0.375, length: 0.065 },
-];
-
-const ANDROID_TABLET_BUTTONS: ReadonlyArray<DeviceBezelButton> = [
-  { edge: "top", start: 0.8, length: 0.065 },
-  { edge: "right", start: 0.08, length: 0.1 },
-];
-
 const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
-  "iphone-pro": {
-    id: "iphone-pro",
-    finish: "natural-titanium",
-    bezelTop: 0.036,
-    bezelBottom: 0.036,
-    bezelSide: 0.034,
-    frameWidth: 0.015,
-    screenRadius: 0.138,
-    cutout: "dynamic-island",
-    antennaBands: true,
-    buttons: IPHONE_16_PLUS_BUTTONS,
+  "iphone-18-pro": {
+    id: "iphone-18-pro",
+    imageUrl: iphone18ProUrl,
+    left: 0.0464,
+    right: 0.0464,
+    top: 0.0183,
+    bottom: 0.0179,
+    screenRadius: 0.1283,
   },
-  "iphone-pro-max": {
-    id: "iphone-pro-max",
-    finish: "natural-titanium",
-    bezelTop: 0.032,
-    bezelBottom: 0.032,
-    bezelSide: 0.03,
-    frameWidth: 0.014,
-    screenRadius: 0.132,
-    cutout: "dynamic-island",
-    antennaBands: true,
-    buttons: IPHONE_16_PLUS_BUTTONS,
+  "iphone-18-pro-max": {
+    id: "iphone-18-pro-max",
+    imageUrl: iphone18ProMaxUrl,
+    left: 0.0409,
+    right: 0.0409,
+    top: 0.016,
+    bottom: 0.0157,
+    screenRadius: 0.1204,
+  },
+  "iphone-17-pro": {
+    id: "iphone-17-pro",
+    imageUrl: iphone17ProUrl,
+    left: 0.0464,
+    right: 0.0464,
+    top: 0.0183,
+    bottom: 0.0179,
+    screenRadius: 0.1297,
+  },
+  "iphone-17-pro-max": {
+    id: "iphone-17-pro-max",
+    imageUrl: iphone17ProMaxUrl,
+    left: 0.0409,
+    right: 0.0409,
+    top: 0.016,
+    bottom: 0.0157,
+    screenRadius: 0.1211,
+  },
+  "iphone-17": {
+    id: "iphone-17",
+    imageUrl: iphone17Url,
+    left: 0.044,
+    right: 0.0431,
+    top: 0.0164,
+    bottom: 0.0164,
+    screenRadius: 0.1311,
   },
   "iphone-air": {
     id: "iphone-air",
-    finish: "polished-titanium",
-    bezelTop: 0.034,
-    bezelBottom: 0.034,
-    bezelSide: 0.032,
-    frameWidth: 0.013,
-    screenRadius: 0.136,
-    cutout: "dynamic-island",
-    antennaBands: true,
-    buttons: IPHONE_16_PLUS_BUTTONS,
+    imageUrl: iphoneAirUrl,
+    left: 0.0437,
+    right: 0.0437,
+    top: 0.0172,
+    bottom: 0.0168,
+    screenRadius: 0.1248,
   },
-  "iphone-island": {
-    id: "iphone-island",
-    finish: "midnight-aluminum",
-    bezelTop: 0.042,
-    bezelBottom: 0.042,
-    bezelSide: 0.04,
-    frameWidth: 0.015,
-    screenRadius: 0.132,
-    cutout: "dynamic-island",
-    antennaBands: true,
-    buttons: IPHONE_16_PLUS_BUTTONS,
+  "iphone-16-pro": {
+    id: "iphone-16-pro",
+    imageUrl: iphone16ProUrl,
+    left: 0.0423,
+    right: 0.0423,
+    top: 0.0168,
+    bottom: 0.0168,
+    screenRadius: 0.129,
   },
-  "iphone-14-pro": {
-    id: "iphone-14-pro",
-    finish: "stainless-dark",
-    bezelTop: 0.042,
-    bezelBottom: 0.042,
-    bezelSide: 0.04,
-    frameWidth: 0.016,
-    screenRadius: 0.134,
-    cutout: "dynamic-island",
-    antennaBands: true,
-    buttons: IPHONE_MUTE_BUTTONS,
+  "iphone-16-pro-max": {
+    id: "iphone-16-pro-max",
+    imageUrl: iphone16ProMaxUrl,
+    left: 0.0394,
+    right: 0.0394,
+    top: 0.0153,
+    bottom: 0.0153,
+    screenRadius: 0.1178,
   },
-  "iphone-notch-narrow": {
-    id: "iphone-notch-narrow",
-    finish: "midnight-aluminum",
-    bezelTop: 0.046,
-    bezelBottom: 0.046,
-    bezelSide: 0.044,
-    frameWidth: 0.016,
-    screenRadius: 0.122,
-    cutout: "notch-narrow",
-    antennaBands: true,
-    buttons: IPHONE_MUTE_BUTTONS,
+  "iphone-16": {
+    id: "iphone-16",
+    imageUrl: iphone16Url,
+    left: 0.0568,
+    right: 0.0568,
+    top: 0.0231,
+    bottom: 0.0231,
+    screenRadius: 0.1175,
   },
-  "iphone-notch-wide": {
-    id: "iphone-notch-wide",
-    finish: "stainless-dark",
-    bezelTop: 0.05,
-    bezelBottom: 0.05,
-    bezelSide: 0.048,
-    frameWidth: 0.017,
-    screenRadius: 0.116,
-    cutout: "notch-wide",
-    antennaBands: true,
-    buttons: IPHONE_MUTE_BUTTONS,
-  },
-  "iphone-se": {
-    id: "iphone-se",
-    finish: "midnight-aluminum",
-    bezelTop: 0.195,
-    bezelBottom: 0.195,
-    bezelSide: 0.055,
-    frameWidth: 0.018,
-    screenRadius: 0,
-    cutout: "classic-home",
-    antennaBands: false,
-    buttons: IPHONE_MUTE_BUTTONS,
+  "iphone-16-plus": {
+    id: "iphone-16-plus",
+    imageUrl: iphone16PlusUrl,
+    left: 0.0519,
+    right: 0.0519,
+    top: 0.0211,
+    bottom: 0.0211,
+    screenRadius: 0.1081,
   },
   "iphone-duo": {
     id: "iphone-duo",
-    finish: "polished-titanium",
-    bezelTop: 0.032,
-    bezelBottom: 0.032,
-    bezelSide: 0.03,
-    frameWidth: 0.014,
-    screenRadius: 0.09,
-    cutout: "none",
-    antennaBands: true,
-    buttons: IPHONE_ACTION_BUTTONS,
+    imageUrl: iphoneDuoUrl,
+    left: 0.0349,
+    right: 0.0309,
+    top: 0.0245,
+    bottom: 0.0217,
+    screenRadius: 0.0673,
   },
-  "ipad-pro": {
-    id: "ipad-pro",
-    finish: "dark-titanium",
-    bezelTop: 0.048,
-    bezelBottom: 0.048,
-    bezelSide: 0.048,
-    frameWidth: 0.012,
-    screenRadius: 0.034,
-    cutout: "bezel-camera-landscape",
-    antennaBands: false,
-    buttons: IPAD_BUTTONS,
+  "iphone-14-pro": {
+    id: "iphone-14-pro",
+    imageUrl: iphone14ProUrl,
+    left: 0.0577,
+    right: 0.0543,
+    top: 0.0227,
+    bottom: 0.0227,
+    screenRadius: 0.119,
+  },
+  "iphone-14": {
+    id: "iphone-14",
+    imageUrl: iphone14Url,
+    left: 0.0633,
+    right: 0.0556,
+    top: 0.0241,
+    bottom: 0.0245,
+    screenRadius: 0.0894,
+  },
+  "iphone-13": {
+    id: "iphone-13",
+    imageUrl: iphone13Url,
+    left: 0.0615,
+    right: 0.0607,
+    top: 0.0253,
+    bottom: 0.0257,
+    screenRadius: 0.0937,
+  },
+  "iphone-12-pro": {
+    id: "iphone-12-pro",
+    imageUrl: iphone12ProUrl,
+    left: 0.0615,
+    right: 0.0615,
+    top: 0.0249,
+    bottom: 0.0249,
+    screenRadius: 0.0995,
+  },
+  "iphone-se": {
+    id: "iphone-se",
+    imageUrl: iphoneSeUrl,
+    left: 0.0813,
+    right: 0.08,
+    top: 0.1642,
+    bottom: 0.1672,
+    screenRadius: 0,
+  },
+  "ipad-pro-13": {
+    id: "ipad-pro-13",
+    imageUrl: ipadPro13Url,
+    left: 0.0436,
+    right: 0.046,
+    top: 0.0342,
+    bottom: 0.0327,
+    screenRadius: 0.0194,
+  },
+  "ipad-pro-11": {
+    id: "ipad-pro-11",
+    imageUrl: ipadPro11Url,
+    left: 0.0546,
+    right: 0.057,
+    top: 0.0393,
+    bottom: 0.0376,
+    screenRadius: 0.0245,
+  },
+  "ipad-air-13": {
+    id: "ipad-air-13",
+    imageUrl: ipadAir13Url,
+    left: 0.0469,
+    right: 0.0488,
+    top: 0.0366,
+    bottom: 0.0351,
+    screenRadius: 0.0108,
+  },
+  "ipad-air-11": {
+    id: "ipad-air-11",
+    imageUrl: ipadAir11Url,
+    left: 0.0671,
+    right: 0.0695,
+    top: 0.0483,
+    bottom: 0.0466,
+    screenRadius: 0.014,
   },
   "ipad-mini": {
     id: "ipad-mini",
-    finish: "silver-aluminum",
-    bezelTop: 0.056,
-    bezelBottom: 0.056,
-    bezelSide: 0.054,
-    frameWidth: 0.013,
-    screenRadius: 0.042,
-    cutout: "bezel-camera-top",
-    antennaBands: false,
-    buttons: IPAD_BUTTONS,
+    imageUrl: ipadMiniUrl,
+    left: 0.0615,
+    right: 0.0615,
+    top: 0.0428,
+    bottom: 0.0406,
+    screenRadius: 0.045,
+  },
+  "ipad-a16": {
+    id: "ipad-a16",
+    imageUrl: ipadA16Url,
+    left: 0.0701,
+    right: 0.0726,
+    top: 0.0504,
+    bottom: 0.0483,
+    screenRadius: 0.0197,
   },
   "ipad-classic": {
     id: "ipad-classic",
-    finish: "silver-aluminum",
-    bezelTop: 0.115,
-    bezelBottom: 0.115,
-    bezelSide: 0.052,
-    frameWidth: 0.013,
+    imageUrl: ipadClassicUrl,
+    left: 0.0593,
+    right: 0.0593,
+    top: 0.1042,
+    bottom: 0.1023,
     screenRadius: 0,
-    cutout: "classic-home",
-    antennaBands: false,
-    buttons: IPAD_BUTTONS,
   },
-  pixel: {
-    id: "pixel",
-    finish: "graphite-aluminum",
-    bezelTop: 0.04,
-    bezelBottom: 0.044,
-    bezelSide: 0.038,
-    frameWidth: 0.015,
-    screenRadius: 0.105,
-    cutout: "punch-hole",
-    antennaBands: true,
-    buttons: PIXEL_BUTTONS,
+  "pixel-10-pro": {
+    id: "pixel-10-pro",
+    imageUrl: pixel10ProUrl,
+    left: 0.0461,
+    right: 0.0555,
+    top: 0.021,
+    bottom: 0.0182,
+    screenRadius: 0.0657,
   },
-  "pixel-fold": {
-    id: "pixel-fold",
-    finish: "graphite-aluminum",
-    bezelTop: 0.036,
-    bezelBottom: 0.036,
-    bezelSide: 0.036,
-    frameWidth: 0.013,
-    screenRadius: 0.055,
-    cutout: "punch-hole",
-    antennaBands: true,
-    buttons: PIXEL_BUTTONS,
+  "pixel-10-pro-xl": {
+    id: "pixel-10-pro-xl",
+    imageUrl: pixel10ProXlUrl,
+    left: 0.0446,
+    right: 0.0506,
+    top: 0.0184,
+    bottom: 0.0214,
+    screenRadius: 0.0683,
+  },
+  "pixel-9-pro": {
+    id: "pixel-9-pro",
+    imageUrl: pixel9ProUrl,
+    left: 0.0469,
+    right: 0.0531,
+    top: 0.0214,
+    bottom: 0.02,
+    screenRadius: 0.0724,
+  },
+  "pixel-9-pro-xl": {
+    id: "pixel-9-pro-xl",
+    imageUrl: pixel9ProXlUrl,
+    left: 0.0424,
+    right: 0.0484,
+    top: 0.0187,
+    bottom: 0.0177,
+    screenRadius: 0.0683,
+  },
+  "pixel-9-pro-fold": {
+    id: "pixel-9-pro-fold",
+    imageUrl: pixel9ProFoldUrl,
+    left: 0.0299,
+    right: 0.0318,
+    top: 0.0288,
+    bottom: 0.0279,
+    screenRadius: 0.035,
+  },
+  "pixel-8-pro": {
+    id: "pixel-8-pro",
+    imageUrl: pixel8ProUrl,
+    left: 0.0432,
+    right: 0.0498,
+    top: 0.0194,
+    bottom: 0.0181,
+    screenRadius: 0.06,
+  },
+  "pixel-tablet": {
+    id: "pixel-tablet",
+    imageUrl: pixelTabletUrl,
+    left: 0.0731,
+    right: 0.075,
+    top: 0.0465,
+    bottom: 0.0465,
+    screenRadius: 0.025,
   },
   "galaxy-ultra": {
     id: "galaxy-ultra",
-    finish: "natural-titanium",
-    bezelTop: 0.03,
-    bezelBottom: 0.034,
-    bezelSide: 0.028,
-    frameWidth: 0.014,
-    screenRadius: 0.032,
-    cutout: "punch-hole",
-    antennaBands: true,
-    buttons: GALAXY_BUTTONS,
+    imageUrl: galaxyUltraUrl,
+    left: 0.0306,
+    right: 0.0389,
+    top: 0.0169,
+    bottom: 0.0219,
+    screenRadius: 0.0643,
   },
   galaxy: {
     id: "galaxy",
-    finish: "silver-aluminum",
-    bezelTop: 0.036,
-    bezelBottom: 0.04,
-    bezelSide: 0.034,
-    frameWidth: 0.014,
-    screenRadius: 0.095,
-    cutout: "punch-hole",
-    antennaBands: true,
-    buttons: GALAXY_BUTTONS,
-  },
-  "android-fold": {
-    id: "android-fold",
-    finish: "dark-titanium",
-    bezelTop: 0.034,
-    bezelBottom: 0.034,
-    bezelSide: 0.034,
-    frameWidth: 0.013,
-    screenRadius: 0.05,
-    cutout: "punch-hole",
-    antennaBands: true,
-    buttons: GALAXY_BUTTONS,
-  },
-  "android-phone": {
-    id: "android-phone",
-    finish: "graphite-aluminum",
-    bezelTop: 0.04,
-    bezelBottom: 0.044,
-    bezelSide: 0.038,
-    frameWidth: 0.015,
-    screenRadius: 0.092,
-    cutout: "punch-hole",
-    antennaBands: false,
-    buttons: GALAXY_BUTTONS,
-  },
-  "android-tablet": {
-    id: "android-tablet",
-    finish: "graphite-aluminum",
-    bezelTop: 0.052,
-    bezelBottom: 0.052,
-    bezelSide: 0.052,
-    frameWidth: 0.012,
-    screenRadius: 0.034,
-    cutout: "bezel-camera-landscape",
-    antennaBands: false,
-    buttons: ANDROID_TABLET_BUTTONS,
+    imageUrl: galaxyUrl,
+    left: 0.0407,
+    right: 0.0519,
+    top: 0.0175,
+    bottom: 0.0242,
+    screenRadius: 0.074,
   },
 };
-
-function withButtons(
-  spec: DeviceBezelSpec,
-  buttons: ReadonlyArray<DeviceBezelButton>,
-): DeviceBezelSpec {
-  return spec.buttons === buttons ? spec : { ...spec, buttons };
-}
 
 function resolveIosBezel(name: string, portraitAspect: number): DeviceBezelSpec {
   if (/\bipad\b/i.test(name) || (!/\biphone\b/i.test(name) && portraitAspect >= 0.6)) {
@@ -359,61 +383,59 @@ function resolveIosBezel(name: string, portraitAspect: number): DeviceBezelSpec 
       return SPECS["ipad-classic"];
     }
     if (/\bipad\s+mini\b/i.test(name)) return SPECS["ipad-mini"];
-    if (/\bipad\s+pro\b|\bipad\s+air\b|\bipad\b/i.test(name)) {
-      const legacyPortraitCamera =
-        /\b(3rd|4th|5th)\s+generation\b/i.test(name) &&
-        !/\b(m2|m3|m4|m5|10th|11th|a16)\b/i.test(name);
-      return legacyPortraitCamera
-        ? { ...SPECS["ipad-pro"], cutout: "bezel-camera-top" }
-        : SPECS["ipad-pro"];
+    if (/\bipad\s+air\b/i.test(name)) {
+      return /\b13\b|\b13\s*inch\b/i.test(name) ? SPECS["ipad-air-13"] : SPECS["ipad-air-11"];
     }
-    return SPECS["ipad-pro"];
+    if (/\bipad\s+pro\b/i.test(name)) {
+      return /\b11\b|\b11\s*inch\b/i.test(name) ? SPECS["ipad-pro-11"] : SPECS["ipad-pro-13"];
+    }
+    if (/\bipad\b/i.test(name)) return SPECS["ipad-a16"];
+    return SPECS["ipad-pro-13"];
   }
 
   if (/\biphone\s+duo\b/i.test(name)) return SPECS["iphone-duo"];
   if (/\biphone\s+(?:se|6s?|7|8)\b/i.test(name)) return SPECS["iphone-se"];
-  if (/\biphone\s+(?:1[6-9]|2\d)e\b/i.test(name)) {
-    return withButtons(SPECS["iphone-notch-narrow"], IPHONE_ACTION_BUTTONS);
-  }
-  if (/\biphone\s+(?:1[5-9]|2\d)\s+pro\s+max\b/i.test(name)) {
-    const is15 = /\biphone\s+15\b/i.test(name);
-    return is15
-      ? withButtons(SPECS["iphone-pro-max"], IPHONE_ACTION_BUTTONS)
-      : SPECS["iphone-pro-max"];
-  }
-  if (/\biphone\s+(?:1[5-9]|2\d)\s+pro\b/i.test(name)) {
-    const is15 = /\biphone\s+15\b/i.test(name);
-    return is15 ? withButtons(SPECS["iphone-pro"], IPHONE_ACTION_BUTTONS) : SPECS["iphone-pro"];
-  }
+  if (/\biphone\s+(?:1[89]|2\d)\s+pro\s+max\b/i.test(name)) return SPECS["iphone-18-pro-max"];
+  if (/\biphone\s+(?:1[89]|2\d)\s+pro\b/i.test(name)) return SPECS["iphone-18-pro"];
+  if (/\biphone\s+17\s+pro\s+max\b/i.test(name)) return SPECS["iphone-17-pro-max"];
+  if (/\biphone\s+17\s+pro\b/i.test(name)) return SPECS["iphone-17-pro"];
   if (/\biphone\s+(?:(?:1[7-9]|2\d)\s+)?air\b/i.test(name)) return SPECS["iphone-air"];
-  if (/\biphone\s+14\s+pro(?:\s+max)?\b/i.test(name)) {
-    return /\bmax\b/i.test(name)
-      ? { ...SPECS["iphone-14-pro"], bezelTop: 0.038, bezelBottom: 0.038, bezelSide: 0.036 }
-      : SPECS["iphone-14-pro"];
+  if (/\biphone\s+(?:1[7-9]|2\d)\b/i.test(name) && !/\b(?:1[6-9]|2\d)e\b/i.test(name)) {
+    return SPECS["iphone-17"];
   }
-  if (/\biphone\s+(?:1[5-9]|2\d)\b/i.test(name)) {
-    const is15 = /\biphone\s+15\b/i.test(name);
-    return is15 ? withButtons(SPECS["iphone-island"], IPHONE_MUTE_BUTTONS) : SPECS["iphone-island"];
-  }
-  if (/\biphone\s+(?:13|14)\b/i.test(name)) return SPECS["iphone-notch-narrow"];
-  if (/\biphone\s+(?:x|xs|xr|11|12)\b/i.test(name)) return SPECS["iphone-notch-wide"];
+  if (/\biphone\s+(?:15|16)\s+pro\s+max\b/i.test(name)) return SPECS["iphone-16-pro-max"];
+  if (/\biphone\s+(?:15|16)\s+pro\b/i.test(name)) return SPECS["iphone-16-pro"];
+  if (/\biphone\s+(?:1[6-9]|2\d)e\b/i.test(name)) return SPECS["iphone-14"];
+  if (/\biphone\s+(?:15|16)\s+plus\b/i.test(name)) return SPECS["iphone-16-plus"];
+  if (/\biphone\s+(?:15|16)\b/i.test(name)) return SPECS["iphone-16"];
+  if (/\biphone\s+14\s+pro(?:\s+max)?\b/i.test(name)) return SPECS["iphone-14-pro"];
+  if (/\biphone\s+14\b/i.test(name)) return SPECS["iphone-14"];
+  if (/\biphone\s+13\b/i.test(name)) return SPECS["iphone-13"];
+  if (/\biphone\s+(?:x|xs|xr|11|12)\b/i.test(name)) return SPECS["iphone-12-pro"];
 
-  return SPECS["iphone-pro"];
+  return SPECS["iphone-17-pro"];
 }
 
 function resolveAndroidBezel(name: string, portraitAspect: number): DeviceBezelSpec {
+  const isFold = /\b(fold|foldable|resizable)\b/i.test(name);
+  if (isFold) return SPECS["pixel-9-pro-fold"];
+
   const isTablet =
     /\b(tablet|tab|nexus\s+(?:7|9|10))\b/i.test(name) ||
-    (!/\b(phone|pixel\s+\d|galaxy\s+[sa]|fold|flip)\b/i.test(name) && portraitAspect >= 0.6);
-  if (isTablet && !/\bfold\b/i.test(name)) return SPECS["android-tablet"];
+    (!/\b(phone|pixel\s+\d|galaxy\s+[sa]|flip)\b/i.test(name) && portraitAspect >= 0.6);
+  if (isTablet) return SPECS["pixel-tablet"];
 
-  if (/\bpixel\b.*\bfold\b/i.test(name)) return SPECS["pixel-fold"];
-  if (/\b(fold|foldable|resizable)\b/i.test(name)) return SPECS["android-fold"];
-  if (/\bpixel\b/i.test(name)) return SPECS.pixel;
+  if (/\bpixel\s+1[0-9]\b/i.test(name)) {
+    return /\bxl\b/i.test(name) ? SPECS["pixel-10-pro-xl"] : SPECS["pixel-10-pro"];
+  }
+  if (/\bpixel\s+9\b/i.test(name)) {
+    return /\bxl\b/i.test(name) ? SPECS["pixel-9-pro-xl"] : SPECS["pixel-9-pro"];
+  }
+  if (/\bpixel\b/i.test(name)) return SPECS["pixel-8-pro"];
   if (/\b(galaxy|samsung|sm\s*s\d{3})\b/i.test(name)) {
     return /\bultra\b|\bsm\s*s9[1-5]8\b/i.test(name) ? SPECS["galaxy-ultra"] : SPECS.galaxy;
   }
-  return SPECS["android-phone"];
+  return SPECS["pixel-9-pro"];
 }
 
 export function resolveDeviceBezel(options: {
@@ -427,24 +449,12 @@ export function resolveDeviceBezel(options: {
     : resolveAndroidBezel(normalizedName, options.portraitAspect);
 }
 
-export function bezelButtonProtrusion(spec: DeviceBezelSpec): number {
-  return spec.buttons.length > 0 ? Math.max(0.009, spec.frameWidth * 0.65) : 0;
-}
-
 export function bezelLayoutPadding(spec: DeviceBezelSpec, landscape: boolean) {
-  const buttonPad = bezelButtonProtrusion(spec);
-  const hasTopButton = spec.buttons.some((button) => button.edge === "top");
-  const hasLeftButton = spec.buttons.some((button) => button.edge === "left");
-  const hasRightButton = spec.buttons.some((button) => button.edge === "right");
-  const portraitX =
-    (spec.bezelSide + spec.frameWidth) * 2 +
-    (hasLeftButton ? buttonPad : 0) +
-    (hasRightButton ? buttonPad : 0);
-  const portraitY =
-    spec.bezelTop + spec.bezelBottom + spec.frameWidth * 2 + (hasTopButton ? buttonPad : 0);
+  const scaleX = 1 + spec.left + spec.right;
+  const scaleY = 1 + spec.top + spec.bottom;
   return landscape
-    ? { horizontalRatio: portraitY, verticalRatio: portraitX, margin: 14 }
-    : { horizontalRatio: portraitX, verticalRatio: portraitY, margin: 14 };
+    ? { widthScale: scaleY, heightScale: scaleX, margin: 14 }
+    : { widthScale: scaleX, heightScale: scaleY, margin: 14 };
 }
 
 const STORAGE_KEY = "t3code:device-flat-frame:v1";

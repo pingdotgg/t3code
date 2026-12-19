@@ -1,8 +1,8 @@
 interface DeviceBezelLayoutPadding {
-  /** Total horizontal bezel + button padding as a ratio of the screen's short edge. */
-  readonly horizontalRatio: number;
-  /** Total vertical bezel + button padding as a ratio of the screen's short edge. */
-  readonly verticalRatio: number;
+  /** Ratio of outer bezel width to live screen width in the current orientation. */
+  readonly widthScale: number;
+  /** Ratio of outer bezel height to live screen height in the current orientation. */
+  readonly heightScale: number;
   /** Outer breathing room around the chassis on each side, in CSS pixels. */
   readonly margin: number;
 }
@@ -25,12 +25,10 @@ export function fitDeviceFrame(
   const innerWidth = Math.max(0, availableWidth - bezel.margin * 2);
   const innerHeight = Math.max(0, height - bezel.margin * 2);
   if (innerWidth === 0 || innerHeight === 0) return { width: 0, height: 0 };
-  const landscape = aspect > 1;
-  const widthFactor = landscape ? aspect + bezel.horizontalRatio : 1 + bezel.horizontalRatio;
-  const heightFactor = landscape ? 1 + bezel.verticalRatio : 1 / aspect + bezel.verticalRatio;
-  const shortEdge = Math.min(innerWidth / widthFactor, innerHeight / heightFactor);
-  if (shortEdge <= 0) return { width: 0, height: 0 };
-  return landscape
-    ? { width: shortEdge * aspect, height: shortEdge }
-    : { width: shortEdge, height: shortEdge / aspect };
+  const maxScreenWidth = innerWidth / bezel.widthScale;
+  const maxScreenHeight = innerHeight / bezel.heightScale;
+  const byHeight = { width: maxScreenHeight * aspect, height: maxScreenHeight };
+  return byHeight.width <= maxScreenWidth
+    ? byHeight
+    : { width: maxScreenWidth, height: maxScreenWidth / aspect };
 }
