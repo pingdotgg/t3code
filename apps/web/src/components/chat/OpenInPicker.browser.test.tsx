@@ -38,10 +38,21 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => state.run) as never,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => ({ label: "Test host" })) as never,
-}));
+vi.mock(import("../../connection/catalog"), async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("selected"), { target: { label: "Test host" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -105,7 +116,7 @@ async function setup() {
       const node = (
         <OpenInPicker
           environmentId={selected}
-          keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+          openFavoriteEditorShortcutLabel={null}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
           fileManagerAction={fileManagerAction}
@@ -142,13 +153,13 @@ async function setup() {
     return event;
   }
 
-  function FavoriteEditorFallback() {
+  function FavoriteEditorFallback({ openInCwd = "/work/project" }: { openInCwd?: string }) {
     useOpenFavoriteEditorShortcut({
       enabled: true,
       environmentId: selected,
       keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
       availableEditors: editors,
-      openInCwd: "/work/project",
+      openInCwd,
     });
     return null;
   }
@@ -186,5 +197,47 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+  });
+});
+
+describe("previewed file targets", () => {
+  it("opens a file whose name ends in a number as an exact path", async () => {
+    await using fixture = await setup();
+    const {
+      screen,
+      renderPicker,
+      primaryButton,
+      click,
+      pressOpenFavorite,
+      FavoriteEditorFallback,
+    } = fixture;
+    state.allowed.add(selected);
+    const exact = {
+      environmentId: selected,
+      input: { cwd: "/work/report.txt:12", editor: "vscode", position: {} },
+    };
+
+    await renderPicker(editors, false, { openInCwd: "/work/report.txt:12" });
+    await click(primaryButton());
+    expect(state.run).toHaveBeenLastCalledWith(exact);
+
+    state.run.mockClear();
+    await act(async () =>
+      screen.rerender(<FavoriteEditorFallback openInCwd="/work/report.txt:12" />),
+    );
+    await pressOpenFavorite();
+    expect(state.run).toHaveBeenLastCalledWith(exact);
+  });
+});
+
+describe("no detected editor", () => {
+  it("keeps an icon on the compact open button", async () => {
+    await using fixture = await setup();
+    const { renderPicker, primaryButton } = fixture;
+    state.allowed.add(selected);
+    state.clientEditors = [];
+
+    await renderPicker([]);
+    expect(primaryButton().querySelector("svg")).not.toBeNull();
   });
 });

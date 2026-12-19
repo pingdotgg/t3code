@@ -49,5 +49,19 @@ describe("rendered Markdown find", () => {
     expect(withActiveFindMatch(removed, START, 3, true).active).toEqual({ row: 2, occurrence: 0 });
     const shorter: FindSearch = { ...EMPTY_FIND_SEARCH, indexed: [1], active };
     expect(withActiveFindMatch(shorter, START, 1, true).active).toEqual(START);
+    const pastEnd: FindSearch = { ...shorter, indexed: [1, 1], active: { row: 2, occurrence: 0 } };
+    expect(withActiveFindMatch(pastEnd, START, 2, true).active).toEqual(START);
+    // Row 1 lost its match while rows 2 to 4 are outside the DOM and not counted yet.
+    const recount: FindSearch = {
+      ...EMPTY_FIND_SEARCH,
+      measured: new Map([
+        [0, 1],
+        [1, 0],
+      ]),
+      active,
+    };
+    const measured = withActiveFindMatch(recount, START, 5, false);
+    const counted = { ...measured, indexed: [1, 0, 0, 1, 0] };
+    expect(withActiveFindMatch(counted, START, 5, true).active).toEqual({ row: 3, occurrence: 0 });
   });
 });

@@ -15,7 +15,7 @@ export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH =
-  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits|pulls?)(?:\/|$)|\/?$)/u;
+  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 

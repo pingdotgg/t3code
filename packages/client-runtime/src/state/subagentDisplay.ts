@@ -10,12 +10,12 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const active = members.some(
     ({ status }) => status === "pending" || status === "running" || status === "waiting",
@@ -55,7 +55,7 @@ const SUBAGENT_STATUS_COUNTS = {
 
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
   for (const status of statuses) {
@@ -99,7 +99,7 @@ export function resolveSubagentMetadata(
       | null
       | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
   const slug = input.provider
@@ -193,14 +193,52 @@ export function subagentDetailPreview(input: {
   return characters.join("") || null;
 }
 
-export function subagentCardDetail(detail: string | null | undefined): string | null {
-  if (!detail || /^Child task ended with status\b/i.test(detail)) return null;
+const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
+
+/**
+ * Markdown as the text it stands for, lines kept. Headings and bullets are read per line, so this
+ * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
+ */
+function markdownText(markdown: string): string {
+  if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
-    detail
+    markdown
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-      .replace(/`/g, "")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
-      .replace(/\s+/g, " ")
-      .trim() || null
+      .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
+      // Odd parts are code spans, where `*` and `_` are literal.
+      .split(/(`[^`\n]+`)/)
+      .map((part, index) =>
+        index % 2 === 1
+          ? part.slice(1, -1)
+          : part
+              .replace(/`/g, "")
+              // Delimiters must hug words, which leaves globs, products and snake_case alone.
+              .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
+              .replace(
+                /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
+                "$2",
+              ),
+      )
+      .join("")
   );
+}
+
+export function subagentCardDetail(detail: string | null | undefined): string | null {
+  if (!detail || CHILD_TASK_ENDED.test(detail)) return null;
+  return markdownText(detail).replace(/\s+/g, " ").trim() || null;
+}
+
+/** The one-line preview of a subagent's progress or result, as plain text. */
+export function subagentCardPreview(input: {
+  readonly status: OrchestrationV2TurnItemStatus;
+  readonly result?: string | null | undefined;
+  readonly progress?: string | null | undefined;
+}): string | null {
+  const preview = subagentDetailPreview({
+    status: input.status,
+    result: input.result && markdownText(input.result),
+    progress: input.progress && markdownText(input.progress),
+  });
+  return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }

@@ -21,9 +21,13 @@ import kotlinx.coroutines.withTimeout
 
 internal interface PcmCaptureSource {
   val capacityBytes: Int
+
   fun start()
+
   suspend fun read(buffer: ByteArray, blocking: Boolean): Int
+
   fun stop()
+
   fun release()
 }
 
@@ -43,6 +47,9 @@ internal class LivePcmCapture(
 
   @Volatile var bytes = 0L
     private set
+
+  @Volatile private var sent = 0L
+  val unsentBytes get() = bytes - sent
 
   @Volatile var metering = -160.0
     private set
@@ -89,10 +96,9 @@ internal class LivePcmCapture(
     onFinished: (Throwable?) -> Unit
   ) = coroutineScope {
     val started = clock.markNow()
-    // Unbounded because on-device speech can run slower than real time. Recordings stop at the
-    // duration limit (5 minutes is about 9.6 MB), and the backlog is transcribed after capture ends.
+    // Unbounded because on-device speech can run slower than real time. The backlog (about 1.9 MB
+    // per minute of waiting audio) is transcribed after capture ends.
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
-    var sent = 0L
     val sender = launch {
       var lastSend = 0L
       for (chunk in chunks) {
@@ -172,6 +178,10 @@ internal class LivePcmCapture(
   }
 
   suspend fun awaitFinished() = completion.await().getOrThrow()
+
+  suspend fun awaitMicrophoneStopped() {
+    microphoneStopped.await()
+  }
 
   fun abort() {
     stopping = true

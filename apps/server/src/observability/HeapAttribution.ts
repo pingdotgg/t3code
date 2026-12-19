@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:v8 exposes a heap reading cheap enough to take per span.
 import * as NodeV8 from "node:v8";
 
 import * as Effect from "effect/Effect";
