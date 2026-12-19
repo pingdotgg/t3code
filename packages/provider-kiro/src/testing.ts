@@ -1,4 +1,11 @@
-export { KIRO_PROVIDER, makeKiroAdapter, type KiroAdapterOptions } from "./server/adapter.ts";
+export {
+  KIRO_PROVIDER,
+  kiroContextUsageFromSession,
+  kiroContextUsageFromSessionUpdate,
+  kiroModelContextWindow,
+  makeKiroAdapter,
+  type KiroAdapterOptions,
+} from "./server/adapter.ts";
 export {
   kiroApprovalOptions,
   kiroAutopilotValue,

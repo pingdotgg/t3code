@@ -552,6 +552,127 @@ describe("acpToolCallDiffPatch", () => {
   });
 });
 
+/** Reads a harness's events in order, as the single consumer of the adapter's event stream. */
+const makeEventCursor = (harness: AdapterHarness.AdapterHarness) => {
+  let consumed = 0;
+  /** Waits for the next unread match and returns every unread event through it. */
+  const takeThrough = (
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
+    label?: string,
+  ) =>
+    Effect.suspend(() => {
+      const read = new Set(harness.events().slice(0, consumed));
+      return harness.awaitMatchingEvent((event) => !read.has(event) && predicate(event), label);
+    }).pipe(
+      Effect.map((match) => {
+        const events = harness.events();
+        const taken = events.slice(consumed, events.indexOf(match) + 1);
+        consumed += taken.length;
+        return taken;
+      }),
+    );
+  return {
+    takeThrough,
+    untilTerminal: () => takeThrough((event) => event.type === "turn.terminal", "turn.terminal"),
+  };
+};
+
+/** Opens an ACP session with context usage hooks, for tests that switch sessions and models. */
+const openContextUsageRuntime = Effect.fn("openContextUsageRuntime")(function* (input: {
+  readonly name: string;
+  readonly initialNativeThreadId?: string;
+  readonly contextUsageFromSession: NonNullable<AcpAdapterFlavor["contextUsageFromSession"]>;
+  readonly contextUsageFromSessionUpdate?: AcpAdapterFlavor["contextUsageFromSessionUpdate"];
+  /** Sent while a session activates, as an agent replays history before answering the load. */
+  readonly replayOnActivation?: EffectAcpSchema.SessionUpdate;
+}) {
+  const instanceId = ProviderInstanceId.make(`acp-test-${input.name}`);
+  const threadId = ThreadId.make(`thread-acp-${input.name}`);
+  const selection = (model: string): ModelSelection => ({ instanceId, model });
+  const activate = (sessionId: string, ctrl: FakeAcpRuntimeController) =>
+    (input.replayOnActivation === undefined
+      ? Effect.void
+      : ctrl.emitSessionUpdate(input.replayOnActivation, sessionId)
+    ).pipe(Effect.as(acpStartResult(sessionId)));
+  const acp = yield* openAcpHarness({
+    instanceId,
+    threadId,
+    modelSelection: selection("small"),
+    ensureThread: false,
+    ...(input.initialNativeThreadId === undefined
+      ? {}
+      : { initialNativeThreadId: input.initialNativeThreadId }),
+    flavor: {
+      contextUsageFromSession: input.contextUsageFromSession,
+      ...(input.contextUsageFromSessionUpdate === undefined
+        ? {}
+        : { contextUsageFromSessionUpdate: input.contextUsageFromSessionUpdate }),
+      applyModelSelection: ({ modelSelection }) => Effect.succeed(modelSelection.model),
+    },
+    runtime: {
+      onStart: (ctrl) =>
+        Effect.succeed(acpStartResult(ctrl.attachedInput().resumeSessionId ?? SESSION_ID)),
+      onLoadSession: (sessionId, _options, ctrl) => activate(sessionId, ctrl),
+      onResumeSession: (sessionId, _options, ctrl) => activate(sessionId, ctrl),
+    },
+  });
+  const runtime = acp.harness.session;
+  const providerThread = yield* runtime.ensureThread({
+    threadId,
+    modelSelection: selection("small"),
+    runtimePolicy: acp.runtimePolicy,
+  });
+  const cursor = makeEventCursor(acp.harness);
+  const update = (notification: EffectAcpSchema.SessionNotification) =>
+    Effect.suspend(() =>
+      acp.controller().emitSessionUpdate(notification.update, notification.sessionId),
+    );
+  /** Renames a session and returns the context usage its next published thread carries. */
+  const contextUsageAfterRename = (sessionId: string) =>
+    update({ sessionId, update: { sessionUpdate: "session_info_update", title: "Renamed" } }).pipe(
+      Effect.andThen(
+        cursor.takeThrough(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "Renamed",
+        ),
+      ),
+      Effect.map((events) => {
+        const renamed = events.at(-1);
+        return renamed?.type === "provider_thread.updated"
+          ? renamed.providerThread.contextUsage
+          : "none";
+      }),
+    );
+  return {
+    runtime,
+    threadId,
+    instanceId,
+    runtimePolicy: acp.runtimePolicy,
+    selection,
+    providerThread,
+    update,
+    contextUsageAfterRename,
+    takeThrough: cursor.takeThrough,
+    untilTerminal: cursor.untilTerminal,
+  };
+});
+
+const withNativeSession = (
+  providerThread: OrchestrationV2ProviderThread,
+  nativeId: string,
+): OrchestrationV2ProviderThread => ({
+  ...providerThread,
+  nativeThreadRef: { driver: ACP_TEST_DRIVER, nativeId, strength: "strong" },
+});
+
+const activeContextUsage = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) => {
+  const active = events.find(
+    (event) => event.type === "provider_thread.updated" && event.providerThread.status === "active",
+  );
+  return active?.type === "provider_thread.updated" ? active.providerThread.contextUsage : "none";
+};
+
 describe("AcpAdapter", () => {
   it.effect("reports per-turn usage unavailable on a continuation turn that never prompts", () =>
     Effect.gen(function* () {
@@ -3086,8 +3207,15 @@ describe("AcpAdapter", () => {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       let startCalls = 0;
       let resumeCalls = 0;
+      let contextUsageLoads = 0;
       const acp = yield* openAcpHarness({
         initialNativeThreadId: "persisted-session",
+        flavor: {
+          contextUsageFromSession: () => {
+            contextUsageLoads += 1;
+            return { usedTokens: 100, maxTokens: 1_000 };
+          },
+        },
         runtime: {
           sessionId: "persisted-session",
           onStart: Effect.fn("eagerResume.onStart")(function* (ctrl) {
@@ -3119,13 +3247,40 @@ describe("AcpAdapter", () => {
         ["user:replay"],
       );
 
-      yield* acp.harness.session.resumeThread({
-        providerThread: acp.thread.currentProviderThread(),
+      const providerThread = acp.thread.currentProviderThread();
+      const resumed = yield* acp.harness.session.resumeThread({
+        providerThread,
         modelSelection: acp.modelSelection,
         runtimePolicy: acp.runtimePolicy,
       });
       assert.equal(resumeCalls, 1);
+      assert.equal(contextUsageLoads, 1, "startup's load telemetry applies on the first resume");
+      assert.deepEqual(resumed.contextUsage, { usedTokens: 100, maxTokens: 1_000 });
+      yield* acp
+        .controller()
+        .emitSessionUpdate(
+          { sessionUpdate: "usage_update", used: 900, size: 1_000 },
+          "persisted-session",
+        );
+      yield* acp.harness.session.resumeThread({
+        providerThread: withNativeSession(providerThread, "other-session"),
+        modelSelection: acp.modelSelection,
+        runtimePolicy: acp.runtimePolicy,
+      });
+      const reloaded = yield* acp.harness.session.resumeThread({
+        providerThread,
+        modelSelection: acp.modelSelection,
+        runtimePolicy: acp.runtimePolicy,
+      });
+      assert.equal(contextUsageLoads, 3);
+      assert.deepEqual(reloaded.contextUsage, { usedTokens: 100, maxTokens: 1_000 });
       const { terminal } = yield* acp.thread.turn("hello");
+      assert.deepEqual(
+        acp
+          .eventsOf("provider_thread.updated")
+          .find((event) => event.providerThread.status === "active")?.providerThread.contextUsage,
+        { usedTokens: 100, maxTokens: 1_000 },
+      );
       assert.equal(
         terminal.providerTurnId,
         idAllocator.derive.providerTurn({
@@ -5308,6 +5463,583 @@ describe("AcpAdapter", () => {
 
         yield* acp.thread.turn("Start native turn 4", { appContext: ctx("Note D") });
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("applies each load's context usage once, whichever call activated the session", () =>
+    Effect.gen(function* () {
+      const loads: Array<string> = [];
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "load-once",
+        initialNativeThreadId: "persisted-session",
+        contextUsageFromSession: ({ session }) => {
+          loads.push(session.sessionId);
+          return {
+            usedTokens: session.sessionId === "persisted-session" ? 100 : 200,
+            maxTokens: 1_000,
+          };
+        },
+      });
+      const otherThread = withNativeSession(providerThread, "other-session");
+
+      const resumed = yield* runtime.resumeThread({
+        providerThread,
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      assert.deepEqual(resumed.contextUsage, { usedTokens: 100, maxTokens: 1_000 });
+      const resumedAgain = yield* runtime.resumeThread({
+        providerThread,
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      assert.deepEqual(resumedAgain.contextUsage, { usedTokens: 100, maxTokens: 1_000 });
+      assert.deepEqual(loads, ["persisted-session"]);
+
+      yield* runtime.resumeThread({
+        providerThread: otherThread,
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: {
+            ...providerThread,
+            contextUsage: { usedTokens: 999, maxTokens: 1_000 },
+          },
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+          modelSelection: selection("small"),
+        }),
+      );
+      const events = yield* untilTerminal();
+      assert.deepEqual(activeContextUsage(events), { usedTokens: 100, maxTokens: 1_000 });
+      assert.deepEqual(loads, ["persisted-session", "other-session", "persisted-session"]);
+
+      yield* runtime.readThreadSnapshot({ providerThread: otherThread });
+      assert.lengthOf(loads, 3, "a snapshot has no model to read its load against");
+      const resumedAfterSnapshot = yield* runtime.resumeThread({
+        providerThread: otherThread,
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      assert.deepEqual(resumedAfterSnapshot.contextUsage, { usedTokens: 200, maxTokens: 1_000 });
+      assert.lengthOf(loads, 4);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not read another session's replayed usage against the active model", () =>
+    Effect.gen(function* () {
+      const contextWindow = (selection: ModelSelection) =>
+        selection.model === "small" ? 1_000 : 2_000;
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        update,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "replay",
+        contextUsageFromSession: ({ selection }) => ({
+          usedTokens: 100,
+          maxTokens: contextWindow(selection),
+        }),
+        contextUsageFromSessionUpdate: ({ selection, notification }) =>
+          notification.update.sessionUpdate === "session_info_update" &&
+          notification.update._meta?.usage === true
+            ? { usedTokens: 500, maxTokens: contextWindow(selection) }
+            : undefined,
+        replayOnActivation: { sessionUpdate: "session_info_update", _meta: { usage: true } },
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+
+      yield* runtime.resumeThread({
+        providerThread: withNativeSession(providerThread, "large-session"),
+        modelSelection: selection("large"),
+        runtimePolicy,
+      });
+      const resumed = yield* runtime.resumeThread({
+        providerThread,
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      assert.deepEqual(resumed.contextUsage, { usedTokens: 100, maxTokens: 1_000 });
+
+      // Once this session is active, its own reading uses its own model.
+      yield* update({
+        sessionId,
+        update: { sessionUpdate: "session_info_update", _meta: { usage: true } },
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: resumed,
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+          modelSelection: selection("small"),
+        }),
+      );
+      const usages = (yield* untilTerminal()).flatMap((event) =>
+        event.type === "provider_thread.updated" &&
+        event.providerThread.nativeThreadRef?.nativeId === sessionId &&
+        event.providerThread.contextUsage != null
+          ? [event.providerThread.contextUsage]
+          : [],
+      );
+      assert.deepEqual(usages[0], { usedTokens: 500, maxTokens: 1_000 });
+      assert.isEmpty(usages.filter((usage) => usage.maxTokens !== 1_000));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a load's unknown usage from coming back through later updates", () =>
+    Effect.gen(function* () {
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        contextUsageAfterRename,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "null-load",
+        contextUsageFromSession: () => null,
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+      const reading = { usedTokens: 900, maxTokens: 1_000 };
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: { ...providerThread, contextUsage: reading },
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+          modelSelection: selection("small"),
+        }),
+      );
+      assert.deepEqual(activeContextUsage(yield* untilTerminal()), reading);
+
+      yield* runtime.resumeThread({
+        providerThread: withNativeSession(providerThread, "other-session"),
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      const resumed = yield* runtime.resumeThread({
+        providerThread: { ...providerThread, contextUsage: reading },
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      assert.isNull(resumed.contextUsage);
+
+      assert.isNull(yield* contextUsageAfterRename(sessionId));
+
+      yield* runtime.resumeThread({
+        providerThread: withNativeSession(providerThread, "other-session"),
+        modelSelection: selection("small"),
+        runtimePolicy,
+      });
+      const later = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: { ...providerThread, contextUsage: reading },
+          instanceId,
+          runtimePolicy,
+          now: later,
+          ordinal: 2,
+          modelSelection: selection("small"),
+        }),
+      );
+      assert.isNull(activeContextUsage(yield* untilTerminal()));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the saved reading when a load reports nothing", () =>
+    Effect.gen(function* () {
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        update,
+        contextUsageAfterRename,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "silent-load",
+        contextUsageFromSession: () => undefined,
+      });
+      const sessionId = "saved-session";
+      const savedThread = withNativeSession(providerThread, sessionId);
+      const saved = { usedTokens: 900, maxTokens: 1_000 };
+      const resume = (thread: OrchestrationV2ProviderThread) =>
+        runtime.resumeThread({
+          providerThread: thread,
+          modelSelection: selection("small"),
+          runtimePolicy,
+        });
+
+      yield* resume(savedThread);
+      yield* update({
+        sessionId,
+        update: { sessionUpdate: "usage_update", used: 900, size: 1_000 },
+      });
+      yield* resume(providerThread);
+      const resumed = yield* resume({ ...savedThread, contextUsage: saved });
+      assert.deepEqual(resumed.contextUsage, saved);
+
+      yield* resume(providerThread);
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: savedThread,
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+          modelSelection: selection("small"),
+        }),
+      );
+      assert.deepEqual(activeContextUsage(yield* untilTerminal()), saved);
+
+      yield* resume(providerThread);
+      yield* resume({ ...savedThread, contextUsage: saved });
+      assert.deepEqual(yield* contextUsageAfterRename(sessionId), saved);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("drops a reading measured under another model when the selection changes", () =>
+    Effect.gen(function* () {
+      const contextWindow = (model: string) => (model === "small" ? 1_000 : 2_000);
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        update,
+        contextUsageAfterRename,
+        takeThrough,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "model-change",
+        contextUsageFromSession: () => undefined,
+        contextUsageFromSessionUpdate: ({ selection, notification }) =>
+          notification.update.sessionUpdate !== "session_info_update" ||
+          typeof notification.update._meta?.usage !== "boolean"
+            ? undefined
+            : notification.update._meta.usage
+              ? {
+                  usedTokens: 500,
+                  maxTokens: contextWindow(selection.model),
+                  compactsAutomatically: true,
+                  autoCompactThreshold: contextWindow(selection.model) * 0.8,
+                }
+              : null,
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+      const otherThread = withNativeSession(providerThread, "other-session");
+      const drainReading = (usedTokens: number) =>
+        takeThrough(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.contextUsage?.usedTokens === usedTokens,
+        ).pipe(Effect.asVoid);
+      const liveUsage = (id: string, usage: boolean) =>
+        update({
+          sessionId: id,
+          update: { sessionUpdate: "session_info_update", _meta: { usage } },
+        });
+      const reading = liveUsage(sessionId, true).pipe(Effect.andThen(drainReading(500)));
+      const usageUpdate = (id: string, used: number, size: number) =>
+        update({ sessionId: id, update: { sessionUpdate: "usage_update", used, size } });
+      const resume = (thread: OrchestrationV2ProviderThread, model: string) =>
+        runtime.resumeThread({
+          providerThread: thread,
+          modelSelection: selection(model),
+          runtimePolicy,
+        });
+      const turnOn = (
+        model: string,
+        ordinal: number,
+        thread: OrchestrationV2ProviderThread = providerThread,
+      ) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            runtime.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread: thread,
+                instanceId,
+                runtimePolicy,
+                now,
+                ordinal,
+                modelSelection: selection(model),
+              }),
+            ),
+          ),
+          Effect.andThen(untilTerminal()),
+        );
+      const threadUsages = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
+        events.flatMap((event) =>
+          event.type === "provider_thread.updated" ? [event.providerThread.contextUsage] : [],
+        );
+
+      // Under "small", then a load that names no model, then a turn on "large".
+      yield* reading;
+      yield* resume(otherThread, "small");
+      const afterLoad = threadUsages(yield* turnOn("large", 1));
+      assert.isNotEmpty(afterLoad);
+      assert.isEmpty(afterLoad.filter((usage) => usage != null));
+
+      // The same model change through resume, which also clears the remembered thread.
+      yield* reading;
+      yield* resume(otherThread, "large");
+      const resumed = yield* resume(providerThread, "small");
+      assert.isNull(resumed.contextUsage);
+      assert.isNull(yield* contextUsageAfterRename(sessionId));
+
+      // No load at all: the model changes on the active session.
+      yield* reading;
+      const switched = threadUsages(yield* turnOn("large", 2));
+      assert.isNotEmpty(switched);
+      assert.isEmpty(switched.filter((usage) => usage != null));
+
+      // A first usage_update reading has no earlier record, but still belongs to its model.
+      const usageThread = withNativeSession(providerThread, "usage-session");
+      yield* resume(usageThread, "small");
+      yield* usageUpdate("usage-session", 700, 1_000);
+      const afterFirstReading = threadUsages(yield* turnOn("large", 3, usageThread));
+      assert.isNotEmpty(afterFirstReading);
+      assert.isEmpty(afterFirstReading.filter((usage) => usage != null));
+
+      // Clearing leaves the record on "large", but the next reading is measured under "small".
+      yield* liveUsage("usage-session", true);
+      yield* drainReading(500);
+      yield* liveUsage("usage-session", false);
+      yield* resume(otherThread, "small");
+      yield* resume(usageThread, "small");
+      yield* usageUpdate("usage-session", 300, 1_000);
+      yield* drainReading(300);
+      const afterNewerReading = threadUsages(yield* turnOn("small", 4, usageThread));
+      assert.deepEqual(afterNewerReading[0], { usedTokens: 300, maxTokens: 1_000 });
+
+      // Another session is active, so the old "small" record can't vouch for this reading.
+      yield* resume(otherThread, "small");
+      yield* usageUpdate("usage-session", 400, 1_000);
+      yield* drainReading(400);
+      const afterUnattributed = threadUsages(yield* turnOn("small", 5, usageThread));
+      assert.isNotEmpty(afterUnattributed);
+      assert.isEmpty(afterUnattributed.filter((usage) => usage != null));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes a live reading that arrives while a turn is starting", () =>
+    Effect.gen(function* () {
+      let settled = false;
+      let liveReading: Fiber.Fiber<void> | undefined;
+      const {
+        runtime,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        selection,
+        providerThread,
+        update,
+        untilTerminal,
+      } = yield* openContextUsageRuntime({
+        name: "turn-start-reading",
+        initialNativeThreadId: "persisted-session",
+        contextUsageFromSession: () => {
+          settled = true;
+          return { usedTokens: 100, maxTokens: 1_000 };
+        },
+        contextUsageFromSessionUpdate: ({ notification }) =>
+          notification.update.sessionUpdate === "session_info_update" &&
+          notification.update._meta?.usage === true
+            ? { usedTokens: 500, maxTokens: 1_000 }
+            : undefined,
+      });
+      const services = yield* Effect.context<never>();
+      const startingThread: OrchestrationV2ProviderThread = {
+        ...providerThread,
+        get nativeMetadata() {
+          if (settled && liveReading === undefined) {
+            // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Turn start reads this between settling usage and publishing, where nothing yields; only a synchronous fork lands there.
+            liveReading = Effect.runForkWith(services)(
+              update({
+                sessionId: "persisted-session",
+                update: { sessionUpdate: "session_info_update", _meta: { usage: true } },
+              }).pipe(Effect.orDie),
+            );
+          }
+          return null;
+        },
+      };
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: startingThread,
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+          modelSelection: selection("small"),
+        }),
+      );
+      const events = yield* untilTerminal();
+      assert.isDefined(liveReading);
+      yield* Fiber.join(liveReading!);
+      const usages = events.flatMap((event) =>
+        event.type === "provider_thread.updated" ? [event.providerThread.contextUsage] : [],
+      );
+      assert.deepEqual(usages.at(-1), { usedTokens: 500, maxTokens: 1_000 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps a live clear that arrives before the load settles, across later resumes and turns",
+    () =>
+      Effect.gen(function* () {
+        const {
+          runtime,
+          threadId,
+          instanceId,
+          runtimePolicy,
+          selection,
+          providerThread,
+          update,
+          untilTerminal,
+        } = yield* openContextUsageRuntime({
+          name: "live-clear-before-settle",
+          initialNativeThreadId: "persisted-session",
+          contextUsageFromSession: () => ({ usedTokens: 100, maxTokens: 1_000 }),
+          contextUsageFromSessionUpdate: ({ notification }) =>
+            notification.update.sessionUpdate === "session_info_update" &&
+            notification.update._meta?.clear === true
+              ? null
+              : undefined,
+        });
+        yield* update({
+          sessionId: "persisted-session",
+          update: { sessionUpdate: "session_info_update", _meta: { clear: true } },
+        });
+        const staleThread = {
+          ...providerThread,
+          contextUsage: { usedTokens: 50, maxTokens: 1_000 },
+        };
+        const resume = () =>
+          runtime.resumeThread({
+            providerThread: staleThread,
+            modelSelection: selection("small"),
+            runtimePolicy,
+          });
+        assert.isNull((yield* resume()).contextUsage);
+        assert.isNull((yield* resume()).contextUsage);
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: staleThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            modelSelection: selection("small"),
+          }),
+        );
+        assert.isNull(activeContextUsage(yield* untilTerminal()));
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a cleared reading when a later load of the session reports nothing", () =>
+    Effect.gen(function* () {
+      const { runtime, runtimePolicy, selection, providerThread, update } =
+        yield* openContextUsageRuntime({
+          name: "clear-then-silent-load",
+          contextUsageFromSession: () => undefined,
+          contextUsageFromSessionUpdate: ({ notification }) =>
+            notification.update.sessionUpdate === "session_info_update" &&
+            notification.update._meta?.clear === true
+              ? null
+              : undefined,
+        });
+      const sessionId = "cleared-session";
+      const clearedThread = withNativeSession(providerThread, sessionId);
+      const resume = (thread: OrchestrationV2ProviderThread) =>
+        runtime.resumeThread({
+          providerThread: thread,
+          modelSelection: selection("small"),
+          runtimePolicy,
+        });
+
+      yield* resume(clearedThread);
+      yield* update({
+        sessionId,
+        update: { sessionUpdate: "session_info_update", _meta: { clear: true } },
+      });
+      yield* resume(withNativeSession(providerThread, "other-session"));
+      const resumed = yield* resume({
+        ...clearedThread,
+        contextUsage: { usedTokens: 900, maxTokens: 1_000 },
+      });
+      assert.isNull(resumed.contextUsage);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "lets a newer usage update outrank an earlier live reading before the load settles",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, runtimePolicy, selection, providerThread, update } =
+          yield* openContextUsageRuntime({
+            name: "usage-after-live-before-settle",
+            initialNativeThreadId: "persisted-session",
+            contextUsageFromSession: () => ({ usedTokens: 100, maxTokens: 1_000 }),
+            contextUsageFromSessionUpdate: ({ notification }) =>
+              notification.update.sessionUpdate === "session_info_update" &&
+              notification.update._meta?.clear === true
+                ? null
+                : undefined,
+          });
+        yield* update({
+          sessionId: "persisted-session",
+          update: { sessionUpdate: "session_info_update", _meta: { clear: true } },
+        });
+        yield* update({
+          sessionId: "persisted-session",
+          update: { sessionUpdate: "usage_update", used: 700, size: 1_000 },
+        });
+        const resumed = yield* runtime.resumeThread({
+          providerThread,
+          modelSelection: selection("small"),
+          runtimePolicy,
+        });
+        assert.deepEqual(resumed.contextUsage, { usedTokens: 700, maxTokens: 1_000 });
       }).pipe(Effect.provide(layerTest)),
   );
 
