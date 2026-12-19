@@ -1,3 +1,8 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
@@ -11,26 +16,79 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Context from "effect/Context";
+import * as Option from "effect/Option";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../../test/render";
+import { environmentCatalog } from "../../connection/catalog";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { AccountRotationSettings } from "./AccountRotationSettings";
 
 const environmentId = EnvironmentId.make("env-1");
 
+const catalog: EnvironmentCatalogState = {
+  isReady: true,
+  entries: new Map([
+    [
+      environmentId,
+      {
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: "Local",
+          httpBaseUrl: "https://env-1.example.test",
+          wsBaseUrl: "wss://env-1.example.test",
+        }),
+        profile: Option.none(),
+        enabled: true,
+      },
+    ],
+  ]),
+};
+
 const makeSettingsRegistry = () =>
   AtomRegistry.make({
     initialValues: [
+      [
+        connectionAtomRuntime,
+        AsyncResult.success(Context.empty()) as never,
+        { skipInitialRun: true },
+      ],
+      [environmentCatalog.catalogAtom, AsyncResult.success(catalog), { skipInitialRun: true }],
+      [
+        environmentCatalog.stateAtom(environmentId),
+        AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+        { skipInitialRun: true },
+      ],
+      [
+        environmentSession.preparedConnectionAtom(environmentId),
+        AsyncResult.success(Option.none()),
+        { skipInitialRun: true },
+      ],
+      [
+        environmentSession.transportSessionAtom(environmentId),
+        AsyncResult.success(Option.none()),
+        { skipInitialRun: true },
+      ],
+      [
+        environmentSession.initialConfigAtom(environmentId),
+        AsyncResult.success(Option.none()),
+        { skipInitialRun: true },
+      ],
       [
         environmentSession.sessionStateAtom(environmentId),
         AsyncResult.success({
           authenticated: true,
           scopes: [AuthSettingsWriteScope],
         } as unknown as AuthSessionState),
+        { skipInitialRun: true },
       ],
+      [serverEnvironment.configValueAtom(environmentId), null, { skipInitialRun: true }],
     ],
   });
 const codexA = ProviderInstanceId.make("codex");
