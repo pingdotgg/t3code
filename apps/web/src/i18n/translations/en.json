@@ -3054,6 +3054,11 @@
     ["url"],
     "."
   ],
+  "55b8bb99f03153ce": [
+    "T3 Code can't reach ",
+    ["url"],
+    " on your local network. If that machine is on, macOS may be blocking T3 Code: open System Settings → Privacy & Security → Local Network and turn T3 Code on. If it is already on, turn it off and on again."
+  ],
   "35348754fe18ee78": [
     "Failed to fetch remote environment endpoint ",
     ["url"],

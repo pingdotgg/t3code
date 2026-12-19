@@ -3114,6 +3114,11 @@
     ["url"],
     "."
   ],
+  "55b8bb99f03153ce": [
+    "O T3 Code não consegue acessar ",
+    ["url"],
+    " na sua rede local. Se essa máquina estiver ligada, o macOS pode estar bloqueando o T3 Code: abra Ajustes do Sistema → Privacidade e Segurança → Rede Local e ative o T3 Code. Se já estiver ativado, desative e ative novamente."
+  ],
   "35348754fe18ee78": [
     "Falha ao buscar o endpoint do ambiente remoto ",
     ["url"],
