@@ -176,6 +176,9 @@ it("names issues, not pull requests, when the issue list cannot load", async () 
   );
   await expect.element(screen.getByText("Could not load issues")).toBeVisible();
   expect(screen.container.textContent).not.toContain("pull requests");
+  expect(
+    screen.container.querySelector('[data-slot="empty-media"] svg.lucide-circle-dot'),
+  ).not.toBeNull();
 });
 
 it("ignores a continuation that settles before React renders the published refresh", async () => {
