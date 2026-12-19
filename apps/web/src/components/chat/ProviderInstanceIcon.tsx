@@ -171,7 +171,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         }}
         aria-hidden
       >
-        {props.badgeText ?? providerInstanceInitials(props.displayName)}
+        {/* Initials are uppercase: trimming to cap height centers them in any UI font,
+            not only fonts whose ascent and descent happen to balance like SF's. */}
+        <span className="[text-box:trim-both_cap_alphabetic]">
+          {props.badgeText ?? providerInstanceInitials(props.displayName)}
+        </span>
       </span>
     ) : null;
 
