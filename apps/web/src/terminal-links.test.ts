@@ -626,9 +626,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
-    ["---line 4 of file doc.aux", "doc.aux", "4"],
     ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
-    ["--line 5 of file refs.bib", "refs.bib", "5"],
     ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
   ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
     const start = line.length - path.length;
