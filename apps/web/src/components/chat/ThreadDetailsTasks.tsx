@@ -49,8 +49,26 @@ export function ThreadDetailsTasks({
         showHeading={false}
         data-thread-details-compact-rows
       >
-        <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
-          <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
+        <div className="mx-2 flex h-6 min-w-0 items-center gap-2 rounded-full bg-muted/40 px-2.5 text-xs transition-colors">
+          <span
+            aria-hidden
+            className={cn(
+              "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
+              done === plan.steps.length
+                ? "text-success"
+                : current?.status === "running"
+                  ? "text-primary"
+                  : "text-muted-foreground/50",
+            )}
+          >
+            {done === plan.steps.length ? (
+              <CheckIcon />
+            ) : current?.status === "running" ? (
+              <CircleDotIcon />
+            ) : (
+              <CircleIcon />
+            )}
+          </span>
           <span className="min-w-0 flex-1 truncate text-foreground/80">
             {current?.text ?? gt`All done`}
           </span>
@@ -84,12 +102,12 @@ export function ThreadDetailsTasks({
         </Button>
       }
     >
-      <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
+      <ul data-thread-details-task-list className="flex max-h-64 flex-col gap-0.5 overflow-y-auto px-1 pb-1 text-xs">
         {!expanded && !current ? (
           <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
-          <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
+          <li key={step.id} className="flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/40">
             <span
               aria-hidden
               className={cn(
