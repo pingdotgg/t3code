@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { botCleanViewAtom } from "../../state/bot";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -426,6 +426,20 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
   return null;
 }
 
+// A child, so focus and app state changes do not re-render the thread body.
+function ThreadVisitTracking(props: { readonly threadRef: ScopedThreadRef }) {
+  const screenIsFocused = useIsFocused();
+  const appIsActive = useAppActive();
+  const setShown = useAtomSet(shownThreadScreens(threadKey(props.threadRef)));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tracker runs outside React, so it hears from here whether the screen is in sight
+  useEffect(() => {
+    setShown(screenIsFocused && appIsActive);
+  }, [appIsActive, screenIsFocused, setShown]);
+  // Showing the thread counts as viewing it, before its live shell arrives too.
+  useAtomMount(threadVisitTracker(props.threadRef));
+  return null;
+}
+
 /**
  * Hands the feed the screen width measured for a native column; elsewhere keeps the inherited one.
  * Always the same element, so the feed below is not remounted when the width arrives.
@@ -469,11 +483,16 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-thread-visit-shell:${key}`));
 });
 
+// The native stack keeps covered screens mounted, so each screen says whether its thread is in
+// sight. Until it does, the thread is not viewed.
+const shownThreadScreens = Atom.family((_key: string) => Atom.make(false));
+
 const threadVisitTracker = createThreadVisitTracker({
   threadOpens,
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  viewingAtom: (ref) => shownThreadScreens(threadKey(ref)),
 });
 
 const threadDeliveryStatusRefresh = createThreadDeliveryStatusRefresh({
@@ -1513,14 +1532,6 @@ function ThreadDetailBody(
     }
   };
   const showContent = props.showContent ?? true;
-  // Showing the thread counts as viewing it, before its live shell arrives too.
-  useAtomMount(
-    threadVisitTracker(
-      showContent && !props.draftMode
-        ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
-        : null,
-    ),
-  );
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant !== "compact";
   const contentMaxWidth =
@@ -1921,6 +1932,11 @@ function ThreadDetailBody(
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      {showContent && !props.draftMode ? (
+        <ThreadVisitTracking
+          threadRef={{ environmentId: props.environmentId, threadId: props.selectedThread.id }}
+        />
+      ) : null}
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
