@@ -186,9 +186,19 @@ export const antigravityRateModel = (model: string) => {
               : base;
 };
 
-function withRateModel(record: UsageRecord): UsageRecord {
+function resolveUsageModel(record: UsageRecord): UsageRecord {
   const rateModel = antigravityRateModel(record.model);
-  return rateModel === record.model ? record : { ...record, rateModel };
+  if (rateModel === record.model) return record;
+  // These models select effort separately. Flash levels have their own catalog IDs,
+  // and routing aliases can share a price without being the same model.
+  if (
+    /^(?:gemini-4-(?:argon|carbon|hydrogen|neon)|claude-(?:sonnet|opus|haiku)-\d+(?:-\d+)?)-(?:extra-low|low|medium|high|control)$/.test(
+      record.model,
+    )
+  ) {
+    return { ...record, model: rateModel };
+  }
+  return { ...record, rateModel };
 }
 
 function modelName(name: string): string {
@@ -862,7 +872,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   }
   for (const [index, group] of groups.entries()) {
     if (group.parent === index) {
-      files[group.fileIndex]!.records.push(withRateModel(group.record));
+      files[group.fileIndex]!.records.push(resolveUsageModel(group.record));
     }
   }
   return files as readonly AntigravityUsageFile[];

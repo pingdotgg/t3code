@@ -304,6 +304,48 @@ describe("readAntigravityUsage", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("groups Antigravity thought levels under the base model but keeps aliases", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const names = [
+        "gemini-4-neon-high",
+        "claude-sonnet-4-6-low",
+        "gemini-4-neon-orchestrator",
+        "gemini-3.8-flash-high",
+      ];
+      yield* seedDatabase(path.join(dir, "levels.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          for (const [idx, name] of names.entries()) {
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              idx,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, name),
+                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `level-${idx}`)]),
+                ]),
+              ),
+            ]);
+          }
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result)
+          .map((record) => [record.model, record.rateModel])
+          .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+        [
+          ["claude-sonnet-4-6", undefined],
+          ["gemini-3.8-flash-high", "gemini-3.8-flash"],
+          ["gemini-4-neon", undefined],
+          ["gemini-4-neon-orchestrator", "gemini-4-neon"],
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
