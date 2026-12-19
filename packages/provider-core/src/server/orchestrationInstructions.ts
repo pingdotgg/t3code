@@ -1,5 +1,6 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
+import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
@@ -153,9 +154,34 @@ const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
 const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in T3 Code";
-// A quoted block followed by more user text is not the suffix from buildRuntimeInstructions.
-const T3_RUNTIME_BLOCK =
-  /^[^\r\n]*<\/runtime_info>(?:\s*<pull_request_linking>[\s\S]*<\/pull_request_linking>)?(?:\r?\n(?:Use )?`t3_feedback` [^\r\n]*)?(?:\s*<workspace_folders>[^<]*<\/workspace_folders>)?\s*$/;
+const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
+
+/** Skips an optional `open...close` section; indexOf keeps the scan linear. */
+const skipSection = (text: string, open: string, close: string): string | null => {
+  if (!text.startsWith(open)) return text;
+  const end = text.indexOf(close, open.length);
+  return end === -1 ? null : text.slice(end + close.length).trimStart();
+};
+
+/** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
+function isT3RuntimeBlock(text: string): boolean {
+  const infoEnd = text.indexOf("</runtime_info>");
+  if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
+  const rest = skipSection(
+    text.slice(infoEnd + "</runtime_info>".length).trimStart(),
+    "<pull_request_linking>",
+    "</pull_request_linking>",
+  );
+  if (rest === null) return false;
+  const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  return (
+    skipSection(
+      rest.slice(feedback.length).trimStart(),
+      "<workspace_folders>",
+      "</workspace_folders>",
+    ) === ""
+  );
+}
 
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
@@ -170,7 +196,7 @@ export function stripT3PromptInstructions(text: string): string {
   }
   // ACP can append changed runtime instructions to a plain follow-up without a separator.
   const start = text.lastIndexOf(T3_RUNTIME_START);
-  if (start === -1 || !T3_RUNTIME_BLOCK.test(text.slice(start))) return text;
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return text;
   return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "");
 }
 
