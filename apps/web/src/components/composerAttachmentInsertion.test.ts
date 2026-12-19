@@ -104,6 +104,56 @@ it.each([
     });
     expect(chips).toBe(chip ? 1 : 0);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
+    expect(editor.state.selection.empty).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it.each([
+  { name: "a forward selection", from: 8, to: 13 },
+  { name: "a backward selection", from: 13, to: 8 },
+  { name: "a collapsed caret before a space", from: 7, to: 7 },
+])("collapses selection past the pasted image for $name", ({ from, to }) => {
+  const editor = createEditor({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Before hello after" }] }],
+  });
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+    );
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    expect(editor.state.selection.empty).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    const rest = from === 7 ? "hello after" : "after";
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      `Before ${formatInlineContextReference(image)} x${rest}`,
+    );
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("keeps a selection moved while the image upload was pending", () => {
+  const editor = createEditor({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Before hello after" }] }],
+  });
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 8, 13)),
+    );
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 4)),
+    );
+    expect(insertion.insert([image])).toBe(true);
+    expect([editor.state.selection.from, editor.state.selection.to]).toEqual([1, 4]);
   } finally {
     editor.destroy();
   }
