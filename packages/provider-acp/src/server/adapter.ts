@@ -8166,19 +8166,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
           const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const syntheticId = `acp-agent-terminal:${update.terminalId}`;
-          const next = agentTerminalsById.update(terminalKey, update, () => {
-            if (context?.nativeThreadId !== notification.sessionId) return "";
-            const toolCallId = embeddedToolCallIds?.values().next().value;
-            // A shared tool's last output can belong to a different terminal.
-            if (
-              toolCallId !== undefined &&
-              embeddedTerminalsByToolCallId.get(sessionScopedId(notification.sessionId, toolCallId))
-                ?.terminalIds.length !== 1
-            )
-              return "";
-            const tool = context.tools.get(toolCallId ?? syntheticId);
-            return tool === undefined ? "" : toolOutputText(tool);
-          });
+          const { state: next, outputKnown } = agentTerminalsById.update(
+            terminalKey,
+            update,
+            () => {
+              if (context?.nativeThreadId !== notification.sessionId) return undefined;
+              const toolCallId = embeddedToolCallIds?.values().next().value;
+              // A shared tool's last output can belong to a different terminal.
+              if (
+                toolCallId !== undefined &&
+                embeddedTerminalsByToolCallId.get(
+                  sessionScopedId(notification.sessionId, toolCallId),
+                )?.terminalIds.length !== 1
+              )
+                return undefined;
+              const tool = context.tools.get(toolCallId ?? syntheticId);
+              return tool === undefined ? undefined : toolOutputText(tool);
+            },
+          );
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
@@ -8204,17 +8209,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ...(next.command === undefined ? {} : { command: next.command }),
                 data: { toolCallId },
               } satisfies AcpToolCallState);
+            const patched: AcpToolCallState = {
+              ...seeded,
+              // An agent-reported tool owns its status; terminal state only drives the synthetic one.
+              status: (linked ? existing?.status : undefined) ?? status,
+              ...(next.command === undefined ? {} : { command: next.command }),
+            };
             yield* emitTool(
               context,
-              setToolOutputText(
-                {
-                  ...seeded,
-                  // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                  status: (linked ? existing?.status : undefined) ?? status,
-                  ...(next.command === undefined ? {} : { command: next.command }),
-                },
-                output,
-              ),
+              outputKnown || existing === undefined ? setToolOutputText(patched, output) : patched,
             );
           }
           return true;

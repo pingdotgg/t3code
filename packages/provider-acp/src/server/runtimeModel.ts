@@ -230,15 +230,30 @@ export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
 
   return {
     get,
-    update(key: string, update: AcpAgentTerminalUpdate, readProjectedOutput?: () => string) {
+    // An evicted terminal whose output cannot be recovered stays evicted, and `outputKnown`
+    // tells the caller not to project its empty output over what is already shown.
+    update(
+      key: string,
+      update: AcpAgentTerminalUpdate,
+      readProjectedOutput: () => string | undefined = () => undefined,
+    ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
       let previous = get(key);
       if (
         previous?.exitStatus !== undefined &&
         history.has(key) &&
-        readProjectedOutput !== undefined &&
         (update.sessionUpdate === "terminal_output_chunk" || update.output === undefined)
       ) {
         const output = readProjectedOutput();
+        if (output === undefined) {
+          const next = applyAcpAgentTerminalUpdate(previous, update);
+          if (next.exitStatus !== undefined) {
+            history.set(key, { ...next, output: "", outputBytes: 0 });
+            return { state: next, outputKnown: false };
+          }
+          history.delete(key);
+          active.set(key, next);
+          return { state: next, outputKnown: false };
+        }
         previous = { ...previous, output, outputBytes: Buffer.byteLength(output) };
       }
       const next = applyAcpAgentTerminalUpdate(previous, update);
@@ -248,7 +263,7 @@ export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
       }
       if (next.exitStatus === undefined) {
         active.set(key, next);
-        return next;
+        return { state: next, outputKnown: true };
       }
       active.delete(key);
       recent.set(key, next);
@@ -261,7 +276,7 @@ export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
           if (!isReferenced(id)) history.delete(id);
         }
       }
-      return next;
+      return { state: next, outputKnown: true };
     },
     clear() {
       active.clear();

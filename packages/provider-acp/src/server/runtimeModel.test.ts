@@ -1198,7 +1198,7 @@ describe("AcpRuntimeModel", () => {
         exitStatus: { exitCode: 0 },
       });
 
-    const finished = finish("background");
+    const finished = finish("background").state;
     finish("forgotten");
     finish("running");
     terminals.update("running", {
@@ -1218,6 +1218,18 @@ describe("AcpRuntimeModel", () => {
     expect(terminals.get("forgotten")).toBeUndefined();
     expect(terminals.get("running")?.output).toBe("done");
     expect(terminals.get("299")?.output).toBe("done");
+    const unrecoverable = terminals.update("290", {
+      sessionUpdate: "terminal_update",
+      terminalId: "290",
+      command: "pnpm lint",
+    });
+    expect(unrecoverable.outputKnown).toBe(false);
+    expect(terminals.get("290")).toEqual({
+      command: "pnpm lint",
+      exitStatus: { exitCode: 0 },
+      output: "",
+      outputBytes: 0,
+    });
     const late = terminals.update(
       "background",
       {
@@ -1227,8 +1239,9 @@ describe("AcpRuntimeModel", () => {
       },
       () => finished.output,
     );
-    expect(late.output).toBe("done!");
-    expect(late.exitStatus).toEqual({ exitCode: 0 });
+    expect(late.outputKnown).toBe(true);
+    expect(late.state.output).toBe("done!");
+    expect(late.state.exitStatus).toEqual({ exitCode: 0 });
     terminals.clear();
     expect(terminals.get("running")).toBeUndefined();
     expect(terminals.get("background")).toBeUndefined();
