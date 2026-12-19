@@ -310,6 +310,8 @@ const nameInput = (screen: Screen) =>
   screen.container.querySelector<HTMLInputElement>('[aria-label="Project name"]')!;
 const removeCheckout = (screen: Screen, root: string) =>
   screen.container.querySelector<HTMLButtonElement>(`[aria-label="Remove checkout ${root}"]`)!;
+const isBlocked = (control: HTMLInputElement | HTMLButtonElement) =>
+  control.disabled || control.closest("[inert]") !== null;
 const removeAll = (screen: Screen) =>
   [...screen.container.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("Remove all entries"),
@@ -359,11 +361,18 @@ describe("project settings permissions", () => {
     await grant(remoteId, AsyncResult.success(session([AuthSettingsWriteScope])));
     await using screen = await mountPanel();
 
-    expect(nameInput(screen).disabled).toBe(true);
-    expect(removeAll(screen).disabled).toBe(true);
-    expect(screen.container.textContent).toContain(
-      "Shared settings require permission to change every checkout in this group.",
-    );
+    expect(isBlocked(nameInput(screen))).toBe(true);
+    expect(isBlocked(removeAll(screen))).toBe(true);
+    const reason = `This connection lacks the Operate tasks permission on ${remoteId}. Pair it again with that permission to change this project.`;
+    expect(screen.container.textContent).toContain(reason);
+    for (const label of ["Project name", "Choose a project icon", "Choose a project icon file"]) {
+      expect(
+        screen.container
+          .querySelector(`[aria-label="${label}"]`)!
+          .closest('[role="group"]')
+          ?.getAttribute("aria-description"),
+      ).toBe(reason);
+    }
     expect(state.update).not.toHaveBeenCalled();
   });
 
@@ -409,7 +418,7 @@ describe("project settings permissions", () => {
     await grant(remoteId, AsyncResult.success(session([])));
     await using screen = await mountPanel();
     const initialHref = screen.router.state.location.href;
-    expect(removeAll(screen).disabled).toBe(true);
+    expect(isBlocked(removeAll(screen))).toBe(true);
 
     await userEvent.click(removeCheckout(screen, "/work/primary"));
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
@@ -495,10 +504,10 @@ describe("project settings permissions", () => {
     });
     await expectProjectAccessDeniedToast("Failed to rename project");
     expect(state.update).not.toHaveBeenCalled();
-    expect(nameInput(screen).disabled).toBe(true);
+    expect(isBlocked(nameInput(screen))).toBe(true);
 
     await grant(remoteId, writable());
-    expect(nameInput(screen).disabled).toBe(false);
+    expect(isBlocked(nameInput(screen))).toBe(false);
     await rename(screen, "Recovered");
     await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(nameInput(screen).value).toBe("Recovered");
@@ -518,7 +527,7 @@ describe("project settings permissions", () => {
       setup();
       await grant(remoteId, result());
       await using screen = await mountPanel();
-      expect(nameInput(screen).disabled).toBe(!allowed);
+      expect(isBlocked(nameInput(screen))).toBe(!allowed);
       if (!allowed) return;
       await rename(screen, "Renamed");
       expect(state.update).toHaveBeenCalledTimes(2);

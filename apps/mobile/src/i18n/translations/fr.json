@@ -12270,6 +12270,12 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "3cb585534932b731": "Cette mention de licence n’est pas disponible.",
   "df2361ee48971150": "Source du projet",
+  "145b287be45d28f1": ["Reconnectez ", ["environments"], " pour modifier ce projet."],
+  "7c5de3ea6357032a": [
+    "Cette connexion n’a pas l’autorisation « Gérer les tâches » sur ",
+    ["environments"],
+    ". Associez-la à nouveau avec cette autorisation pour modifier ce projet."
+  ],
   "29a061fbe49d10e2": "Échec de la mise à jour du projet",
   "968bcc4426330d6d": "Cette connexion ne peut plus le modifier.",
   "0a024541e6199e37": ["Échec de la mise à jour de « ", ["project"], " »"],

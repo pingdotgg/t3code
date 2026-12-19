@@ -13232,6 +13232,12 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "3cb585534932b731": "To zawiadomienie licencyjne jest niedostępne.",
   "df2361ee48971150": "Źródło projektu",
+  "145b287be45d28f1": ["Połącz ponownie z ", ["environments"], ", aby zmienić ten projekt."],
+  "7c5de3ea6357032a": [
+    "To połączenie nie ma uprawnienia „Obsługa zadań” w środowisku ",
+    ["environments"],
+    ". Aby zmienić ten projekt, sparuj je ponownie z tym uprawnieniem."
+  ],
   "29a061fbe49d10e2": "Nie udało się zaktualizować projektu",
   "968bcc4426330d6d": "To połączenie nie może już tego zmieniać.",
   "0a024541e6199e37": ["Nie udało się zaktualizować „", ["project"], "”"],

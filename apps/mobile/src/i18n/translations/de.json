@@ -12244,6 +12244,12 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "3cb585534932b731": "Dieser Lizenzhinweis ist nicht verfügbar.",
   "df2361ee48971150": "Projektquelle",
+  "145b287be45d28f1": ["Verbinde ", ["environments"], " erneut, um dieses Projekt zu ändern."],
+  "7c5de3ea6357032a": [
+    "Diese Verbindung hat auf ",
+    ["environments"],
+    " nicht die Berechtigung „Aufgaben steuern“. Kopple sie erneut mit dieser Berechtigung, um dieses Projekt zu ändern."
+  ],
   "29a061fbe49d10e2": "Projekt konnte nicht aktualisiert werden",
   "968bcc4426330d6d": "Diese Verbindung kann es nicht mehr ändern.",
   "0a024541e6199e37": ["„", ["project"], "“ konnte nicht aktualisiert werden"],

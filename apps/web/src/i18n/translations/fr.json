@@ -18120,6 +18120,12 @@
   "15acc9e2fc4d0919": ["Règle de regroupement de ", ["path"], " sur ", ["environment"]],
   "078a838cc1bfe7d2": ["Par défaut (", ["mode"], ")"],
   "c2f0a1ca6aa41d1e": "Ajoutez un projet depuis la barre latérale pour le configurer ici.",
+  "145b287be45d28f1": ["Reconnectez ", ["environments"], " pour modifier ce projet."],
+  "7c5de3ea6357032a": [
+    "Cette connexion n’a pas l’autorisation « Gérer les tâches » sur ",
+    ["environments"],
+    ". Associez-la à nouveau avec cette autorisation pour modifier ce projet."
+  ],
   "fcb3e06b291f007b": "Le titre du projet ne peut pas être vide",
   "beb08f0a87c17a7a": "Échec du renommage du projet",
   "fcd608ad734737d9": "Échec de la mise à jour de l’icône du projet",
@@ -18127,8 +18133,6 @@
   "f6847180c0cc3391": ["Supprimer le checkout ", ["path"]],
   "4e7cdd98c9610cee": "Supprimer",
   "8ae0bbf23e82945a": "Checkouts",
-  "93b7ec1b229a1891": "Les paramètres partagés nécessitent l’autorisation de modifier chaque checkout de ce groupe.",
-  "89d42b4f72b4fa15": "Cette connexion ne peut pas modifier ce projet.",
   "1381f649a54865d2": "Nom",
   "82b10d50406f35b8": "Le nom commun de ce groupe de projets dans la barre latérale et les listes de fils.",
   "5c0bce378e4ca231": "Réinitialiser le nom du projet à la valeur par défaut",

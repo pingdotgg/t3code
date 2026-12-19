@@ -12224,6 +12224,12 @@
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "3cb585534932b731": "Este aviso de licencia no está disponible.",
   "df2361ee48971150": "Código fuente del proyecto",
+  "145b287be45d28f1": ["Vuelve a conectar ", ["environments"], " para cambiar este proyecto."],
+  "7c5de3ea6357032a": [
+    "Esta conexión no tiene el permiso «Operar tareas» en ",
+    ["environments"],
+    ". Vuelve a vincularla con ese permiso para cambiar este proyecto."
+  ],
   "29a061fbe49d10e2": "No se pudo actualizar el proyecto",
   "968bcc4426330d6d": "Esta conexión ya no puede cambiarlo.",
   "0a024541e6199e37": ["No se pudo actualizar \"", ["project"], "\""],

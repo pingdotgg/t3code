@@ -3,7 +3,7 @@ import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentsDenyingScope, useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
@@ -287,6 +287,36 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  const deniedIds = useEnvironmentsDenyingScope(allMembers, AuthOrchestrationOperateScope);
+  const blockedReason = (() => {
+    if (canEditGroup) return undefined;
+    const blocked = group.memberProjects.filter((member) => !editableIds.has(member.environmentId));
+    // A disconnected environment has no session to read permissions from.
+    const disconnected = blocked.filter(
+      (member) => environmentById.get(member.environmentId)?.connection.phase !== "connected",
+    );
+    // A connected host that has not answered yet is not missing anything.
+    const explained =
+      disconnected.length > 0
+        ? disconnected
+        : blocked.filter((member) => deniedIds.has(member.environmentId));
+    if (explained.length === 0) return undefined;
+    const names = [
+      ...new Set(
+        explained.map(
+          (member) =>
+            environmentById.get(member.environmentId)?.label ??
+            member.environmentLabel ??
+            gt`Environment`,
+        ),
+      ),
+    ].join(", ");
+    return disconnected.length > 0
+      ? gt`Reconnect ${{ environments: names }} to change this project.`
+      : gt`This connection lacks the Operate tasks permission on ${{ environments: names }}. Pair it again with that permission to change this project.`;
+  })();
+  // With a reason the row makes its control inert and dims it, so disabling too would dim it twice.
+  const disableWithoutReason = !canEditGroup && blockedReason === undefined;
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -568,12 +598,8 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup ? (
-            <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
-              {group.memberProjects.length > 1
-                ? gt`Shared settings require permission to change every checkout in this group.`
-                : gt`This connection cannot change this project.`}
-            </p>
+          {blockedReason ? (
+            <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">{blockedReason}</p>
           ) : null}
           <SettingsRow
             title={gt`Name`}
@@ -592,6 +618,7 @@ function ProjectDetail({
                 />
               ) : null
             }
+            managed={blockedReason}
             control={
               <Input
                 key={`${group.projectKey}:${group.displayName}`}
@@ -599,8 +626,12 @@ function ProjectDetail({
                 className="w-full sm:w-64"
                 dir="auto"
                 aria-label={gt`Project name`}
-                disabled={!canEditGroup}
+                disabled={disableWithoutReason}
                 defaultValue={group.displayName}
+                onFocus={() => {
+                  // A permission change remounts this input, so drop an edit the old one left.
+                  projectNameEditedRef.current = false;
+                }}
                 onChange={() => {
                   projectNameEditedRef.current = true;
                 }}
@@ -636,6 +667,7 @@ function ProjectDetail({
                 />
               ) : null
             }
+            managed={blockedReason}
             control={
               <div className="flex items-center gap-2">
                 <ProjectFavicon project={group} className="size-6" />
@@ -644,7 +676,7 @@ function ProjectDetail({
                   variant="outline"
                   type="button"
                   aria-label={gt`Choose a project icon`}
-                  disabled={isSavingFavicon || !canEditGroup}
+                  disabled={isSavingFavicon || disableWithoutReason}
                   onClick={() => setIconPickerOpen(true)}
                 >
                   <T>Choose icon</T>
@@ -654,7 +686,7 @@ function ProjectDetail({
                   variant="outline"
                   type="button"
                   aria-label={gt`Choose a project icon file`}
-                  disabled={isSavingFavicon || !canEditGroup}
+                  disabled={isSavingFavicon || disableWithoutReason}
                   onClick={() => setFaviconPickerOpen(true)}
                 >
                   <T>Choose file</T>
@@ -737,11 +769,12 @@ function ProjectDetail({
                     )}`
                   : gt`Deletes the project entry and its threads. Files on disk are not touched.`
             }
+            managed={blockedReason}
             control={
               <Button
                 size="sm"
                 variant="destructive-outline"
-                disabled={!canEditGroup}
+                disabled={disableWithoutReason}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
                 <Trash2Icon />

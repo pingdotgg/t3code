@@ -37,6 +37,7 @@ import {
 import {
   readEnvironmentScope,
   useEnvironmentScope,
+  useEnvironmentsDenyingScope,
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -163,6 +164,36 @@ function ProjectOverviewContent(props: {
   const canRemoveGroup = props.members.every((member) =>
     removableEnvironments.has(member.environmentId),
   );
+  const deniedEnvironments = useEnvironmentsDenyingScope(allMembers, AuthOrchestrationOperateScope);
+  const removalBlockedReason = (() => {
+    if (canRemoveGroup) return undefined;
+    const blocked = props.members.filter(
+      (member) => !removableEnvironments.has(member.environmentId),
+    );
+    // A disconnected environment has no session to read permissions from.
+    const disconnected = blocked.filter(
+      (member) =>
+        !props.connectedTargets.some((entry) => entry.environmentId === member.environmentId),
+    );
+    // A connected host that has not answered yet is not missing anything.
+    const explained =
+      disconnected.length > 0
+        ? disconnected
+        : blocked.filter((member) => deniedEnvironments.has(member.environmentId));
+    if (explained.length === 0) return undefined;
+    const names = [
+      ...new Set(
+        explained.map(
+          (member) =>
+            props.environments.find((entry) => entry.environmentId === member.environmentId)
+              ?.label ?? gt`Environment`,
+        ),
+      ),
+    ].join(", ");
+    return disconnected.length > 0
+      ? gt`Reconnect ${{ environments: names }} to change this project.`
+      : gt`This connection lacks the Operate tasks permission on ${{ environments: names }}. Pair it again with that permission to change this project.`;
+  })();
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project name update",
@@ -479,7 +510,8 @@ function ProjectOverviewContent(props: {
                 : gt`Remove project`
           }
           description={
-            props.hasOtherMembers
+            removalBlockedReason ??
+            (props.hasOtherMembers
               ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
               : props.members.length > 1
                 ? gt`${plural(
@@ -488,7 +520,7 @@ function ProjectOverviewContent(props: {
                       other: part`Deletes all ${{ count: props.members.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
                     },
                   )}`
-                : gt`Deletes the project entry and its threads. Files on disk are not touched.`
+                : gt`Deletes the project entry and its threads. Files on disk are not touched.`)
           }
           tone="danger"
           disabled={!canRemoveGroup || isRemoving}
