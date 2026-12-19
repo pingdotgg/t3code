@@ -378,14 +378,16 @@ function DiscoveryItemRow({
 }
 
 function SourceControlSectionSkeleton({
+  id,
   title,
   headerAction,
 }: {
+  readonly id?: string;
   readonly title: ReactNode;
   readonly headerAction?: ReactNode;
 }) {
   return (
-    <SettingsSection title={title} headerAction={headerAction}>
+    <SettingsSection id={id} title={title} headerAction={headerAction}>
       {SOURCE_CONTROL_SKELETON_ROWS.map((row) => (
         <div key={row} className="first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -597,6 +599,7 @@ export function SourceControlSettingsPanel() {
       ) : environmentId === null || isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
+            id={searchableSetting("source-control").id}
             title={
               <>
                 {gt`Version Control`}
