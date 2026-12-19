@@ -147,6 +147,15 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
+    Effect.succeed({
+      refs: [],
+      isRepo: true,
+      hasPrimaryRemote: false,
+      nextCursor: null,
+      totalCount: 0,
+    }),
+  );
   using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
     Effect.succeed({ commands: [] }),
   );
@@ -807,7 +816,7 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   expect(clipboardData.getData("text/plain")).toBe(answer);
 });
 
-it("focuses the composer without accepting a suggestion when clicking the Tab hint", async () => {
+it("accepts a suggested prompt when clicking the Tab hint", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -837,8 +846,6 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
-  expect(editor.element().textContent).toBe("");
-  await userEvent.keyboard("{Tab}");
   await expect.element(editor).toHaveTextContent("Run the checks");
 });
 
