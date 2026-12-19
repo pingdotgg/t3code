@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -174,18 +175,27 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  // The commit the newest session was handed. Read per entry, so a prune still
-  // running when main moves never removes the clone a later session uses.
+  // The commit the newest session was handed. A prune still running when main
+  // moves must not remove the clone a later session uses, so choosing a commit
+  // and taking a clone out of the cache hold `selecting`.
   let keep: string | undefined;
   let prune: Fiber.Fiber<void> | undefined;
+  const selecting = yield* Semaphore.make(1);
   const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* () {
     for (const entry of yield* fs.readDirectory(sourceDir)) {
       if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
       const directory = path.join(sourceDir, entry);
       if (!(yield* fs.exists(path.join(directory, ".git")))) continue;
-      if (yield* isCleanClone(directory, entry)) {
-        yield* fs.remove(directory, { recursive: true });
-      }
+      if (!(yield* isCleanClone(directory, entry))) continue;
+      // A rename, so the slow delete runs after the lock is released.
+      const removed = yield* Effect.gen(function* () {
+        if (entry === keep) return undefined;
+        yield* fs.makeDirectory(stagingDir, { recursive: true });
+        const trash = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "prune-" });
+        yield* fs.rename(directory, path.join(trash, entry));
+        return trash;
+      }).pipe(selecting.withPermits(1));
+      if (removed !== undefined) yield* fs.remove(removed, { recursive: true });
     }
   });
 
@@ -202,6 +212,13 @@ const make = Effect.gen(function* () {
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
     }
+    return yield* selectSource(source).pipe(selecting.withPermits(1));
+  });
+
+  const selectSource = Effect.fn("TriageService.selectSource")(function* (source: {
+    readonly ref: string;
+    readonly commit: string;
+  }) {
     keep = source.commit;
     // Checking and deleting each old clone takes seconds; the session need not wait.
     if (prune === undefined || prune.pollUnsafe() !== undefined) {

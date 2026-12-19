@@ -165,6 +165,38 @@ it.effect("opens triage without waiting to check or remove clones of earlier bui
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.effect("keeps a clone a later session reused while the prune was checking it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    const [first, second] = ["1111111", "2222222"];
+    yield* fs.makeDirectory(`${source}/${first}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/${second}/.git`, { recursive: true });
+    const mains = [first, second];
+    const checking = yield* Deferred.make<void>();
+    const reused = yield* Deferred.make<void>();
+    const { triage } = yield* makeTriage((command, input) =>
+      command === "ls-remote"
+        ? Effect.succeed(`${mains.shift()}\trefs/heads/main\n`)
+        : command === "status"
+          ? Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Deferred.await(reused)),
+              Effect.as(""),
+            )
+          : Effect.succeed(command === "rev-parse" ? `${input.cwd.split("/").at(-1)}\n` : ""),
+    );
+
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.await(checking);
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.succeed(reused, undefined);
+    yield* triage.drain;
+
+    assert.isTrue(yield* fs.exists(`${source}/${second}`));
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.effect("keeps clones of earlier builds that hold local work", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
