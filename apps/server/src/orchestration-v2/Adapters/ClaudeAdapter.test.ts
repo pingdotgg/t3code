@@ -5227,7 +5227,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ? yield* h.startTurn("Do this instead.").pipe(Effect.forkScoped)
               : undefined;
           if (scan === "timed out") {
-            yield* TestClock.adjust("2 seconds");
+            yield* TestClock.adjust("1 second");
+            // Turn 2 must wait on the reuse gate rather than offering onto the old CLI.
+            assert.equal(h.claude.offers().length, 1);
+            yield* TestClock.adjust("1 second");
           }
           yield* Fiber.join(stop);
           assert.equal(h.claude.closeCount(), 1);

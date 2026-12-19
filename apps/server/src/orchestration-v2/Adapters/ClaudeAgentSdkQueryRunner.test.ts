@@ -650,10 +650,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         startTimeMicros: 1_100_000,
       };
       const worker = { ...processRow(1002, cli.pid, 1), pgid: cli.pid, startTimeMicros: 1_200_000 };
+      const detachedWorker = { ...worker, ppid: 1, pgid: worker.pid };
       const tables = [
         { rows: [cli, watcher], complete: true },
         { rows: [cli, worker, watcher], complete: true },
         { rows: [cli, watcher], complete: false },
+        { rows: [cli, detachedWorker, watcher], complete: true },
       ];
       const tracker = makeClaudeDescendantPoll(
         Effect.sync(() => tables.shift() ?? { rows: [], complete: false }),
@@ -666,8 +668,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         work: [worker],
         startedSince: [],
       });
-      // A table that dropped a row blocks reuse even when the CLI is still listed.
+      // A table that dropped a row blocks reuse without forgetting tracked descendants.
       assert.isUndefined(yield* tracker.startedSinceWhileRunning(1));
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [detachedWorker],
+        startedSince: [],
+      });
     }),
   );
 

@@ -484,9 +484,9 @@ const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
-// How long a Stop waits for the turn's result before it closes the CLI. The CLI answers an
-// interrupt with the result in milliseconds; booting a new one costs a second or more.
-const CLAUDE_INTERRUPT_RESULT_TIMEOUT = "2 seconds";
+// How long a Stop allows for interrupt + turn result + job scan before it closes the CLI. The CLI
+// answers an interrupt with the result in milliseconds; booting a new one costs a second or more.
+const CLAUDE_INTERRUPT_RESULT_TIMEOUT_MS = 2_000;
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
 const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
@@ -765,7 +765,7 @@ function claudeDescendants(
 function makeClaudeDescendantTracker(cliPid: number) {
   const tracked = new Map<number, ClaudeProcessRow>();
   let cliStartSeconds: number | undefined;
-  const record = (table: ClaudeProcessTable, cliRunning: boolean) => {
+  const record = (table: ClaudeProcessTable, cliRunning: boolean, complete: boolean) => {
     // An empty table means the read failed. Keep the previous observations for a later read.
     if (table.byPid.size === 0) return;
     if (cliRunning) cliStartSeconds ??= table.byPid.get(cliPid)?.startTimeSeconds;
@@ -786,7 +786,10 @@ function makeClaudeDescendantTracker(cliPid: number) {
             ? { ...current, startTimeMicros: row.startTimeMicros }
             : current,
         );
-      } else tracked.delete(pid);
+      } else if (complete || current !== undefined) {
+        // On an incomplete snapshot, delete only a pid proven to belong to another process.
+        tracked.delete(pid);
+      }
     }
     for (const row of claudeDescendants(table, roots)) tracked.set(row.pid, row);
   };
@@ -838,9 +841,9 @@ export function makeClaudeDescendantPoll(
               Effect.suspend(() => {
                 const working = [...live];
                 return indexedTable.pipe(
-                  Effect.map(({ table }) => {
+                  Effect.map(({ table, complete }) => {
                     for (const tracker of working)
-                      if (live.has(tracker)) tracker.record(table, true);
+                      if (live.has(tracker)) tracker.record(table, true, complete);
                   }),
                 );
               }),
@@ -850,7 +853,7 @@ export function makeClaudeDescendantPoll(
     track: (cliPid: number) => {
       const tracker = makeClaudeDescendantTracker(cliPid);
       let exited = false;
-      const refresh = read(({ table }) => void tracker.record(table, !exited));
+      const refresh = read(({ table, complete }) => void tracker.record(table, !exited, complete));
       return {
         tracked: tracker.tracked,
         refresh,
@@ -870,7 +873,7 @@ export function makeClaudeDescendantPoll(
          */
         startedSinceWhileRunning: (sinceSeconds: number) =>
           read(({ table, complete }) => {
-            tracker.record(table, !exited);
+            tracker.record(table, !exited, complete);
             const cli = table.byPid.get(cliPid);
             if (exited || !complete || cli === undefined) return undefined;
             const outside = (row: ClaudeProcessRow) =>
@@ -892,12 +895,14 @@ export function makeClaudeDescendantPoll(
           live.delete(tracker);
         }).pipe(
           Effect.andThen(
-            read(({ table }) => {
-              tracker.record(table, false);
+            read(({ table, complete }) => {
+              tracker.record(table, false, complete);
               return table.byPid.size === 0
                 ? { tracked: [], startedSince: [] }
                 : {
-                    tracked: [...tracker.tracked.values()],
+                    tracked: [...tracker.tracked.values()].filter((row) =>
+                      table.byPid.has(row.pid),
+                    ),
                     startedSince: tracker.startedSince(table),
                   };
             }),
@@ -6219,8 +6224,8 @@ interface ClaudeLiveQueryContext {
   claudeCodeVersion: string | undefined;
   permissionMode: PermissionMode;
   stopping: boolean;
-  // Held while a Stop checks whether this CLI can be kept, so a next turn waits for that decision.
-  reuseCheck: Deferred.Deferred<void, never> | undefined;
+  // Held while any Stop checks whether this CLI can be kept, so a next turn waits for that decision.
+  readonly reuseChecks: Set<Deferred.Deferred<void, never>>;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
@@ -15546,9 +15551,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             environmentKey,
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
-          const currentQuery = yield* Ref.get(queryContext);
-          if (currentQuery?.reuseCheck !== undefined) {
-            yield* Deferred.await(currentQuery.reuseCheck);
+          while (true) {
+            const currentQuery = yield* Ref.get(queryContext);
+            const pending = currentQuery?.reuseChecks.values().next().value;
+            if (pending === undefined) break;
+            yield* Deferred.await(pending);
           }
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -15930,7 +15937,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
-            reuseCheck: undefined,
+            reuseChecks: new Set(),
             exitCause: undefined,
             handedOffSubagents: new Set(),
             subagentsFromEarlierProcesses: new Set(
@@ -16770,11 +16777,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const steersAtStop = currentTurn.steerUuids.size;
               const keepProcess = yield* interruptKeepsProcess(existing, currentTurn);
               const reuseCheck = yield* Deferred.make<void, never>();
-              existing.reuseCheck = reuseCheck;
+              existing.reuseChecks.add(reuseCheck);
               const releaseReuseCheck = Effect.sync(() => {
-                if (existing.reuseCheck === reuseCheck) existing.reuseCheck = undefined;
+                existing.reuseChecks.delete(reuseCheck);
               }).pipe(Effect.andThen(Deferred.succeed(reuseCheck, undefined)), Effect.asVoid);
               const keep = yield* Effect.gen(function* () {
+                const interruptStartedAt = yield* Clock.currentTimeMillis;
                 yield* existing.query.interrupt.pipe(
                   Effect.timeoutOption("10 seconds"),
                   // Teardown can close the CLI between the check and the write.
@@ -16784,44 +16792,50 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   ),
                 );
+                const remainingReuseMs = Math.max(
+                  0,
+                  CLAUDE_INTERRUPT_RESULT_TIMEOUT_MS -
+                    ((yield* Clock.currentTimeMillis) - interruptStartedAt),
+                );
                 // The CLI answers the interrupt with the turn's result and then takes the next
-                // prompt, so the next turn needs no new process.
-                const settled = keepProcess
-                  ? yield* Deferred.await(currentTurn.settled).pipe(
-                      Effect.raceFirst(Deferred.await(existing.closed)),
-                      Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
-                    )
-                  : Option.none();
-                const eligible =
-                  Option.isSome(settled) &&
-                  !(yield* Deferred.isDone(existing.closed)) &&
-                  (yield* Ref.get(queryContext)) === existing &&
-                  !existing.stopping &&
-                  currentTurn.steerUuids.size === steersAtStop &&
-                  // Claude can create a cron, or its Stop hook report one, until the result.
-                  !hasSessionCron(existing.nativeThreadId);
-                if (!eligible) {
+                // prompt, so the next turn needs no new process. Share one 2 s budget across the
+                // interrupt, turn settlement, and detached-job scan so Stop adds no wait past it.
+                const kept =
+                  keepProcess && remainingReuseMs > 0
+                    ? yield* Effect.gen(function* () {
+                        yield* Deferred.await(currentTurn.settled).pipe(
+                          Effect.raceFirst(Deferred.await(existing.closed)),
+                        );
+                        if (
+                          (yield* Deferred.isDone(existing.closed)) ||
+                          (yield* Ref.get(queryContext)) !== existing ||
+                          existing.stopping ||
+                          currentTurn.steerUuids.size !== steersAtStop ||
+                          // Claude can create a cron, or its Stop hook report one, until the result.
+                          hasSessionCron(existing.nativeThreadId)
+                        ) {
+                          return false;
+                        }
+                        // A job the turn detached from a Bash call is in no roster, and only closing
+                        // the CLI ends it. Read after the result, once the stopped call has ended.
+                        const jobsRunning = yield* existing.query.jobsRunSince(
+                          currentTurn.startedAt,
+                        );
+                        return (
+                          !jobsRunning &&
+                          !(yield* Deferred.isDone(existing.closed)) &&
+                          (yield* Ref.get(queryContext)) === existing &&
+                          !existing.stopping
+                        );
+                      }).pipe(
+                        Effect.timeoutOption(Duration.millis(remainingReuseMs)),
+                        Effect.map(Option.getOrElse(() => false)),
+                      )
+                    : false;
+                if (!kept) {
                   existing.stopping = true;
-                  return false;
                 }
-                // A job the turn detached from a Bash call is in no roster, and only closing
-                // the CLI ends it. Read after the result, once the stopped call has ended.
-                const jobsRunning = yield* existing.query
-                  .jobsRunSince(currentTurn.startedAt)
-                  .pipe(
-                    Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
-                    Effect.map(Option.getOrElse(() => true)),
-                  );
-                if (
-                  jobsRunning ||
-                  (yield* Deferred.isDone(existing.closed)) ||
-                  (yield* Ref.get(queryContext)) !== existing ||
-                  existing.stopping
-                ) {
-                  existing.stopping = true;
-                  return false;
-                }
-                return true;
+                return kept;
               }).pipe(Effect.ensuring(releaseReuseCheck));
               if (keep) {
                 return;
