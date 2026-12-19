@@ -90,8 +90,13 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
 );
 
-const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+const T3_CODE_ACP_DEFERRED_TOOL_INSTRUCTIONS = {
+  // Copilot cannot call a tool it was never listed, so "try the name once" alone fails there.
+  deferred:
+    "Deferred T3 tools: only core orchestration tools and `tool_search` are listed at first. When you need a T3 tool that is not listed (such as `link_pull_request`, `watch_pull_request`, `preview_*`, `html_preview`, `request_secret` or `t3_thread_*`), call `tool_search` with its name. That lists it for the rest of this session; then call it by name. A T3 tool is unavailable only when `tool_search` does not find it.",
+  "deferred-proxy":
+    "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.",
+} satisfies Record<McpToolExposureMode, string>;
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -139,9 +144,9 @@ export function t3AcpPromptWithInstructions(input: {
           ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
+          ...(input.state.toolExposure === undefined
+            ? []
+            : [T3_CODE_ACP_DEFERRED_TOOL_INSTRUCTIONS[input.state.toolExposure]]),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),
