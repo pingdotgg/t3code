@@ -93,3 +93,13 @@ export function collectComposerModelMentions(
   }
   return occurrences;
 }
+
+const CONFIRMED_MENTION_TAIL = /^[,.;:!?)\]"']*\s/u;
+
+/** Like `$skill`, a typed reference waits for whitespace, past any closing punctuation, so `gpt-6` cannot chip while typing `gpt-6.1`. */
+export function isComposerModelMentionConfirmed(
+  text: string,
+  mention: Pick<ComposerModelMentionOccurrence, "end">,
+): boolean {
+  return CONFIRMED_MENTION_TAIL.test(text.slice(mention.end));
+}

@@ -1,5 +1,6 @@
 import {
   collectComposerModelMentions,
+  isComposerModelMentionConfirmed,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -194,12 +195,11 @@ export function composerChips(input: ComposerChipInputs): {
     ...citations,
     ...(findMath ? composerMathRanges(text, findMath) : []),
   ];
-  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
-  // and a chip already shown stays one when backspace removes the space after it.
+  // A chip already shown stays one when backspace removes the space after it.
   const models = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (isComposerModelMentionConfirmed(text, mention) ||
         input.previousModels.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )) &&

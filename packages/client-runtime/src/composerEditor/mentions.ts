@@ -1,4 +1,7 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  isComposerModelMentionConfirmed,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
@@ -90,15 +93,12 @@ function forEachMentionMatch(
   });
 }
 
-const MODEL_MENTION_TRAILING = /^[,.;:!?)\]"']*\s/;
-
-// Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
 function collectModelTokens(
   text: string,
   inlineTokens: ReadonlyArray<{ start: number; end: number }>,
 ) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
-    MODEL_MENTION_TRAILING.test(text.slice(mention.end)),
+    isComposerModelMentionConfirmed(text, mention),
   );
   if (mentions.length === 0) return [];
   const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
