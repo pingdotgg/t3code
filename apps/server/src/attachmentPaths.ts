@@ -55,13 +55,13 @@ function textSidecars(path: string): [string, ...string[]] {
       legacy,
     ];
     if (extension === ".odp") return v7;
-    if (extension === ".rtf") return [`${base}-v9.txt`, `${base}-v8.txt`, ...v7];
     const v10: [string, ...string[]] = [
       `${base}-v10.txt`,
       `${base}-v9.txt`,
       `${base}-v8.txt`,
       ...v7,
     ];
+    if (extension === ".rtf") return v10;
     const v12: [string, ...string[]] = [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
     const v13: [string, ...string[]] = [`${base}-v13.txt`, ...v12];
     const v14: [string, ...string[]] = [`${base}-v14.txt`, ...v13];
