@@ -84,6 +84,10 @@ import {
   useCleanupGrant,
   useRawAudioChoice,
 } from "../../speech/voiceConsent";
+import {
+  useLiveVoicePreviewPreference,
+  usePrefersReducedMotion,
+} from "../../speech/voiceLivePreview";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
@@ -900,7 +904,7 @@ function SpeechEngineRows({
         devicePreference
         description={
           supported.supportsStreaming
-            ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
+            ? gt`Transcribe while recording for faster results and live words in the composer. Turn off to transcribe after stopping, which may help when transcription falls behind.`
             : gt`This model doesn’t support native streaming.`
         }
         control={
@@ -1423,6 +1427,8 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const [liveVoicePreview, setLiveVoicePreview] = useLiveVoicePreviewPreference();
+  const prefersReducedMotion = usePrefersReducedMotion();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1837,6 +1843,23 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Clean up transcripts`}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-live-preview")}
+          devicePreference
+          description={
+            prefersReducedMotion
+              ? gt`Show words in the composer as you speak. Off while Reduce Motion is enabled.`
+              : gt`Show words in the composer as you speak with a streaming model.`
+          }
+          control={
+            <Switch
+              aria-label={gt`Show words while dictating`}
+              disabled={prefersReducedMotion}
+              checked={liveVoicePreview && !prefersReducedMotion}
+              onCheckedChange={setLiveVoicePreview}
             />
           }
         />

@@ -1,5 +1,7 @@
 export {
   VoiceInputController,
+  resolveTranscriptCommit,
+  resolveTranscriptInsertionOffset,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,
