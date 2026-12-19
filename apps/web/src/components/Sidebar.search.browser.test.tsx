@@ -79,7 +79,30 @@ it("keeps the search query and results after opening a result", async () => {
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
 
-  await results.getByRole("option", { name: new RegExp(first.title) }).click();
+  const firstOption = results.getByRole("option", { name: new RegExp(first.title) });
+  await expect.element(firstOption).toHaveAttribute("href", `/${ENVIRONMENT_ID}/${first.id}`);
+  const firstEl = firstOption.element();
+  const middleDown = new PointerEvent("pointerdown", {
+    bubbles: true,
+    cancelable: true,
+    button: 1,
+  });
+  firstEl.dispatchEvent(middleDown);
+  expect(middleDown.defaultPrevented).toBe(false);
+
+  const blockTab = (event: Event) => Event.prototype.preventDefault.call(event);
+  {
+    using blocker = new DisposableStack();
+    window.addEventListener("click", blockTab, { capture: true });
+    blocker.defer(() => window.removeEventListener("click", blockTab, { capture: true }));
+    const ctrlClick = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    const preventDefault = vi.spyOn(ctrlClick, "preventDefault");
+    firstEl.dispatchEvent(ctrlClick);
+    expect(preventDefault).not.toHaveBeenCalled();
+  }
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+
+  await firstOption.click();
   await vi.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
   });

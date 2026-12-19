@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type ComponentPropsWithoutRef,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { isElectron } from "~/env";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -66,6 +68,8 @@ export type ThreadToastData = {
   expandableLabels?: { expand?: string; collapse?: string };
   expandableDescriptionTrigger?: boolean;
   actionLayout?: "inline" | "stacked-end";
+  /** Where the action leads, so the web can open it in a new browser tab too. */
+  actionHref?: string;
   actionVariant?:
     | "default"
     | "destructive"
@@ -256,10 +260,14 @@ function ToastLongErrorDescription() {
 }
 
 function ToastDescriptionAndExpandable({
+  actionHref,
+  onActionClick,
   toastData,
   toastDescription,
   toastType,
 }: {
+  actionHref: string | undefined;
+  onActionClick: ((event: ReactMouseEvent<HTMLButtonElement>) => void) | undefined;
   toastData: ThreadToastData | undefined;
   toastDescription: unknown;
   toastType: unknown;
@@ -277,6 +285,26 @@ function ToastDescriptionAndExpandable({
   if (!expandableContent) {
     if (!toastData?.fullDescription && isLongErrorToastDescription(toastType, toastDescription)) {
       return <ToastLongErrorDescription />;
+    }
+    if (actionHref !== undefined) {
+      return (
+        <Toast.Description
+          className={cn(descriptionClassName, "w-fit cursor-pointer")}
+          data-slot="toast-description"
+          render={(props) => (
+            <a
+              {...props}
+              href={actionHref}
+              onClick={(event) => {
+                // Cmd/Ctrl-click belongs to the browser (new tab); plain click runs the toast action in place.
+                if (event.metaKey || event.ctrlKey) return;
+                event.preventDefault();
+                onActionClick?.(event as unknown as ReactMouseEvent<HTMLButtonElement>);
+              }}
+            />
+          )}
+        />
+      );
     }
     return <Toast.Description className={descriptionClassName} data-slot="toast-description" />;
   }
@@ -399,7 +427,7 @@ function deriveToastBodyDescriptor(toast: {
 }
 
 interface ToastBodyContentProps extends ToastBodyDescriptor {
-  readonly actionProps: { readonly children?: ReactNode } | undefined;
+  readonly actionProps: ComponentPropsWithoutRef<"button"> | undefined;
   readonly toastData: ThreadToastData | undefined;
   readonly toastDescription: unknown;
   readonly toastType: unknown;
@@ -418,6 +446,8 @@ function ToastBodyContent({
   toastType,
 }: ToastBodyContentProps) {
   const additionalActions = toastData?.additionalActions ?? [];
+  // Desktop routes through the hash and has no browser tabs.
+  const actionHref = isElectron ? undefined : toastData?.actionHref;
   const secondaryActionProps = toastData?.secondaryActionProps;
   const leadingIcon = toastData?.leadingIcon;
   const { className: secondaryActionClassName, ...secondaryActionRest } =
@@ -455,6 +485,8 @@ function ToastBodyContent({
           <Toast.Title className="min-w-0 wrap-break-word font-medium" data-slot="toast-title" />
         </div>
         <ToastDescriptionAndExpandable
+          actionHref={actionHref}
+          onActionClick={actionProps?.onClick}
           toastData={toastData}
           toastDescription={toastDescription}
           toastType={toastType}
@@ -491,6 +523,24 @@ function ToastBodyContent({
             <Toast.Action
               className={cn(buttonVariants({ size: "xs", variant: actionVariant }), "shrink-0")}
               data-slot="toast-action"
+              {...(actionHref === undefined
+                ? {}
+                : {
+                    nativeButton: false,
+                    // Drops the button role Base UI gives non-native actions: this one is a link.
+                    render: ({ role: _role, onClick, ...props }) => (
+                      <a
+                        {...props}
+                        href={actionHref}
+                        onClick={(event) => {
+                          // Cmd/Ctrl-click belongs to the browser (new tab); other clicks act in place.
+                          if (event.metaKey || event.ctrlKey) return;
+                          event.preventDefault();
+                          onClick?.(event);
+                        }}
+                      />
+                    ),
+                  })}
             >
               {actionProps?.children}
             </Toast.Action>

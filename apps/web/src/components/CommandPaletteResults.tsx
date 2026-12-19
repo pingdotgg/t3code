@@ -7,7 +7,9 @@ import { ChevronRightIcon } from "lucide-react";
 import { Fragment, memo, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
+import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
+import { threadRouteHref } from "~/threadRoutes";
 import { shortcutLabelForCommand } from "../keybindings";
 import {
   type CommandPaletteActionItem,
@@ -302,6 +304,10 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         props.item.shortcutContext && { context: props.item.shortcutContext },
       )
     : null;
+  const threadHref =
+    !isElectron && props.item.kind === "action" && props.item.threadRef
+      ? threadRouteHref(props.item.threadRef)
+      : undefined;
 
   return (
     <CommandItem
@@ -312,6 +318,11 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
       {...(props.item.kind === "action" && props.item.checked !== undefined
         ? { "aria-checked": props.item.checked }
         : {})}
+      onPointerDownCapture={(event) => {
+        if (threadHref && event.button !== 0) {
+          event.preventBaseUIHandler();
+        }
+      }}
       onPointerDown={(event) => {
         if (props.item.threadRef) {
           startPaletteThreadDrag(
@@ -327,13 +338,36 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         if (!props.isActive) props.onHoverItem?.(props.item.value);
       }}
       onMouseDown={(event) => {
+        if (threadHref && event.button !== 0) {
+          event.preventBaseUIHandler();
+          return;
+        }
         event.preventDefault();
       }}
       onClick={() => {
         props.onExecuteItem(props.item);
       }}
     >
-      <CommandPaletteResultContent item={props.item} />
+      {threadHref ? (
+        <a
+          href={threadHref}
+          draggable={false}
+          tabIndex={-1}
+          className="flex min-w-0 flex-1 items-center gap-2 text-inherit no-underline"
+          onClick={(event) => {
+            // Cmd/Ctrl-click belongs to the browser (new tab); plain click bubbles to run the item.
+            if (event.metaKey || event.ctrlKey) {
+              event.stopPropagation();
+              return;
+            }
+            event.preventDefault();
+          }}
+        >
+          <CommandPaletteResultContent item={props.item} />
+        </a>
+      ) : (
+        <CommandPaletteResultContent item={props.item} />
+      )}
       {props.item.titleTrailingContent}
       {props.isPending ? (
         <span className="inline-flex shrink-0">

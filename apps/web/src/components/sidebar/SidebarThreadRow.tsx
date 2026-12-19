@@ -97,6 +97,8 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { isElectron } from "~/env";
+import { threadRouteHref } from "~/threadRoutes";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   AlarmClockFilledIcon,
@@ -124,6 +126,7 @@ import {
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
   setFileDragActive,
+  THREAD_TITLE_LINK_ATTRIBUTE,
 } from "../Sidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
@@ -1216,7 +1219,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) {
       return;
     }
-    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    if (
+      (event.target as HTMLElement).closest(
+        `button, a:not([${THREAD_TITLE_LINK_ATTRIBUTE}]), input`,
+      )
+    )
+      return;
     event.preventDefault();
     onStartRename(threadRef, thread.title);
   };
@@ -1381,6 +1389,51 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  // Desktop routes through the hash and has no browser tabs; preview rows show sample threads.
+  const titleLinksThread = !isElectron && !props.preview;
+  const titleClassName = cn(
+    "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+    sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+    shouldRecede ? "font-normal" : "font-medium",
+    isRegeneratingTitle
+      ? "relative truncate text-muted-foreground"
+      : variant !== "slim"
+        ? cn(
+            titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
+            shouldRecede
+              ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+              : status === "failed" && !isUnread && !isWoke
+                ? "text-sidebar-foreground/95"
+                : "text-sidebar-foreground",
+          )
+        : cn(
+            "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+            shouldRecede
+              ? "text-secondary-label"
+              : props.isActive ||
+                  isWoke ||
+                  status === "input" ||
+                  status === "action" ||
+                  status === "request"
+                ? "text-foreground"
+                : isUnread
+                  ? "text-muted-foreground"
+                  : "text-secondary-label/70",
+          ),
+  );
+  const titleText = (
+    <>
+      {thread.title}
+      {isRegeneratingTitle ? (
+        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+      ) : null}
+    </>
+  );
+  // Cmd/Ctrl-click belongs to the browser (new tab); other clicks fall through to the row, so Shift still range-selects.
+  const handleTitleLinkClick = (event: ReactMouseEvent) => {
+    if (event.metaKey || event.ctrlKey) event.stopPropagation();
+    else event.preventDefault();
+  };
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1394,45 +1447,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         variant !== "card" && "-mx-1",
       )}
     />
+  ) : titleLinksThread ? (
+    // Not a tab stop and not natively draggable: the row owns focus, sorting and file drops.
+    <a
+      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+      href={threadRouteHref(threadRef)}
+      data-thread-title-link=""
+      draggable={false}
+      tabIndex={-1}
+      className={titleClassName}
+      dir={textDirection(thread.title)}
+      onClick={handleTitleLinkClick}
+      // A pressed link takes focus, which would cut the row off from F2 and Enter.
+      onFocus={(event) => event.currentTarget.closest<HTMLElement>("[data-sidebar-row]")?.focus()}
+    >
+      {titleText}
+    </a>
   ) : (
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-      className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
-            ? cn(
-                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
-                shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-sidebar-foreground/95"
-                    : "text-sidebar-foreground",
-              )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive ||
-                      isWoke ||
-                      status === "input" ||
-                      status === "action" ||
-                      status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
-      )}
+      className={titleClassName}
       dir={textDirection(thread.title)}
     >
-      {thread.title}
-      {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-      ) : null}
+      {titleText}
     </span>
   );
 
@@ -2489,47 +2526,94 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
         render={
-          <button
-            ref={rowRef}
-            id={props.resultId}
-            type="button"
-            role="option"
-            tabIndex={-1}
-            aria-selected={props.isHighlighted}
-            aria-current={accessibility.current}
-            aria-describedby={`${props.resultId}-pr`}
-            aria-label={accessibility.label}
-            {...dragListeners}
-            onMouseMove={props.onHighlight}
-            // Focus stays in the search box, as for Enter. A focused result would lose focus as
-            // the results close, and its recovery scrolls the list away from the opened thread.
-            // dnd-kit ignores a prevented press, so the drag listener runs first.
-            onPointerDown={(event) => {
-              dragListeners?.onPointerDown?.(event);
-              event.preventDefault();
-            }}
-            onClick={props.onSelect}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              props.onContextMenu(
-                threadRef,
-                { x: event.clientX, y: event.clientY },
-                contextMenuSourceOf(event),
-              );
-            }}
-            className={cn(
-              "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
-              props.isHighlighted || props.isRouteActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-              // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
-              props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
-              props.isHighlighted &&
-                "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
-              isFileDragOver && "ring-1 ring-inset ring-primary/70",
-              isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
-            )}
-          />
+          isElectron ? (
+            <button
+              ref={rowRef}
+              id={props.resultId}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={props.isHighlighted}
+              aria-current={accessibility.current}
+              aria-describedby={`${props.resultId}-pr`}
+              aria-label={accessibility.label}
+              {...dragListeners}
+              onMouseMove={props.onHighlight}
+              // Focus stays in the search box, as for Enter. A focused result would lose focus as
+              // the results close, and its recovery scrolls the list away from the opened thread.
+              // dnd-kit ignores a prevented press, so the drag listener runs first.
+              onPointerDown={(event) => {
+                dragListeners?.onPointerDown?.(event);
+                event.preventDefault();
+              }}
+              onClick={props.onSelect}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                props.onContextMenu(
+                  threadRef,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }}
+              className={cn(
+                "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+                props.isHighlighted || props.isRouteActive
+                  ? "bg-sidebar-row-active text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
+                props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+                props.isHighlighted &&
+                  "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
+                isFileDragOver && "ring-1 ring-inset ring-primary/70",
+                isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              )}
+            />
+          ) : (
+            <a
+              ref={rowRef}
+              id={props.resultId}
+              href={threadRouteHref(threadRef)}
+              draggable={false}
+              role="option"
+              tabIndex={-1}
+              aria-selected={props.isHighlighted}
+              aria-current={accessibility.current}
+              aria-describedby={`${props.resultId}-pr`}
+              aria-label={accessibility.label}
+              {...dragListeners}
+              onMouseMove={props.onHighlight}
+              // Keep search input focus on primary press without blocking browser middle-click.
+              onPointerDown={(event) => {
+                dragListeners?.onPointerDown?.(event);
+                if (event.button === 0) event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey) return;
+                event.preventDefault();
+                props.onSelect();
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                props.onContextMenu(
+                  threadRef,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }}
+              className={cn(
+                "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+                props.isHighlighted || props.isRouteActive
+                  ? "bg-sidebar-row-active text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
+                props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+                props.isHighlighted &&
+                  "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
+                isFileDragOver && "ring-1 ring-inset ring-primary/70",
+                isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              )}
+            />
+          )
         }
       >
         {props.project ? (

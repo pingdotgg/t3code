@@ -206,5 +206,35 @@ describe("CommandPalette open intents", () => {
     const option = page.getByRole("option", { name: /Scratchpad investigation/ });
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
+
+    const link = option.getByRole("link");
+    await expect.element(link).toHaveAttribute("href", "/remote/scratch-thread");
+    const linkEl = link.element();
+    const middlePointerDown = new PointerEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    linkEl.dispatchEvent(middlePointerDown);
+    expect(middlePointerDown.defaultPrevented).toBe(false);
+    const middleMouseDown = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    linkEl.dispatchEvent(middleMouseDown);
+    expect(middleMouseDown.defaultPrevented).toBe(false);
+
+    const blockTab = (event: Event) => Event.prototype.preventDefault.call(event);
+    {
+      using blocker = new DisposableStack();
+      window.addEventListener("click", blockTab, { capture: true });
+      blocker.defer(() => window.removeEventListener("click", blockTab, { capture: true }));
+      const ctrlClick = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+      const preventDefault = vi.spyOn(ctrlClick, "preventDefault");
+      linkEl.dispatchEvent(ctrlClick);
+      expect(preventDefault).not.toHaveBeenCalled();
+    }
+    expect(useCommandPaletteStore.getState().open).toBe(true);
   });
 });

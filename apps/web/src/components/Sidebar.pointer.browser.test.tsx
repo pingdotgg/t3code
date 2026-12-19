@@ -65,7 +65,11 @@ describe("sidebar pointer lifecycle", () => {
     document.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 94, clientY: 32 }));
     document.dispatchEvent(pointer("pointerup", { buttons: 0, clientX: 94, clientY: 32 }));
     document.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 100, clientY: 40 }));
+    // Rows hold links: the drag's trailing click must not follow their href.
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    document.body.dispatchEvent(click);
 
+    expect(click.defaultPrevented).toBe(true);
     expect(onDrop).toHaveBeenCalledExactlyOnceWith({ x: 94, y: 32 });
     expect(drag.onCancel).toHaveBeenCalledOnce();
     expect(drag.onEnd).not.toHaveBeenCalled();
