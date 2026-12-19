@@ -985,6 +985,38 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("probes a slowly starting WSL backend a bounded number of times", () =>
+    Effect.gen(function* () {
+      const probes = yield* Ref.make(0);
+      const serving = yield* Ref.make(false);
+      const ready = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3773") },
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+        ),
+        // The server listens early and answers 503 "starting" until startup finishes.
+        httpClientLayer: layerHttpClient((request) =>
+          Ref.update(probes, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(serving)),
+            Effect.map((isServing) => responseForRequest(request, isServing ? 200 : 503)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.seconds(77));
+      yield* Ref.set(serving, true);
+      yield* TestClock.adjust(Duration.seconds(5));
+      yield* Deferred.await(ready);
+
+      // A 77 s start produced over 3,000 probes (4 pollers, every 100 ms) in a real WSL trace.
+      assert.isAtMost(yield* Ref.get(probes), 200);
+      yield* instance.stop();
+    }),
+  );
+
   it.effect("the quit stop keeps waiting for a backend that outlasts its deadline", () =>
     Effect.gen(function* () {
       const spawned = yield* Deferred.make<void>();
