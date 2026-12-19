@@ -27,6 +27,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_CAPTURE_CONCURRENCY = 6;
 
+// An allowlist, so a new item type keeps capturing until it is known to leave files alone.
 const NON_MUTATING_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "notification",
   "user_message",
@@ -137,6 +138,19 @@ export const layer: Layer.Layer<
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);
       const isPreserved = (ordinalWithinScope: number) =>
         preservedCheckpointOrdinals.includes(ordinalWithinScope);
+      // A completed turn that only talked left the workspace as it found it, unless work from
+      // another run (a subagent, a background command) was still going meanwhile.
+      const nonMutatingCompletedTurn =
+        !sideChat &&
+        run.status === "completed" &&
+        run.ordinal > 1 &&
+        (context.runTurnItemTypes.includes("assistant_message") ||
+          context.runTurnItemTypes.includes("reasoning")) &&
+        context.runTurnItemTypes.every((type) => NON_MUTATING_TURN_ITEM_TYPES.has(type)) &&
+        context.concurrentTurnItemTypes.every((type) => NON_MUTATING_TURN_ITEM_TYPES.has(type)) &&
+        (providerThread.pendingBackgroundTasks?.length ?? 0) === 0;
+      const skipRootGitProbe =
+        sideChat || (nonMutatingCompletedTurn && context.baselineRootMissing);
       // The baselines this capture materializes are attributed to the run materializing them. The
       // thread's scope may already be a later run's: one queued meanwhile, or sent after Stop.
       const materializeBaseline = (ordinalWithinScope: number) =>
@@ -147,17 +161,6 @@ export const layer: Layer.Layer<
           capturedAt: run.requestedAt,
           forceMissing: skipRootGitProbe,
         });
-      // Completed turns with provider text/reasoning and only non-mutating items did not invoke
-      // any workspace-mutating tools, so skip capturing tracked sub-repositories on them.
-      const nonMutatingCompletedTurn =
-        !sideChat &&
-        run.status === "completed" &&
-        run.ordinal > 1 &&
-        (context.runTurnItemTypes.includes("assistant_message") ||
-          context.runTurnItemTypes.includes("reasoning")) &&
-        context.runTurnItemTypes.every((type) => NON_MUTATING_TURN_ITEM_TYPES.has(type));
-      const skipRootGitProbe =
-        sideChat || (nonMutatingCompletedTurn && context.baselineRootMissing);
       // The tracked Git folders the thread reaches now. Keep discovering them whenever the root
       // capture still runs Git so nested clones stay excluded from the root snapshot.
       const repositoryScopes =
