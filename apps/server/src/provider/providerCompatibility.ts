@@ -76,8 +76,10 @@ export function resolveProviderCompatibility(
   version: string | null,
   t3CodeVersion = packageJson.version,
 ): ServerProviderCompatibilityAdvisory | undefined {
+  // Nightly and preview builds are rated as the release they lead up to.
+  const t3CodeRelease = t3CodeVersion.replace(/[-+].*$/, "");
   const policy = policies?.find(
-    (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
+    (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeRelease, entry.t3CodeRange),
   );
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");

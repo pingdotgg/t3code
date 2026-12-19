@@ -28,6 +28,11 @@ describe("semver helpers", () => {
     expect(compareSemverVersions("2.1.111-beta.1", "2.1.111")).toBeLessThan(0);
   });
 
+  it("does not treat a prerelease as its release", () => {
+    expect(satisfiesSemverRange("24.10.0-rc.1", ">=24.10")).toBe(false);
+    expect(satisfiesSemverRange("25.0.0-rc.1", "^22.16 || >=24.10")).toBe(true);
+  });
+
   it("supports comparison comparators", () => {
     expect(satisfiesSemverRange("24.9.0", ">=24.0 <24.10")).toBe(true);
     expect(satisfiesSemverRange("24.10.0", ">=24.0 <24.10")).toBe(false);
