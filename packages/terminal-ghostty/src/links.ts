@@ -464,7 +464,7 @@ function separateMarkdownLinkDestinations(line: string): string {
   let inUrl = false;
   let depth = 0;
   let inAngle = false;
-  const tokens = /\\[\\[\]<>]|\[|\](?:\(<?)?|[()]|(?:https?|file):\/\/|[\s"'`<>]+/giu;
+  const tokens = /\\[\\[\]<>]|\[|\](?:\([^\S\n]*<?)?|[()]|(?:https?|file):\/\/|[\s"'`<>]+/giu;
   return line.replace(tokens, (token) => {
     if (inAngle) {
       if (!token.startsWith("\\") && token.includes(">")) inAngle = false;
@@ -473,12 +473,14 @@ function separateMarkdownLinkDestinations(line: string): string {
     if (token === "[") {
       labelOpeners.push(!inUrl);
     } else if (token.startsWith("]")) {
-      if (labelOpeners.pop() && token.startsWith("](")) {
+      const opensDestination = token.startsWith("](");
+      if (labelOpeners.pop() && opensDestination) {
         inUrl = false;
         depth = 1;
         inAngle = token.endsWith("<");
-        return inAngle ? "  <" : "  ";
+        return `  ${token.slice(2)}`;
       }
+      if (opensDestination && depth > 0) depth += 1;
     } else if (token === "(" || token === ")") {
       if (depth > 0) {
         depth += token === "(" ? 1 : -1;

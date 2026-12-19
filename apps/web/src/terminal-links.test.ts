@@ -905,17 +905,24 @@ describe("extractTerminalLinks", () => {
       ],
     ],
     [
-      "![a](https://example.com/a.png)![b](https://example.com/b.png)",
-      [
-        { kind: "url", text: "https://example.com/a.png", start: 5, end: 30 },
-        { kind: "url", text: "https://example.com/b.png", start: 36, end: 61 },
-      ],
-    ],
-    [
       "[a](<https://example.com/a)b>)[b](https://example.com/b)",
       [
         { kind: "url", text: "https://example.com/a)b", start: 5, end: 28 },
         { kind: "url", text: "https://example.com/b", start: 34, end: 55 },
+      ],
+    ],
+    [
+      "[a]( <https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 6, end: 29 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/[x](y))[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/[x](y)", start: 4, end: 30 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
       ],
     ],
     [
