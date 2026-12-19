@@ -208,14 +208,14 @@ internal class TableGrid(
 }
 
 // Inline code has padding for its background. Images occupy one replacement character.
-private fun CharSequence.cellLabel(): String? {
+private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
   if (this !is Spanned) return toString().trim().ifEmpty { null }
   val images = getSpans(0, length, MarkdownImageSpan::class.java)
   val codes = getSpans(0, length, BackgroundColorSpan::class.java)
   if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
   val label = SpannableStringBuilder(this)
   for (image in images) {
-    val alt = image.alt.trim().ifEmpty { "image" }
+    val alt = if (includeImageAlt) image.alt.trim().ifEmpty { "image" } else ""
     label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
   }
   for (code in codes) {
@@ -236,7 +236,10 @@ internal class TableSegment(
   private val tableStyle: MarkdownStyle,
   private val density: Float,
 ) : MarkdownSegment() {
-  fun citationText(): String = rows.asSequence().flatten().mapNotNull { it.cellLabel() }.joinToString("\n")
+  fun citationText(): String = rows.asSequence()
+    .flatMap { it.asSequence().take(alignments.size) }
+    .mapNotNull { it.cellLabel(includeImageAlt = false) }
+    .joinToString("\n")
 
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
