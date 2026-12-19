@@ -412,7 +412,11 @@ function BotWorkBoard({
         <ToggleGroup
           className="mr-auto"
           size="sm"
-          aria-label={gt`Agents, questions, and to-dos`}
+          aria-label={
+            tokensSupported
+              ? gt`Agents, questions, to-dos, and token usage`
+              : gt`Agents, questions, and to-dos`
+          }
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
