@@ -1,18 +1,47 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
-const STATE_DIRECTORY_REFUSED = "agent-device refused its state directory: ";
+const AGENT_START_FAILED = "t3-agent-start-failed ";
+
+const HostPath = Schema.String.check(Schema.isMaxLength(1024), Schema.isPattern(/^\P{Cc}*$/u));
+const AgentStartFailure = Schema.Struct({
+  reason: Schema.Literals([
+    "state_directory_unsafe",
+    "daemon_lock_not_directory",
+    "daemon_registration_unproven",
+    "daemon_retirement_unconfirmed",
+    "command_failed",
+  ]),
+  stateDir: HostPath,
+  exitCode: Schema.NullOr(Schema.Int),
+  problem: Schema.optional(
+    Schema.Literals([
+      "symlink",
+      "foreign-owner",
+      "group-or-other-writable-ancestor",
+      "not-private",
+      "not-a-directory",
+      "unavailable",
+    ]),
+  ),
+  component: Schema.optional(HostPath),
+});
+const decodeAgentStartFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AgentStartFailure),
+);
 
 /**
- * The one line of a failed agent start that is safe to show. It holds paths on the host and
- * agent-device's own wording; the rest of the bootstrap's stderr can carry npm output.
+ * The bootstrap's own report of a failed agent start. Only its codes and host paths are read;
+ * the rest of stderr can carry npm or daemon output and is never shown.
  */
-export const agentStateDirectoryRefusal = (stderr: string): string | undefined => {
-  const line = stderr.split(/\r?\n/u).find((entry) => entry.startsWith(STATE_DIRECTORY_REFUSED));
-  return line === undefined
-    ? undefined
-    : `Agent tools could not start on this host. ${line.slice(STATE_DIRECTORY_REFUSED.length)}`;
-};
+export const agentStartFailure = (stderr: string) =>
+  stderr
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith(AGENT_START_FAILED))
+    .map((line) => decodeAgentStartFailure(line.slice(AGENT_START_FAILED.length)))
+    .findLast(Option.isSome)?.value;
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
@@ -41,7 +70,7 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
-const stateDirectoryRefused = ${JSON.stringify(STATE_DIRECTORY_REFUSED)};
+const agentStartFailed = ${JSON.stringify(AGENT_START_FAILED)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -297,12 +326,14 @@ async function install(name, version, entry) {
     daemon = read(daemonFile);
   }
   if (!daemon || !await healthy(daemon.httpPort, '/health')) {
-    let refusal;
-    try {
-      const error = JSON.parse(started.stdout).error;
-      if (error.details.reason === 'daemon_state_root_unsafe') refusal = String(error.message).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 1000);
-    } catch {}
-    throw Error(refusal ? stateDirectoryRefused + refusal : 'agent-device daemon did not become ready in ' + state + (started ? ' (exit status ' + started.status + ')' : ''));
+    let details;
+    try { details = JSON.parse(started.stdout).error.details; } catch {}
+    const unsafe = details?.reason === 'daemon_state_root_unsafe';
+    const reason = unsafe ? 'state_directory_unsafe'
+      : details?.reason === 'daemon_registration_unproven' ? (details.inspection?.reason === 'non-directory' ? 'daemon_lock_not_directory' : 'daemon_registration_unproven')
+      : details?.reason === 'daemon_retirement_unconfirmed' ? 'daemon_retirement_unconfirmed'
+      : 'command_failed';
+    throw Error(agentStartFailed + JSON.stringify({ reason, stateDir: state, exitCode: started?.status ?? null, ...(unsafe ? { problem: details.problem, component: details.component } : {}) }));
   }
   write(agentFile, { entryPath: agentEntry });
   agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };

@@ -28,7 +28,7 @@ import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import {
-  agentStateDirectoryRefusal,
+  agentStartFailure,
   quoteRemoteArg,
   remoteDeviceEnvironment,
   remoteDeviceScript,
@@ -127,10 +127,30 @@ const bootstrap = (
 
 const isSshCommandError = Schema.is(SshCommandError);
 
-export const agentStartFailureDetail = (error: DeviceHost.DeviceHostError): string | undefined =>
-  error.step === "agent-start" && isSshCommandError(error.cause) && error.cause.exitCode === 1
-    ? agentStateDirectoryRefusal(error.cause.stderr)
-    : undefined;
+const UNSAFE_STATE_DIRECTORY = {
+  symlink: "is a symbolic link",
+  "foreign-owner": "is owned by another user",
+  "group-or-other-writable-ancestor": "is writable by group or others",
+  "not-private": "is open to accounts besides its owner",
+  "not-a-directory": "is not a directory",
+  unavailable: "could not be checked or created",
+} as const;
+
+export const agentStartFailureDetail = (error: DeviceHost.DeviceHostError): string | undefined => {
+  if (error.step !== "agent-start" || !isSshCommandError(error.cause)) return undefined;
+  const failure = agentStartFailure(error.cause.stderr);
+  if (!failure) return undefined;
+  const { stateDir, exitCode, problem, component } = failure;
+  if (failure.reason === "state_directory_unsafe" && problem && component !== undefined)
+    return `Agent tools could not start on this host. ${component} ${UNSAFE_STATE_DIRECTORY[problem]}, and agent-device refuses a state directory in ${stateDir} because of it.`;
+  return new DeviceHost.AgentDeviceStartError({
+    hostId: error.hostId,
+    stateDir,
+    exitCode,
+    reason: failure.reason === "state_directory_unsafe" ? "command_failed" : failure.reason,
+    cause: error.cause,
+  }).message;
+};
 
 // ssh exits 255 for its own failures; the remote bootstrap never does.
 const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], RegExp]> = [

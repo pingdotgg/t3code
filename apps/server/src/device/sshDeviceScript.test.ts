@@ -7,9 +7,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { SshCommandError } from "@t3tools/ssh/errors";
+import { DeviceHostError } from "./DeviceHost.ts";
+import { agentStartFailureDetail } from "./SshDeviceHost.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import {
-  agentStateDirectoryRefusal,
+  agentStartFailure,
   quoteRemoteArg,
   remoteDeviceEnvironment,
   remoteDeviceScript,
@@ -308,8 +311,12 @@ if (args[0] === "serve") {
   for (let ancestor = path.dirname(stateDir); ancestor !== path.dirname(process.env.HOME); ancestor = path.dirname(ancestor)) {
     const mode = fs.statSync(ancestor).mode;
     if ((mode & 0o022) === 0 || (mode & 0o1000) !== 0) continue;
-    const message = "Refusing to use the daemon state directory " + stateDir + ": " + ancestor + " is writable by group or others, so another account can steer the path.";
-    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message, details: { reason: "daemon_state_root_unsafe" } } }));
+    const message = "secret output";
+    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message, details: { reason: "daemon_state_root_unsafe", problem: "group-or-other-writable-ancestor", component: ancestor } } }));
+    process.exit(1);
+  }
+  if (fs.statSync(path.join(stateDir, "daemon.lock"), { throwIfNoEntry: false })?.isFile()) {
+    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "secret output", details: { reason: "daemon_registration_unproven", inspection: { state: "unproven", reason: "non-directory" } } } }));
     process.exit(1);
   }
   if (args[0] === "daemon") {
@@ -334,12 +341,37 @@ if (args[0] === "serve") {
         const refused = run("agent-start");
         expect(refused.status).toBe(1);
         expect(await mode(linkedHosts)).toBe(0o775);
-        expect(agentStateDirectoryRefusal(`npm warn config\n${refused.stderr}`)).toBe(
-          `Agent tools could not start on this host. Refusing to use the daemon state directory ${state}: ${NodePath.join(device, "hosts")} is writable by group or others, so another account can steer the path.`,
+        const failure = {
+          reason: "state_directory_unsafe",
+          stateDir: state,
+          exitCode: 1,
+          problem: "group-or-other-writable-ancestor",
+          component: NodePath.join(device, "hosts"),
+        };
+        // Lines the bootstrap did not write, such as a login banner, are passed over.
+        const banner = `t3-agent-start-failed ${JSON.stringify({ ...failure, component: "x".repeat(2000) })}`;
+        expect(agentStartFailure(`${banner}\n${refused.stderr}`)).toEqual(failure);
+        const shown = (stderr: string) =>
+          agentStartFailureDetail(
+            new DeviceHostError({
+              hostId: "host",
+              step: "agent-start",
+              cause: new SshCommandError({ message: "", command: [], exitCode: 1, stderr }),
+            }),
+          );
+        expect(shown(refused.stderr)).toBe(
+          `Agent tools could not start on this host. ${failure.component} is writable by group or others, and agent-device refuses a state directory in ${state} because of it.`,
         );
-        expect(agentStateDirectoryRefusal("npm error code E401\n")).toBeUndefined();
+        expect(agentStartFailure(`${banner}\nnpm error code E401\n`)).toBeUndefined();
 
+        // A lock left by an older CLI is named, not reported as a bare exit.
         await NodeFSP.chmod(linkedHosts, 0o755);
+        await NodeFSP.writeFile(NodePath.join(state, "daemon.lock"), "");
+        expect(shown(run("agent-start").stderr)).toBe(
+          `Agent tools failed to start (exit code 1). Daemon registration ownership could not be verified: daemon.lock is not a directory. Inspect daemon.lock and daemon diagnostics in ${state}. Stop older clients and daemons with their original CLI before manually repairing retained state.`,
+        );
+        await NodeFSP.rm(NodePath.join(state, "daemon.lock"));
+
         const started = run("agent-start");
         expect(started.stderr).toBe("");
         expect(JSON.parse(started.stdout).daemonPort).toBeGreaterThan(0);
