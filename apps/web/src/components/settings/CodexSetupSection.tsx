@@ -48,6 +48,7 @@ import {
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { announce } from "~/lib/announce";
 
 const noop = () => undefined;
 
@@ -193,8 +194,14 @@ function ManagedCodexSetup({
   const [awaitingProvider, setAwaitingProvider] = useState<"sign-in" | "handoff" | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const copyFailed = gt`Could not copy the sign-in link.`;
   const { copyToClipboard, isCopied } = useCopyToClipboard({
-    onError: () => setError(gt`Could not copy the sign-in link.`),
+    onCopy: () => {
+      // A copy that works on retry clears its own failure, not another step's.
+      setError((current) => (current === copyFailed ? null : current));
+      announce(gt`Copied`);
+    },
+    onError: () => setError(copyFailed),
   });
   // The setup or sign-in this client started. Its follow-up steps (sign in
   // once the install lands, open the page once the flow waits) belong to it
