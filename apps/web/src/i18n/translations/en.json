@@ -4900,6 +4900,7 @@
       }
     }
   ],
+  "8556ab3c951ab5a0": "Waiting to retry",
   "2b07985d23563374": "Resumes {time}",
   "a4b4e5eb6d313af9": "Reset {time}",
   "a7bfaa71c8b3030b": "Reset time unavailable; retry manually",

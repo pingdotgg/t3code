@@ -74,6 +74,7 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
+  threadLimitNoticeResetAt,
   compactBackgroundWorkLabels,
   splitPendingBackgroundWork,
   presentProviderGoal,
@@ -756,7 +757,7 @@ function ThreadDetailBody(
         props.selectedThread.runtime.lastErrorClass === "usage_limit"
           ? props.selectedThread.latestRun?.runId
           : null,
-      resetAt: props.selectedThread.runtime?.usageLimitResetAt,
+      resetAt: threadLimitNoticeResetAt(props.selectedThread, Date.parse(lifecycleNow)),
       recovery: props.selectedThread.limitRecovery,
       snoozedUntil,
     });
