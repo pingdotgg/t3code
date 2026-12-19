@@ -119,7 +119,7 @@ interface TextTree {
 // file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
 // or line-whitespace trimming.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
