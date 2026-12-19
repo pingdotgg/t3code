@@ -1744,6 +1744,16 @@ export const SidebarNoDeps = SidebarDef.make({
         faviconScanKey([
           // A project's own icon setting wins over its folder's icon file, as in apps/web.
           ...props.projects.filter((project) => project.icon == null),
+          // apps/web's group icon fallbacks: a repository root often has none while a member does.
+          ...props.projects.flatMap((project) =>
+            project.icon == null
+              ? (project.groupIconFallbacks ?? []).map((member) => ({
+                  ref: { environmentId: member.environmentId, projectId: member.id },
+                  workspaceRoot: member.workspaceRoot,
+                  faviconPath: member.faviconPath,
+                }))
+              : [],
+          ),
           ...props.threads.flatMap((thread) =>
             thread.memberProject && thread.memberProject.icon == null ? [thread.memberProject] : [],
           ),

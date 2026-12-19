@@ -151,6 +151,26 @@ export const searchEnvironmentLabels = (model: SidebarModel) =>
  * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
  * none (too short, still waiting, or failed).
  */
+
+/**
+ * The project with its folder's icon file, else a group member's icon or icon file, as apps/web's
+ * ProjectFavicon falls back through the group.
+ */
+const withGroupIcon = (
+  project: SidebarProject,
+  favicons: Readonly<Record<string, string | null>>,
+): SidebarProject => {
+  const own = favicons[projectKey(project.ref)];
+  if (own) return { ...project, faviconUrl: own };
+  if (project.icon != null) return project;
+  for (const member of project.groupIconFallbacks ?? []) {
+    if (member.icon != null) return { ...project, icon: member.icon };
+    const url = favicons[projectKey({ environmentId: member.environmentId, projectId: member.id })];
+    if (url) return { ...project, faviconUrl: url };
+  }
+  return project;
+};
+
 export function deriveSidebar(
   props: SidebarProps,
   model: SidebarModel,
@@ -169,11 +189,9 @@ export function deriveSidebar(
     props.projects.map((project) => [projectKey(project.ref), project] as const),
   );
   const projectByKey = new Map(
-    props.projects.map((project) => {
-      const key = projectKey(project.ref);
-      const faviconUrl = model.favicons[key];
-      return [key, faviconUrl ? { ...project, faviconUrl } : project] as const;
-    }),
+    props.projects.map(
+      (project) => [projectKey(project.ref), withGroupIcon(project, model.favicons)] as const,
+    ),
   );
   const orderedProjects = sortProjectsByActivity(
     model.settings.projectSortOrder === "manual"
