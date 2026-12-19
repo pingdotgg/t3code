@@ -10,6 +10,7 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 
@@ -32,6 +33,8 @@ const PILL_LAYOUT = {
   paddingTop: 3,
   paddingBottom: 3,
 };
+
+const REFRESH_INDICATOR_LAYOUT = { width: 14, height: 14 };
 
 const NITRO_ICON_BY_BUILTIN: Record<ThreadDeliveryStatusBuiltinIcon, string> = {
   "git-commit": "git.commit",
@@ -153,6 +156,8 @@ function resolveDeliveryStatusLabel(
 
 export function ThreadDeliveryStatusBar(props: {
   readonly deliveryStatus: EnvironmentThreadShell["deliveryStatus"] | null | undefined;
+  /** The labels are being classified again; they stay as they are until the answer arrives. */
+  readonly refreshing?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -177,6 +182,7 @@ export function ThreadDeliveryStatusBar(props: {
           </View>
         );
       })}
+      {props.refreshing ? <ActivityIndicator layout={REFRESH_INDICATOR_LAYOUT} /> : null}
     </View>
   );
 }
