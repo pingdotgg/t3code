@@ -70,11 +70,52 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   return next;
 });
 
+const readEffectiveEnv = (
+  env: NodeJS.ProcessEnv,
+  canonical: string,
+  isWin: boolean,
+): string | undefined => {
+  if (!isWin) return env[canonical];
+  // Node/libuv on Windows sorts env keys by code unit and delivers the first defined match.
+  let bestKey: string | undefined;
+  for (const name of Object.keys(env)) {
+    if (env[name] === undefined || name.toUpperCase() !== canonical) continue;
+    if (bestKey === undefined || name < bestKey) bestKey = name;
+  }
+  return bestKey === undefined ? undefined : env[bestKey];
+};
+
+const parseGitConfigCount = (inherited: string | undefined): number | null => {
+  if (inherited === undefined || inherited === "") return 0;
+  // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
+  if (/^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited) return null;
+  const count = Number.parseInt(inherited, 10);
+  return count > 0x7fff_ffff ? null : count;
+};
+
+export const mergeProcessEnv = (
+  base: NodeJS.ProcessEnv,
+  overlay: NodeJS.ProcessEnv | undefined,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  if (overlay === undefined) return base;
+  if (platform !== "win32") return { ...base, ...overlay };
+  const merged: NodeJS.ProcessEnv = { ...base };
+  for (const [name, value] of Object.entries(overlay)) {
+    const upper = name.toUpperCase();
+    for (const existing of Object.keys(merged)) {
+      if (existing.toUpperCase() === upper) delete merged[existing];
+    }
+    if (value !== undefined) merged[name] = value;
+  }
+  return merged;
+};
+
 /**
  * Append after inherited entries without changing argv or the user's config.
- * Windows env keys ignore case: read the last spelling of the count so command overrides win,
- * then update every spelling because Node may keep any one.
- * Leave invalid counts untouched so Git reports them.
+ * Windows env keys ignore case: read the first ASCII-sorted defined spelling (matching libuv),
+ * then update every defined spelling so no inherited variant can shadow the new value.
+ * Leave invalid counts untouched so Git reports them; return {} when trailing entries already match.
  */
 export const gitConfigEntriesEnv = (
   env: NodeJS.ProcessEnv,
@@ -83,19 +124,19 @@ export const gitConfigEntriesEnv = (
 ): Record<string, string> => {
   if (entries.length === 0) return {};
   const isWin = platform === "win32";
-  const countKey = isWin
-    ? Object.keys(env).findLast((name) => name.toUpperCase() === "GIT_CONFIG_COUNT")
-    : "GIT_CONFIG_COUNT";
-  const inherited = countKey === undefined ? undefined : env[countKey];
+  const count = parseGitConfigCount(readEffectiveEnv(env, "GIT_CONFIG_COUNT", isWin));
+  if (count === null) return {};
   if (
-    inherited !== undefined &&
-    inherited !== "" &&
-    // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
-    /^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited
+    count >= entries.length &&
+    entries.every(
+      ([key, value], index) =>
+        readEffectiveEnv(env, `GIT_CONFIG_KEY_${count - entries.length + index}`, isWin) === key &&
+        readEffectiveEnv(env, `GIT_CONFIG_VALUE_${count - entries.length + index}`, isWin) ===
+          value,
+    )
   ) {
     return {};
   }
-  const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
   if (count > 0x7fff_ffff - entries.length) return {};
   const result: Record<string, string> = { GIT_CONFIG_COUNT: String(count + entries.length) };
   for (let i = 0; i < entries.length; i++) {
@@ -105,11 +146,27 @@ export const gitConfigEntriesEnv = (
   }
   if (isWin) {
     for (const name of Object.keys(env)) {
+      if (env[name] === undefined) continue;
       const canonical = name.toUpperCase();
       if (Object.hasOwn(result, canonical)) result[name] = result[canonical]!;
     }
   }
   return result;
+};
+
+export const hasExactGitConfigEntries = (
+  env: NodeJS.ProcessEnv,
+  entries: ReadonlyArray<readonly [string, string]>,
+  platform: NodeJS.Platform,
+): boolean => {
+  const isWin = platform === "win32";
+  const count = parseGitConfigCount(readEffectiveEnv(env, "GIT_CONFIG_COUNT", isWin));
+  if (count !== entries.length) return false;
+  return entries.every(
+    ([key, value], index) =>
+      readEffectiveEnv(env, `GIT_CONFIG_KEY_${index}`, isWin) === key &&
+      readEffectiveEnv(env, `GIT_CONFIG_VALUE_${index}`, isWin) === value,
+  );
 };
 
 // A lazy fetch during commit-graph maintenance can start another detached maintenance run.

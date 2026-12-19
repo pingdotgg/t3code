@@ -46,6 +46,7 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
             serverUrl,
             environment,
           }).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
             Effect.provideService(
               OpenCodeRuntime.OpenCodeRuntime,
               runtimeWithBinaryVersion(binary),
@@ -89,7 +90,16 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
         expect(service.ensure).toHaveBeenCalledWith({
           file,
           command: [path.join(binDirectory, "opencode"), "serve", "--service"],
-          env: { ...environment, PATH: "/nowhere", ELECTRON_RUN_AS_NODE: undefined },
+          env: {
+            ...environment,
+            PATH: "/nowhere",
+            GIT_CONFIG_COUNT: "2",
+            GIT_CONFIG_KEY_0: "maintenance.auto",
+            GIT_CONFIG_VALUE_0: "false",
+            GIT_CONFIG_KEY_1: "gc.auto",
+            GIT_CONFIG_VALUE_1: "0",
+            ELECTRON_RUN_AS_NODE: undefined,
+          },
         });
       }),
   );
