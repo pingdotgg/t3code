@@ -2260,63 +2260,70 @@ it.effect("copies a checkpoint under another name without making a commit", () =
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-// The copy is made for every untouched repository on every turn; a flush each would stall turns.
-it.effect(
-  "copies an unchanged checkpoint without a flush, and recovers a ref a power loss emptied",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const liveProcess = yield* VcsProcess.VcsProcess;
-      const refWrites: Array<ReadonlyArray<string>> = [];
-      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provideService(VcsProcess.VcsProcess, {
-          run: (input) => {
-            if (input.args.includes("update-ref")) refWrites.push(input.args);
-            return liveProcess.run(input);
-          },
-        }),
-      );
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unflushed-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
-      const refFile = (ordinal: number) => path.join(cwd, ".git", ref(ordinal));
-      const commitOf = (ordinal: number) =>
-        git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
-      const copy = (from: number) =>
-        driver.checkpoints.copyCheckpointRefIfUnchanged({
-          cwd,
-          fromCheckpointRef: ref(from),
-          toCheckpointRef: ref(from + 1),
-        });
-      const flushed = (args: ReadonlyArray<string>) =>
-        args.some((arg) => arg.startsWith("core.fsync"));
+// A flushed ref per untouched repository per turn stalls turns on a busy disk, and an unflushed
+// one can be left empty by a power loss, which fails the user's own fetch and gc.
+it.effect("writes no ref for a folder left alone until that turn's snapshot is read", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const refWrites: Array<ReadonlyArray<string>> = [];
+    const makeDriver = GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("update-ref") && !input.args.includes("--stdin")) {
+            refWrites.push(input.args);
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const driver = yield* makeDriver;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-deferred-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+    const copy = (from: number) =>
+      driver.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: ref(from),
+        toCheckpointRef: ref(from + 1),
+      });
+    const refsInGit = git(["for-each-ref", "--format=%(refname)", "refs/t3"]).pipe(
+      Effect.map((result) => result.stdout.trim().split("\n")),
+    );
 
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
-      assert.isTrue(yield* copy(1));
-      assert.deepStrictEqual(refWrites.map(flushed), [true, false]);
-      assert.strictEqual(yield* commitOf(2), yield* commitOf(1));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+    assert.isTrue(yield* copy(1));
+    // Deleted with the run it belonged to, the copy cannot become a later run's baseline.
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [ref(2)] });
+    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(2) }));
 
-      // What the unflushed write can leave behind. Git refuses to overwrite or delete such a ref.
-      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
-      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(2) }));
-      assert.isTrue(yield* copy(1));
-      assert.strictEqual(yield* commitOf(2), yield* commitOf(1));
+    assert.isTrue(yield* copy(1));
+    // The next turn leaves it alone too, and its capture is replayed after a restart.
+    assert.isTrue(yield* copy(2));
+    assert.isTrue(yield* copy(2));
+    assert.deepStrictEqual(yield* refsInGit, [ref(1)]);
+    assert.lengthOf(refWrites, 1);
 
-      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(2) });
-      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(2) }));
-
-      // The next turn reads it as its baseline: nothing to copy, and the ref is absent afterwards.
-      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
-      assert.isFalse(yield* copy(2));
-      assert.isFalse(yield* fileSystem.exists(refFile(2)));
-
-      yield* fileSystem.writeFile(refFile(2), new Uint8Array());
-      yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [ref(1), ref(2)] });
-      assert.strictEqual((yield* git(["for-each-ref", "refs/t3"])).stdout, "");
-      assert.isFalse(yield* fileSystem.exists(refFile(2)));
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    // A turn that edits the folder reads the snapshot as its baseline, in a new server process.
+    yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "edited\n");
+    const restarted = yield* makeDriver;
+    assert.isFalse(
+      yield* restarted.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: ref(3),
+        toCheckpointRef: ref(4),
+      }),
+    );
+    assert.isTrue(yield* restarted.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(3) }));
+    assert.deepStrictEqual(yield* refsInGit, [ref(1), ref(3)]);
+    assert.strictEqual(
+      (yield* git(["rev-parse", ref(3)])).stdout,
+      (yield* git(["rev-parse", ref(1)])).stdout,
+    );
+    assert.lengthOf(refWrites, 2);
+    assert.isTrue(refWrites[1]!.includes("core.fsync=objects,reference"));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 // A turn leaves most of a project's repositories alone, uncommitted work included.
@@ -2331,8 +2338,12 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     const write = (name: string, content: string) =>
       fileSystem.writeFileString(file(name), content);
     const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+    // The copy's ref is written once it is asked for.
     const commitOf = (ordinal: number) =>
-      git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
+      driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal) }).pipe(
+        Effect.andThen(git(["rev-parse", ref(ordinal)])),
+        Effect.map((result) => result.stdout),
+      );
     const excludePaths = ["nested"];
     const copy = (from: number, options: { readonly excludePaths?: ReadonlyArray<string> }) =>
       driver.checkpoints.copyCheckpointRefIfUnchanged({

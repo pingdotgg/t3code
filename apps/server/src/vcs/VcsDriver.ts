@@ -121,9 +121,9 @@ export interface VcsCheckpointOps {
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
-   * record the files that commit holds, for the price of one status instead of staging them all.
-   * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
-   * without a capture.
+   * record the same files, for one status instead of staging them all. The ref itself may not be
+   * written until `hasCheckpointRef` or `copyCheckpointRef` asks for it. False, copying nothing,
+   * when a file, HEAD or a submodule changed, or when that cannot be told without a capture.
    */
   readonly copyCheckpointRefIfUnchanged: (
     input: Omit<VcsListAuthoredPathsInput, "range"> & {
