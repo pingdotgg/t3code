@@ -381,6 +381,38 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([input.value, description?.textContent]).toEqual(["", ""]);
   });
 
+  it.each(["one frame", "two frames"])("announces history redrawn in %s", async (frames) => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("> ");
+    harness.flushFrame();
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[1G\x1b[0J");
+    if (frames === "two frames") harness.flushFrame();
+    surface.write("> echo hi\x1b[10G");
+    harness.flushFrame();
+    expect(surface.input.value).toBe("> echo hi");
+    expect(announcement?.textContent).toBe("> echo hi");
+
+    if (frames === "two frames") {
+      surface.resetAndWrite("> ");
+      harness.flushFrame();
+      key(surface, "ArrowUp", "ArrowUp");
+      surface.write("\x1b[1G");
+      harness.flushFrame();
+      surface.write("\x1b[0J");
+      harness.flushFrame();
+      surface.write("> echo bye\x1b[11G");
+      harness.flushFrame();
+      expect(surface.input.value).toBe("> echo bye");
+      expect(announcement?.textContent).toBe("> echo bye");
+    }
+  });
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
