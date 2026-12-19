@@ -2392,9 +2392,9 @@
   "4d740e0fd35a516f": ["Nouvelle tentative · essai ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copier l’ID de trace",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "Cet environnement se connecte via ",
     ["product"],
-    ", so its address can't be edited here."
+    ", son adresse ne peut donc pas être modifiée ici."
   ],
   "cecfa113874fcc15": "Disponible · Relais en ligne",
   "f2435b5aff67d882": "Le relais est hors ligne.",

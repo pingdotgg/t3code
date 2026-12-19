@@ -2369,9 +2369,9 @@
   "4d740e0fd35a516f": ["Försöker igen · försök ", ["attempt"]],
   "2ca15ba9ec14d00b": "Kopiera spårnings-ID",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "Den här miljön ansluter via ",
     ["product"],
-    ", so its address can't be edited here."
+    ", så dess adress kan inte redigeras här."
   ],
   "cecfa113874fcc15": "Tillgänglig · Reläet online",
   "f2435b5aff67d882": "Reläet är offline.",

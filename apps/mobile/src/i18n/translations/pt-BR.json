@@ -2387,9 +2387,9 @@
   "4d740e0fd35a516f": ["Tentando novamente · tentativa ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copiar ID de rastreamento",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "Este ambiente se conecta pelo ",
     ["product"],
-    ", so its address can't be edited here."
+    ", então o endereço dele não pode ser editado aqui."
   ],
   "cecfa113874fcc15": "Disponível · Relay online",
   "f2435b5aff67d882": "O relay está offline.",

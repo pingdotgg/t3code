@@ -2498,9 +2498,9 @@
   "4d740e0fd35a516f": ["Ponawianie · próba ", ["attempt"]],
   "2ca15ba9ec14d00b": "Skopiuj identyfikator trace'a",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "To środowisko łączy się przez ",
     ["product"],
-    ", so its address can't be edited here."
+    ", więc jego adresu nie można tutaj edytować."
   ],
   "cecfa113874fcc15": "Dostępne · Relay online",
   "f2435b5aff67d882": "Relay jest offline.",

@@ -2349,9 +2349,9 @@
   "4d740e0fd35a516f": ["Neuer Versuch · Versuch ", ["attempt"]],
   "2ca15ba9ec14d00b": "Trace-ID kopieren",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "Diese Umgebung verbindet sich über ",
     ["product"],
-    ", so its address can't be edited here."
+    ", daher kann ihre Adresse hier nicht bearbeitet werden."
   ],
   "cecfa113874fcc15": "Verfügbar · Relay online",
   "f2435b5aff67d882": "Relay ist offline.",

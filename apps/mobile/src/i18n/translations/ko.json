@@ -2307,9 +2307,9 @@
   "4d740e0fd35a516f": ["다시 시도 중 · ", ["attempt"], "번째 시도"],
   "2ca15ba9ec14d00b": "추적 ID 복사",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "이 환경은 ",
     ["product"],
-    ", so its address can't be edited here."
+    "을 통해 연결되므로 여기에서 주소를 편집할 수 없습니다."
   ],
   "cecfa113874fcc15": "사용 가능 · 릴레이 온라인",
   "f2435b5aff67d882": "릴레이가 오프라인입니다.",

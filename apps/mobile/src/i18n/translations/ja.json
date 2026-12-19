@@ -2281,9 +2281,9 @@
   "4d740e0fd35a516f": ["再試行中 · ", ["attempt"], " 回目"],
   "2ca15ba9ec14d00b": "トレース ID をコピー",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "この環境は ",
     ["product"],
-    ", so its address can't be edited here."
+    " 経由で接続するため、ここではアドレスを編集できません。"
   ],
   "cecfa113874fcc15": "利用可能 · リレーはオンライン",
   "f2435b5aff67d882": "リレーはオフラインです。",

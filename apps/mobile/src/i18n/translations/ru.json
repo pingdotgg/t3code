@@ -2447,9 +2447,9 @@
   "4d740e0fd35a516f": ["Повтор · попытка ", ["attempt"]],
   "2ca15ba9ec14d00b": "Копировать ID трассировки",
   "70ad1163f8600e5b": [
-    "This environment connects through ",
+    "Это окружение подключается через ",
     ["product"],
-    ", so its address can't be edited here."
+    ", поэтому его адрес нельзя изменить здесь."
   ],
   "cecfa113874fcc15": "Доступно · Relay онлайн",
   "f2435b5aff67d882": "Relay офлайн.",
