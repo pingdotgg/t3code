@@ -261,7 +261,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               id: "copy-path",
               title: m(msg("Copy path")),
               icon: "doc.on.doc",
-              onPress: () => copyText(props.path),
+              onPress: () => void copyText(props.path).catch(() => undefined),
             },
             ...urlMenuItems(
               url,
@@ -459,7 +459,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       id: "copy-path",
       title: m(msg("Copy path")),
       icon: "doc.on.doc",
-      onPress: () => copyText(path),
+      onPress: () => void copyText(path).catch(() => undefined),
     },
     ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
     ...(file === null
@@ -469,7 +469,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             id: "copy-contents",
             title: file.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
             icon: "doc.on.doc",
-            onPress: () => copyText(file.contents),
+            onPress: () => void copyText(file.contents).catch(() => undefined),
           },
         ]),
   ];

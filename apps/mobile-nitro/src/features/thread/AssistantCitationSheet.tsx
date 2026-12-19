@@ -433,7 +433,7 @@ function AssistantCitationSheetContent(props: {
             key="copy"
             icon="doc.on.doc"
             label={m(msg("Copy quote"))}
-            onPress={() => copyText(citation.text)}
+            onPress={() => void copyText(citation.text).catch(() => undefined)}
           />,
           ...(props.onRemove
             ? [

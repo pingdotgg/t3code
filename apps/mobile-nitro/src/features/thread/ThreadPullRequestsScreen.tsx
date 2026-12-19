@@ -269,7 +269,7 @@ export function ThreadPullRequestsScreen() {
   };
 
   const onMenu = (link: ThreadPullRequestLink, id: string) => {
-    if (id === "copy") copyText(link.url);
+    if (id === "copy") void copyText(link.url).catch(() => undefined);
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
     else if (id === "watch" && thread !== null)

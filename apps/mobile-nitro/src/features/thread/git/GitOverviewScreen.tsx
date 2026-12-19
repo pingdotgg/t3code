@@ -236,7 +236,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             <GroupedRow
               icon="doc.on.doc"
               title={m(msg("Copy path"))}
-              onPress={() => copyText(worktreePath)}
+              onPress={() => void copyText(worktreePath).catch(() => undefined)}
             />
           </GroupedSection>
         )}

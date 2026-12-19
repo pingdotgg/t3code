@@ -5,6 +5,7 @@ import {
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
+  type PreviewStreamCopyOffer,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   uploadPreviewStreamFiles,
@@ -176,6 +177,27 @@ async function copyPageText(text: string) {
   }
 }
 
+/** Only this click writes a page's own copy to the clipboard. */
+function offerPageCopy({ text, host }: PreviewStreamCopyOffer, m: M) {
+  const id = toastManager.add({
+    type: "info",
+    title: host ? m(msg`${{ host }} wants to copy text`) : m(msg("This page wants to copy text")),
+    actionProps: {
+      children: m(msg({ context: "verb, copies text to the clipboard" })`Copy`),
+      onClick: () => {
+        toastManager.close(id);
+        void writeTextToClipboard(text).catch((cause: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: m(msg("Could not copy the text")),
+            description: thrownErrorMessage(cause, m) ?? undefined,
+          }),
+        );
+      },
+    },
+  });
+}
+
 function offerDownload(download: PreviewStreamDownload, m: M) {
   const id = toastManager.add({
     type: "info",
@@ -294,6 +316,9 @@ export function ServerBrowserSurface(props: {
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
     offerDownload(download, resolve),
+  );
+  const copyOffered = useEffectEvent((offer: PreviewStreamCopyOffer) =>
+    offerPageCopy(offer, resolve),
   );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
@@ -566,6 +591,7 @@ export function ServerBrowserSurface(props: {
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
+        onCopyOffer: (offer) => copyOffered(offer),
         onDownload: (download) => downloadReady(download),
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
