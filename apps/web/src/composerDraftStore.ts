@@ -69,6 +69,10 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  environmentTurnedOff,
+  type EnvironmentCatalogState,
+} from "@t3tools/client-runtime/state/connections";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -4965,6 +4969,54 @@ export function subscribeComposerDraftModelReconciliation(input: {
   );
   return () => {
     unsubscribeMatches();
+    unsubscribeDrafts();
+  };
+}
+
+/**
+ * Takes an unsent draft along when its thread moves to another machine. The thread continues
+ * under a new key there and the copy left behind redirects to it, so a draft that stayed could
+ * not be reached. A machine the user switched off is not followed, so its draft stays too.
+ */
+export function subscribeMovedThreadDrafts(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+}): () => void {
+  const draftsAtom = Atom.make(composerDraftStore.getState().draftsByThreadKey);
+  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
+    input.registry.set(draftsAtom, state.draftsByThreadKey),
+  );
+  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
+  const movesAtom = Atom.make((get) => {
+    const threadKeys = get(threadKeysAtom);
+    const moves: Array<readonly [ScopedThreadRef, ScopedThreadRef]> = [];
+    for (const [key, draft] of Object.entries(get(draftsAtom))) {
+      const ref = parseScopedThreadKey(key);
+      if (!ref || !threadKeys.has(key) || !composerDraftHasUserContent(draft)) continue;
+      const handoff = get(input.threadShellAtom(ref))?.handoff;
+      if (
+        handoff?.state !== "departed" ||
+        environmentTurnedOff(get(input.catalogValueAtom), handoff.environmentId)
+      ) {
+        continue;
+      }
+      moves.push([ref, scopeThreadRef(handoff.environmentId, handoff.threadId)]);
+    }
+    return moves;
+  });
+  const unsubscribeMoves = input.registry.subscribe(
+    movesAtom,
+    (moves) => {
+      for (const [from, to] of moves) composerDraftStore.getState().moveComposerContent(from, to);
+    },
+    { immediate: true },
+  );
+  return () => {
+    unsubscribeMoves();
     unsubscribeDrafts();
   };
 }
