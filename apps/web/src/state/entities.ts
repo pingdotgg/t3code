@@ -11,6 +11,7 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
@@ -33,7 +34,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
@@ -41,6 +42,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
+  environmentShell,
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -185,6 +187,31 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
   );
+}
+
+const removedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), (state) => state.removedAt),
+);
+
+const linkedThreadShellByKey = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+    if (shell !== null) return shell;
+    const family = AsyncResult.getOrElse(
+      get(threadFamilies.familyAtom(ref.environmentId, ref.threadId)),
+      () => null,
+    );
+    if (family === null) return null;
+    const removedAt = get(removedThreadsAtom(ref.environmentId));
+    if ((removedAt.get(ref.threadId) ?? -1) > family.snapshotSequence) return null;
+    const thread = family.threads.find((row) => row.id === ref.threadId);
+    return thread ? presentThreadShell(ref.environmentId, thread) : null;
+  });
+});
+
+export function linkedThreadShellAtom(ref: ScopedThreadRef | null) {
+  return ref === null ? EMPTY_THREAD_SHELL_ATOM : linkedThreadShellByKey(threadKey(ref));
 }
 
 /** The shell without its streaming timestamps; see quietThreadShellAtom. */

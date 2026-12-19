@@ -13,10 +13,9 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { readThreadShell, useProject } from "~/state/entities";
+import { linkedThreadShellAtom, readThreadShell, useProject } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
-import { environmentThreadShells } from "~/state/threads";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
@@ -37,7 +36,7 @@ export function ThreadContextChip(props: {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
   const threadRef = { environmentId, threadId };
-  const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
+  const shellAtom = linkedThreadShellAtom(threadRef);
   const shellTitle = useAtomValue(shellAtom, selectShellTitle);
   const shellProjectId = useAtomValue(shellAtom, selectShellProjectId);
   const lookup = useEnvironmentQuery(
@@ -56,6 +55,8 @@ export function ThreadContextChip(props: {
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  const settled = useAtomValue(shellAtom, (shell) => shell?.settledOverride === "settled");
+  const settledLabel = settled ? gt({ context: "thread status" })`Settled` : null;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -83,9 +84,11 @@ export function ThreadContextChip(props: {
                 draggable={false}
               />
             }
-            aria-label={gt`Thread, ${{ title }}`}
+            aria-label={settled ? gt`Thread, ${{ title }}, settled` : gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
-            className="no-underline"
+            className={
+              settled ? "rounded-md bg-foreground/5 px-1.5 py-0.5 no-underline" : "no-underline"
+            }
           >
             {project ? (
               <ProjectFavicon
@@ -97,6 +100,11 @@ export function ThreadContextChip(props: {
               <MessagesSquareIcon />
             )}
             <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
+            {settled ? (
+              <span className="ms-1 shrink-0 border-s border-foreground/15 ps-1.5 text-xs font-normal text-muted-foreground">
+                {settledLabel}
+              </span>
+            ) : null}
           </ContextChip>
         }
       />

@@ -6,7 +6,7 @@ import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { useQuietThreadShell, type useProject } from "~/state/entities";
+import { linkedThreadShellAtom, type useProject } from "~/state/entities";
 import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -30,7 +30,7 @@ export function ThreadChipHoverCard(props: {
   unreadable: boolean;
 }) {
   const gt = useGT();
-  const shell = useQuietThreadShell(props.threadRef);
+  const shell = useAtomValue(linkedThreadShellAtom(props.threadRef));
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );
@@ -96,6 +96,9 @@ export function ThreadChipHoverCard(props: {
           />
           <div className="min-w-0 truncate text-foreground/75">{modelLabel}</div>
         </div>
+      ) : null}
+      {shell?.settledOverride === "settled" ? (
+        <div className="text-muted-foreground">{gt({ context: "thread status" })`Settled`}</div>
       ) : null}
       {props.unreadable ? (
         <div className="flex min-w-0 items-start gap-2 text-warning">
