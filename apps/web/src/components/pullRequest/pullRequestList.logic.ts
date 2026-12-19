@@ -611,7 +611,7 @@ export const pullRequestDiffStatKey = (row: {
   `${row.environmentId} ${row.projectId} ${row.host?.toLowerCase() ?? ""} ${row.repository.toLowerCase()} ${row.number}`;
 
 /** Older servers send counts without a host; those stand for the repository on any host. */
-export const readPullRequestDiffStat = <Stat>(
+const readPullRequestDiffStat = <Stat>(
   statsByRow: ReadonlyMap<string, Stat>,
   row: Parameters<typeof pullRequestDiffStatKey>[0],
 ) =>
@@ -773,7 +773,7 @@ function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(
   return rankByTierThenRecency(entries, (entry) => (entry.state === "open" ? 0 : 1));
 }
 
-export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
+function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   groups: ReadonlyArray<PullRequestGroup<Entry>>,
   sort: PullRequestListSort,
   searchText: string,
@@ -826,9 +826,7 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   );
 }
 
-export function withDiffStat<
-  Entry extends PullRequestListEntry & { readonly environmentId: string },
->(
+function withDiffStat<Entry extends PullRequestListEntry & { readonly environmentId: string }>(
   entry: Entry,
   statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
 ): Entry {
@@ -900,6 +898,72 @@ export function applyPullRequestOverrides<Entry extends PullRequestListEntry>(
     out.push(override === undefined ? entry : { ...entry, ...override });
   }
   return overrides.size === 0 && out.length === entries.length ? entries : out;
+}
+
+export function pullRequestDisplayGroups({
+  groups,
+  statsByRow,
+  overrides,
+  state,
+  localFilters,
+  hasLocalFilters,
+  viewers,
+  sort,
+  text,
+  involvement,
+}: {
+  groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
+  statsByRow: PullRequestDiffStats;
+  overrides: ReadonlyMap<string, PullRequestListOverride>;
+  state: PullRequestListState;
+  localFilters: PullRequestListFilters;
+  hasLocalFilters: boolean;
+  viewers: PullRequestViewers;
+  sort: PullRequestListSort;
+  text: string;
+  involvement: PullRequestInvolvement;
+}): ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>> {
+  const sortsBySize = sort === "largest" || sort === "smallest";
+  const sized = (entries: ReadonlyArray<EnvironmentPullRequestEntry>) =>
+    entries.map((entry) => withDiffStat(entry, statsByRow));
+  const shown = groups.map((group) => {
+    const overridden = applyPullRequestOverrides(
+      sortsBySize ? sized(group.entries) : group.entries,
+      overrides,
+      pullRequestEntryKey,
+      state,
+    );
+    return {
+      ...group,
+      entries:
+        hasLocalFilters && overrides.size > 0
+          ? overridden.filter(
+              (entry) =>
+                !overrides.has(pullRequestEntryKey(entry)) ||
+                matchesPullRequestFilters(
+                  entry,
+                  localFilters,
+                  pullRequestEntryViewer(entry, viewers),
+                ),
+            )
+          : overridden,
+    };
+  });
+  if (sortsBySize) {
+    return sortPullRequestGroups(
+      shown,
+      sort,
+      text,
+      (entry) =>
+        entry.additions + entry.deletions > 0 ||
+        readPullRequestDiffStat(statsByRow, entry) !== undefined,
+      involvement,
+    );
+  }
+  return sortPullRequestGroups(shown, sort, text, undefined, involvement).map((group) => ({
+    ...group,
+    entries: sized(group.entries),
+  }));
 }
 
 export function reusePullRequestEntries<Entry extends PullRequestListEntry>(
