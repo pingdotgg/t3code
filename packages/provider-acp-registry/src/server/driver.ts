@@ -761,6 +761,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const lastObservedLiveRevision = yield* Ref.make(0);
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
+    // The model a live session reported as current, kept after a fresh probe clears that session's
+    // configuration: the probe runs in the server's directory, which may not choose the same model.
+    const lastLiveModelId = yield* Ref.make<string | null>(null);
     const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
       generation: 0,
       entry: null,
@@ -818,7 +821,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const liveSnapshot = yield* coordinator.getLiveConfigurationWithRevision(instanceId);
       yield* observeLiveRevision(liveSnapshot.revision);
       const base = yield* withAcceptedFallback(withCommands);
-      let withConfiguration = base;
+      let withConfiguration = yield* Ref.get(lastLiveModelId).pipe(
+        Effect.map((modelId) =>
+          modelId !== null && base.models.some((model) => !model.isCustom && model.slug === modelId)
+            ? { ...base, models: withAcpRegistryDefaultModel(base.models, modelId) }
+            : base,
+        ),
+      );
       if (Option.isSome(liveSnapshot.configuration)) {
         const configuration = liveSnapshot.configuration.value;
         // A provisional probe can keep an older live catalog, but its handshake is newer.
@@ -920,7 +929,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             .clearLiveConfiguration(instanceId)
             .pipe(Effect.andThen(runtimeCoordinator.value.clearAvailableCommands(instanceId)))
         : Effect.void
-    ).pipe(Effect.andThen(clearLearnedModels), Effect.andThen(Ref.set(lastAcceptedCatalog, null)));
+    ).pipe(
+      Effect.andThen(clearLearnedModels),
+      Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
+      Effect.andThen(Ref.set(lastLiveModelId, null)),
+    );
     const liveSnapshotSemaphore = yield* Semaphore.make(1);
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
@@ -1108,12 +1121,23 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 const authoritativeProbe =
                   probedBuiltIn.length > 1 || (probedBuiltIn.length === 1 && modelsFromModelSelect);
                 if (runtimeChanged || authoritativeProbe) {
+                  const live = Option.isSome(runtimeCoordinator)
+                    ? yield* runtimeCoordinator.value.getLiveConfigurationWithRevision(instanceId)
+                    : undefined;
                   const cleared = Option.isSome(runtimeCoordinator)
                     ? yield* runtimeCoordinator.value.clearLiveConfigurationIfRevision(
                         instanceId,
                         probeStartLiveRevision,
                       )
                     : true;
+                  if (
+                    cleared &&
+                    live !== undefined &&
+                    Option.isSome(live.configuration) &&
+                    live.revision === probeStartLiveRevision
+                  ) {
+                    yield* Ref.set(lastLiveModelId, live.configuration.value.currentModelId);
+                  }
                   if (cleared) {
                     if (runtimeChanged) {
                       yield* clearLiveState;
