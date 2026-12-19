@@ -602,6 +602,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           "/api/info": OPENCODE_2_RESPONSES["/api/info"].body,
           "/api/debug/location": "[]",
           "/api/model": '{"location":{"directory":"/work"},"data":[]}',
+          "/api/model/default": '{"location":{"directory":"/work"}}',
           "/api/provider": '{"location":{"directory":"/work"},"data":[]}',
           "/api/command": OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body,
           "/api/skill": OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body,
@@ -676,6 +677,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           case "/api/provider":
           case "/api/model":
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
+          case "/api/model/default":
+            return afterScan('{"location":{"directory":"/work"}}');
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":
@@ -752,6 +755,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         case "/api/provider":
         case "/api/model":
           return json({ location: { directory: "/work" }, data: [] });
+        case "/api/model/default":
+          return json({ location: { directory: "/work" } });
         case "/api/command":
           return json(JSON.parse(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body));
         case "/api/skill":
