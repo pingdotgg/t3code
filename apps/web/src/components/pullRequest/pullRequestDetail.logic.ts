@@ -391,7 +391,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
     attention: checks.filter((check) =>
       ["failure", "cancelled", "action-required"].includes(check.status),
     ),
-    running: [...checks.filter(isRunningCheck), ...checks.filter(isWaitingCheck)],
+    running: checks.filter((check) => check.status === "pending"),
     completed: checks.filter((check) => ["success", "skipped", "neutral"].includes(check.status)),
   };
 }

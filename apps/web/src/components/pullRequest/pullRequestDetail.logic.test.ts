@@ -24,6 +24,7 @@ import {
   buildAddSelectionToAgentHandoff,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
+  describePullRequestChecks,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
@@ -52,6 +53,7 @@ import {
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
+import { pullRequestChecksCountLabel, summarizePullRequestChecks } from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -1313,5 +1315,23 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+  });
+});
+
+describe("checks waiting to start", () => {
+  it("counts a waiting check apart from a running one", () => {
+    const check = (name: string, waiting?: true) => ({
+      name,
+      status: "pending" as const,
+      description: null,
+      url: null,
+      ...(waiting ? { waiting } : {}),
+    });
+    const waitingOnly = [check("lint", true), check("test", true)];
+    expect(summarizePullRequestChecks(waitingOnly)).toBe("2 of 2 waiting");
+    expect(pullRequestChecksCountLabel(waitingOnly)).toBe("2 waiting");
+    expect(describePullRequestChecks([check("build"), ...waitingOnly])).toBe(
+      "1 of 3 running · 2 of 3 waiting",
+    );
   });
 });
