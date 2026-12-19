@@ -93,6 +93,42 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("preserves PowerPoint Symbol font characters in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "symbols.pptx");
+      const run = (font: string, text: string) =>
+        `<a:r><a:rPr lang="en-US">${font}</a:rPr><a:t>${text}</a:t></a:r>`;
+      const { local, central, end } = buildZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p>' +
+          run('<a:latin typeface="Arial"/>', "Angle ") +
+          run('<a:latin typeface="Symbol"/>', "\uf061") +
+          run('<a:latin typeface="Arial"/>', " = 5") +
+          run('<a:sym typeface="Symbol" charset="2"/>', "\uf0b1") +
+          run("", "2 \uf0ae") +
+          run('<a:latin typeface="Wingdings"/>', "\uf0e0") +
+          run('<a:latin typeface="Symbol"/><a:sym typeface="Wingdings"/>', "\uf0e0") +
+          run('<a:latin typeface="Symbol"/>', "\uf081") +
+          "</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v24.txt";
+      NodeFS.writeFileSync(stale, "Angle  = 52");
+      const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v26.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
@@ -649,11 +685,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v28.txt" : "-v24.txt");
+        const stale = path + (word ? "-v28.txt" : "-v25.txt");
         NodeFS.writeFileSync(stale, "614C");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v29.txt" : "-v25.txt");
+        const current = path + (word ? "-v29.txt" : "-v26.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1214,7 +1250,7 @@ describe("DocumentText", () => {
               : item.ext === "docx"
                 ? path + "-v29.txt"
                 : item.ext === "pptx"
-                  ? path + "-v25.txt"
+                  ? path + "-v26.txt"
                   : item.ext === "epub"
                     ? path + "-v23.txt"
                     : extractedTextPath(path);

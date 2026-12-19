@@ -5927,6 +5927,7 @@
   "68a6002c522ab033": ["Leyó un archivo y ", ["count"], " más"],
   "27b24e3e8eaada60": ["Leyó ", ["path"], " y ", ["count"], " más"],
   "1eda8f0046341481": ["Leyó ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7982,6 +7983,7 @@
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
+  "2c9a9539e606d4fd": "No hay hilos en los entornos seleccionados",
   "84fa7d3765db7e84": "Aún no hay hilos",
   "5a1318ba39deca58": [
     {
@@ -8944,6 +8946,17 @@
   "3b890173a6021412": "Actualiza el servidor de este entorno para reordenar los hilos activos.",
   "54604e3f4e62f601": ["¿Desfijar el grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "Esto sacará los hilos del grupo de tu sección de fijados.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Desfijar ", ["count"], " hilo?"],
+        "other": ["¿Desfijar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Esto sacará estos hilos de tu sección de fijados.",
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",

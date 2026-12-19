@@ -415,7 +415,7 @@ export interface PricedUsage {
 }
 
 export interface PricedUsageWithSavings extends PricedUsage {
-  readonly cacheSavingsUsd: number;
+  readonly cacheSavingsUsd: number | null;
 }
 
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
@@ -453,7 +453,7 @@ export function priceUsageWithCacheSavings(
   const unsplit = (
     costUsd: number,
     costSource: UsageCostSource,
-    savings: number,
+    savings: number | null,
   ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
@@ -463,7 +463,9 @@ export function priceUsageWithCacheSavings(
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
   }
 
   const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);

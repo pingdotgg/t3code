@@ -256,6 +256,7 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
+  pptxSymbol?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   hasOmittedDescendant?: boolean;
@@ -1623,6 +1624,13 @@ function xml(
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
+      // Symbol-font runs store their glyphs as F000-offset private-use characters.
+      if (node.name === "rPr") {
+        const fonts = children(node);
+        const font =
+          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
+        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
+      }
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1637,6 +1645,19 @@ function xml(
               : "subscript"
             : undefined;
       }
+      if (
+        parent.pptxSymbol &&
+        node.name === "t" &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+      )
+        node.children = node.children.map((text) =>
+          typeof text === "string"
+            ? text.replace(
+                /[\uf020-\uf0ff]/gu,
+                (char) => wordSymbolText("Symbol", char.codePointAt(0)!.toString(16)) ?? char,
+              )
+            : text,
+        );
       if (
         parent.pptxScript &&
         node.name === "t" &&

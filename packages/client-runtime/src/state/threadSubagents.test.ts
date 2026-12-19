@@ -33,7 +33,7 @@ function subagent(
     driver: ProviderDriverKind.make("codex"),
     providerInstanceId: ProviderInstanceId.make("codex"),
     providerThreadId: null,
-    childThreadId: ThreadId.make("thread-child"),
+    childThreadId: ThreadId.make(`thread-child-${id}`),
     nativeTaskRef: null,
     prompt: "Do the thing",
     title: "Worker",
@@ -174,6 +174,36 @@ describe("deriveThreadTurnSubagents", () => {
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["member-0", "member-1"]);
     expect(resolveSubagentPillSegment(turn)?.label).toBe("1/2");
+  });
+
+  const pillWithNextTask = (child: string) => {
+    const projection = {
+      runs: [activeRun],
+      subagents: [
+        subagent({
+          id: "original",
+          childThreadId: ThreadId.make("reviewer"),
+          status: "completed",
+          result: "Review complete",
+          completedAt: at("2026-06-20T00:00:01.000Z"),
+        }),
+        subagent({
+          id: "next",
+          childThreadId: ThreadId.make(child),
+          startedAt: at("2026-06-20T00:00:02.000Z"),
+          updatedAt: at("2026-06-20T00:00:02.000Z"),
+        }),
+      ],
+    };
+    return resolveSubagentPillSegment(deriveThreadTurnSubagents(projection))?.label;
+  };
+
+  it("counts a second delegated thread as another agent", () => {
+    expect(pillWithNextTask("writer")).toBe("1/2");
+  });
+
+  it("counts a follow-up in the same delegated thread as one agent", () => {
+    expect(pillWithNextTask("reviewer")).toBe("1/1");
   });
 
   it("keeps the finished agents reachable while their turn is the latest", () => {
