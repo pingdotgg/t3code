@@ -22,25 +22,17 @@ final class ToastView: UIVisualEffectView {
     host.addSubview(toast)
     // apps/mobile's deviceType "phone": the Duo and iPad use even 20 pt insets.
     let phone = host.traitCollection.userInterfaceIdiom == .phone && !ComposeTab.isDuoDevice
+    // The search clearance applies in the sidebar column, where the Duo's glass search floats.
     let resting = toast.bottomAnchor.constraint(
-      equalTo: host.topAnchor, constant: restingBottom(in: host))
-    resting.priority = .defaultHigh
-    var constraints = [
+      equalTo: host.topAnchor,
+      constant: BottomChrome.restingLine(in: host, clearingSearch: clearingBottomSearch))
+    NSLayoutConstraint.activate([
       toast.leadingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.leadingAnchor, constant: phone ? 29 : 20),
       toast.trailingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: phone ? -23 : -20),
       resting,
-    ]
-    // iOS 26's glass toolbar (the Duo sidebar's search) floats over the safe area instead of
-    // shrinking it; apps/mobile sits the notice 8 pt above that toolbar. The toolbar can live
-    // outside the host's hierarchy, so measure it rather than constrain to it.
-    if clearingBottomSearch, let toolbarTop = bottomToolbarTop(in: host) {
-      constraints.append(
-        toast.bottomAnchor.constraint(
-          lessThanOrEqualTo: host.topAnchor, constant: toolbarTop - 8))
-    }
-    NSLayoutConstraint.activate(constraints)
+    ])
     current = toast
     toast.alpha = 0
     toast.transform = CGAffineTransform(translationX: 0, y: 12)
@@ -49,50 +41,6 @@ final class ToastView: UIVisualEffectView {
       toast.transform = .identity
     }
     UIAccessibility.post(notification: .announcement, argument: message)
-  }
-
-  /// The toast's bottom edge in host points: 8 pt above T3's floating tab bar, which the host's
-  /// safe area doesn't include, or level with the tab platter beside the iPhone Duo's rail.
-  private static func restingBottom(in host: UIView) -> CGFloat {
-    #if canImport(UIKit, _version: 9127.0.85)
-    if #available(iOS 27.1, *) {
-      switch host.traitCollection.verticalBarEdge {
-      case .leading, .trailing:
-        // Where the composer and the Duo list's search field end too.
-        return host.bounds.maxY
-          - host.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
-      default:
-        break
-      }
-    }
-    #endif
-    let safeBottom = host.bounds.maxY - host.safeAreaInsets.bottom - 8
-    guard let barTop = ComposeTab.floatingBarTop(in: host) else { return safeBottom }
-    return min(safeBottom, barTop - 8)
-  }
-
-  /// Where a visible search capsule in the lower half of the host starts, in host points. UIKit
-  /// draws iOS 26 toolbar search outside the navigation controller's `toolbar`, so find the field.
-  private static func bottomToolbarTop(in host: UIView) -> CGFloat? {
-    guard let window = host.window else { return nil }
-    var top: CGFloat?
-    func visit(_ view: UIView) {
-      guard !view.isHidden, view.alpha > 0.01 else { return }
-      if view is UISearchTextField {
-        // The field is centered in the toolbar's 48 pt glass capsule (apps/mobile's
-        // WORKSPACE_TOOLBAR.height), whose container views are not capsule-sized.
-        let frame = view.convert(view.bounds, to: host)
-        let capsuleTop = frame.midY - 24
-        if frame.height > 0, frame.midX > 0, frame.midX < host.bounds.width,
-          capsuleTop > host.bounds.midY, capsuleTop < host.bounds.maxY
-        {
-          top = min(top ?? capsuleTop, capsuleTop)
-        }
-      }
-      view.subviews.forEach(visit)
-    }
-    visit(window)
-    return top
   }
 
   /// The visible sidebar screen when the window shows a split view's sidebar and no sheet.
