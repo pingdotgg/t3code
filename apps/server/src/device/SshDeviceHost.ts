@@ -27,7 +27,12 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import {
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+  sshStartFailureMessage,
+} from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
@@ -573,7 +578,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           )
           .pipe(Effect.result);
         if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
+        const detail =
+          (result.failure.step === "start" || result.failure.step === "agent-start") &&
+          isSshCommandError(result.failure.cause) &&
+          result.failure.cause.exitCode === 1
+            ? sshStartFailureMessage(result.failure.cause.stderr)
+            : undefined;
+        yield* onStatus("failed", detail ?? result.failure.message);
         if (connectionScope && connectionScope !== scope)
           yield* Scope.close(connectionScope, Exit.void);
         connectionScope = scope;

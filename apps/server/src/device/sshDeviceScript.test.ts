@@ -7,8 +7,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import {
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+  sshStartFailureMessage,
+} from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -156,6 +161,9 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
 
         // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
         await NodeFSP.mkdir(state, { recursive: true });
+        await NodeFSP.chmod(NodePath.join(home, ".t3"), 0o775);
+        await NodeFSP.chmod(NodePath.join(home, ".t3/device"), 0o775);
+        await NodeFSP.chmod(state, 0o755);
         await NodeFSP.writeFile(
           NodePath.join(state, "hub.log"),
           "“Get Display Info” is not supported\n".repeat(20),
@@ -165,6 +173,9 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         const started = run("start");
         expect(started.stderr).toBe("");
         expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
+        expect((await NodeFSP.lstat(NodePath.join(home, ".t3"))).mode & 0o777).toBe(0o755);
+        expect((await NodeFSP.lstat(NodePath.join(home, ".t3/device"))).mode & 0o777).toBe(0o700);
+        expect((await NodeFSP.lstat(state)).mode & 0o777).toBe(0o700);
         expect(
           JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
         ).toBe("printed-token");
@@ -238,4 +249,170 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
       }
     });
   }),
+);
+
+it.effect(
+  "repairs state directory permissions before agent-start and surfaces daemon startup errors",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      yield* Effect.promise(async () => {
+        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-agent-"));
+        const run = (mode: "agent-start" | "stop") =>
+          NodeChildProcess.spawnSync(process.execPath, [], {
+            input: remoteDeviceScript("owner", mode),
+            env: {
+              HOME: home,
+              PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+              ANDROID_HOME: NodePath.join(home, "sdk"),
+            },
+            encoding: "utf8",
+          });
+        let daemonPid: number | undefined;
+        try {
+          const t3Dir = NodePath.join(home, ".t3");
+          const deviceDir = NodePath.join(t3Dir, "device");
+          const hostsDir = NodePath.join(deviceDir, "hosts");
+          const state = NodePath.join(hostsDir, "owner");
+          const hubInstall = NodePath.join(
+            deviceDir,
+            "tools",
+            `expo-device-hub@${DEVICE_HUB_VERSION}`,
+          );
+          const hubEntry = NodePath.join(
+            hubInstall,
+            "node_modules/expo-device-hub/dist/server/cli.mjs",
+          );
+          const agentInstall = NodePath.join(
+            deviceDir,
+            "tools",
+            `agent-device@${AGENT_DEVICE_VERSION}`,
+          );
+          const agentEntry = NodePath.join(
+            agentInstall,
+            "node_modules/agent-device/bin/agent-device.mjs",
+          );
+          await completeSdk(NodePath.join(home, "sdk"));
+          await NodeFSP.mkdir(NodePath.dirname(hubEntry), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(hubInstall, ".install-complete"),
+            DEVICE_HUB_VERSION,
+          );
+          await NodeFSP.writeFile(
+            hubEntry,
+            `import * as http from "node:http";
+const args = process.argv.slice(2);
+http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
+  console.log("  Local:   http://localhost/?token=printed-token");
+});`,
+          );
+          await NodeFSP.mkdir(NodePath.dirname(agentEntry), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(agentInstall, ".install-complete"),
+            AGENT_DEVICE_VERSION,
+          );
+          // Stands in for agent-device@0.22.0: refuses any group/other-writable ancestor or non-0700 state dir.
+          await NodeFSP.writeFile(
+            agentEntry,
+            `import * as cp from "node:child_process";
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as path from "node:path";
+const args = process.argv.slice(2);
+if (args[0] === "daemon" && args[1] === "stop") {
+  const dir = args[args.indexOf("--state-dir") + 1];
+  try { process.kill(JSON.parse(fs.readFileSync(path.join(dir, "daemon.json"), "utf8")).pid, "SIGTERM"); } catch {}
+  process.exit(0);
+}
+if (args[0] === "--serve-daemon") {
+  const dir = args[1];
+  const server = http.createServer((_req, res) => res.end("ok"));
+  server.listen(0, "127.0.0.1", () => {
+    fs.writeFileSync(path.join(dir, "daemon.json"), JSON.stringify({ pid: process.pid, httpPort: server.address().port, token: "daemon-tok" }), { mode: 0o600 });
+    fs.writeSync(3, "ready\\n");
+    fs.closeSync(3);
+  });
+} else {
+  const stateDir = process.env.AGENT_DEVICE_STATE_DIR;
+  let ancestor = path.dirname(stateDir);
+  while (ancestor !== path.dirname(ancestor)) {
+    const mode = fs.lstatSync(ancestor).mode;
+    if ((mode & 0o1000) === 0 && (mode & 0o022) !== 0) {
+      console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": " + ancestor + " is writable by group or others, so another account can steer the path. Bearer secret123" } }));
+      process.exit(1);
+    }
+    ancestor = path.dirname(ancestor);
+  }
+  if ((fs.lstatSync(stateDir).mode & 0o777) !== 0o700) {
+    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message: "Refusing to use the daemon state directory " + stateDir + ": not private" } }));
+    process.exit(1);
+  }
+  const child = cp.spawn(process.execPath, [process.argv[1], "--serve-daemon", stateDir], { detached: true, stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  child.stdio[3].once("data", () => {
+    child.stdio[3].destroy();
+    child.unref();
+    console.log(JSON.stringify({ success: true, data: { devices: [] } }));
+  });
+}`,
+          );
+
+          // Unrepairable ancestor above ~/.t3: never chmods HOME, surfaces agent-device's refusal with secrets redacted.
+          await NodeFSP.mkdir(state, { recursive: true });
+          await NodeFSP.chmod(home, 0o775);
+          await NodeFSP.chmod(t3Dir, 0o775);
+          await NodeFSP.chmod(deviceDir, 0o775);
+          await NodeFSP.chmod(hostsDir, 0o775);
+          await NodeFSP.chmod(state, 0o755);
+
+          const refused = run("agent-start");
+          expect(refused.status).toBe(1);
+          expect((await NodeFSP.lstat(home)).mode & 0o777).toBe(0o775);
+          expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(0o755);
+          expect(refused.stderr).toContain(`${home} is writable by group or others`);
+          expect(refused.stderr).not.toContain("secret123");
+          expect(refused.stderr).toContain("Bearer [redacted]");
+          expect(sshStartFailureMessage(`ssh warning\n${refused.stderr}`)).toBe(
+            refused.stderr.trim(),
+          );
+          expect(sshStartFailureMessage("npm ERR! registry token leaked\n")).toBeUndefined();
+
+          // Once HOME is safe, a group-writable ~/.t3 is repaired (go-w only) and the daemon starts.
+          await NodeFSP.chmod(home, 0o755);
+          await NodeFSP.chmod(t3Dir, 0o775);
+          await NodeFSP.chmod(state, 0o755);
+
+          const started = run("agent-start");
+          expect(started.status).toBe(0);
+          expect(started.stderr).toBe("");
+          expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(0o755);
+          expect((await NodeFSP.lstat(deviceDir)).mode & 0o777).toBe(0o700);
+          expect((await NodeFSP.lstat(hostsDir)).mode & 0o777).toBe(0o700);
+          expect((await NodeFSP.lstat(state)).mode & 0o777).toBe(0o700);
+          const payload = JSON.parse(started.stdout);
+          expect(payload.daemonPort).toBeGreaterThan(0);
+          daemonPid = JSON.parse(
+            await NodeFSP.readFile(NodePath.join(state, "daemon.json"), "utf8"),
+          ).pid;
+
+          run("stop");
+          daemonPid = undefined;
+
+          // A symlink inside ~/.t3/device is refused with a diagnostic naming the path.
+          await NodeFSP.rm(hostsDir, { recursive: true, force: true });
+          await NodeFSP.symlink(home, hostsDir);
+          const symlinked = run("agent-start");
+          expect(symlinked.status).toBe(1);
+          expect(symlinked.stderr).toContain(`${hostsDir} is a symbolic link.`);
+          expect(sshStartFailureMessage(symlinked.stderr)).toBe(symlinked.stderr.trim());
+        } finally {
+          if (daemonPid !== undefined) {
+            try {
+              process.kill(daemonPid, "SIGKILL");
+            } catch {}
+          }
+          run("stop");
+          await NodeFSP.rm(home, { recursive: true, force: true });
+        }
+      });
+    }),
 );

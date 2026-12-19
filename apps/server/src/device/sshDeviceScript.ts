@@ -1,6 +1,23 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
+const SSH_STATE_DIR_ERROR_PREFIX = "Cannot prepare device state directory ";
+const SSH_AGENT_NOT_READY_PREFIX = "agent-device daemon did not become ready in ";
+const MAX_SSH_START_FAILURE_LENGTH = 800;
+
+/** Extracts the bounded diagnostic line `remoteDeviceScript` prints for state-dir or daemon startup failures. */
+export const sshStartFailureMessage = (stderr: string): string | undefined => {
+  const line = stderr
+    .split(/\r?\n/u)
+    .map((entry) => entry.trim())
+    .find(
+      (entry) =>
+        entry.startsWith(SSH_STATE_DIR_ERROR_PREFIX) ||
+        entry.startsWith(SSH_AGENT_NOT_READY_PREFIX),
+    );
+  return line ? line.slice(0, MAX_SSH_START_FAILURE_LENGTH) : undefined;
+};
+
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 export const remoteDeviceEnvironment = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -28,6 +45,8 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const stateDirErrorPrefix = ${JSON.stringify(SSH_STATE_DIR_ERROR_PREFIX)};
+const agentNotReadyPrefix = ${JSON.stringify(SSH_AGENT_NOT_READY_PREFIX)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -36,11 +55,103 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
-const root = path.join(os.homedir(), '.t3', 'device');
+const t3Dir = path.join(os.homedir(), '.t3');
+const root = path.join(t3Dir, 'device');
 const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
+// agent-device checks every ancestor and requires private state directories; mkdir mode leaves existing directories unchanged.
+// Only strip group/other write on ~/.t3 (shared with non-device T3 data); never touch above ~/.t3 or unowned directories.
+const ensureStateDir = () => {
+  if (process.platform === 'win32') {
+    fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+    return;
+  }
+  const fail = (reason) => { throw Error(stateDirErrorPrefix + state + ': ' + reason); };
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const stat = (dir) => {
+    try { return fs.lstatSync(dir, { throwIfNoEntry: false }); }
+    catch (error) { fail('could not inspect ' + dir + ' (' + (error.code || error.message) + ').'); }
+  };
+  const ensureCreated = (dir) => {
+    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+    catch (error) { fail('could not create ' + dir + ' (' + (error.code || error.message) + ').'); }
+  };
+  let t3Info = stat(t3Dir);
+  if (!t3Info) {
+    ensureCreated(t3Dir);
+    t3Info = stat(t3Dir);
+  }
+  if (!t3Info) fail(t3Dir + ' could not be verified.');
+  if (t3Info.isDirectory()) {
+    const owned = uid === undefined || t3Info.uid === uid;
+    if ((t3Info.mode & 0o022) !== 0) {
+      if (!owned) fail(t3Dir + ' is writable by group or others and is not owned by the current user.');
+      try { fs.chmodSync(t3Dir, (t3Info.mode & 0o7777) & ~0o022); }
+      catch (error) { fail('could not update permissions on ' + t3Dir + ' (' + (error.code || error.message) + ').'); }
+    } else if (!owned && t3Info.uid !== 0) {
+      fail(t3Dir + ' is owned by another user.');
+    }
+  } else if (!t3Info.isSymbolicLink()) {
+    fail(t3Dir + ' is not a directory.');
+  }
+  let current = t3Dir;
+  for (const part of ['device', 'hosts', owner]) {
+    current = path.join(current, part);
+    let info = stat(current);
+    if (!info) {
+      ensureCreated(current);
+      info = stat(current);
+    }
+    if (!info) fail(current + ' could not be verified.');
+    if (info.isSymbolicLink()) fail(current + ' is a symbolic link.');
+    if (!info.isDirectory()) fail(current + ' is not a directory.');
+    const owned = uid === undefined || info.uid === uid;
+    if (!owned) {
+      if (current === state || info.uid !== 0) fail(current + ' is owned by another user.');
+      if ((info.mode & 0o022) !== 0) fail(current + ' is writable by group or others and is not owned by the current user.');
+      continue;
+    }
+    if ((info.mode & 0o777) !== 0o700) {
+      try { fs.chmodSync(current, 0o700); }
+      catch (error) { fail('could not update permissions on ' + current + ' (' + (error.code || error.message) + ').'); }
+    }
+  }
+};
+const sanitizeDetail = (value) => value
+  .replace(/(Bearer\s+)\S+/gi, '$1[redacted]')
+  .replace(/("(?:access_token|bearerToken|credential|pairingToken|token)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2')
+  .replace(/\b((?:auth_?)?token=)[^\s,&;]+/gi, '$1[redacted]')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, 500);
+const firstDiagnosticLine = (text) => {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const substantive = lines.filter(line => !/^\(node:\d+\)\s/.test(line) && !/^at\s/.test(line));
+  return substantive[0] || lines[0] || '';
+};
+const agentStartDetail = (result) => {
+  if (!result) return '';
+  const stdout = (result.stdout || '').trim();
+  if (stdout) {
+    try {
+      const parsed = JSON.parse(stdout);
+      if (typeof parsed?.error?.message === 'string' && parsed.error.message.trim()) {
+        return sanitizeDetail(parsed.error.message);
+      }
+    } catch {}
+  }
+  if (result.error?.message) return sanitizeDetail(result.error.message);
+  if (result.status !== 0 || result.signal) {
+    const stderr = (result.stderr || '').trim();
+    if (stderr) return sanitizeDetail(firstDiagnosticLine(stderr));
+    if (stdout) return sanitizeDetail(firstDiagnosticLine(stdout));
+    if (result.signal) return 'terminated by signal ' + result.signal;
+    return 'exited with status ' + result.status;
+  }
+  return '';
+};
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
   const prefix = name + '@';
@@ -169,7 +280,11 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  if (mode === 'stop' || mode === 'stop-agent') {
+    fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  } else {
+    ensureStateDir();
+  }
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -201,7 +316,6 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
   }
   if (!ios && !android) throw Error(platforms.map(p => p.reason).join(' '));
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   const hubEntry = await install('expo-device-hub', hubVersion, 'dist/server/cli.mjs');
   // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
   const hubPlatform = process.platform === 'darwin' ? undefined : 'android';
@@ -259,14 +373,18 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
     daemon = null;
   }
+  let startResult;
   if (!daemon) {
     fs.rmSync(daemonFile, { force: true });
     const env = { ...process.env, AGENT_DEVICE_STATE_DIR: state, AGENT_DEVICE_DAEMON_SERVER_MODE: 'http', AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0', AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' };
     delete env.AGENT_DEVICE_DAEMON_BASE_URL; delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN; delete env.AGENT_DEVICE_CONFIG;
-    run(process.execPath, [agentEntry, 'devices', '--json'], { env });
+    startResult = run(process.execPath, [agentEntry, 'devices', '--json'], { env });
     daemon = read(daemonFile);
   }
-  if (!daemon || !await healthy(daemon.httpPort, '/health')) throw Error('agent-device daemon did not become ready in ' + state);
+  if (!daemon || !await healthy(daemon.httpPort, '/health')) {
+    const detail = agentStartDetail(startResult);
+    throw Error(agentNotReadyPrefix + state + (detail ? ': ' + detail : ''));
+  }
   write(agentFile, { entryPath: agentEntry });
   agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };
   }
