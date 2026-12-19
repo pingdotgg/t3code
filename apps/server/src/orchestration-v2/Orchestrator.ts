@@ -5263,6 +5263,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
+    const deferredArchive =
+      command.type === "thread.archive" &&
+      origin === "direct" &&
+      command.expectedLatestRunId !== undefined;
+    // A steer starts with a completed item. Check delivery first so a transition to pending stays visible.
+    const deliveringSteer =
+      deferredArchive &&
+      (yield* effectOutbox
+        .listUnsettledSteerEffectIds(command.threadId)
+        .pipe(mapDispatchError(command))).length > 0;
     const archive =
       command.type === "thread.archive"
         ? yield* loadProjectionForCommand(
@@ -5272,11 +5282,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               archiveWorkOnly: true,
               omitSettledSubagents: true,
               runtimeRequestStatuses: ["pending"],
-              turnItemTypes: ["command_execution", "approval_request", "user_input_request"],
+              turnItemTypes: [
+                "command_execution",
+                "approval_request",
+                "user_input_request",
+                ...(deferredArchive ? ["user_message" as const] : []),
+              ],
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           )
         : undefined;
+    if (deferredArchive) {
+      const latest = archive?.runs.reduce<OrchestrationV2Run | undefined>(
+        (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+        undefined,
+      );
+      if (
+        latest?.id !== command.expectedLatestRunId ||
+        latestExecutedRun(archive?.runs ?? [])?.status !== "completed" ||
+        deliveringSteer ||
+        archive?.turnItems.some(isUnreadSteer) ||
+        archive?.runs.some((run) => isActiveRun(run) || run.status === "queued")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread received more work before archival.",
+        });
+      }
+    }
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
@@ -6759,12 +6793,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       // Disposal emits whole runs. Reuse the cancellations so it cannot put a run back in the queue.
-      const runs = yield* holdRunAwaitingCapture(archive.runs);
       yield* disposeAllDelegatedCompletionCohorts({
         command,
         events,
         projection: {
-          runs: runs.map((run) => cancelledRuns.get(run.id) ?? run),
+          runs: archive.runs.map((run) => cancelledRuns.get(run.id) ?? run),
           subagents: archive.subagents,
         },
         now,
