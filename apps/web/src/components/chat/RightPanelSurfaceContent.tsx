@@ -13,13 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
-import {
-  canRenderOfficeFileSurface,
-  isOfficeFileSurface,
-  reconcileOfficeSurfaceCache,
-  type OfficeFileSurface,
-  type OfficeSurfaceCacheState,
-} from "./rightPanelOfficeCache.logic";
+import { isOfficeFileSurface } from "./rightPanelOfficeCache.logic";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -117,47 +111,89 @@ export function RightPanelSurfaceContent(props: {
 }) {
   const { surface, surfaces, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
-  const officeScopeKey = `${scopedThreadKey(threadRef)}:${props.environmentId}:${props.files.workspaceRoot ?? ""}`;
-  const openOfficeSurfacesById = new Map<string, OfficeFileSurface>();
+  const files = props.files;
+  const workspaceReady = files.projectName !== null && Boolean(files.workspaceRoot);
+  const workspaceScope = `${scopedThreadKey(threadRef)}:${props.environmentId}:${files.workspaceRoot ?? ""}`;
+  const openOfficePaths = new Set<string>();
   for (const candidate of surfaces) {
-    if (
-      isOfficeFileSurface(candidate) &&
-      canRenderOfficeFileSurface(candidate, props.files.projectName, props.files.workspaceRoot)
-    ) {
-      openOfficeSurfacesById.set(candidate.id, candidate);
+    if (isOfficeFileSurface(candidate) && !candidate.attachment) {
+      openOfficePaths.add(candidate.relativePath);
     }
   }
-  const activeOfficeSurfaceId =
-    surface !== null && openOfficeSurfacesById.has(surface.id) ? surface.id : null;
-  const [officeCache, setOfficeCache] = useState<OfficeSurfaceCacheState>(() =>
-    reconcileOfficeSurfaceCache(
-      { scopeKey: officeScopeKey, seq: 0, entries: [] },
-      officeScopeKey,
-      openOfficeSurfacesById,
-      activeOfficeSurfaceId,
-    ),
-  );
-  const nextOfficeCache = reconcileOfficeSurfaceCache(
-    officeCache,
-    officeScopeKey,
-    openOfficeSurfacesById,
-    activeOfficeSurfaceId,
-  );
-  if (nextOfficeCache !== officeCache) {
-    setOfficeCache(nextOfficeCache);
+  const activeWorkspaceSurface =
+    workspaceReady && surface !== null && isWorkspaceFileSurface(surface) ? surface : null;
+  const [lastWorkspaceSurface, setLastWorkspaceSurface] = useState<{
+    readonly scope: string;
+    readonly id: string;
+  } | null>(null);
+  if (
+    activeWorkspaceSurface !== null &&
+    (lastWorkspaceSurface?.scope !== workspaceScope ||
+      lastWorkspaceSurface.id !== activeWorkspaceSurface.id)
+  ) {
+    setLastWorkspaceSurface({ scope: workspaceScope, id: activeWorkspaceSurface.id });
   }
-  const cachedOfficeSurfaces: OfficeFileSurface[] = [];
-  for (const entry of nextOfficeCache.entries) {
-    const entrySurface = openOfficeSurfacesById.get(entry.id);
-    if (entrySurface) cachedOfficeSurfaces.push(entrySurface);
-  }
-  const activeIsCachedOffice =
-    surface !== null && cachedOfficeSurfaces.some((entry) => entry.id === surface.id);
+  // While another tab is shown, the workspace panel stays mounted behind it so the Office
+  // previews it caches keep their layout and reading position.
+  const backgroundWorkspaceSurface =
+    activeWorkspaceSurface === null &&
+    workspaceReady &&
+    openOfficePaths.size > 0 &&
+    lastWorkspaceSurface?.scope === workspaceScope
+      ? surfaces.find(
+          (candidate): candidate is WorkspaceFileSurface =>
+            candidate.id === lastWorkspaceSurface.id && isWorkspaceFileSurface(candidate),
+        )
+      : undefined;
+  const workspaceSurface = activeWorkspaceSurface ?? backgroundWorkspaceSurface ?? null;
 
-  if (surface === null && cachedOfficeSurfaces.length === 0) return null;
+  const renderFilePanel = (
+    fileSurface: Extract<RightPanelSurface, { kind: "file" | "files" }>,
+    active: boolean,
+  ) => {
+    const attachment = fileSurface.kind === "file" ? fileSurface.attachment : undefined;
+    return (
+      <Suspense fallback={null}>
+        <FilePreviewPanel
+          key={`${props.environmentId}:${
+            attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+          }`}
+          environmentId={props.environmentId}
+          cwd={files.workspaceRoot ?? ""}
+          projectName={files.projectName ?? ""}
+          projectId={files.projectId}
+          threadRef={threadRef}
+          composerDraftTarget={props.composerDraftTarget}
+          keybindings={props.keybindings}
+          availableEditors={files.availableEditors}
+          openInShortcutEnabled={visible && active}
+          active={active}
+          openOfficePaths={openOfficePaths}
+          relativePath={fileSurface.kind === "file" ? fileSurface.relativePath : null}
+          {...(attachment ? { attachment } : {})}
+          revealLine={fileSurface.kind === "file" ? (fileSurface.revealLine ?? null) : null}
+          revealRequestId={fileSurface.kind === "file" ? fileSurface.revealRequestId : 0}
+          onOpenFile={files.onOpenFile}
+          onAttachFile={files.onAttachFile}
+          onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+            useRightPanelStore
+              .getState()
+              .navigateFolder(threadRef, fileSurface.id, relativePath, folderTrail, keepSource)
+          }
+          folderTrail={fileSurface.folderTrail}
+          onPendingChange={files.onPendingChange}
+          selectedFilePending={
+            fileSurface.kind === "file" && files.pendingSurfaceIds.has(fileSurface.id)
+          }
+          workspaceMutationId={props.workspaceMutationId}
+        />
+      </Suspense>
+    );
+  };
 
+  if (surface === null && workspaceSurface === null) return null;
   const activeContent = (() => {
-    if (surface === null || activeIsCachedOffice) return null;
+    if (surface === null || activeWorkspaceSurface !== null) return null;
     switch (surface.kind) {
       case "preview":
         return (
@@ -360,109 +396,34 @@ export function RightPanelSurfaceContent(props: {
           </Suspense>
         );
       case "files":
-      case "file": {
-        const files = props.files;
-        const attachment = surface.kind === "file" ? surface.attachment : undefined;
-        if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
-        return (
-          <Suspense fallback={null}>
-            <FilePreviewPanel
-              key={`${props.environmentId}:${
-                attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-              }`}
-              environmentId={props.environmentId}
-              cwd={files.workspaceRoot ?? ""}
-              projectName={files.projectName ?? ""}
-              projectId={files.projectId}
-              threadRef={threadRef}
-              composerDraftTarget={props.composerDraftTarget}
-              keybindings={props.keybindings}
-              availableEditors={files.availableEditors}
-              openInShortcutEnabled={visible}
-              relativePath={surface.kind === "file" ? surface.relativePath : null}
-              {...(attachment ? { attachment } : {})}
-              revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-              revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-              onOpenFile={files.onOpenFile}
-              onAttachFile={files.onAttachFile}
-              onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-                useRightPanelStore
-                  .getState()
-                  .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
-              }
-              folderTrail={surface.folderTrail}
-              onPendingChange={files.onPendingChange}
-              selectedFilePending={
-                surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)
-              }
-              workspaceMutationId={props.workspaceMutationId}
-            />
-          </Suspense>
-        );
-      }
+      case "file":
+        return surface.kind === "file" && surface.attachment
+          ? renderFilePanel(surface, true)
+          : null;
     }
   })();
 
   return (
     <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
       {activeContent}
-      {cachedOfficeSurfaces.map((officeSurface) => {
-        const isActive = surface?.id === officeSurface.id;
-        return (
-          <div
-            key={`${props.environmentId}:${
-              officeSurface.attachment
-                ? `attachment:${officeSurface.attachment.id}`
-                : `${props.files.workspaceRoot ?? ""}:${officeSurface.id}`
-            }`}
-            aria-hidden={!isActive || undefined}
-            inert={!isActive}
-            data-cached-office-surface={officeSurface.id}
-            data-cached-office-active={isActive ? "true" : "false"}
-            className={
-              isActive
-                ? "absolute inset-0 z-0 flex flex-col overflow-hidden"
-                : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
-            }
-          >
-            <Suspense fallback={null}>
-              <FilePreviewPanel
-                environmentId={props.environmentId}
-                cwd={props.files.workspaceRoot ?? ""}
-                projectName={props.files.projectName ?? ""}
-                projectId={props.files.projectId}
-                threadRef={threadRef}
-                composerDraftTarget={props.composerDraftTarget}
-                keybindings={props.keybindings}
-                availableEditors={props.files.availableEditors}
-                openInShortcutEnabled={visible && isActive}
-                active={isActive}
-                relativePath={officeSurface.relativePath}
-                {...(officeSurface.attachment ? { attachment: officeSurface.attachment } : {})}
-                revealLine={officeSurface.revealLine ?? null}
-                revealRequestId={officeSurface.revealRequestId}
-                onOpenFile={props.files.onOpenFile}
-                onAttachFile={props.files.onAttachFile}
-                onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-                  useRightPanelStore
-                    .getState()
-                    .navigateFolder(
-                      threadRef,
-                      officeSurface.id,
-                      relativePath,
-                      folderTrail,
-                      keepSource,
-                    )
-                }
-                folderTrail={officeSurface.folderTrail}
-                onPendingChange={props.files.onPendingChange}
-                selectedFilePending={props.files.pendingSurfaceIds.has(officeSurface.id)}
-                workspaceMutationId={props.workspaceMutationId}
-              />
-            </Suspense>
-          </div>
-        );
-      })}
+      {workspaceSurface ? (
+        <div
+          inert={workspaceSurface !== activeWorkspaceSurface}
+          className={
+            workspaceSurface === activeWorkspaceSurface
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
+          }
+        >
+          {renderFilePanel(workspaceSurface, workspaceSurface === activeWorkspaceSurface)}
+        </div>
+      ) : null}
     </div>
   );
+}
+
+type WorkspaceFileSurface = Extract<RightPanelSurface, { kind: "file" | "files" }>;
+
+function isWorkspaceFileSurface(surface: RightPanelSurface): surface is WorkspaceFileSurface {
+  return surface.kind === "files" || (surface.kind === "file" && surface.attachment === undefined);
 }

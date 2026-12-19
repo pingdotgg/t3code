@@ -16,11 +16,10 @@ import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
 const showContextMenu = vi.hoisted(() => vi.fn());
-const officePreviewProbe = vi.hoisted(() => ({
-  mounts: new Map<string, number>(),
-  unmounts: new Map<string, number>(),
-  shortcutEnabled: new Map<string, boolean>(),
-  active: new Map<string, boolean>(),
+const filePanelProbe = vi.hoisted(() => ({
+  mounts: 0,
+  unmounts: 0,
+  props: null as null | { relativePath: string | null; active?: boolean },
 }));
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 vi.mock(import("../localApi"), async (original) => ({
@@ -28,25 +27,15 @@ vi.mock(import("../localApi"), async (original) => ({
   readLocalApi: () => ({ contextMenu: { show: showContextMenu } }) as never,
 }));
 vi.mock("./files/FilePreviewPanel", () => ({
-  default: function MockFilePreviewPanel(props: {
-    relativePath: string | null;
-    openInShortcutEnabled: boolean;
-    active?: boolean;
-  }) {
-    const key = props.relativePath ?? "<files>";
-    officePreviewProbe.shortcutEnabled.set(key, props.openInShortcutEnabled);
-    officePreviewProbe.active.set(key, props.active ?? true);
+  default: function MockFilePreviewPanel(props: { relativePath: string | null; active?: boolean }) {
+    filePanelProbe.props = props;
     useEffect(() => {
-      officePreviewProbe.mounts.set(key, (officePreviewProbe.mounts.get(key) ?? 0) + 1);
+      filePanelProbe.mounts += 1;
       return () => {
-        officePreviewProbe.unmounts.set(key, (officePreviewProbe.unmounts.get(key) ?? 0) + 1);
+        filePanelProbe.unmounts += 1;
       };
-    }, [key]);
-    return (
-      <div data-testid={`mock-file-scroller:${key}`} style={{ height: "120px", overflow: "auto" }}>
-        <div style={{ height: "1200px" }}>{key}</div>
-      </div>
-    );
+    }, []);
+    return <div data-testid="mock-file-panel">{props.relativePath}</div>;
   },
 }));
 vi.mock("./DiffPanel", () => ({
@@ -337,15 +326,12 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
 });
 
 // regression: #59257
-it("keeps open Office previews mounted and preserves scroll across tab switches, then evicts on close or thread change", async () => {
-  officePreviewProbe.mounts.clear();
-  officePreviewProbe.unmounts.clear();
-  officePreviewProbe.shortcutEnabled.clear();
-  officePreviewProbe.active.clear();
+it("keeps the workspace file panel behind other tabs while an Office tab is open", async () => {
+  filePanelProbe.mounts = 0;
+  filePanelProbe.unmounts = 0;
 
   const envId = EnvironmentId.make("environment-local");
   const thread1 = scopeThreadRef(envId, ThreadId.make("thread-1"));
-  const thread2 = scopeThreadRef(envId, ThreadId.make("thread-2"));
   const docA: RightPanelSurface = {
     id: "file:docs/a.docx",
     kind: "file",
@@ -427,50 +413,33 @@ it("keeps open Office previews mounted and preserves scroll across tab switches,
     </div>
   );
 
+  const notes: RightPanelSurface = {
+    id: "file:notes.md",
+    kind: "file",
+    relativePath: "notes.md",
+    revealLine: null,
+    revealRequestId: 0,
+  };
   const allSurfaces = [docA, docB, DIFF_SURFACE];
   await using screen = await render(renderSurface(docA, allSurfaces));
-  const scrollerA = screen.getByTestId("mock-file-scroller:docs/a.docx");
-  await expect.element(scrollerA).toBeVisible();
-  expect(officePreviewProbe.mounts.get("docs/a.docx")).toBe(1);
-  expect(officePreviewProbe.shortcutEnabled.get("docs/a.docx")).toBe(true);
-  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(true);
+  const panel = screen.getByTestId("mock-file-panel");
+  await expect.element(panel).toHaveTextContent("docs/a.docx");
 
-  scrollerA.element().scrollTop = 240;
-  expect(scrollerA.element().scrollTop).toBe(240);
-
-  // Switch to another Office tab: docA stays mounted, inert, hidden, with shortcut disabled.
+  // Another file and another tab reuse the one panel instance and its explorer.
   await screen.rerender(renderSurface(docB, allSurfaces));
-  await expect.element(screen.getByTestId("mock-file-scroller:docs/b.xlsx")).toBeVisible();
-  expect(officePreviewProbe.mounts.get("docs/a.docx")).toBe(1);
-  expect(officePreviewProbe.unmounts.get("docs/a.docx") ?? 0).toBe(0);
-  expect(officePreviewProbe.shortcutEnabled.get("docs/a.docx")).toBe(false);
-  expect(officePreviewProbe.shortcutEnabled.get("docs/b.xlsx")).toBe(true);
-  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(false);
-  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(true);
-  expect(scrollerA.element().closest("[inert]")).not.toBeNull();
-
-  // Switch to a non-file tab (Diff): both Office tabs stay mounted and hidden.
   await screen.rerender(renderSurface(DIFF_SURFACE, allSurfaces));
   await expect.element(screen.getByTestId("mock-diff-panel")).toBeVisible();
-  expect(officePreviewProbe.unmounts.get("docs/a.docx") ?? 0).toBe(0);
-  expect(officePreviewProbe.unmounts.get("docs/b.xlsx") ?? 0).toBe(0);
-  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(false);
-  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(false);
-
-  // Switch back to docA: same instance, preserved scrollTop, no remount.
+  expect(filePanelProbe.props?.active).toBe(false);
+  expect(panel.element().closest("[inert]")).not.toBeNull();
   await screen.rerender(renderSurface(docA, allSurfaces));
-  await expect.element(scrollerA).toBeVisible();
-  expect(officePreviewProbe.mounts.get("docs/a.docx")).toBe(1);
-  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(true);
-  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(false);
-  expect(scrollerA.element().scrollTop).toBe(240);
-  expect(scrollerA.element().closest("[inert]")).toBeNull();
+  await expect.element(panel).toHaveTextContent("docs/a.docx");
+  expect(filePanelProbe.props?.active).toBe(true);
+  expect(panel.element().closest("[inert]")).toBeNull();
+  expect(filePanelProbe.mounts).toBe(1);
+  expect(filePanelProbe.unmounts).toBe(0);
 
-  // Closing docB immediately unmounts it.
-  await screen.rerender(renderSurface(docA, [docA, DIFF_SURFACE]));
-  expect(officePreviewProbe.unmounts.get("docs/b.xlsx")).toBe(1);
-
-  // Switching thread immediately unmounts docA.
-  await screen.rerender(renderSurface(DIFF_SURFACE, [DIFF_SURFACE], thread2));
-  expect(officePreviewProbe.unmounts.get("docs/a.docx")).toBe(1);
+  // With no Office tab open, other tabs unmount the panel as before.
+  await screen.rerender(renderSurface(notes, [notes, DIFF_SURFACE]));
+  await screen.rerender(renderSurface(DIFF_SURFACE, [notes, DIFF_SURFACE]));
+  expect(filePanelProbe.unmounts).toBe(1);
 });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { isOfficeFileSurface, reconcileOfficeSurfaceCache } from "./rightPanelOfficeCache.logic";
 
 describe("isOfficeFileSurface", () => {
-  it("matches Office files and attachments, not folders named like one", () => {
+  it("matches workspace Office files, not folders named like one or attachments", () => {
     const file = (relativePath: string) =>
       ({
         id: `file:${relativePath}`,
@@ -26,7 +26,7 @@ describe("isOfficeFileSurface", () => {
           sizeBytes: 128,
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 

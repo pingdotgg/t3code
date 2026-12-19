@@ -6,11 +6,11 @@ import type { RightPanelSurface } from "../../rightPanelStore";
  * Bound mounted Office previews kept alive across right-panel tab switches.
  * Each preview can hold a layout worker whose memory is only freed on termination.
  */
-const MAX_CACHED_OFFICE_SURFACES = 3;
+const MAX_CACHED_OFFICE_PREVIEWS = 3;
 
-export type OfficeFileSurface = Extract<RightPanelSurface, { kind: "file" }>;
+type OfficeFileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
-export interface OfficeSurfaceCacheEntry {
+interface OfficeSurfaceCacheEntry {
   readonly id: string;
   readonly lastUsed: number;
 }
@@ -22,26 +22,15 @@ export interface OfficeSurfaceCacheState {
 }
 
 export function isOfficeFileSurface(surface: RightPanelSurface): surface is OfficeFileSurface {
-  if (surface.kind !== "file") return false;
-  if (surface.attachment) {
-    return officePreviewKind(surface.attachment) !== null;
-  }
+  if (surface.kind !== "file" || surface.attachment) return false;
   if (surface.relativePath.endsWith("/") || surface.relativePath.endsWith("\\")) {
     return false;
   }
   return officePreviewKind({ name: surface.relativePath }) !== null;
 }
 
-export function canRenderOfficeFileSurface(
-  surface: OfficeFileSurface,
-  projectName: string | null,
-  workspaceRoot: string | undefined,
-): boolean {
-  return surface.attachment !== undefined || (projectName !== null && Boolean(workspaceRoot));
-}
-
 /**
- * Reconciles the bounded LRU cache of open Office file surfaces while preserving insertion order
+ * Reconciles the bounded LRU cache of open Office previews while preserving insertion order
  * in `entries` so React never reorders sibling DOM nodes and resets scroll positions.
  */
 export function reconcileOfficeSurfaceCache(
@@ -49,7 +38,7 @@ export function reconcileOfficeSurfaceCache(
   scopeKey: string,
   openOfficeSurfaceIds: { has(id: string): boolean },
   activeOfficeSurfaceId: string | null,
-  maxEntries: number = MAX_CACHED_OFFICE_SURFACES,
+  maxEntries: number = MAX_CACHED_OFFICE_PREVIEWS,
 ): OfficeSurfaceCacheState {
   const validActiveId =
     activeOfficeSurfaceId !== null && openOfficeSurfaceIds.has(activeOfficeSurfaceId)

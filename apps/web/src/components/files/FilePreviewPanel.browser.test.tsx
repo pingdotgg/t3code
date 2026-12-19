@@ -251,9 +251,11 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  openOfficePaths?: ReadonlySet<string>,
 ) {
   return (
     <FilePreviewPanel
+      {...(openOfficePaths ? { openOfficePaths } : {})}
       environmentId={environmentId}
       cwd="/workspace"
       projectName="Project"
@@ -275,7 +277,11 @@ function filePreview(
   );
 }
 
-function documentPreview(workspaceMutationId: string, fileRevision: string) {
+function documentPreview(
+  workspaceMutationId: string,
+  fileRevision: string,
+  openOfficePaths?: ReadonlySet<string>,
+) {
   state.file = null;
   state.assetUrl = {
     _tag: "Success",
@@ -283,7 +289,7 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
   };
-  return filePreview("report.docx", workspaceMutationId);
+  return filePreview("report.docx", workspaceMutationId, null, threadRef, openOfficePaths);
 }
 
 function deepActiveElement() {
@@ -752,6 +758,40 @@ describe("workspace document previews", () => {
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+  });
+
+  // regression: #59257
+  it("keeps an open Office tab loaded while another file is shown, until it is closed", async () => {
+    using _settings = setup();
+    const open = new Set(["report.docx"]);
+    await using screen = await render(documentPreview("mutation-1", "revision-1", open));
+    const preview = screen.getByTestId("office-preview");
+    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    const loaded = preview.element();
+
+    state.file = {
+      relativePath: "notes.md",
+      contents: "# Notes\n",
+      byteLength: 8,
+      truncated: false,
+    };
+    await screen.rerender(filePreview("notes.md", "mutation-1", null, threadRef, open));
+    await expect.element(screen.getByText("Notes")).toBeVisible();
+    expect(loaded.closest("[inert]"), "the hidden document is not inert").not.toBeNull();
+
+    await screen.rerender(documentPreview("mutation-1", "revision-1", open));
+    expect(screen.container.contains(loaded), "the document was remounted").toBe(true);
+    expect(loaded.closest("[inert]")).toBeNull();
+    expect(state.mintUrl).toHaveBeenCalledOnce();
+
+    state.file = {
+      relativePath: "notes.md",
+      contents: "# Notes\n",
+      byteLength: 8,
+      truncated: false,
+    };
+    await screen.rerender(filePreview("notes.md", "mutation-1", null, threadRef, new Set()));
+    expect(screen.container.contains(loaded), "a closed tab stayed mounted").toBe(false);
   });
 });
 

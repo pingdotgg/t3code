@@ -85,6 +85,10 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
+import {
+  reconcileOfficeSurfaceCache,
+  type OfficeSurfaceCacheState,
+} from "../chat/rightPanelOfficeCache.logic";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -189,8 +193,10 @@ interface FilePreviewPanelProps {
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
-  /** False when kept mounted in the background (e.g., inactive cached Office tab). */
+  /** False while kept mounted behind another right panel tab. */
   active?: boolean;
+  /** Office files open in tabs; their previews stay mounted while other files are shown. */
+  openOfficePaths?: ReadonlySet<string>;
   revealLine: number | null;
   revealRequestId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
@@ -1457,6 +1463,8 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
+const NO_OPEN_OFFICE_PATHS: ReadonlySet<string> = new Set();
+
 export default function FilePreviewPanel(props: FilePreviewPanelProps) {
   const relativePath =
     props.attachment === undefined
@@ -1487,6 +1495,7 @@ function FilePreviewPanelContent({
   availableEditors,
   openInShortcutEnabled,
   active = true,
+  openOfficePaths = NO_OPEN_OFFICE_PATHS,
   revealLine,
   revealRequestId,
   onOpenFile,
@@ -1591,6 +1600,25 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen] = useLocalStorage(FILE_EXPLORER_STORAGE_KEY, true, Schema.Boolean);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
+  const activeOfficePath =
+    previewPath !== null &&
+    attachment === undefined &&
+    officePreviewKind({ name: previewPath }) !== null &&
+    openOfficePaths.has(previewPath)
+      ? previewPath
+      : null;
+  const [officeCache, setOfficeCache] = useState<OfficeSurfaceCacheState>({
+    scopeKey: "",
+    seq: 0,
+    entries: [],
+  });
+  const nextOfficeCache = reconcileOfficeSurfaceCache(
+    officeCache,
+    `${threadRef.environmentId}:${threadRef.threadId}:${cwd}`,
+    openOfficePaths,
+    activeOfficePath,
+  );
+  if (nextOfficeCache !== officeCache) setOfficeCache(nextOfficeCache);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
@@ -2033,7 +2061,10 @@ function FilePreviewPanelContent({
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+          className={cn(
+            "relative isolate min-w-0 flex-1 flex-col overflow-hidden",
+            previewPath ? "flex" : "hidden",
+          )}
         >
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
@@ -2130,21 +2161,23 @@ function FilePreviewPanelContent({
           ) : relativePath &&
             absolutePath &&
             (isDocument || file.readError?.failure === "binary_file") ? (
-            <WorkspaceDocumentPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              document={isDocument}
-              // The panel's toggle already chose source over its own browser preview.
-              sourceOnly={isHtml}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath.split(/[\\/]/).at(-1) || relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-              actionsTarget={showsHeader ? documentActionsSlot : undefined}
-            />
+            activeOfficePath !== null ? null : (
+              <WorkspaceDocumentPreview
+                key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                document={isDocument}
+                // The panel's toggle already chose source over its own browser preview.
+                sourceOnly={isHtml}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+                actionsTarget={showsHeader ? documentActionsSlot : undefined}
+              />
+            )
           ) : relativePath && file.error && file.data === null ? (
             <div
               role="alert"
@@ -2242,6 +2275,34 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
+          {nextOfficeCache.entries.map(({ id: officePath }) => {
+            const isActive = officePath === activeOfficePath;
+            return (
+              <div
+                key={officePath}
+                inert={!isActive}
+                className={
+                  isActive
+                    ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                    : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
+                }
+              >
+                <WorkspaceDocumentPreview
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  draft={draft}
+                  document
+                  sourceOnly={false}
+                  absolutePath={resolvePathLinkTarget(officePath, cwd)}
+                  workspaceRoot={cwd}
+                  name={officePath.split(/[\\/]/).at(-1) || officePath}
+                  workspaceMutationId={workspaceMutationId}
+                  refreshRevision={fileRefreshRevision}
+                  actionsTarget={isActive && showsHeader ? documentActionsSlot : undefined}
+                />
+              </div>
+            );
+          })}
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
