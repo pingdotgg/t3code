@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.74] - 2026-12-19
+
+- Moved `accountRotation` from client settings to server-scoped `ServerSettings.accountRotation` (with managed-policy baseline in `apps/server/src/policy/fixtures/current.json`, per-environment auto-seeding when enabled with empty selections, and custom-instance deletion pruning across both `applyProviderInstanceMutation` and wholesale `providerInstances` replacement).
+- Added shared rotation and failover selection (`@t3tools/shared/accountRotation`) prioritizing the healthiest marked account in the same group before walking the ordered cross-provider `fallbackChain`, with canonical credential-alias dedup, explicit opt-out enforcement on source and fallback entries, cooldown exclusion even when project-enabled, and rejection of missing models or `status: "error"` providers.
+- Enabled automatic usage-limit failover for both root threads and delegated subagents (including `resetAt: null`, `autoResume: false`, and mid-turn tool side-effect warnings covering failed commands), with batched cooldown recording, cooldown/window-aware suppression and wake scheduling, manual snooze and Stop protections, transient vs. permanent receipt handling with restart-safe nonces, delegated failure deferral/settlement, and `maxAutoSwitchesPerChain` (default `5`).
+- Unified account rotation controls in **Settings → Threads → Usage limits** and **Settings → Providers → Account rotation** (Web/Desktop, Mobile, and Mobile-Nitro) with localized `pt-BR` and catalog strings plus updated user docs.
+
 ## [0.1.17-pr.16076.73] - 2026-12-19
 
 - Hardened Thread Continuity (Retomadas) across `M1-R`, `P1`–`P5`, and Round 1 security-gate findings `R1`–`R9` and `R11` (keeping default `mode: "shadow"`):
