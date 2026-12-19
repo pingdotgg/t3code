@@ -22,6 +22,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -61,6 +62,8 @@ const DAEMON_READY_TIMEOUT_MS = 30_000;
 const DAEMON_POLL_MS = 100;
 const HUB_RESTART_STABLE_UPTIME_MS = 60_000;
 const HUB_RESTART_MAX_DELAY_MS = 30_000;
+const ADB_SERVER_PORT = 5037;
+const ADB_SERVER_READY_TIMEOUT_MS = 2_000;
 
 // Persist hub state so restarts without finalizers can clean up orphaned loopback listeners.
 const HubStateFile = Schema.Struct({
@@ -291,6 +294,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startLock = yield* Semaphore.make(1);
   const runningRef = yield* Ref.make<RunningHost | null>(null);
   const restartDelayRef = yield* Ref.make(0);
+  const adbServerScopeRef = yield* Ref.make<Scope.Closeable | null>(null);
   const hostId = LOCAL_DEVICE_HOST_ID;
 
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
@@ -450,6 +454,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     env: NodeJS.ProcessEnv,
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
+    yield* prewarmAdbServer();
     const stamp = yield* emulatorStamp;
     yield* prepareDirectory(agentDeviceStateDir(path, config.stateDir));
     // The hub records its token in this folder, kept with the rest of the server's state.
@@ -782,6 +787,81 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     Effect.ignore,
   );
 
+  // adb's connect-then-fork probe hangs on an unbound loopback port under WSL mirrored
+  // networking. Check by binding before hub launch and discovery since adb can exit
+  // independently of the hub.
+  const prewarmAdbServer = Effect.fn("LocalDeviceHost.prewarmAdbServer")(function* () {
+    if (hostPlatform !== "linux") return;
+    const port = environment.ANDROID_ADB_SERVER_PORT;
+    if (
+      environment.ADB_SERVER_SOCKET ||
+      (port && port !== String(ADB_SERVER_PORT)) ||
+      environment.ANDROID_ADB_SERVER_ADDRESS
+    )
+      return;
+    if (!(yield* net.canListenOnHost(ADB_SERVER_PORT, "127.0.0.1"))) return;
+    const sdk = yield* currentSdk;
+    if (!sdk.root || !sdk.adb) return;
+    const adb = path.join(sdk.root, "platform-tools", "adb");
+    const previous = yield* Ref.getAndSet(adbServerScopeRef, null);
+    if (previous) yield* Scope.close(previous, Exit.void).pipe(Effect.ignore);
+    const scope = yield* Scope.make("sequential");
+    const listening = yield* Effect.gen(function* () {
+      const child = yield* spawner
+        .spawn(
+          ChildProcess.make(adb, ["nodaemon", "server"], {
+            cwd: workingDirectory,
+            detached: false,
+            shell: false,
+            stdout: "pipe",
+            stderr: "pipe",
+            env: deviceHostEnvironment(environment, sdk.root, hostPlatform, path),
+            forceKillAfter: "1 second",
+          }),
+        )
+        .pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.timeout(Duration.millis(ADB_SERVER_READY_TIMEOUT_MS)),
+        );
+      // Drain the server's output so a full pipe cannot block it; its lines are not
+      // logged.
+      yield* Effect.forkIn(
+        child.all.pipe(Stream.decodeText(), Stream.runDrain, Effect.ignoreCause),
+        scope,
+      );
+      const portTaken = Effect.map(
+        net.canListenOnHost(ADB_SERVER_PORT, "127.0.0.1"),
+        (canListen) => !canListen,
+      );
+      const deadline = (yield* Clock.currentTimeMillis) + ADB_SERVER_READY_TIMEOUT_MS;
+      while (!(yield* portTaken)) {
+        if ((yield* Clock.currentTimeMillis) > deadline) return false;
+        yield* Effect.sleep(Duration.millis(DAEMON_POLL_MS));
+      }
+      return true;
+    }).pipe(
+      Effect.onError(() => Scope.close(scope, Exit.void).pipe(Effect.ignore)),
+      Effect.result,
+    );
+    if (Result.isSuccess(listening) && listening.success) {
+      yield* Ref.set(adbServerScopeRef, scope);
+      yield* Effect.logInfo("Started the adb server for device discovery", {
+        port: ADB_SERVER_PORT,
+      });
+      return;
+    }
+    yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+    if (Result.isFailure(listening)) {
+      yield* Effect.logWarning("Starting the adb server for device discovery failed", {
+        cause: listening.failure,
+      });
+      return;
+    }
+    yield* Effect.logWarning("The adb server did not start listening before the deadline", {
+      port: ADB_SERVER_PORT,
+    });
+  });
+
   const ensureHubReady = Effect.fn("LocalDeviceHost.ensureHubReady")(function* (
     onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
   ): Effect.fn.Return<RunningHost, DeviceHost.DeviceHostError | NodeRuntimeUnavailableError> {
@@ -969,21 +1049,32 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       Effect.catch((cause) => Effect.succeed({ stdout: "", stderr: String(cause), code: 127 })),
     );
 
-  const toReady = (running: RunningHost): DeviceHost.DeviceHostReady => ({
-    hub: {
-      origin: running.hub.origin,
-      token: running.hub.token,
-    } satisfies DeviceHost.DeviceHubEndpoint,
-    devices: makeDeviceHubOperations({
+  const devicesForHub = (hub: HubProcess) => {
+    const devices = makeDeviceHubOperations({
       hostId,
-      origin: running.hub.origin,
-      token: running.hub.token,
+      origin: hub.origin,
+      token: hub.token,
       http: httpClient,
       run,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
       avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
-    }),
+    });
+    if (hostPlatform !== "linux") return devices;
+    const ensureAdb = startLock.withPermits(1)(
+      Effect.gen(function* () {
+        if ((yield* Ref.get(runningRef))?.hub.child === hub.child) yield* prewarmAdbServer();
+      }),
+    );
+    return { ...devices, list: Effect.andThen(ensureAdb, devices.list) };
+  };
+
+  const toReady = (running: RunningHost): DeviceHost.DeviceHostReady => ({
+    hub: {
+      origin: running.hub.origin,
+      token: running.hub.token,
+    } satisfies DeviceHost.DeviceHubEndpoint,
+    devices: devicesForHub(running.hub),
     nodePath: running.hub.nodePath,
     run,
     helpers: running.helpers,
@@ -1009,15 +1100,18 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
       const running = yield* Ref.getAndSet(runningRef, null);
-      // The scope finalizer follows early shutdown. The first stop still reaps an inherited daemon.
-      if (!running && stopped) return;
-      // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
+      const adbServerScope = yield* Ref.getAndSet(adbServerScopeRef, null);
+      // The scope finalizer follows early shutdown. A failed hub start can still leave adb running.
+      if (stopped && !running && !adbServerScope) return;
+      // Hub cleanup waits for its exit unbounded; it must not strand the detached agent
+      // daemon, and the adb server closes beside it, not after the wait.
       yield* Effect.all(
         [
           stopHub(running?.hub).pipe(
             Effect.andThen(fs.remove(hubStatePath(), { force: true }).pipe(Effect.ignore)),
           ),
           stopAgentDeviceDaemon,
+          adbServerScope ? Scope.close(adbServerScope, Exit.void).pipe(Effect.ignore) : Effect.void,
         ],
         { concurrency: "unbounded", discard: true },
       );

@@ -11,10 +11,12 @@ import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as CommandLine from "effect/process/CommandLine";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NetService from "@t3tools/shared/Net";
 import * as ServerConfig from "../config.ts";
@@ -43,12 +45,20 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   avdOutput: ProcessRunner.ProcessRunOutput = processOutput(0),
   previousDaemon?: typeof LocalDeviceHost.__testing.AgentDeviceDaemonFile.Type,
   environment?: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = "darwin",
+  onSpawn?: (spawned: {
+    command: string;
+    args: ReadonlyArray<CommandLine.Word>;
+  }) => Effect.Effect<void>,
+  net = NetService.make(),
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
   const hub = {
     running: true,
+    exit: yield* Deferred.make<ChildProcessSpawner.ExitCode>(),
+    events: [] as string[],
     spawnFails: false,
     cleanup: Effect.void,
     cameraHelp: "",
@@ -60,6 +70,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const stateDir = agentDeviceStateDir(path, path.join(baseDir, "userdata"));
   const daemonHealthy = yield* Ref.make(true);
   const runs: Array<ProcessRunner.ProcessRunInput> = [];
+  const spawns: Array<{ command: string; args: ReadonlyArray<CommandLine.Word> }> = [];
   for (const [name, version, entry] of [
     ["expo-device-hub", DEVICE_HUB_VERSION, "dist/server/cli.mjs"],
     ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs"],
@@ -75,55 +86,72 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     yield* fs.writeFileString(path.join(stateDir, "daemon.json"), JSON.stringify(previousDaemon));
   }
   const host = yield* LocalDeviceHost.make().pipe(
-    Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
+    Effect.provide(
+      Layer.mergeAll(
+        ServerConfig.layerTest(baseDir, baseDir),
+        Layer.succeed(NetService.NetService, net),
+      ),
+    ),
     Effect.provideService(HostProcess.Environment, environment ?? { HOME: baseDir, PATH: "" }),
     Effect.provideService(HostProcess.IsExecutable, false),
-    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(
       ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) =>
-        hub.spawnFails
-          ? Effect.fail(
-              PlatformError.systemError({
-                _tag: "NotFound",
-                module: "ChildProcess",
-                method: "spawn",
-                description: "Hub entry missing",
-              }),
-            )
-          : Effect.addFinalizer(() => hub.cleanup).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (command._tag === "StandardCommand") hub.spawnedArgs.push(command.args);
-                  return hub.spawnedEnvironments.push(
-                    (
-                      command as unknown as {
-                        readonly options: { readonly env?: NodeJS.ProcessEnv };
-                      }
-                    ).options.env,
-                  );
+      ChildProcessSpawner.make((command) => {
+        const summary =
+          command._tag === "StandardCommand"
+            ? { command: command.command, args: command.args }
+            : null;
+        if (summary) {
+          spawns.push(summary);
+          hub.events.push(summary.args.includes("nodaemon") ? "adb" : "hub");
+        }
+        const hook = summary ? onSpawn?.(summary) : undefined;
+        return Effect.andThen(
+          hook ?? Effect.void,
+          hub.spawnFails
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                  description: "Hub entry missing",
                 }),
+              )
+            : Effect.addFinalizer(() => hub.cleanup).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (command._tag === "StandardCommand") hub.spawnedArgs.push(command.args);
+                    return hub.spawnedEnvironments.push(
+                      (
+                        command as unknown as {
+                          readonly options: { readonly env?: NodeJS.ProcessEnv };
+                        }
+                      ).options.env,
+                    );
+                  }),
+                ),
+                Effect.as(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(123),
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.encodeText(
+                      Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
+                    ),
+                    exitCode: Deferred.await(hub.exit),
+                    exitStatus: Effect.never,
+                    isRunning: Effect.sync(() => hub.running),
+                    kill: () => Effect.void,
+                    stdin: Sink.drain,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                    unref: Effect.succeed(Effect.void),
+                  }),
+                ),
               ),
-              Effect.as(
-                ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(123),
-                  stdout: Stream.empty,
-                  stderr: Stream.empty,
-                  all: Stream.encodeText(
-                    Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
-                  ),
-                  exitCode: Effect.never,
-                  exitStatus: Effect.never,
-                  isRunning: Effect.sync(() => hub.running),
-                  kill: () => Effect.void,
-                  stdin: Sink.drain,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                  unref: Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
-      ),
+        );
+      }),
     ),
     Effect.provideService(ProcessRunner.ProcessRunner, {
       run: (input) => {
@@ -143,8 +171,14 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     }),
     Effect.provideService(
       HttpClient.HttpClient,
-      HttpClient.make((request) =>
-        Ref.get(daemonHealthy).pipe(
+      HttpClient.make((request) => {
+        if (request.url.endsWith("/api/devices")) {
+          hub.events.push("list");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, Response.json({ simulators: [], emulators: [] })),
+          );
+        }
+        return Ref.get(daemonHealthy).pipe(
           Effect.map((healthy) =>
             HttpClientResponse.fromWeb(
               request,
@@ -153,12 +187,12 @@ const agentFixture = Effect.fn("agentFixture")(function* (
               }),
             ),
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
   yield* host.ensureReady(() => Effect.void);
-  return { host, fs, baseDir, stateDir, hub, daemonHealthy, daemonStopRequested, runs };
+  return { host, fs, baseDir, stateDir, hub, daemonHealthy, daemonStopRequested, runs, spawns };
 });
 
 describe("AgentDevice startup", () => {
@@ -329,6 +363,135 @@ describe("AgentDevice startup", () => {
       yield* Deferred.succeed(hubExited, undefined);
       yield* Fiber.join(stopping);
       expect(yield* fs.exists(`${stateDir}/hub.json`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+// regression: #37867 adb's connect-then-fork probe hangs under WSL mirrored networking
+describe("adb server prewarm", () => {
+  const withSdk = Effect.fn("withSdk")(function* (
+    platform: NodeJS.Platform,
+    portOccupied = false,
+    environment: NodeJS.ProcessEnv = {},
+    beforeAdbSpawn = Effect.void,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const canListen = yield* Ref.make(!portOccupied);
+    const restarted = yield* Deferred.make<void>();
+    let hubStarts = 0;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-adb-prewarm-" });
+    for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
+      yield* fs.makeDirectory(`${home}/Android/Sdk/${tool.split("/")[0]}`, { recursive: true });
+      yield* fs.writeFileString(`${home}/Android/Sdk/${tool}`, "");
+    }
+    return {
+      home,
+      canListen,
+      restarted,
+      ...(yield* agentFixture(
+        () => Effect.die("Starting the hub must not start the agent daemon"),
+        processOutput(0),
+        undefined,
+        { HOME: home, PATH: "", ...environment },
+        platform,
+        (spawned) =>
+          spawned.args.includes("nodaemon")
+            ? Effect.andThen(beforeAdbSpawn, Ref.set(canListen, false))
+            : ++hubStarts === 2
+              ? Deferred.succeed(restarted, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        { ...NetService.make(), canListenOnHost: () => Ref.get(canListen) },
+      )),
+    };
+  });
+
+  it.effect.each([{}, { ANDROID_ADB_SERVER_PORT: "5037" }])(
+    "starts the adb server before the hub on Linux with %j",
+    (environment) =>
+      Effect.gen(function* () {
+        const { home, host, spawns } = yield* withSdk("linux", false, environment);
+        const path = yield* Path.Path;
+        expect(spawns.length).toBeGreaterThan(1);
+        expect(spawns[0]).toMatchObject({
+          command: path.join(home, "Android", "Sdk", "platform-tools", "adb"),
+          args: ["nodaemon", "server"],
+        });
+        expect(yield* host.current).not.toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("restores adb before listing again on a live hub", () =>
+    Effect.gen(function* () {
+      const { host, hub, spawns, canListen } = yield* withSdk("linux");
+      const ready = yield* host.ensureReady(() => Effect.void);
+      let closed = 0;
+      hub.cleanup = Effect.sync(() => {
+        closed++;
+      });
+      yield* Ref.set(canListen, true);
+      yield* Effect.all([ready.devices.list, ready.devices.list], { concurrency: "unbounded" });
+      expect(hub.events).toEqual(["adb", "hub", "adb", "list", "list"]);
+      expect(closed).toBe(1);
+      yield* host.stop;
+      expect(closed).toBe(3);
+      yield* Ref.set(canListen, true);
+      yield* ready.devices.list;
+      expect(spawns).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("restores adb before the supervisor restarts the hub", () =>
+    Effect.gen(function* () {
+      const { hub, canListen, restarted } = yield* withSdk("linux", true);
+      yield* Ref.set(canListen, true);
+      const exited = hub.exit;
+      hub.exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(0);
+      yield* Deferred.await(restarted);
+      expect(hub.events).toEqual(["hub", "adb", "hub"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("continues hub startup when the adb spawn stalls", () =>
+    Effect.gen(function* () {
+      const spawning = yield* Deferred.make<void>();
+      const ready = yield* Effect.forkChild(
+        withSdk(
+          "linux",
+          false,
+          {},
+          Effect.andThen(Deferred.succeed(spawning, undefined), Effect.never),
+        ),
+      );
+      yield* Deferred.await(spawning);
+      yield* TestClock.adjust("2 seconds");
+      const { host, spawns } = yield* Fiber.join(ready);
+      expect(spawns.some((spawn) => spawn.args.includes("nodaemon"))).toBe(true);
+      expect(spawns.length).toBeGreaterThan(1);
+      expect(yield* host.current).not.toBeNull();
+      yield* host.stop;
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("leaves the port alone when something already listens on it", () =>
+    Effect.gen(function* () {
+      const { spawns } = yield* withSdk("linux", true);
+      expect(spawns.some((spawn) => spawn.args.includes("nodaemon"))).toBe(false);
+      expect(spawns.length).toBeGreaterThan(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    ["darwin", {}],
+    ["linux", { ADB_SERVER_SOCKET: "tcp:127.0.0.1:5038" }],
+    ["linux", { ANDROID_ADB_SERVER_PORT: "5038" }],
+    ["linux", { ANDROID_ADB_SERVER_ADDRESS: "192.0.2.1", ANDROID_ADB_SERVER_PORT: "5037" }],
+  ] as const)("skips prewarm on %s with endpoint overrides %j", ([platform, environment]) =>
+    Effect.gen(function* () {
+      const { spawns } = yield* withSdk(platform, false, environment);
+      expect(spawns.some((spawn) => spawn.args.includes("nodaemon"))).toBe(false);
+      expect(spawns.length).toBeGreaterThan(0);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
