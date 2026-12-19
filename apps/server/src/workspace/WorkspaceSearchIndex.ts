@@ -18,7 +18,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
@@ -80,8 +79,10 @@ const GIT_GREP_STAT_SLICE_MS = 4;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
-// Past this many changed paths, rereading every folder costs about the same as tracking them.
-const SYMLINK_DIRTY_PATHS_MAX = 4_096;
+const SYMLINK_STAMP_SLICE_MS = 4;
+// Coarse file times can hide a change made in the same tick as a read, so a folder changed
+// this recently is read again by the next scan.
+const SYMLINK_STAMP_SETTLE_MS = 2_000;
 const IGNORE_FILE_PATH = /(^|[\\/])\.(git)?ignore$/;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
@@ -740,11 +741,27 @@ interface ScannedDirectory {
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
   /**
-   * Changes when another folder takes this path, which fff reports only through the files below
-   * it. Birth time tells apart a recreated folder that got the old inode back. Undefined when the
-   * folder could not be read, so the next scan reads it again.
+   * The folder's identity and change times, taken before it was read. A later scan reuses this
+   * read while the stamp still matches. Undefined when no scan could rely on it.
    */
-  readonly identity: string | undefined;
+  readonly stamp: string | undefined;
+}
+
+/**
+ * fff reports no event for a folder moved in holding nothing but links, so a rescan cannot go
+ * by which paths watch events name. Adding, removing or replacing an entry changes its folder's
+ * times, and a folder moved in over another has a different inode.
+ */
+function readDirectoryStamp(absolutePath: string, settledBefore: number): string | undefined {
+  try {
+    const info = NodeFS.statSync(absolutePath, { throwIfNoEntry: false });
+    if (info === undefined || Math.max(info.mtimeMs, info.ctimeMs) >= settledBefore) {
+      return undefined;
+    }
+    return `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}`;
+  } catch {
+    return undefined;
+  }
 }
 
 const joinEntryPath = (directory: string, name: string) =>
@@ -761,16 +778,13 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
   cwd: string,
   root: string,
   directory: string,
+  stamp: string | undefined,
 ) {
-  const absoluteDirectory = path.join(cwd, directory);
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
-  const [stat, children] = yield* Effect.promise(() =>
-    Promise.all([
-      NodeFSP.stat(absoluteDirectory).catch(() => undefined),
-      NodeFSP.readdir(absoluteDirectory, { withFileTypes: true }).catch(() => undefined),
-    ]),
+  const children = yield* Effect.promise(() =>
+    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => undefined),
   );
-  let readable = stat !== undefined && children !== undefined;
+  let readable = children !== undefined;
   const links: ProjectEntry[] = [];
   const linkPaths: string[] = [];
   let isRepository = false;
@@ -810,8 +824,7 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     linkPaths,
     isRepository,
     ignoreFile,
-    identity:
-      stat !== undefined && readable ? `${stat.dev}:${stat.ino}:${stat.birthtimeMs}` : undefined,
+    stamp: readable ? stamp : undefined,
   } satisfies ScannedDirectory;
 });
 
@@ -2123,56 +2136,55 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   });
 
   /**
-   * Reads every folder when `previous` is undefined. Otherwise a folder's last read is reused
-   * unless it is new, was unreadable, is in `dirty`, holds a link (whose target can change
-   * anywhere), or sits below a folder that was replaced.
+   * Without `previous` every folder is read and none is stamped, which keeps the scan a first
+   * search waits for as short as it can be. With it, each folder is stamped and its last read is
+   * reused when the stamp is unchanged. A folder holding a link or an `.ignore` file is always
+   * read again: a link's target and the file's rules change without touching the folder.
    */
   const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* (
     previous: ReadonlyMap<string, ScannedDirectory> | undefined,
-    dirty: ReadonlySet<string>,
   ) {
     const indexComplete = !(yield* isScanning);
-    const directories = new Set(["", ...(yield* listIndexedDirectories())]);
-    const scanAll = (targets: ReadonlyArray<string>) =>
-      Effect.forEach(
-        targets,
-        (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
-        { concurrency: SYMLINK_SCAN_CONCURRENCY },
-      );
-    const stale = new Set<string>();
-    for (const directory of directories) {
-      const cached = previous?.get(directory);
-      if (
-        cached === undefined ||
-        cached.identity === undefined ||
-        cached.linkPaths.length > 0 ||
-        dirty.has(directory)
-      ) {
-        stale.add(directory);
+    const directories = ["", ...(yield* listIndexedDirectories())];
+    const reused = new Map<string, ScannedDirectory>();
+    const stale: Array<{ readonly directory: string; readonly stamp: string | undefined }> = [];
+    if (previous === undefined) {
+      for (const directory of directories) stale.push({ directory, stamp: undefined });
+    } else {
+      const settledBefore = (yield* Clock.currentTimeMillis) - SYMLINK_STAMP_SETTLE_MS;
+      // A synchronous stat costs a fraction of one that goes through the thread pool.
+      let sliceEnd = performance.now() + SYMLINK_STAMP_SLICE_MS;
+      for (const directory of directories) {
+        if (performance.now() > sliceEnd) {
+          yield* Effect.yieldNow;
+          sliceEnd = performance.now() + SYMLINK_STAMP_SLICE_MS;
+        }
+        const stamp = readDirectoryStamp(path.join(cwd, directory), settledBefore);
+        const cached = previous.get(directory);
+        if (
+          cached !== undefined &&
+          stamp !== undefined &&
+          cached.stamp === stamp &&
+          cached.linkPaths.length === 0 &&
+          cached.ignoreFile === undefined
+        ) {
+          reused.set(directory, cached);
+        } else {
+          stale.push({ directory, stamp });
+        }
       }
     }
-    const reread = yield* scanAll([...stale]);
-    const replaced = reread.flatMap(({ directory, identity }) => {
-      const cached = previous?.get(directory);
-      return cached?.identity !== undefined && cached.identity !== identity ? [directory] : [];
-    });
-    if (replaced.length > 0) {
-      reread.push(
-        ...(yield* scanAll(
-          [...directories].filter(
-            (directory) =>
-              !stale.has(directory) && replaced.some((top) => isWithin(directory, top)),
-          ),
-        )),
-      );
-    }
-    const scannedByDirectory = new Map<string, ScannedDirectory>();
-    for (const directory of directories) {
-      const cached = previous?.get(directory);
-      if (cached !== undefined) scannedByDirectory.set(directory, cached);
-    }
+    const reread = yield* Effect.forEach(
+      stale,
+      ({ directory, stamp }) => scanDirectory(fileSystem, path, cwd, root, directory, stamp),
+      { concurrency: SYMLINK_SCAN_CONCURRENCY },
+    );
+    const scannedByDirectory = new Map(reused);
     for (const entry of reread) scannedByDirectory.set(entry.directory, entry);
-    const scanned = [...scannedByDirectory.values()];
+    const scanned = directories.flatMap((directory) => {
+      const entry = scannedByDirectory.get(directory);
+      return entry === undefined ? [] : [entry];
+    });
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
     if (candidates.length === 0) {
@@ -2222,41 +2234,16 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   // One scan runs at a time and outlives the reads that started it. Only the first read waits for
   // it in full: after that a change or expiry marks the result stale, and reads wait briefly for
   // the rescan before answering from the last finished one, so file churn cannot stall search.
-  // A rescan rereads only the folders watch events touched, unless every folder is in doubt.
+  // A rescan reads only the folders that changed, except after a refresh.
   type SymlinkScan = Effect.Success<ReturnType<typeof scanSymlinkEntries>>;
   let lastSymlinkScan: SymlinkScan | undefined;
   let lastSymlinkScanExpiresAt: number | undefined;
   let pendingSymlinkScan: Deferred.Deferred<SymlinkScan> | undefined;
   let symlinkScanStale = false;
-  let rescanEveryDirectory = true;
-  let dirtyPaths = new Set<string>();
+  let rereadEveryDirectory = false;
   let knownLinkPaths: ReadonlySet<string> = new Set();
-  const rereadEveryDirectory = () => {
-    rescanEveryDirectory = true;
-    dirtyPaths.clear();
-  };
   const invalidateSymlinkScan = () => {
     symlinkScanStale = true;
-    rereadEveryDirectory();
-  };
-  // A tree moved in over a folder is reported only by the files below it, so every ancestor of a
-  // changed path is reread: that is where a replaced folder shows.
-  const markDirty = (absolutePath: string) => {
-    const relative = [cwd, root]
-      .map((base) => path.relative(base, absolutePath))
-      .find(
-        (candidate) =>
-          candidate !== ".." &&
-          !candidate.startsWith(`..${path.sep}`) &&
-          !path.isAbsolute(candidate),
-      );
-    if (relative === undefined) return rereadEveryDirectory();
-    let current: string | undefined = toPosixPath(relative, hostIsWindows);
-    while (current !== undefined && !dirtyPaths.has(current)) {
-      dirtyPaths.add(current);
-      current = parentPathOf(current) ?? (current === "" ? undefined : "");
-    }
-    if (dirtyPaths.size > SYMLINK_DIRTY_PATHS_MAX) rereadEveryDirectory();
   };
   const isKnownLink = (absolutePath: string) =>
     [cwd, root].some((base) =>
@@ -2267,20 +2254,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
       ignoreFilesGeneration += 1;
     }
-    // A plain edit does not start a scan, but its folder is still reread by the next one: fff
-    // also reports a file replaced by a link as `modified`. Content indexes never scan or track.
-    if (events.some((event) => event.kind === "rescan")) rereadEveryDirectory();
-    for (const event of events) {
-      if (rescanEveryDirectory) break;
-      markDirty(event.path);
-      if (event.from !== undefined) markDirty(event.from);
-    }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
     const editsOnly = events.every(
       (event) =>
         event.kind === "modified" && !IGNORE_FILE_PATH.test(event.path) && !isKnownLink(event.path),
     );
-    if (!editsOnly) symlinkScanStale = true;
+    if (!editsOnly) invalidateSymlinkScan();
   };
   // fff refuses subscriptions until its watcher is up, which can trail the initial scan, so
   // each read retries until one is in place. Subscribing waits on fff's picker lock, which its
@@ -2319,16 +2298,17 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {
     symlinkScanStale = false;
-    const previous = rescanEveryDirectory ? undefined : lastSymlinkScan?.scannedByDirectory;
-    const dirty = dirtyPaths;
-    rescanEveryDirectory = false;
-    dirtyPaths = new Set();
+    const previous =
+      rereadEveryDirectory && lastSymlinkScan !== undefined
+        ? new Map<string, ScannedDirectory>()
+        : lastSymlinkScan?.scannedByDirectory;
+    rereadEveryDirectory = false;
     const done = yield* Deferred.make<SymlinkScan>();
     pendingSymlinkScan = done;
     yield* Effect.gen(function* () {
       // Subscribing before the scan starts means no change during it goes unseen.
       const watched = yield* ensureWatching();
-      const result = yield* scanSymlinkEntries(previous, dirty);
+      const result = yield* scanSymlinkEntries(previous);
       lastSymlinkScan = result;
       knownLinkPaths = result.linkPaths;
       // Without a watcher, or before fff has seen every folder, the result is kept only briefly.
@@ -2341,8 +2321,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       Effect.onExit((exit) =>
         Effect.sync(() => {
           pendingSymlinkScan = undefined;
-          // The folders this scan was told to reread are lost with it.
-          if (Exit.isFailure(exit)) rereadEveryDirectory();
         }).pipe(Effect.andThen(Deferred.done(done, exit))),
       ),
       Effect.forkIn(indexScope),
@@ -2355,7 +2333,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       lastSymlinkScanExpiresAt !== undefined &&
       (yield* Clock.currentTimeMillis) >= lastSymlinkScanExpiresAt
     ) {
-      invalidateSymlinkScan();
+      symlinkScanStale = true;
     }
     const pending =
       pendingSymlinkScan ??
@@ -2457,6 +2435,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           }),
       ).pipe(Effect.catchTags({ WorkspaceSearchIndexScanTimedOut: () => Effect.void }));
       yield* reloadIgnoredPaths(false);
+      // Bounds how long a filesystem that does not keep folder times can hide a change.
+      rereadEveryDirectory = true;
       invalidateSymlinkScan();
     },
     (effect, mode) =>

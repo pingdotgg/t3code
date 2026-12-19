@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -1030,17 +1031,18 @@ it.live("releases a watcher subscription that arrives after the index closes", (
 );
 
 // The test clock keeps each read waiting for its rescan instead of answering from the last one.
-it.effect("rereads only the folders a watch event puts in doubt", () =>
+it.effect("rereads the folders that changed since the last symlink scan", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    // Folder times are real, and a scan relies on them only once they are a few seconds old.
+    yield* TestClock.setTime(4_102_444_800_000);
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlinks-" });
     const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-outside-" });
-    const directories = ["quiet", "late", "tree", "tree/src", "tree/sub"];
+    const directories = ["late", "linked", "tree", "tree/sub"];
     for (const directory of directories.filter((directory) => directory !== "late")) {
       yield* fs.makeDirectory(path.join(cwd, directory));
     }
-    yield* fs.writeFileString(path.join(cwd, "tree/src/file"), "file\n");
     yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
     yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
 
@@ -1065,46 +1067,30 @@ it.effect("rereads only the folders a watch event puts in doubt", () =>
         value: finder,
       })),
     );
-    const listLinks = (events: ReadonlyArray<Omit<WatchEvent, "path"> & { path: string }>) =>
-      Effect.gen(function* () {
-        emit?.(events.map((event) => ({ ...event, path: path.join(cwd, event.path) })));
-        const { entries } = yield* index.list();
-        return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
-      });
+    // Every scan is started by an event for a file no link is near, as fff reports none for links.
+    const listLinks = Effect.gen(function* () {
+      emit?.([{ kind: "created", path: path.join(outside, "unrelated") }]);
+      const { entries } = yield* index.list();
+      return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
+    });
 
-    expect(yield* listLinks([])).toEqual([]);
+    expect(yield* listLinks).toEqual([]);
 
-    // `quiet` saw no event and is skipped; `late` could not be read before, so it is retried.
-    yield* fs.symlink(path.join(cwd, "kept"), path.join(cwd, "quiet/unseen"));
+    yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
+    expect(yield* listLinks).toEqual(["linked/link"]);
+
+    // A link's target changes outside the link's folder, and `late` could not be read before.
+    yield* fs.remove(path.join(cwd, "target"));
     yield* fs.makeDirectory(path.join(cwd, "late"));
     yield* fs.symlink(path.join(cwd, "kept"), path.join(cwd, "late/link"));
-    yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "tree/src/link"));
-    expect(yield* listLinks([{ kind: "created", path: "tree/src/link" }])).toEqual([
-      "late/link",
-      "tree/src/link",
-    ]);
+    expect(yield* listLinks).toEqual(["late/link"]);
 
-    // A link's target changes outside the link's folder.
-    yield* fs.remove(path.join(cwd, "target"));
-    expect(yield* listLinks([{ kind: "removed", path: "target" }])).toEqual(["late/link"]);
-
-    // A tree moved in over `tree` is reported only by a file two levels down.
+    // A tree holding nothing but a link is moved in over folders the last scans found empty.
     const staged = path.join(outside, "tree");
-    yield* fs.makeDirectory(path.join(staged, "src"), { recursive: true });
-    yield* fs.makeDirectory(path.join(staged, "sub"));
-    yield* fs.writeFileString(path.join(staged, "src/file"), "file\n");
+    yield* fs.makeDirectory(path.join(staged, "sub"), { recursive: true });
     yield* fs.symlink(path.join(cwd, "kept"), path.join(staged, "sub/link"));
     yield* fs.rename(path.join(cwd, "tree"), path.join(outside, "old-tree"));
     yield* fs.rename(staged, path.join(cwd, "tree"));
-    expect(yield* listLinks([{ kind: "created", path: "tree/src/file" }])).toEqual([
-      "late/link",
-      "tree/sub/link",
-    ]);
-
-    expect(yield* listLinks([{ kind: "rescan", path: "" }])).toEqual([
-      "late/link",
-      "quiet/unseen",
-      "tree/sub/link",
-    ]);
+    expect(yield* listLinks).toEqual(["late/link", "tree/sub/link"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
