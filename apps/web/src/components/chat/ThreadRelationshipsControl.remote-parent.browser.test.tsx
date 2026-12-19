@@ -93,7 +93,7 @@ it("opens a remote parent this client has not loaded", async () => {
   expect(toast).not.toHaveBeenCalled();
 });
 
-it("does not re-render the parent row when only the panel re-renders", async () => {
+it("skips re-rendering when its parent re-renders with the same props", async () => {
   await using screen = await renderChild(live);
   await expect.element(parentRow(screen)).toBeVisible();
   const rowRenders = environmentLabel.mock.calls.length;

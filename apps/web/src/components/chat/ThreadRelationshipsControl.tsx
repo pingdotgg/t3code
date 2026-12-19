@@ -433,10 +433,9 @@ function RemoteSubagentRow(props: {
 
 /**
  * The thread on a linked environment whose agent delegated this one. It opens
- * there when this client is connected to that environment. Memoized because the
- * panel's body is rebuilt on every panel render.
+ * there when this client is connected to that environment.
  */
-const DelegatedFromRow = memo(function DelegatedFromRow(props: {
+function DelegatedFromRow(props: {
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
   readonly anyInstanceBadge: boolean;
@@ -534,9 +533,10 @@ const DelegatedFromRow = memo(function DelegatedFromRow(props: {
       </Tooltip>
     </li>
   );
-});
+}
 
-export function ThreadRelationshipsPanel(props: {
+// Memoized: ancestors re-render on every environment config push, and its props are all primitives.
+export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
@@ -1338,4 +1338,4 @@ export function ThreadRelationshipsPanel(props: {
       ) : null}
     </TooltipProvider>
   );
-}
+});
