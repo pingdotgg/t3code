@@ -376,12 +376,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
-  // without reading a sign-in, so they never ask for access.
-  const usageAccess = usesCredentials
-    ? Effect.succeed(true)
-    : (options.usageAccess ?? Effect.succeed(false));
-  const readAccountEmail = usageAccess.pipe(
+  // Only personal Google sign-ins read quota through `agy usage`; other methods report
+  // unsupported without reading a sign-in, so they never ask for access.
+  const readsUsageSignIn = (options.auth?.type ?? "oauth-personal") === "oauth-personal";
+  const grantedUsageAccess = options.usageAccess ?? Effect.succeed(false);
+  const usageAccess = readsUsageSignIn ? grantedUsageAccess : Effect.succeed(true);
+  const readAccountEmail = grantedUsageAccess.pipe(
     Effect.flatMap((allowed) =>
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
     ),
@@ -856,7 +856,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
         fresh = false,
       }: { readonly fresh?: boolean } = {}) {
-        if (!settings.enabled || !options.probeUsage || usesCredentials) return;
+        if (!settings.enabled || !options.probeUsage || !readsUsageSignIn) return;
         if (!(yield* usageAccess)) return yield* denyUsage;
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.

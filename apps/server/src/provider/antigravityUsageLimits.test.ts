@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import type { AntigravitySettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -64,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly authMethod?: AntigravitySettings["authMethod"];
   readonly unified?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -87,7 +89,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
@@ -313,6 +315,16 @@ describe("Antigravity usage limits", () => {
 
     it.effect.each([
       {
+        name: "a Gemini Enterprise sign-in",
+        authMethod: "oauth-business" as const,
+        signedIn: false,
+        script: "exit 9",
+        expected: {
+          reason: "unsupported",
+          message: expect.stringContaining("shared quota pool"),
+        },
+      },
+      {
         name: "a runtime older than 1.5.22",
         version: "1.5.21",
         script: "exit 9",
@@ -339,10 +351,15 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ authMethod, signedIn, script, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const usage = yield* probeWith({
+          script,
+          ...(authMethod === undefined ? {} : { authMethod }),
+          ...(signedIn === undefined ? {} : { signedIn }),
+          ...(version === undefined ? {} : { version }),
+        });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
@@ -358,6 +375,12 @@ describe("Antigravity usage limits", () => {
       {
         name: "nothing for an API key",
         authMethod: "gemini-api-key" as const,
+        token: JSON.stringify({ id_token_email: "person@x.com" }),
+        expected: undefined,
+      },
+      {
+        name: "nothing for Gemini Enterprise",
+        authMethod: "oauth-business" as const,
         token: JSON.stringify({ id_token_email: "person@x.com" }),
         expected: undefined,
       },
