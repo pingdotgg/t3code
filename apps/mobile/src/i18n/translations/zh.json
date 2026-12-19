@@ -13188,6 +13188,57 @@
   "2d4a87c5a5983b82": "我明白了",
   "73620f3c287e81a6": "仍在开发中",
   "0c4be7438a3bdded": "这些功能可能在任何更新中发生变化或被移除。",
+  "02777b844595f957": ["第 ", ["first"], "–", ["last"], " 轮"],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 次运行"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个提问"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 次等待"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个步骤"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 次重试"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["等待了 ", ["duration"]],
+  "920c3ebad75d726f": "Retrying",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "7d2f836f6eff012a": "可能会出问题",
   "a5c40a364c408a84": "其中一些会影响你的线程和机器，可能还不够完善。",
   "d0a912f64f4ba86f": "由你掌控",

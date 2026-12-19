@@ -1,10 +1,13 @@
 import {
+  AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
+  type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -14,6 +17,7 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { environmentCatalog } from "../connection/catalog";
 import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
@@ -27,6 +31,7 @@ import {
   primaryRelayTracingAllowedAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
+  workflowEnvironmentIdsAtom,
 } from "./server";
 import { environmentSession } from "./session";
 
@@ -433,5 +438,77 @@ describe("provider last checked timestamp", () => {
 
     registry.set(providersAtom, []);
     expect(registry.get(lastCheckedAtAtom)).toBeNull();
+  });
+});
+
+describe("workflow environments", () => {
+  it("lists only connected enabled servers with Labs workflows on, live as state changes", () => {
+    const ids = [A, B];
+    const connectionStates = new Map(
+      ids.map((id) => [
+        id,
+        Atom.make(
+          AsyncResult.success<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+          }),
+        ),
+      ]),
+    );
+    const workflowsOn = (on: boolean) =>
+      ({ settings: { workflowsEnabled: on } }) as unknown as ServerConfig;
+    const configs = new Map(
+      ids.map((id) => [id, Atom.make<ServerConfig | null>(workflowsOn(true))]),
+    );
+    using _state = vi
+      .spyOn(environmentCatalog, "stateAtom")
+      .mockImplementation((id) => connectionStates.get(id)!);
+    using _config = vi
+      .spyOn(serverEnvironment, "configValueAtom")
+      .mockImplementation((id) => configs.get(id!)!);
+    const catalogWith = (enabledB: boolean) => ({
+      isReady: true,
+      entries: new Map(
+        ids.map((environmentId) => [
+          environmentId,
+          {
+            target: new BearerConnectionTarget({
+              environmentId,
+              connectionId: environmentId,
+              label: environmentId,
+            }),
+            profile: Option.none(),
+            enabled: environmentId !== B || enabledB,
+          },
+        ]),
+      ),
+    });
+    const catalog = Atom.make(catalogWith(true));
+    using _catalog = vi
+      .spyOn(environmentCatalog, "catalogValueAtom", "get")
+      .mockReturnValue(catalog);
+    const registry = AtomRegistry.make();
+    registries.push(registry);
+
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A, B]);
+
+    registry.set(configs.get(B)!, workflowsOn(false));
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A]);
+
+    registry.set(configs.get(B)!, workflowsOn(true));
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A, B]);
+
+    registry.set(
+      connectionStates.get(A)!,
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "offline",
+      }),
+    );
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([B]);
+
+    // Disabling a server drops it before its supervisor reports the disconnect.
+    registry.set(catalog, catalogWith(false));
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([]);
   });
 });

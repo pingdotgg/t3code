@@ -14206,6 +14206,62 @@
   "2d4a87c5a5983b82": "Jag förstår",
   "73620f3c287e81a6": "Fortfarande under utveckling",
   "0c4be7438a3bdded": "Funktionerna här kan ändras eller försvinna i vilken uppdatering som helst.",
+  "02777b844595f957": ["Omgångar ", ["first"], "–", ["last"]],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körning"],
+        "other": [["count"], " körningar"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fråga"],
+        "other": [["count"], " frågor"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " väntan"],
+        "other": [["count"], " väntetider"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " steg"],
+        "other": [["count"], " steg"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omförsök"],
+        "other": [["count"], " omförsök"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["väntade ", ["duration"]],
+  "920c3ebad75d726f": "Retrying",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "7d2f836f6eff012a": "Saker kan gå sönder",
   "a5c40a364c408a84": "Vissa påverkar dina trådar och datorer, så räkna med en del skavanker.",
   "d0a912f64f4ba86f": "Du bestämmer",

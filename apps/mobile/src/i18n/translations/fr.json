@@ -14394,6 +14394,62 @@
   "2d4a87c5a5983b82": "J’ai compris",
   "73620f3c287e81a6": "Encore en développement",
   "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
+  "02777b844595f957": ["Tours ", ["first"], "–", ["last"]],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution"],
+        "other": [["count"], " exécutions"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " attente"],
+        "other": [["count"], " attentes"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " étape"],
+        "other": [["count"], " étapes"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle tentative"],
+        "other": [["count"], " nouvelles tentatives"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["attendu ", ["duration"]],
+  "920c3ebad75d726f": "Retrying",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "7d2f836f6eff012a": "Des choses peuvent casser",
   "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
   "d0a912f64f4ba86f": "Vous gardez la main",

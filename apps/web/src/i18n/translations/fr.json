@@ -8450,7 +8450,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8459,7 +8463,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13707,7 +13715,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15366,7 +15384,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15399,10 +15424,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16098,7 +16137,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -22570,72 +22618,35 @@
   "5912d817be03247a": "Le fichier a changé sur le disque pendant votre modification. L’enregistrement remplace ce changement.",
   "0b1e6f5608826387": "Charger le fichier et abandonner mes modifications",
   "f47b4c06aeb77c1c": "Chargement des fichiers de workflow…",
-  "c7e4523200298174": [
-    "Chaque fichier de",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "définit des workflows. Toute modification est prise en compte sans redémarrage."
-  ],
   "0c165251a06f10f1": "Nouveau fichier",
   "8e97cf734b4463e7": "Créer",
   "2ec0d5108fd6cebe": "Aucun workflow pour l’instant. Créez le premier fichier ici ou demandez à un agent d’en écrire un dans ce dossier.",
   "5601350626e8cfe9": "Ne se charge pas",
-  "4ac409f8bf70ce6e": "Autres",
   "7d6347e616f3d1dd": "Impossible de charger les exécutions de workflow",
   "e9afc8b777d5ad22": "Cette exécution n’est pas ici",
-  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
   "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
   "7f9ba1635ae9dda1": "Exécutions de workflow",
-  "7782481f5c90d8ae": "Questions en attente de votre réponse",
-  "929542200fbf35bf": "Filtrer",
   "6ab17ee6d574224b": "Filtrer les exécutions",
-  "d3f471b112c784d1": "Filtrer les questions",
-  "7a14fd27fb7d2023": "Workflow",
   "1f234f546c8cb9d5": "Tous les workflows",
-  "1678039af0cea7ea": "Type de question",
   "543a3951db444a35": "Tous les types",
-  "a38e1ea592180dcf": "Ordre",
   "ac0aa5d12ede894b": "Chargement des exécutions de workflows",
-  "cbffef669b8d6c8f": "Pas encore exécuté.",
   "3c5913885f50099a": "Aucune exécution ne correspond au filtre.",
-  "faddd2cd3785f761": "Rien n’attend votre réponse.",
-  "42db5ac20ca78625": "Aucune question ne correspond au filtre.",
   "9df234c85ea4dd13": "Exécutions",
-  "cf89c8609f7d9be1": "Questions",
-  "ddb4eff81475fcdd": "Fermée ailleurs",
   "53df0600313b6fc3": [
     [
       "count",
       "plural",
       {
         "one": [["count"], " exécution"],
-        "many": [["count"], " exécutions"],
         "other": [["count"], " exécutions"]
       }
     ]
   ],
-  "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
-  "eea200a1bede92b3": [["count"], " en attente"],
-  "417e75621733422e": [["count"], " répondues"],
-  "63b544ca065ab8d5": "Masquer les éléments ignorés",
-  "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
   "db71c0643c33a4eb": "L'exécution sélectionnée",
   "1a0156884c000be7": "La question sélectionnée",
-  "e9a2106deb26d981": "Retour à la liste",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
-  "f12c220132c148da": "Motif (r). Joint à la réponse que vous choisissez.",
   "df319c2f329d9589": "L'exécution",
-  "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
-  "43940245d18474c4": "Ouvrir sur le web",
   "5b2d286c615193ef": "Élément lié",
   "3b1102df77761fb7": "Rien ici n'attend votre réponse.",
   "6abe01667275d0ab": "File d'attente vide.",
@@ -22651,7 +22662,6 @@
       }
     ]
   ],
-  "ca238566fb4e2e4a": "Raccourcis clavier",
   "cae5c3205c01d062": [
     {
       "t": "span",
@@ -22662,15 +22672,6 @@
     "La dernière version valide continue de s’exécuter."
   ],
   "ed8ce6ebc73dc12d": "Ouvrir le fichier",
-  "145e1f7503ba3b2c": [
-    "Cet environnement n’a aucune exécution avec ce lien.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Retour aux exécutions"
-    }
-  ],
   "7934a79b6cf5cf3e": "Retour à la liste",
   "783e616cb0476c17": [
     "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un dans",
@@ -22689,18 +22690,6 @@
     }
   ],
   "4af0894e3bf41cce": "Chargement de l'exécution…",
-  "5d8d278ff828102d": "Tous les workflows",
-  "3b0f1659172107e4": "Tous les types",
-  "33f61ceb98a7f91d": "Plus anciennes d’abord",
-  "fafb84c35e1cd95d": "Plus récentes d’abord",
-  "5609160185fd6322": [
-    "posée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "c98009be9a273b31": "Ouvrir l’exécution",
   "92b3fd4692be3196": "Cette question a été fermée ailleurs ; impossible d'y répondre ici. Appuyez sur J pour passer à la suivante.",
   "4533c2667c3e567d": [
@@ -22727,45 +22716,8 @@
     },
     ". Rien n'a changé ; réessayez."
   ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nécessite un motif. Saisissez-le, puis appuyez sur"
-  ],
-  "6e6338dff630da85": [
-    "Répondre ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ? Appuyez sur"
-  ],
   "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
-  "5a67b54b4d3b5e88": "Choisissez avec un chiffre puis confirmez avec Entrée, ou cliquez sur un choix.",
-  "2c88228dcf68136f": "Cliquez sur un choix, ou appuyez sur Esc et choisissez avec un chiffre.",
-  "a0853e7a9b995cd3": "Retour à la décision",
-  "1513a15edb785f58": "Retour à l'exécution",
-  "a9daa49a2cea608e": "Retour à la question",
-  "b46c8cabe10d10dc": "Ce qu'a fait l'exécution",
   "6bc7d41e095831d3": "Tout afficher",
-  "fab2b840662befd1": "retour à la décision",
-  "10adc9b6e0f77f91": "retour à l'exécution",
-  "63b70a451c08e1aa": "retour à la liste",
-  "0bfd940ca0057c26": "défiler",
-  "4150fabf1c2ab1e0": "ses commandes",
-  "80c048a9aa342fd6": "déplacer",
-  "ad54b42fb39e5444": "passer d'une commande à l'autre",
-  "88e1a60a5763ae49": "appuyer",
-  "6ae2c21c8ce9a9be": "choisir une option",
-  "ed21071d64e5b294": "confirmer",
-  "de36e8073b449873": "annuler",
-  "de83551dc1d3e27f": "ouvrir l'élément lié",
-  "0f2d3267c005ee86": "motif",
-  "e5f0a740f34abf81": "ouvrir l'exécution",
-  "b64bad46b0393fcc": "lire l'exécution",
-  "8779da9f65deb1b4": "filtrer",
   "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
@@ -22801,15 +22753,9 @@
   "68bbd009a6d1b2d9": "Arrêtée",
   "e7306bac986e531e": "Ignorée",
   "381cb077d77f652c": "Annulée",
-  "44d2da5f43eb82da": "Retour à la liste des exécutions",
-  "653d4c0672c71cf7": "Annuler l’exécution",
   "d7d74ac6a9f96f6a": "Arrêter",
-  "3ef72248aecef948": ["a duré ", ["duration"]],
-  "4de86ef104523c56": [["duration"], " jusqu’ici"],
   "21e5f768537773a1": "Ce que l’exécution a touché",
-  "16001dc86b606203": "Ce qui s’est passé",
   "7ac83c5d3de4625e": [["names"], " et ", ["count"], " de plus"],
-  "2b2b26d531b9208f": [["count"], " en parallèle"],
   "fcec2af28d2309e2": [["count"], " en cours"],
   "d705a8ecb8581a52": "Vous pose une question",
   "59242bf7656eda70": "En pause",
@@ -22831,18 +22777,8 @@
   "942e2a0941c2d777": "en veille",
   "3d1a88af11cc773c": "a attendu",
   "fd9f4d3d3f64f954": "en attente",
-  "eb26df2cde78651e": ["en cours depuis ", ["duration"]],
-  "5cf1711f75abaf49": "Suivre en direct",
-  "2a1ec0dca9cd50a0": "Transcription",
-  "5c79467a48def53e": "ne peut pas continuer tant que sa version du workflow n’est pas de nouveau enregistrée",
-  "44a664599c204f5c": "attend que vous la repreniez",
   "47618e124a8c9437": ["réessaie d’elle-même dans ", ["duration"]],
   "394a8e237a31f40e": "va réessayer d’elle-même",
-  "00bca85ab38e38e2": "Raison de la pause",
-  "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
-  "cd3a5d96dda4cc72": "Impossible de répondre à la question",
-  "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
-  "004c41aff9c97873": "Exécutions",
   "2996e0b92cb5a68f": [
     "Fait partie de ",
     {
@@ -22860,7 +22796,6 @@
   ],
   "8bffb377e2a6a7de": "sa version n’est plus enregistrée",
   "f92d9132f7b85d1a": "Chargement des étapes…",
-  "6ebc59f64c761a49": "Rien pour l’instant.",
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22945,42 +22880,16 @@
     }
   ],
   "3d9761e81798fcd8": "Reprendre",
-  "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
-  "bc1e0a2a0f1e9552": "Vous attendent",
-  "baafd874834e2074": "Aller à la décision",
-  "5ff658b6115e1070": [
-    "question posée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "· l’exécution vous attend"
-  ],
-  "02dfe6c63fd0b8a1": "Ajouter une raison",
-  "19abd94828a3bdbc": "Demander d’abord à l’agent",
-  "15cf3d003cde7ed7": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nécessite une raison."
-  ],
-  "5b89593fcd070edf": "peut-être bloquée",
   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
   "4963c6955bddfb92": "Chargement du fil…",
   "11dd359b78813cb2": "Fil d’Ariane des workflows",
   "6dee991a67aeabcf": "Environnement",
-  "1cc2901cea59419c": "Affichage des workflows",
   "5a91caa9e89d9378": "Définitions",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Définitions",
-  "bf25ea7a59cfa33d": "Vous attendent",
-  "ff20ebd6cbe36638": "Toutes les exécutions",
   "f0a212aadfe1257b": "Chargement de l’éditeur…",
   "2400254d362de84d": "Chargement des exécutions de workflow…",
   "20f194e003885e95": [
@@ -23669,6 +23578,278 @@
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
   "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " attente"],
+        "other": [["count"], " attentes"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " étape"],
+        "other": [["count"], " étapes"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle tentative"],
+        "other": [["count"], " nouvelles tentatives"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["attendu ", ["duration"]],
+  "920c3ebad75d726f": "Retrying",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
+  "ad02e6617f1a56dd": "Espace de travail : Workflows",
+  "8e6f6680e8a883e1": "Espace de travail : Threads",
+  "7de6cc7b1fe0d9e6": "Threads",
+  "03b3539ddd5a3149": "Workflows enregistrés",
+  "0f8bf9c96f5dc5c4": [["count"], " actifs"],
+  "154d7888af5cbd4a": "Lecture seule",
+  "8b890321e5ecc32d": "Workflows enregistrés",
+  "d8bf9cfd626bbe5e": "Enregistré ; dernière version fonctionnelle active",
+  "6d4c951e53c6a5d9": "Autres fichiers",
+  "6ae47f3ca6c2aff0": "Paused",
+  "2685373b828ba976": "Question",
+  "f299f44b785e5853": "Workflow run",
+  "aef880ea5764d8c4": "Select a run first",
+  "7c3fb7d13f1dca5a": "Needs you",
+  "f41fc02494b881b6": "All",
+  "11994d8d83cefeee": "Paused",
+  "39c9de9993d07d31": "Skipped",
+  "d8d5c97a31d1a984": "Priority",
+  "9f401b6369957d62": "Newest",
+  "f95ce2633bb3ad62": "Oldest",
+  "1519dcd526ea2606": "Search runs",
+  "2a2714241a93ff0b": "All tags",
+  "7acef5517195fa26": ["En attente de ", ["pool"]],
+  "3e52bc2b3ba49404": ["PR ", ["number"]],
+  "65daaec61d462640": ["Issue ", ["number"]],
+  "95c4f71060c8953e": ["Motif requis pour ", ["choice"]],
+  "b509ded71ae0ea49": "Ajouter un motif…",
+  "00251f33f83dfb48": [
+    "Loading the runs on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3c5a6621e1351dd9": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "Could not load the runs on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "."
+      ]
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "119be59f278c5ec0": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "A workflow file on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " has a problem."
+      ]
+    },
+    " ",
+    "The last version that did keeps running."
+  ],
+  "33e259265dd9058d": [
+    "No connected environment has a run with that link.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Back to the runs"
+    }
+  ],
+  "98e060a089e340d4": "Statut",
+  "9669c38191082068": "Type",
+  "0bb1e844afefd573": "Workflow",
+  "f650c98e7535b3f2": "Étiquette",
+  "c593efe575c6f598": "Environnement",
+  "bd9c77916174cbae": "Trier",
+  "9d67576540538403": "Réinitialiser les filtres",
+  "3a585a9a100f3cab": "choisir",
+  "f34929a0fbfcc536": "next run",
+  "3c165331ba34a93e": "Reason required",
+  "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
+  "fd5f685928e0ecd6": "You can read this run but not resume it here.",
+  "41122180b2d9f81a": [
+    "Resumes at ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "293e995cc6d4d1e7": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "26097826ca0d404b": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6cf9f6f0ec3d4469": "back to run",
+  "b079ac8d4e7dd424": "Confirmer l’arrêt",
+  "8c11fd0cbfec959b": "Paused until you resume it",
+  "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
+  "9fed22034d69bb6c": [["step"], " failed"],
+  "231abff28fc60396": ["En cours · ", ["count"], " actifs"],
+  "5673ac59837a436b": "Définition",
+  "0836cfd62a0a5244": ["Liens · ", ["count"]],
+  "533233cee32190c0": ["A attendu ", ["pool"]],
+  "e64e2987298bb3db": ["#", ["number"]],
+  "0d6a587915f1974e": "Résultat",
+  "c745ccc44d196cf9": "Actif maintenant",
+  "484f514146584332": "Focus d’exécution",
+  "212812685963c98d": "Cliquez sur une étape ou une cellule pour l’inspecter ici.",
+  "80d9cbce4d2c6943": "Exécution terminée sans résultat structuré.",
+  "45a1b62748296d0a": "Aucune étape active pour le moment.",
+  "5e4ba6ce03a0548c": "Groupe",
+  "02777b844595f957": ["Tours ", ["first"], "–", ["last"]],
+  "cd510d9826cff631": "Question",
+  "7745768b62abc859": "Veille",
+  "d9f1c0bf64d2b1a0": "Attente",
+  "72335ea8169bfea6": "Sous-exécution",
+  "0b2f41ab1f563681": "Étape",
+  "c618246d3dade13e": "Détails de l’élément",
+  "40fd33da5b78b838": "Élément précédent",
+  "a48aea020a272bc7": "Élément suivant",
+  "a086f2608a74aa32": "Vue de l’inspecteur",
+  "bf0d72f1d1aae1e4": "Fermer les détails",
+  "f61dc4688bd4a6be": ["Attente de capacité · en file pour ", ["pool"]],
+  "3e70b129995335c9": ["Attente de capacité · jusqu’à ", ["duration"], " pour ", ["pool"]],
+  "3df50be0a0f8f2ed": ["Attente de capacité · ", ["duration"], " pour ", ["pool"]],
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "oui",
+  "c92f6e7285cfd4fe": "non",
+  "1a805b65b49ead02": "aucun",
+  "557302853a6fc25b": ["Tout afficher (", ["count"], ")"],
+  "81db71f156e79fe1": [["count"], " de plus en JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " champ"],
+        "other": [["count"], " champs"]
+      }
+    ]
+  ],
+  "795dd474a703e4a2": "Open live thread",
+  "13de75e54231d1f7": "En direct",
+  "d28dea36b9e7313a": [["count"], " agents en parallèle"],
+  "57660aeda0bab0cd": ["Parallèle ×", ["count"]],
+  "d8d5a1783890c1bc": "waiting for you",
+  "d85cff0bdfc8ee3d": [
+    "Paused at a checkpoint. Resume runs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " again from there; the steps before it keep their results."
+  ],
+  "21189e045edfffa1": "Touched",
+  "d9d310bf33cef69e": "Avant",
+  "a6683f414423c8e4": "Après",
+  "f43b122bd7494a96": "En cours",
+  "69b47838e1d3eadf": "Tour",
+  "d4bf3b5545b39978": "Total",
+  "3ce4851580da4396": "Sous-étapes",
+  "04a9e4f748394e74": "Aucun détail supplémentaire enregistré.",
+  "07acad53db29789b": "Décalage",
+  "782a066f61e98287": "Heure",
+  "323caefc86a8c99e": "Cette étape n’est plus dans la chronologie.",
+  "dcdd052a4b37a041": "Sortie",
+  "c45458479459e3f9": "Discussion",
+  "b805711b9c15625d": "Result",
+  "11723d7c38061c3e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "jusqu’ici"
+  ],
+  "5cfb1ec5139f4a9e": [
+    "en cours depuis",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "fa04db605a873228": "Fichiers de workflow",
+  "bc11029e29f2b1db": "Ne se charge pas",
+  "cb6af3b1f18e1069": "Retour aux exécutions",
+  "a29147111fc8ab3b": "Voir l’exécution",
+  "513b0e9632c47365": "En attente",
+  "d1d97ab3eb5e3f7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Éléments issus de ", ["count"], " étape"],
+        "other": ["Éléments issus de ", ["count"], " étapes"]
+      }
+    ]
+  ],
+  "4166053018a69725": "Résultats récents",
   "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
   "7396d44bd1e6a2d7": "Effacer la recherche",
   "17465962a6b31078": "Aucun fil archivé correspondant",

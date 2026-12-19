@@ -1,15 +1,18 @@
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import * as Option from "effect/Option";
 import { useGT } from "gt-react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentShellStatus } from "../../state/shell";
+import { useEnvironmentThread } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import { useThreadPopout } from "../../threadPopoutStore";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { buildThreadRouteParams, isThreadRouteSnapshotAuthoritative } from "../../threadRoutes";
 import ChatView from "../ChatView";
+import { useOpenThreadFamily } from "../ThreadRouteView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
@@ -59,7 +62,32 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
-  const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
+  const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
+    useEnvironmentShellStatus(threadRef.environmentId),
+  );
+  // Workflow runs archive agent threads when done, omitting them from the shell snapshot; load detail directly.
+  const unlistedDetail = useEnvironmentThread(
+    shell === null ? threadRef.environmentId : null,
+    shell === null ? threadRef.threadId : null,
+  );
+  useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
+  const unlistedProjection = Option.getOrNull(unlistedDetail.data);
+  const renderState: "loading" | "ready" | "missing" =
+    shell !== null
+      ? shell.deletedAt === null
+        ? "ready"
+        : "missing"
+      : !bootstrapComplete
+        ? "loading"
+        : unlistedDetail.status === "deleted" || Option.isSome(unlistedDetail.error)
+          ? "missing"
+          : unlistedProjection === null
+            ? "loading"
+            : unlistedProjection.thread.deletedAt !== null
+              ? "missing"
+              : "ready";
+  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const thread = shell ?? projection?.thread ?? unlistedProjection?.thread ?? null;
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
@@ -69,9 +97,13 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     runShellCommand: openFull,
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
-  return shell === null ? (
+  return renderState === "missing" ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
-      {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
+      {gt`This thread is no longer there.`}
+    </p>
+  ) : renderState === "loading" && thread === null ? (
+    <p className="p-3 text-xs text-muted-foreground" role="status">
+      {gt`Loading the thread…`}
     </p>
   ) : (
     // The attribute is how the embedded chat knows the keyboard is meant for it.

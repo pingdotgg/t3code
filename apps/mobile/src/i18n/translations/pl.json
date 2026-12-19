@@ -15449,6 +15449,72 @@
   "2d4a87c5a5983b82": "Rozumiem",
   "73620f3c287e81a6": "Wciąż w budowie",
   "0c4be7438a3bdded": "Te funkcje mogą się zmienić lub zniknąć w dowolnej aktualizacji.",
+  "02777b844595f957": ["Rundy ", ["first"], "–", ["last"]],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " przebieg"],
+        "few": [["count"], " przebiegi"],
+        "many": [["count"], " przebiegów"],
+        "other": [["count"], " przebiegu"]
+      }
+    ]
+  ],
+  "d6cf70809522e27c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pytanie"],
+        "few": [["count"], " pytania"],
+        "many": [["count"], " pytań"],
+        "other": [["count"], " pytania"]
+      }
+    ]
+  ],
+  "2e971d932bbeca15": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekiwanie"],
+        "few": [["count"], " oczekiwania"],
+        "many": [["count"], " oczekiwań"],
+        "other": [["count"], " oczekiwania"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " krok"],
+        "few": [["count"], " kroki"],
+        "many": [["count"], " kroków"],
+        "other": [["count"], " kroku"]
+      }
+    ]
+  ],
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ponowienie"],
+        "few": [["count"], " ponowienia"],
+        "many": [["count"], " ponowień"],
+        "other": [["count"], " ponowienia"]
+      }
+    ]
+  ],
+  "1b8333be8db783df": ["oczekiwano ", ["duration"]],
+  "920c3ebad75d726f": "Retrying",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "7d2f836f6eff012a": "Coś może nie działać",
   "a5c40a364c408a84": "Niektóre działają na Twoich wątkach i maszynach, więc licz się z niedoróbkami.",
   "d0a912f64f4ba86f": "Ty decydujesz",

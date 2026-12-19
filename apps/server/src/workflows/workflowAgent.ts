@@ -15,6 +15,7 @@ import {
   type InRun,
   journaled,
   jsonSchemaOf,
+  qualifyName,
   type StepFailed,
   text,
   waitAs,
@@ -193,22 +194,23 @@ const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
-  name: string,
+  rawName: string,
   options: AgentOptions<A, I>,
   /** What a failure does: pause the run at this step, or come back as the step's answer. */
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
-  checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
+  checkOptions(`agent("${rawName}")`, options, AGENT_OPTIONS);
   if (options.thread !== undefined) {
     const shaping = NEW_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
     if (shaping.length > 0) {
       return yield* Effect.die(
         new Error(
-          `agent("${name}") continues \`thread\`, which keeps how it started. Drop ${shaping.map((key) => `\`${key}\``).join(", ")}.`,
+          `agent("${rawName}") continues \`thread\`, which keeps how it started. Drop ${shaping.map((key) => `\`${key}\``).join(", ")}.`,
         ),
       );
     }
   }
+  const name = yield* qualifyName(rawName);
   const run = yield* claim(name);
   const agents = yield* WorkflowAgents;
   const outputSchema =

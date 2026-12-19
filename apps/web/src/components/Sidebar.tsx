@@ -1011,7 +1011,13 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  renderChrome = true,
+}: {
+  routeReveal: SidebarRouteReveal;
+  renderChrome?: boolean;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
@@ -3731,7 +3737,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      {renderChrome ? <SidebarChromeHeader isElectron={isElectron} /> : null}
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -4496,7 +4502,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter isElectron={isElectron} />
+      {renderChrome ? <SidebarChromeFooter isElectron={isElectron} /> : null}
     </SidebarFolderDrop>
   );
 }

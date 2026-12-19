@@ -72,7 +72,8 @@ export function SidebarThreadUndoNotice() {
 
   return (
     <SidebarMenuItem
-      className="@container flex min-w-0 flex-1"
+      // Past its glyph's 1rem cutoff, so the undo button always shows; narrower, the row wraps.
+      className="@container flex min-w-6 flex-1"
       aria-hidden={!summary}
       inert={!summary}
     >
