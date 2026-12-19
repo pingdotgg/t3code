@@ -145,7 +145,11 @@ vi.mock("expo-video", () => ({
   useVideoPlayer: () => audio.video,
   VideoView: () => null,
 }));
-vi.mock("../components/VideoThumbnailImage", () => ({ VideoThumbnailImage: () => null }));
+vi.mock("../components/VideoThumbnailImage", () => ({
+  useVideoThumbnail: () => null,
+  VideoThumbnailFrame: () => null,
+  VideoThumbnailImage: () => null,
+}));
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../components/MediaActionsMenu", () => ({
   MediaActionsMenu: ({ children }: { children?: ReactNode }) => children,
