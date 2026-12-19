@@ -6,7 +6,9 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -57,6 +59,7 @@ function makeFakeClaudeCliSource(options: {
   readonly getSettings?: unknown;
   readonly getSettingsError?: string;
   readonly capturePath?: string;
+  readonly holdStatusRequests?: boolean;
 }): string {
   return [
     "#!/usr/bin/env node",
@@ -74,6 +77,7 @@ function makeFakeClaudeCliSource(options: {
     "  const message = JSON.parse(line);",
     '  if (message.type !== "control_request") return;',
     "  const subtype = message.request?.subtype;",
+    '  if (config.holdStatusRequests && (subtype === "get_usage" || subtype === "get_settings")) return;',
     '  if (subtype === "initialize") {',
     "    if (config.initializeError) {",
     '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: config.initializeError } }) + "\\n");',
@@ -250,5 +254,37 @@ it.effect("keeps the launch --settings endpoint when Claude Code cannot report i
       getSettingsError: "Unsupported control request subtype: get_settings",
     });
     assert.equal(rejected.settingsBaseUrl, "http://127.0.0.1:1");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports init models while usage and settings are still pending", () =>
+  Effect.gen(function* () {
+    const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const binaryPath = yield* writeFakeClaudeCli(
+      workspace,
+      "claude-slow-status",
+      makeFakeClaudeCliSource({
+        initialize: {
+          models: [{ value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-v1:0" }],
+        },
+        holdStatusRequests: true,
+      }),
+    );
+    const reported = yield* Deferred.make<ReadonlyArray<{ readonly value: string }>>();
+    const probe = yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({ binaryPath }),
+      { PATH: hostPath, HOME: workspace },
+      workspace,
+      true,
+      (models) => Deferred.succeed(reported, models).pipe(Effect.asVoid),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+
+    const models = yield* Deferred.await(reported);
+    assert.deepEqual(
+      models.map((model) => model.value),
+      ["haiku"],
+    );
+    assert.isUndefined(probe.pollUnsafe());
+    yield* Fiber.interrupt(probe);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

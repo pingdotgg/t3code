@@ -242,17 +242,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
+        modelRoutes.claim.pipe(
+          Effect.flatMap((probeGeneration) =>
+            probeClaudeCapabilities(effectiveConfig, processEnv, stateDir, true, (models) =>
+              modelRoutes.record(models, probeGeneration),
+            ),
+          ),
           Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
             _tag: "fresh" as const,
             capabilities:
               workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
           })),
-          Effect.tap(({ capabilities }) =>
-            Ref.set(lastGoodCapabilities, capabilities).pipe(
-              Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
-            ),
-          ),
+          Effect.tap(({ capabilities }) => Ref.set(lastGoodCapabilities, capabilities)),
           Effect.ensuring(modelRoutes.settle),
           Effect.catch((error) =>
             Ref.getAndSet(lastGoodCapabilities, undefined).pipe(

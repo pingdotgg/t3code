@@ -11,15 +11,17 @@ import {
   resolveClaudeCatalogApiModelId,
 } from "./ClaudeModelCatalog.ts";
 
+const claudeSelection = (model: string): ModelSelection => ({
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model,
+});
+
 describe("Claude Code model routes", () => {
   it.effect(
     "a turn that starts before the first probe settles waits and then gets its routes",
     () =>
       Effect.gen(function* () {
-        const haiku = {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-haiku-4-5",
-        } satisfies ModelSelection;
+        const haiku = claudeSelection("claude-haiku-4-5");
         const routes = yield* makeClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",
@@ -27,10 +29,11 @@ describe("Claude Code model routes", () => {
         const early = yield* routes
           .route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project")
           .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* routes.record([
-          { value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
-        ]);
-        yield* routes.settle;
+        // Recording the models alone releases the waiting turn; status checks need not finish.
+        yield* routes.record(
+          [{ value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" }],
+          yield* routes.claim,
+        );
         assert.strictEqual(
           resolveClaudeCatalogApiModelId(yield* Fiber.join(early), haiku),
           "haiku",
@@ -63,5 +66,45 @@ describe("Claude Code model routes", () => {
         yield* TestClock.adjust("1 second");
         assert.deepStrictEqual(yield* Fiber.join(later), Option.some(BUNDLED_CLAUDE_MODEL_CATALOG));
       }),
+  );
+
+  it.effect("a turn whose launch settings pick the model does not wait for the probe", () =>
+    Effect.gen(function* () {
+      const routes = yield* makeClaudeCodeModelRoutes(() => Effect.succeed("same"), "/state");
+      const waiting = yield* routes
+        .route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      assert.strictEqual(
+        yield* routes.route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project", {
+          env: { CLAUDE_CODE_USE_BEDROCK: "1" },
+        }),
+        BUNDLED_CLAUDE_MODEL_CATALOG,
+      );
+      // It does not release turns that still depend on the probe.
+      assert.isUndefined(waiting.pollUnsafe());
+      yield* routes.settle;
+      yield* Fiber.join(waiting);
+    }),
+  );
+
+  it.effect("a probe that started earlier but reports later keeps the newer routes", () =>
+    Effect.gen(function* () {
+      const haiku = claudeSelection("claude-haiku-4-5");
+      const sonnet = claudeSelection("claude-sonnet-4-6");
+      const routes = yield* makeClaudeCodeModelRoutes(() => Effect.succeed("same"), "/state");
+      const older = yield* routes.claim;
+      const newer = yield* routes.claim;
+      yield* routes.record(
+        [{ value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" }],
+        newer,
+      );
+      yield* routes.record(
+        [{ value: "sonnet", resolvedModel: "us.anthropic.claude-sonnet-4-6-v1" }],
+        older,
+      );
+      const latest = yield* routes.route(BUNDLED_CLAUDE_MODEL_CATALOG, "/project");
+      assert.strictEqual(resolveClaudeCatalogApiModelId(latest, haiku), "haiku");
+      assert.strictEqual(resolveClaudeCatalogApiModelId(latest, sonnet), "claude-sonnet-4-6");
+    }),
   );
 });

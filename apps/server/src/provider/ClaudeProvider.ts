@@ -550,6 +550,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  onModels?: (models: ReadonlyArray<ClaudeModelInfo>) => Effect.Effect<void>,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -656,6 +657,7 @@ const probeClaudeCapabilities = (
                     new ClaudeCapabilitiesProbeSdkError({ operation: "settings", cause }),
                 }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
               : Effect.undefined,
+            onModels ? onModels(init.models ?? []) : Effect.void,
           ],
           { concurrency: "unbounded" },
         );
