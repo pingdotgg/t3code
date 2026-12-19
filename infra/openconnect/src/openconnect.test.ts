@@ -4500,4 +4500,167 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     );
     expect(rsaOkRes.status).toBe(200);
   });
+
+  it("fences EnvironmentEdgeDO registerLinkAndCredential across async hashing and guards UserVaultDO outbox updates (M1, M2, L1)", async () => {
+    const { env, edges, vaults } = await createTestHarness();
+    const edgeStub = env.ENV_EDGE.get(env.ENV_EDGE.idFromName("env-race"));
+    await edgeStub.fetch("https://edge.internal/internal/presence", {
+      headers: { "x-openconnect-internal": "1" },
+    });
+    const edge = edges.get("env-race")!;
+    const registerPromise = edge.core.registerLinkAndCredential({
+      userId: "usr_race",
+      environmentId: "env-race",
+      environmentPublicKey: "pk-race",
+      endpointKey: "0123456789abcdef",
+      rawCredential: "secret-cred-1",
+      holdWebhooksWhileOffline: false,
+      revision: 1,
+      nowIso: TEST_NOW_ISO,
+    });
+    // Yield to allow sha256Hex to resolve on the microtask queue, or race unlink rev 2 immediately.
+    const unlinkResult = edge.core.unlinkAccount({
+      userId: "usr_race",
+      environmentPublicKey: "pk-race",
+      revision: 2,
+      nowIso: TEST_NOW_ISO,
+    });
+    expect(unlinkResult.revokedCredential).toBe(false);
+    const registerResult = await registerPromise;
+    // Register rev 1 must never overwrite rev 2 tombstone back to active.
+    const revRow = (edge.core as unknown as { sql: MemorySqliteStorage }).sql
+      .exec(`SELECT revision, revoked FROM link_revisions WHERE user_id = ?`, "usr_race")
+      .toArray()[0]!;
+    expect(Number(revRow.revision)).toBe(2);
+    expect(Number(revRow.revoked)).toBe(1);
+    expect(registerResult.ok).toBe(false);
+
+    // M1: outbox completion is guarded by payload_json and alarm runs through runLinkOperation.
+    const vaultStub = env.USER_VAULT.get(env.USER_VAULT.idFromName("usr_race"));
+    await vaultStub.fetch("https://vault.internal/internal/links/list");
+    const vaultEntry = vaults.get("usr_race")!;
+    const payloadV2 = JSON.stringify({
+      userId: "usr_race",
+      environmentId: "env-race",
+      environmentPublicKey: "pk-race",
+      endpointKey: "0123456789abcdef",
+      revision: "2",
+    });
+    vaultEntry.state.storage.sql.exec(
+      `INSERT INTO deletion_outbox (id, kind, payload_json, created_at) VALUES (?, 'unlink_env', ?, ?)`,
+      "unlink:env-race",
+      payloadV2,
+      TEST_NOW_ISO,
+    );
+    const originalFetch = env.ENV_EDGE.get(env.ENV_EDGE.idFromName("env-race")).fetch;
+    let swapped = false;
+    const origGet = env.ENV_EDGE.get;
+    env.ENV_EDGE.get = (id: DurableObjectId) => {
+      const stub = origGet(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (!swapped) {
+            swapped = true;
+            // Simulate a newer revision overwriting the outbox row while the old alarm request is in flight.
+            vaultEntry.state.storage.sql.exec(
+              `UPDATE deletion_outbox SET payload_json = ? WHERE id = ?`,
+              JSON.stringify({
+                userId: "usr_race",
+                environmentId: "env-race",
+                environmentPublicKey: "pk-race",
+                endpointKey: "0123456789abcdef",
+                revision: "3",
+              }),
+              "unlink:env-race",
+            );
+          }
+          return stub.fetch(input, init);
+        },
+      } as unknown as DurableObjectStub;
+    };
+    try {
+      await vaultEntry.store.runAlarm(Date.parse(TEST_NOW_ISO));
+    } finally {
+      env.ENV_EDGE.get = origGet;
+      void originalFetch;
+    }
+    const row = vaultEntry.state.storage.sql
+      .exec(
+        `SELECT completed_at, payload_json FROM deletion_outbox WHERE id = ?`,
+        "unlink:env-race",
+      )
+      .toArray()[0]!;
+    expect(JSON.parse(String(row.payload_json)).revision).toBe("3");
+    expect(row.completed_at).toBeNull();
+
+    // L1: raw internal vault 500 error text is sanitized on DELETE /v1/client/environment-links/:id.
+    const handler = createOpenConnectFetchHandler();
+    const opt = (await (
+      await handler(
+        new Request("https://relay.example.com/v1/auth/passkey/signup/options", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://app.example.com" },
+          body: JSON.stringify({
+            email: "race-check@example.com",
+            bootstrapToken: "bootstrap-secret-123",
+          }),
+        }),
+        env,
+      )
+    ).json()) as { signupTicket: string; publicKey: { challenge: string } };
+    const reg = await makePasskeyRegistrationPayload(
+      opt.publicKey.challenge,
+      "https://app.example.com",
+    );
+    const dpopKp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ]);
+    const verifyUrl = "https://relay.example.com/v1/auth/passkey/signup/verify";
+    const owner = (await (
+      await handler(
+        new Request(verifyUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://app.example.com",
+            dpop: await makeDpopHeader(dpopKp, "POST", verifyUrl),
+          },
+          body: JSON.stringify({ signupTicket: opt.signupTicket, credential: reg.credential }),
+        }),
+        env,
+      )
+    ).json()) as { access_token: string; user: { id: string } };
+    const origVaultGet = env.USER_VAULT.get;
+    env.USER_VAULT.get = (id: DurableObjectId) => {
+      const stub = origVaultGet(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/internal/links/revoke")) {
+            return Response.json({ error: "SQLITE_CORRUPT: internal detail" }, { status: 500 });
+          }
+          return stub.fetch(input, init);
+        },
+      } as unknown as DurableObjectStub;
+    };
+    try {
+      const delUrl = "https://relay.example.com/v1/client/environment-links/env-race";
+      const res = await handler(
+        new Request(delUrl, {
+          method: "DELETE",
+          headers: {
+            authorization: `DPoP ${owner.access_token}`,
+            dpop: await makeDpopHeader(dpopKp, "DELETE", delUrl, owner.access_token),
+          },
+        }),
+        env,
+      );
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "environment_unlink_failed" });
+    } finally {
+      env.USER_VAULT.get = origVaultGet;
+    }
+  });
 });

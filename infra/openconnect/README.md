@@ -57,6 +57,16 @@ wrangler deploy
 cf deploy
 ```
 
+## Upgrading
+
+Always apply D1 migrations **before** deploying an updated Worker so new tables (such as `migrations/d1/0002_environment_link_revisions.sql`) exist before traffic arrives:
+
+```bash
+cd infra/openconnect
+wrangler d1 migrations apply INDEX_DB --remote
+wrangler deploy # or: cf deploy
+```
+
 5. **Configure T3 Code clients and server:**
 
 - Web / Desktop: set `VITE_T3CODE_RELAY_URL=https://relay.example.com` (no Clerk keys required).

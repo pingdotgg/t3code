@@ -399,13 +399,16 @@ function elideNativeItemRefMode(rawId: unknown, ref: unknown): 1 | 2 | 0 {
   }
   const prefix = `turn-item:provider:${ref.driver}:native-item:`;
   if (rawId === prefix + ref.nativeId) return 1;
-  const encodedNativeId = encodeURIComponent(ref.nativeId);
-  if (rawId === prefix + encodedNativeId) {
-    try {
-      if (decodeURIComponent(encodedNativeId) === ref.nativeId) return 2;
-    } catch {
-      return 0;
+  try {
+    const encodedNativeId = encodeURIComponent(ref.nativeId);
+    if (
+      rawId === prefix + encodedNativeId &&
+      decodeURIComponent(encodedNativeId) === ref.nativeId
+    ) {
+      return 2;
     }
+  } catch {
+    return 0;
   }
   return 0;
 }

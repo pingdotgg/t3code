@@ -1160,7 +1160,8 @@ export class UserVaultStore {
     for (const item of items) {
       const id = String(item.id);
       const kind = String(item.kind);
-      const payload = JSON.parse(String(item.payload_json)) as Record<string, string>;
+      const rawPayload = String(item.payload_json);
+      const payload = JSON.parse(rawPayload) as Record<string, string>;
       try {
         if (kind === "unlink_env") {
           const revision = Number(payload.revision ?? 0);
@@ -1202,10 +1203,19 @@ export class UserVaultStore {
             db.prepare(`DELETE FROM oauth_device_codes WHERE user_id = ?`).bind(payload.userId),
           ]);
         }
-        this.sql.exec(`UPDATE deletion_outbox SET completed_at = ? WHERE id = ?`, nowIso, id);
+        this.sql.exec(
+          `UPDATE deletion_outbox SET completed_at = ? WHERE id = ? AND payload_json = ?`,
+          nowIso,
+          id,
+          rawPayload,
+        );
       } catch {
         pending += 1;
-        this.sql.exec(`UPDATE deletion_outbox SET attempts = attempts + 1 WHERE id = ?`, id);
+        this.sql.exec(
+          `UPDATE deletion_outbox SET attempts = attempts + 1 WHERE id = ? AND payload_json = ?`,
+          id,
+          rawPayload,
+        );
       }
     }
     if (pending > 0) {
@@ -1225,7 +1235,9 @@ export class UserVaultStore {
     }
     this.sql.exec(`DELETE FROM dpop_replay_markers WHERE expires_at <= ?`, nowSeconds);
     this.sql.exec(`DELETE FROM webauthn_challenges WHERE expires_at <= ?`, nowSeconds);
-    const { pending } = await this.processDeletionOutbox(nowIso, nowMs);
+    const { pending } = await this.runLinkOperation(() =>
+      this.processDeletionOutbox(nowIso, nowMs),
+    );
     if (pending === 0) {
       const remainingMarkers = this.sql
         .exec(`SELECT MIN(expires_at) AS next_exp FROM dpop_replay_markers`)
@@ -1499,7 +1511,9 @@ export class UserVaultDO implements DurableObject {
           this.store.deleteMobileDevice(String(body.deviceId));
           return Response.json({ ok: true });
         case "/internal/account/delete":
-          await this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs);
+          await this.store.runLinkOperation(() =>
+            this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs),
+          );
           return Response.json({ ok: true });
         default:
           return new Response("Not Found", { status: 404 });
