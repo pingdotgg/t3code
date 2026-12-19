@@ -454,7 +454,9 @@ describe("ContinuityPolicy", () => {
     expect(verifyMissingBaseline.destination).toBe("needs_you");
     expect(verifyMissingBaseline.primaryReason).toBe("base_changed");
 
-    const capped = evaluateThreadContinuity(makeInput({ config: pilotConfig, workspaceCapped: true }));
+    const capped = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, workspaceCapped: true }),
+    );
     expect(capped.destination).toBe("needs_you");
     expect(capped.primaryReason).toBe("incomplete_state");
 

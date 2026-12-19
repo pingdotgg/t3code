@@ -1238,9 +1238,10 @@ const make = Effect.gen(function* () {
             ? shell.latestVisibleMessage.text
             : null;
         // Defense-in-depth: veto on shell.latestVisibleMessage too, but require latestRunId's DB message for readability.
-        const assistantText = [dbAssistant?.text ?? "", visibleAssistantText ?? ""]
-          .filter((part) => part.trim().length > 0)
-          .join("\n\n") || null;
+        const assistantText =
+          [dbAssistant?.text ?? "", visibleAssistantText ?? ""]
+            .filter((part) => part.trim().length > 0)
+            .join("\n\n") || null;
         const requiresAssistantMessage =
           contract !== null && contract.status === "active" && latestRunId !== null;
         const assistantReadable =
@@ -1735,11 +1736,7 @@ const make = Effect.gen(function* () {
       item.workspace?.effectiveCwd ?? null,
       { baseHeadSha: contract.baseHeadSha },
     );
-    if (
-      preAdmissionWt === null ||
-      preAdmissionWt.capped ||
-      preAdmissionWt.hasEscapingSymlink
-    ) {
+    if (preAdmissionWt === null || preAdmissionWt.capped || preAdmissionWt.hasEscapingSymlink) {
       const reason: ContinuityReasonCode =
         preAdmissionWt?.hasEscapingSymlink === true ? "write_not_authorized" : "incomplete_state";
       const explanation =
@@ -2183,7 +2180,8 @@ const make = Effect.gen(function* () {
           return yield* new ThreadContinuityError({
             code: "invalid_request",
             operation: "upsertContract",
-            messageText: "allowedPaths must contain repository-relative paths without '..' segments.",
+            messageText:
+              "allowedPaths must contain repository-relative paths without '..' segments.",
           });
         }
         // Edit-and-verify contracts always enforce isolated Git worktrees server-side.
@@ -2484,11 +2482,7 @@ const make = Effect.gen(function* () {
 
   const detectContractScopeViolation = Effect.fn(
     "ThreadContinuityService.detectContractScopeViolation",
-  )(function* (
-    contract: ContinuityContract,
-    effectiveCwd: string | null,
-    leaseKey?: string,
-  ) {
+  )(function* (contract: ContinuityContract, effectiveCwd: string | null, leaseKey?: string) {
     const wt = yield* workspaceIsolation.inspectWorkingTreePaths(effectiveCwd, {
       baseHeadSha: contract.baseHeadSha,
     });
@@ -2519,14 +2513,11 @@ const make = Effect.gen(function* () {
       if (outOfScope !== undefined) {
         return "Continuity pilot run modified files outside contract allowedPaths.";
       }
-      const baseline =
-        leaseKey === undefined ? undefined : admissionIgnoredBaselines.get(leaseKey);
+      const baseline = leaseKey === undefined ? undefined : admissionIgnoredBaselines.get(leaseKey);
       if (baseline !== undefined) {
         for (const [ignoredPath, tag] of wt.ignoredSnapshot) {
           if (baseline.get(ignoredPath) === tag) continue;
-          const cleanIgnored = ignoredPath.endsWith("/")
-            ? ignoredPath.slice(0, -1)
-            : ignoredPath;
+          const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
           if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
             return "Continuity pilot run modified gitignored files outside contract allowedPaths.";
           }
