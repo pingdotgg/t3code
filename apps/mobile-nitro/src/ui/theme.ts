@@ -164,14 +164,14 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     appearance,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
-  const resolved =
-    themeId === "material-you" && systemPalettes !== null
-      ? materialYouPaletteToMobileThemeVariables(
-          systemPalettes[appearance],
-          appearance,
-          baseVariables,
-        )
-      : baseVariables;
+  const materialYou = themeId === "material-you" && systemPalettes !== null;
+  const resolved = materialYou
+    ? materialYouPaletteToMobileThemeVariables(
+        systemPalettes[appearance],
+        appearance,
+        baseVariables,
+      )
+    : baseVariables;
   // Material You keeps its palette's own selection roles, as it does in apps/mobile.
   const v =
     Platform.OS !== "android"
@@ -184,6 +184,8 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   return {
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
+    /** Whether the wallpaper palette applied, so chrome follows Material 3's roles. */
+    materialYou,
     clerkPage: clerk["--color-sheet-solid"],
     clerkForeground: clerk["--color-foreground"],
     clerkForegroundMuted: clerk["--color-foreground-muted"],
@@ -347,6 +349,16 @@ function androidDockedNavColors(colors: MobileThemeVariables) {
   };
 }
 
+/** Material 3's navigation bar: a surfaceContainer bar with a secondaryContainer pill. */
+function materialYouNavColors(colors: MobileThemeVariables) {
+  return {
+    containerColor: colors["--color-card"],
+    indicatorColor: colors["--color-secondary"],
+    selectedColor: colors["--color-secondary-foreground"],
+    unselectedColor: colors["--color-foreground-muted"],
+  };
+}
+
 /** Native popup menus: a grouped card over the page, with the selected row in the accent color. */
 function androidMenuColors(v: MobileThemeVariables) {
   const screen = v["--color-screen"];
@@ -379,7 +391,7 @@ export function buildAndroidChromeConfigJson(input: {
   const headerMuted = flattenThemeColor(v["--color-foreground-muted"], headerBg);
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
-  const docked = androidDockedNavColors(v);
+  const docked = theme.materialYou ? materialYouNavColors(v) : androidDockedNavColors(v);
   return JSON.stringify({
     dark: theme.appearance === "dark",
     headerBg,

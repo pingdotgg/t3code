@@ -136,7 +136,8 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-icon": palette.onSurface,
     "--color-icon-muted": palette.onSurfaceVariant,
     "--color-icon-subtle": themeColorWithAlpha(palette.onSurfaceVariant, 0.68),
-    "--color-header": palette.surfaceContainerHigh,
+    // Material 3 top app bars sit on the page surface, so the page reads as one sheet under them.
+    "--color-header": palette.surface,
     "--color-header-foreground": palette.onSurface,
     "--color-header-border": themeColorWithAlpha(palette.outlineVariant, dark ? 0.36 : 0.48),
     "--color-glass-surface": themeColorWithAlpha(palette.surfaceContainerHigh, dark ? 0.78 : 0.72),
