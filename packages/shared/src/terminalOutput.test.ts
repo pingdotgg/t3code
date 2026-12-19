@@ -80,6 +80,16 @@ describe("appendTerminalOutput", () => {
     expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
   });
 
+  it("deletes characters at the cursor and pulls the rest of the line left", () => {
+    expect(feed(["status: FAILED done\r\u001b[8C\u001b[7", "P\n"]).text).toBe("status: done\n");
+    expect(feed(["\u001b[31mred\u001b[0m blue\r\u001b[P"]).text).toBe(
+      "\u001b[0;31med\u001b[0m blue",
+    );
+    expect(feed(["short\r\u001b[3C\u001b[9P"]).text).toBe("sho");
+    expect(feed(["abcdefg\r\u001b[2P\u001b[P\u001b[0Px"]).text).toBe("xfg");
+    expect(feed(["abcdefg\r\u009bP\u001b[0m\u001b[P", "\u001b[Px"]).text).toBe("xefg");
+  });
+
   it("moves to an absolute row without changing the column", () => {
     expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
   });

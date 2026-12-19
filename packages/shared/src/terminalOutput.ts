@@ -548,6 +548,11 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
+  /**
+   * Cells DCH still has to remove at the cursor. Neither DCH nor SGR moves the cursor or reads the
+   * line, so a burst is applied as one rebuild instead of one per sequence.
+   */
+  private deleting = 0;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -560,6 +565,7 @@ class Terminal {
   }
 
   write(text: string, insert = false): void {
+    this.applyDelete();
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -601,6 +607,7 @@ class Terminal {
   }
 
   newline(): void {
+    this.applyDelete();
     this.row += 1;
     this.col = 0;
     if (this.row === this.lines.length) this.lines.push([]);
@@ -650,6 +657,11 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
+    if (final === "P") {
+      this.deleting = Math.min(Number.MAX_SAFE_INTEGER, this.deleting + count);
+      return;
+    }
+    this.applyDelete();
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
@@ -770,10 +782,25 @@ class Terminal {
     }
   }
 
+  applyDelete(): void {
+    const count = this.deleting;
+    if (count === 0) return;
+    this.deleting = 0;
+    const line = this.lines[this.row]!;
+    const width = lineWidth(line);
+    if (this.col >= width) return;
+    const runs = sliceLine(line, 0, this.col);
+    for (const run of sliceLine(line, this.col + count, width)) pushRun(runs, run);
+    this.lines[this.row] = runs;
+  }
+
   escape(sequence: string): void {
     if (sequence[1] === "[") {
       this.csi(sequence.slice(2, -1), sequence.at(-1)!);
-    } else if (sequence === `${ESC}c`) {
+      return;
+    }
+    this.applyDelete();
+    if (sequence === `${ESC}c`) {
       // RIS clears like `clear` (ESC[3J ESC[2J) and also resets the pen and saved cursor.
       this.csi("3", "J");
       this.csi("2", "J");
@@ -806,10 +833,14 @@ class Terminal {
   }
 
   private control(code: number): boolean {
-    if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
-    else if (code === 0x0d) this.col = 0;
-    else if (code === 0x08) this.col = Math.max(0, this.col - 1);
-    else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
+    if (code === 0x0a || code === 0x0b || code === 0x0c) {
+      this.newline();
+    } else if (code === 0x0d || code === 0x08) {
+      this.applyDelete();
+      this.col = code === 0x0d ? 0 : Math.max(0, this.col - 1);
+    } else {
+      return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
+    }
     return true;
   }
 
@@ -1002,6 +1033,7 @@ export function appendTerminalOutputScreen(
   if (input.length === 0) return state;
   const terminal = new Terminal(state.screen, maxChars);
   const pending = terminal.feed(input);
+  terminal.applyDelete();
   let truncated = state.truncated;
   let windowChars = terminal.lines.reduce((total, line) => total + lineLength(line), 0);
   while (windowChars > maxChars && terminal.row > 0) windowChars -= terminal.scrollOut();
