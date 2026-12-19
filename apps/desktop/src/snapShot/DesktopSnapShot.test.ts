@@ -1062,9 +1062,9 @@ it.effect("drops Linux accessibility context when post-read window verification 
     processId: 123,
     bounds: { x: 0, y: 0, width: 700, height: 520 },
   };
+  let observedAborted: boolean | undefined;
   const verifyWindow = vi.fn(async (signal?: AbortSignal) => {
-    assert.isDefined(signal);
-    assert.isFalse(signal.aborted);
+    observedAborted = signal?.aborted;
     return false;
   });
   linuxCaptureMock.mockResolvedValueOnce({
@@ -1091,6 +1091,10 @@ it.effect("drops Linux accessibility context when post-read window verification 
       yield* service.configure(enabledSettings());
       yield* service.capture;
       assert.lengthOf(verifyWindow.mock.calls, 1);
+      const signal = verifyWindow.mock.calls[0]?.[0];
+      assert.isDefined(signal);
+      assert.isFalse(observedAborted);
+      assert.isFalse(signal.aborted);
       const saved = yield* decodePendingMetadata(metadata);
       assert.equal(saved.source.appName, "Text Editor");
       assert.isUndefined(saved.source.accessibleText);
