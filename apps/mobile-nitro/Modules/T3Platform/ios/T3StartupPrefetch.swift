@@ -2,8 +2,7 @@ public import Foundation
 internal import Security
 internal import os
 
-/// Shared URLSession for cold-start descriptor prefetch and direct-header WebSockets so they
-/// reuse the same TCP/TLS connection pool on local LAN hosts.
+/// Shared URLSession for cold-start descriptor prefetch so requests reuse one TCP/TLS pool.
 enum T3StartupNetwork {
   static let session: URLSession = {
     let config = URLSessionConfiguration.default
@@ -12,17 +11,25 @@ enum T3StartupNetwork {
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     return URLSession(configuration: config)
   }()
+
+  /// Each WebSocket gets its own session, invalidated when the socket ends, so a socket opened
+  /// after a network handoff never reuses connection state from the previous network.
+  static func makeWebSocketSession() -> URLSession {
+    URLSession(configuration: .ephemeral)
+  }
 }
 
 /// Holds a pre-connected direct bearer WebSocket started immediately after descriptor verification
 /// in `T3StartupPrefetch`, with race-free handoff into `HybridT3WebSocket`.
 final class T3PreconnectedWebSocket: @unchecked Sendable {
+  let session: URLSession
   let task: URLSessionWebSocketTask
   let authorization: String
   private let delegate: T3PreconnectDelegate
   private let lock = NSLock()
   private var isOpened = false
   private var isCompleted = false
+  private var isAttached = false
   private var completedError: Error?
   private weak var owner: HybridT3WebSocket?
   private var timeoutWorkItem: DispatchWorkItem?
@@ -30,7 +37,8 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
 
   init(request: URLRequest, authorization: String, ttl: TimeInterval) {
     self.authorization = authorization
-    self.task = T3StartupNetwork.session.webSocketTask(with: request)
+    self.session = T3StartupNetwork.makeWebSocketSession()
+    self.task = session.webSocketTask(with: request)
     self.task.maximumMessageSize = 16 * 1024 * 1024
     self.delegate = T3PreconnectDelegate()
     self.delegate.owner = self
@@ -39,12 +47,14 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
     let timeout = DispatchWorkItem { [weak self] in
       guard let self else { return }
       let shouldCancel: Bool = self.lock.withLock {
-        guard self.owner == nil, !self.isCompleted else { return false }
+        guard !self.isAttached, !self.isCompleted else { return false }
         self.isCompleted = true
+        self.timeoutWorkItem = nil
         return true
       }
       if shouldCancel {
         self.task.cancel(with: .goingAway, reason: nil)
+        self.session.invalidateAndCancel()
       }
     }
     self.timeoutWorkItem = timeout
@@ -53,11 +63,27 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
     self.task.resume()
   }
 
+  deinit {
+    let (timeout, shouldCancel): (DispatchWorkItem?, Bool) = lock.withLock {
+      let pendingTimeout = timeoutWorkItem
+      timeoutWorkItem = nil
+      guard !isAttached, !isCompleted else { return (pendingTimeout, false) }
+      isCompleted = true
+      return (pendingTimeout, true)
+    }
+    timeout?.cancel()
+    if shouldCancel {
+      task.cancel(with: .goingAway, reason: nil)
+      session.invalidateAndCancel()
+    }
+  }
+
   func attach(owner: HybridT3WebSocket) -> (opened: Bool, completed: Bool, error: Error?)? {
     return lock.withLock {
-      guard self.owner == nil, !self.isCompleted else { return nil }
+      guard !self.isAttached, !self.isCompleted else { return nil }
       self.timeoutWorkItem?.cancel()
       self.timeoutWorkItem = nil
+      self.isAttached = true
       self.owner = owner
       return (self.isOpened, self.isCompleted, self.completedError)
     }
@@ -74,15 +100,20 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
   }
 
   fileprivate func handleComplete(error: Error?) {
-    let attached: HybridT3WebSocket? = lock.withLock {
-      guard !isCompleted else { return nil }
+    let (first, attached): (Bool, HybridT3WebSocket?) = lock.withLock {
+      guard !isCompleted else { return (false, nil) }
       isCompleted = true
       completedError = error
       timeoutWorkItem?.cancel()
       timeoutWorkItem = nil
-      return owner
+      return (true, owner)
     }
-    attached?.didComplete(error: error)
+    guard first else { return }
+    if let attached {
+      attached.didComplete(error: error)
+    } else {
+      session.invalidateAndCancel()
+    }
   }
 }
 
