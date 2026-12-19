@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
@@ -164,26 +165,27 @@ export function WorkflowsPage() {
       filePath: search.file,
       workspaceRoot: directory,
     };
-    void api.contextMenu
-      .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
-        x: event.clientX,
-        y: event.clientY,
-      })
-      .then((picked) => {
-        if (picked === null) return;
-        if (picked === COPY_PATH) {
-          return void writeTextToClipboard(path).catch((error: unknown) => {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: gt`Failed to copy path`,
-                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-              }),
-            );
-          });
-        }
-        return fileMenu.activate(picked as FileContextMenuAction, target);
-      });
+    const position = { x: event.clientX, y: event.clientY };
+    void settlePromise(async () => {
+      const fileMenuItems = await fileMenu.buildItems(target);
+      const picked = await api.contextMenu.show(
+        [{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenuItems],
+        position,
+      );
+      if (picked === null) return;
+      if (picked === COPY_PATH) {
+        return void writeTextToClipboard(path).catch((error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to copy path`,
+              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            }),
+          );
+        });
+      }
+      return fileMenu.activate(picked as FileContextMenuAction, target);
+    });
   };
   // The run stays in the address, so the breadcrumb back to the runs reopens it.
   const openDefinitions = (file: string | null) =>

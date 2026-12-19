@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EditorId,
+  isWorkspaceEditor,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -50,6 +51,11 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+import {
+  editorsForTarget,
+  useEditorsForWorkspace,
+  workspaceEditorTarget,
+} from "../../workspaceEditors";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -76,6 +82,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   openFavoriteEditorShortcutLabel,
   availableEditors,
   openInCwd,
+  workspaceRoot,
   openInCwdIsFile = false,
   presentation = "toolbar",
   compact = false,
@@ -87,6 +94,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   openFavoriteEditorShortcutLabel: string | null;
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
+  workspaceRoot: string | null;
   openInCwdIsFile?: boolean;
   presentation?: "toolbar" | "menu";
   compact?: boolean;
@@ -114,6 +122,15 @@ export const OpenInPicker = memo(function OpenInPicker({
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const workspaceEditors = useEditorsForWorkspace(
+    environmentId,
+    effectiveEditors,
+    remote.mode === "local-exec" ? workspaceRoot : null,
+  );
+  const menuEditors = editorsForTarget(
+    workspaceEditors.editors,
+    workspaceEditorTarget({ path: openInCwd ?? "", workspaceRoot, isFile: openInCwdIsFile }),
+  );
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
@@ -148,12 +165,12 @@ export const OpenInPicker = memo(function OpenInPicker({
         ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
       },
     });
-    setPreferredEditor(editor);
+    if (!isWorkspaceEditor(editor)) setPreferredEditor(editor);
     return (await result)._tag === "Success";
   };
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
+  const options = resolveOpenInOptions(navigator.platform, menuEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
@@ -195,7 +212,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               }
               key={value}
               onClick={() => {
-                if (presentation === "menu") {
+                if (presentation === "menu" || isWorkspaceEditor(value)) {
                   void openInEditor(value);
                 } else {
                   setPreferredEditor(value);
@@ -316,7 +333,13 @@ export const OpenInPicker = memo(function OpenInPicker({
       ) : (
         <GroupSeparator {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})} />
       )}
-      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+      <Menu
+        open={menuOpen}
+        onOpenChange={(open) => {
+          if (open) workspaceEditors.refresh();
+          setMenuOpen(open);
+        }}
+      >
         <SharedTooltipTrigger
           render={
             <MenuTrigger

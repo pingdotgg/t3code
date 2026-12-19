@@ -3,6 +3,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EDITORS,
+  editorOpenUrl,
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
@@ -291,9 +292,10 @@ function fileManagerCommandForPlatform(
 // Bound xdg-mime below discovery's timeout so a hung probe drops only the file manager.
 const LINUX_DIRECTORY_HANDLER_PROBE_TIMEOUT = "2 seconds";
 
-const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinuxDirectoryHandler")(
+const hasDefaultLinuxMimeTypeHandler = Effect.fn("externalLauncher.hasDefaultLinuxMimeTypeHandler")(
   function* (
     env: NodeJS.ProcessEnv,
+    mimeType: string,
   ): Effect.fn.Return<
     boolean,
     never,
@@ -309,7 +311,7 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
     const { DISPLAY: _display, ...hostEnv } = yield* HostProcess.Environment;
     return yield* spawner
       .spawn(
-        ChildProcess.make("xdg-mime", ["query", "default", "inode/directory"], {
+        ChildProcess.make("xdg-mime", ["query", "default", mimeType], {
           env: hostEnv,
           extendEnv: false,
           stdin: "ignore",
@@ -330,6 +332,22 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
   },
 );
 
+// xdg-open only reaches an app from a graphical session with a default handler for the type.
+const canXdgOpen = Effect.fn("externalLauncher.canXdgOpen")(function* (
+  env: NodeJS.ProcessEnv,
+  mimeType: string,
+): Effect.fn.Return<
+  boolean,
+  never,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  return (
+    hasGraphicalLinuxSession(env) &&
+    (yield* isCommandAvailable("xdg-open", { env })) &&
+    (yield* hasDefaultLinuxMimeTypeHandler(env, mimeType))
+  );
+});
+
 const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManagerCommand")(
   function* (
     command: string,
@@ -339,10 +357,8 @@ const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManag
     never,
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   > {
-    if (!(yield* isCommandAvailable(command, { env }))) {
-      return false;
-    }
-    return command !== "xdg-open" || (yield* hasUsableLinuxDirectoryHandler(env));
+    if (command === "xdg-open") return yield* canXdgOpen(env, "inode/directory");
+    return yield* isCommandAvailable(command, { env });
   },
 );
 
@@ -471,6 +487,37 @@ function buildBrowserLaunch(
   };
 }
 
+// AppImage installs put no binary on PATH, so URL editors are found by their registered scheme.
+const hasUrlSchemeHandler = Effect.fn("externalLauncher.hasUrlSchemeHandler")(function* (
+  scheme: string,
+  appName: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): Effect.fn.Return<
+  boolean,
+  never,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  // WSL opens URLs through Windows, which cannot reach a Linux vault path.
+  if (shouldUseWindowsHostFromWsl(platform, env)) return false;
+  if (platform === "linux") return yield* canXdgOpen(env, `x-scheme-handler/${scheme}`);
+  if (platform === "win32") {
+    const protocol = yield* queryWindowsRegistryValue(resolveWindowsRoot(env), `HKCR\\${scheme}`, [
+      "/v",
+      "URL Protocol",
+    ]).pipe(Effect.orElseSucceed(() => undefined));
+    return protocol !== undefined;
+  }
+  if (platform !== "darwin") return false;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const roots = [...(env.HOME ? [path.join(env.HOME, "Applications")] : []), "/Applications"];
+  const bundles = yield* Effect.forEach(roots, (root) =>
+    fs.exists(path.join(root, `${appName}.app`)).pipe(Effect.orElseSucceed(() => false)),
+  );
+  return bundles.includes(true);
+});
+
 const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors")(function* (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -482,6 +529,13 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
   const available: EditorId[] = [];
 
   for (const editor of EDITORS) {
+    if ("openUrl" in editor) {
+      const scheme = editor.openUrl.slice(0, editor.openUrl.indexOf(":"));
+      if (yield* hasUrlSchemeHandler(scheme, editor.label, platform, env)) {
+        available.push(editor.id);
+      }
+      continue;
+    }
     if (editor.commands === null) {
       if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
         available.push(editor.id);
@@ -1134,6 +1188,8 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
+  const openUrl = editorOpenUrl(input.editor, cwd);
+  if (openUrl !== undefined) return yield* launchUrlEditor(input.editor, cwd, openUrl);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
@@ -1296,6 +1352,27 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
     if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
   }
   return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
+});
+
+// URL editors open on the desktop session like other editors, unlike ordinary browser launches.
+const launchUrlEditor = Effect.fn("externalLauncher.launchUrlEditor")(function* (
+  editor: EditorId,
+  target: string,
+  url: string,
+): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
+  const { launch } = yield* resolveBrowserLaunch(url);
+  yield* launchProcess(
+    { ...launch, options: { ...launch.options, env: yield* readGraphicalSessionEnv() } },
+    // The URL and its launch arguments carry the path as a query string, so only the cause keeps them.
+    (cause) =>
+      new ExternalLauncherEditorSpawnError({
+        editor,
+        target,
+        command: launch.command,
+        args: [],
+        cause,
+      }),
+  );
 });
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (

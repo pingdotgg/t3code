@@ -258,6 +258,87 @@ it.effect.skipIf(windowsHost)(
 );
 
 it.effect.skipIf(windowsHost)(
+  "offers Obsidian only when its app is installed and opens it through its URL handler",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-bin-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-home-" });
+      yield* fs.writeFileString(path.join(bin, "open"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "open"), 0o755);
+      const spawned: ChildProcess.StandardCommand[] = [];
+      const run = <A, E>(effect: Effect.Effect<A, E, ExternalLauncher.ExternalLauncher>) =>
+        effect.pipe(
+          Effect.provide(
+            layerTest({
+              platform: "darwin",
+              env: { PATH: bin, HOME: home },
+              path: withSystemBin(path, path.join(home, "system-bin")),
+              onSpawn: (command) => spawned.push(command),
+            }),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
+        );
+      const resolveEditors = ExternalLauncher.ExternalLauncher.pipe(
+        Effect.flatMap((launcher) => launcher.resolveAvailableEditors()),
+      );
+
+      assert.notInclude(yield* run(resolveEditors), "obsidian");
+      yield* fs.makeDirectory(path.join(home, "Applications", "Obsidian.app"), { recursive: true });
+      assert.include(yield* run(resolveEditors), "obsidian");
+
+      yield* run(
+        ExternalLauncher.ExternalLauncher.pipe(
+          Effect.flatMap((launcher) =>
+            launcher.launchEditor({ editor: "obsidian", cwd: "~/vault/Daily note #1.md" }),
+          ),
+        ),
+      );
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [["open", "obsidian://open?path=%2FUsers%2Fserver%2Fvault%2FDaily%20note%20%231.md"]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "offers Obsidian on Linux only from a graphical non-WSL session with an obsidian handler",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-linux-" });
+      for (const name of ["xdg-open", "xdg-mime"]) {
+        yield* fs.writeFileString(path.join(bin, name), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(bin, name), 0o755);
+      }
+      const offersObsidian = (env: Record<string, string>) =>
+        ExternalLauncher.ExternalLauncher.pipe(
+          Effect.flatMap((launcher) => launcher.resolveAvailableEditors()),
+          Effect.map((editors) => editors.includes("obsidian")),
+          Effect.provide(
+            layerTest({
+              platform: "linux",
+              env: { PATH: bin, ...env },
+              spawnResult: (command) =>
+                command.command === "xdg-mime" && command.args.includes("x-scheme-handler/obsidian")
+                  ? { stdout: "obsidian.desktop\n" }
+                  : undefined,
+            }),
+          ),
+          Effect.provideService(HostProcess.Environment, { PATH: bin, ...env }),
+        );
+
+      assert.isTrue(yield* offersObsidian({ WAYLAND_DISPLAY: "wayland-1" }));
+      assert.isFalse(yield* offersObsidian({}));
+      assert.isFalse(
+        yield* offersObsidian({ WAYLAND_DISPLAY: "wayland-1", WSL_DISTRO_NAME: "Ubuntu-24.04" }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
   "launched browsers and editors do not inherit ELECTRON_RUN_AS_NODE",
   () =>
     Effect.gen(function* () {
@@ -496,6 +577,7 @@ it.effect.skipIf(windowsHost)(
           yield* Effect.gen(function* () {
             const launcher = yield* ExternalLauncher.ExternalLauncher;
             yield* launcher.launchEditor({ editor: "vscodium", cwd: "/workspace" });
+            yield* launcher.launchEditor({ editor: "obsidian", cwd: "/workspace/note.md" });
             yield* launcher.launchBrowser("https://example.com");
           }).pipe(
             Effect.provide(
@@ -509,11 +591,14 @@ it.effect.skipIf(windowsHost)(
             ),
             Effect.provideService(HostProcess.Environment, { PATH: binDir }),
           );
+          const xdgOpenEnv = (target: string) =>
+            spawned.find((command) => command.command === "xdg-open" && command.args[0] === target)
+              ?.options.env;
           // Only editors borrow the session display; a browser must not open on that screen.
-          assert.deepEqual(spawned.find((command) => command.command === "xdg-open")?.options.env, {
-            PATH: binDir,
-          });
-          return spawned.find((command) => command.command === "codium")?.options.env;
+          assert.deepEqual(xdgOpenEnv("https://example.com"), { PATH: binDir });
+          const editorEnv = spawned.find((command) => command.command === "codium")?.options.env;
+          assert.deepEqual(xdgOpenEnv("obsidian://open?path=%2Fworkspace%2Fnote.md"), editorEnv);
+          return editorEnv;
         });
 
       assert.deepEqual(

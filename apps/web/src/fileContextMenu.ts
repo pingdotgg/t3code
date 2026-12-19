@@ -6,6 +6,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type ContextMenuSource,
+  isWorkspaceEditor,
 } from "@t3tools/contracts";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
@@ -26,6 +27,12 @@ import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
+import {
+  editorsForTarget,
+  editorsForWorkspace,
+  useWorkspaceEditorsLookup,
+  workspaceEditorTarget,
+} from "./workspaceEditors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
@@ -61,6 +68,8 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
   }
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
+
+const WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS = 500;
 
 const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
 
@@ -124,6 +133,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const lookupWorkspaceEditors = useWorkspaceEditorsLookup(environmentId);
   const availableEditors = isLocalExec
     ? (localEditors ?? [])
     : mode === "remote-links"
@@ -145,6 +155,22 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     editorIds: availableEditors,
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
+  // Each open reads the target's own workspace markers, which can change while the menu is mounted.
+  const capabilitiesFor = async (
+    target: FileContextMenuTarget,
+    absolutePath: string,
+    lookup: Promise<ReadonlyArray<EditorId>>,
+  ): Promise<FileContextMenuCapabilities> => ({
+    ...capabilities,
+    editorIds: editorsForTarget(
+      await lookup,
+      workspaceEditorTarget({
+        path: absolutePath,
+        workspaceRoot: target.workspaceRoot,
+        isFile: target.isDirectory !== true,
+      }),
+    ),
+  });
 
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
@@ -163,7 +189,17 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         : (action.slice("editor:".length) as EditorId);
     if (action === "open" && !capabilities.canOpenDefault) return;
     if (reveal && capabilities.revealLabel === undefined) return;
-    if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
+    // Only workspace editors depend on markers, so others skip the lookup.
+    const allowedEditors = isWorkspaceEditor(editor)
+      ? (
+          await capabilitiesFor(
+            target,
+            absolutePath,
+            lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
+          )
+        ).editorIds
+      : capabilities.editorIds;
+    if (action !== "open" && !reveal && !allowedEditors.includes(editor)) return;
 
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
@@ -198,18 +234,38 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  // A reconnecting server must not hold the menu, so a slow lookup leaves workspace editors out.
+  const lookupWithinMenuDelay = (target: FileContextMenuTarget) =>
+    Promise.race([
+      lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
+      new Promise<ReadonlyArray<EditorId>>((resolve) =>
+        setTimeout(
+          () => resolve(editorsForWorkspace(capabilities.editorIds, [])),
+          WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS,
+        ),
+      ),
+    ]);
+
+  const buildItems = async (target: FileContextMenuTarget) => {
+    const absolutePath = resolveFileContextMenuAbsolutePath(target);
+    return buildFileContextMenuItems({
+      hasAbsolutePath: absolutePath !== null,
+      capabilities:
+        absolutePath === null
+          ? capabilities
+          : await capabilitiesFor(target, absolutePath, lookupWithinMenuDelay(target)),
+      editorIcons,
+      resolve,
+    });
+  };
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = await buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -217,13 +273,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,
