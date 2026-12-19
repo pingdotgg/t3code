@@ -1,7 +1,9 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { runAtomCommand, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { addProjectToMachine, withDecodedBom } from "./addProjectToMachine";
 
@@ -27,7 +29,9 @@ vi.mock("../state/projectClones", async () => {
   return { environmentProjectClonesAtom: () => clonesAtom.current };
 });
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
-vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
+vi.mock("../state/projects", () => ({
+  projectEnvironment: { readFile: () => "readFile", writeFile: "writeFile" },
+}));
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
 }));
@@ -88,5 +92,50 @@ describe("addProjectToMachine", () => {
     appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:05:00.000Z", 9)]);
 
     await expect(added).resolves.toBe(reusedId);
+  });
+
+  it("copies a nested project's files into the folder the project is registered at", async () => {
+    startReply.projectId = "project-nested";
+    appAtomRegistry.set(clonesAtom.current!, []);
+    vi.mocked(executeAtomQuery).mockResolvedValueOnce(
+      AsyncResult.success({ contents: "TOKEN=1\n", byteLength: 8, truncated: false }) as never,
+    );
+    const added = addProjectToMachine(
+      {
+        source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo/apps/web" },
+        subdirectory: "apps/web",
+        target: { environmentId: EnvironmentId.make("target"), label: "Target" },
+        projectId: ProjectId.make("project-nested"),
+        title: "web",
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        files: [".env"],
+      },
+      { waitUntilReady: true },
+    );
+    await vi.waitFor(() => expect(vi.mocked(runAtomCommand)).toHaveBeenCalled());
+    appAtomRegistry.set(clonesAtom.current!, [
+      {
+        projectId: ProjectId.make("project-nested"),
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        repository: null,
+        phase: "done",
+        stage: "checkout",
+        percent: 100,
+        detail: null,
+        error: null,
+        startedAt: "2026-12-09T11:00:00.000Z",
+        endedAt: "2026-12-09T11:00:00.000Z",
+        sequence: 1,
+      },
+    ]);
+    await added;
+
+    const calls = vi.mocked(runAtomCommand).mock.calls;
+    expect(calls.at(-2)?.[2]).toMatchObject({ input: { adoptExistingCheckout: true } });
+    expect(calls.at(-1)?.[2]).toMatchObject({
+      input: { cwd: "/work/repo/apps/web", relativePath: ".env", overwrite: false },
+    });
   });
 });

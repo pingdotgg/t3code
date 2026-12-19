@@ -373,6 +373,18 @@ describe("ProjectCloneTracker", () => {
                 );
           }),
       });
+    const adoptInput = { ...startInput, adoptExistingCheckout: true };
+
+    it.effect("clones as before for a client that does not ask to adopt", () => {
+      const clones: Array<string> = [];
+      const harness = existingCheckout(clones);
+      return Effect.gen(function* () {
+        const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+        yield* tracker.start(startInput, harness.hooks);
+        yield* awaitPhase(tracker, projectId, "done");
+        expect(clones).toEqual(["/workspace/t3code"]);
+      }).pipe(Effect.provide(harness.layer));
+    });
 
     it.effect("becomes the project at its subdirectory without cloning and reports done", () => {
       const clones: Array<string> = [];
@@ -384,7 +396,7 @@ describe("ProjectCloneTracker", () => {
         yield* Effect.gen(function* () {
           const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
           const result = yield* tracker.start(
-            { ...startInput, destinationPath: root, subdirectory: "apps/web" },
+            { ...adoptInput, destinationPath: root, subdirectory: "apps/web" },
             harness.hooks,
           );
           expect(result).toMatchObject({ projectId, cwd: root });
@@ -404,12 +416,12 @@ describe("ProjectCloneTracker", () => {
       const harness = existingCheckout([], () => existing);
       return Effect.gen(function* () {
         const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        yield* tracker.start(startInput, harness.hooks);
+        yield* tracker.start(adoptInput, harness.hooks);
         yield* awaitPhase(tracker, projectId, "failed");
 
         existing = true;
         const error = yield* Effect.flip(
-          tracker.start({ ...startInput, projectId: ProjectId.make("project-2") }, harness.hooks),
+          tracker.start({ ...adoptInput, projectId: ProjectId.make("project-2") }, harness.hooks),
         );
         expect(error.message).toContain("did not finish");
         expect(harness.created).toEqual([{ projectId, workspaceRoot: "/workspace/t3code" }]);
@@ -433,7 +445,7 @@ describe("ProjectCloneTracker", () => {
       };
       return Effect.gen(function* () {
         const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        const result = yield* tracker.start(startInput, hooks);
+        const result = yield* tracker.start(adoptInput, hooks);
         expect(result.projectId).toBe(owner);
         // The owner's folder is not moved, so its threads keep their working directory.
         expect(harness.cloned).toEqual([]);

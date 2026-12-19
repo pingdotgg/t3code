@@ -399,7 +399,9 @@ export const make = Effect.gen(function* () {
 
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
-      const prepared = yield* repositories.prepareClone(input, { acceptExistingCheckout: true });
+      const prepared = yield* repositories.prepareClone(input, {
+        acceptExistingCheckout: input.adoptExistingCheckout === true,
+      });
       if (prepared.existingCheckout) return yield* adoptCheckout(input, hooks, prepared);
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
