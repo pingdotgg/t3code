@@ -222,6 +222,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.inboxDone]: "source-control",
   [WS_METHODS.inboxOutbox]: "source-control",
   [WS_METHODS.inboxWatch]: "source-control",
+  [WS_METHODS.inboxRepositories]: "source-control",
   [WS_METHODS.sourceControlStarred]: "source-control",
   [WS_METHODS.sourceControlStar]: "source-control",
   [WS_METHODS.projectCloneStart]: "source-control",

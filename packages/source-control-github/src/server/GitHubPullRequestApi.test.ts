@@ -1115,6 +1115,36 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("lists accessible repositories across pages and caches them", () =>
+    Effect.gen(function* () {
+      const inbox = yield* GitHubInbox.make;
+      const pages: string[] = [];
+      mockedExecute.mockImplementation((call) => {
+        if (call.operation === "getRoutingIdentity")
+          return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+        const path = call.kind === "rest" ? call.path : "";
+        pages.push(path);
+        const first = path.endsWith("page=1");
+        return Effect.succeed(
+          output(
+            encodeJson(
+              first
+                ? [{ full_name: "org/zeta" }, { full_name: "me/app" }]
+                : [{ full_name: "org/alpha" }, { full_name: "not a repo" }],
+            ),
+            false,
+            false,
+            first ? { link: '<next>; rel="next"' } : {},
+          ),
+        );
+      });
+      const expected = { repositories: ["me/app", "org/alpha", "org/zeta"] };
+      expect(yield* inbox.repositories()).toEqual(expected);
+      expect(yield* inbox.repositories()).toEqual(expected);
+      expect(pages).toHaveLength(2);
+    }),
+  );
+
   it.effect("honors the inbox poll interval and revalidates only this credential's page", () =>
     Effect.gen(function* () {
       let fingerprint = "first-inbox";

@@ -1075,6 +1075,12 @@ export const useInboxLists = createMergedEnvironmentQuery(
       : pullRequestEnvironment.inboxList({ environmentId, input }),
 );
 
+export const useInboxRepositoryLists = createMergedEnvironmentQuery(
+  "web-inbox:repositories",
+  ({ environmentId }: EnvironmentQueryTarget<Record<string, never>>) =>
+    pullRequestEnvironment.inboxRepositories({ environmentId, input: {} }),
+);
+
 const usePullRequestHostListsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:host-list",
   (target: EnvironmentQueryTarget<PullRequestListInput>) =>

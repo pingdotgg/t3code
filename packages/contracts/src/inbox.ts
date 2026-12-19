@@ -41,6 +41,12 @@ export const InboxEntry = Schema.Struct({
 export type InboxEntry = typeof InboxEntry.Type;
 
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/i));
+/** Every repository (`owner/name`) the account can access, for condition suggestions. */
+export const InboxRepositoriesResult = Schema.Struct({
+  repositories: Schema.Array(TrimmedNonEmptyString),
+});
+export type InboxRepositoriesResult = typeof InboxRepositoriesResult.Type;
+
 export const InboxPatchInput = Schema.Struct({
   expectedAccountId: TrimmedNonEmptyString,
   repository: Schema.String.check(Schema.isPattern(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i)),
