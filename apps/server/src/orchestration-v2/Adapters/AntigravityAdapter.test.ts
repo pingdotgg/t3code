@@ -549,7 +549,14 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
     ...(options.hasPendingReply
-      ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
+      ? {
+          flavorOverrides: {
+            watchPendingReply: () => ({
+              captureBaseline: () => Effect.succeed(() => {}),
+              hasPendingReply: () => options.hasPendingReply!(),
+            }),
+          },
+        }
       : {}),
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
@@ -1993,6 +2000,67 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "ignores a pre-existing orphaned unread high-priority inbox message so turns finalize immediately",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-orphan-inbox-");
+        yield* profile.writeJson(SESSION_ID, "messages", "orphan-2297.json", {
+          id: "orphan-2297",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          sender: `${SESSION_ID}/task-2297`,
+          timestamp: "2026-12-04T12:23:29.839402Z",
+        });
+
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [],
+          },
+        );
+        const { terminal } = yield* agy.thread.turn("turn 1");
+        assert.equal(terminal.status, "completed");
+        assert.lengthOf(
+          yield* Queue.clear(agy.scheduledFinalizes),
+          0,
+          "orphaned pre-existing inbox message must not schedule the 2-minute quiet window",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "dismisses an unanswered mid-turn unread message on quiet-limit expiry so a continuation turn does not stall",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-quiet-dismiss-");
+        const agy = yield* openRunningCommand({}, { profileDirectory: profile.dir });
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.awaitPromptSettled();
+
+        // A mid-turn high-priority message is never read by agy; Turn 1 hits the 2-minute quiet limit.
+        yield* profile.writeJson(SESSION_ID, "messages", "abandoned-1.json", {
+          id: "abandoned-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          sender: `${SESSION_ID}/task-2`,
+        });
+        yield* agy.send(u.cmdDone(agy.command, "ok", 0));
+        assert.equal((yield* Queue.takeAll(agy.scheduledFinalizes)).at(-1), "2 minutes");
+        yield* TestClock.adjust("2 minutes");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // A later continuation turn (no user prompt) must finalize on the short debounce instead of
+        // stalling for another 2 minutes on abandoned-1.json.
+        yield* agy.send(u.msg("Later background follow-up."));
+        yield* agy.send(AGY_USAGE);
+        const turn2 = yield* agy.thread.startTurn("turn 2", agy.continuation);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(turn2), "Later background follow-up.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -3330,12 +3398,15 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         const agy = yield* openAgyHarness({
           profileDirectory: profile.dir,
           flavorOverrides: {
-            hasPendingReply: () =>
-              Effect.sync(() => pendingReply).pipe(
-                Effect.tap((p) =>
-                  Deferred.succeed(p ? pendingReplyHeld : replyVerified, undefined),
+            watchPendingReply: () => ({
+              captureBaseline: () => Effect.succeed(() => {}),
+              hasPendingReply: () =>
+                Effect.sync(() => pendingReply).pipe(
+                  Effect.tap((p) =>
+                    Deferred.succeed(p ? pendingReplyHeld : replyVerified, undefined),
+                  ),
                 ),
-              ),
+            }),
           },
           runtime: (index) => ({
             onResumeSession: (id) => {

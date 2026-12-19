@@ -474,6 +474,19 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
+export interface AcpPendingReplyWatch {
+  /**
+   * Captures currently-pending records for `sessionId` and returns a commit callback that merges
+   * them into the session's ignored baseline, so stale historical wakes or timed-out waits do not
+   * hold subsequent turns open.
+   */
+  readonly captureBaseline: (sessionId: string) => Effect.Effect<() => void>;
+  /**
+   * True when the agent has a queued wake or in-flight reply newer than any committed baseline.
+   */
+  readonly hasPendingReply: (sessionId: string) => Effect.Effect<boolean>;
+}
+
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
@@ -836,12 +849,12 @@ export interface AcpAdapterFlavor {
    */
   readonly replyEndsWithUsageUpdate?: boolean;
   /**
-   * True when the agent has a queued wake or in-flight reply that has not streamed yet (for
-   * example, a second background task finished while the first wake's reply was running).
-   * Checked before finalizing a settled prompt or its deferred debounce, so the turn waits
-   * through `ACP_OPEN_REPLY_QUIET_LIMIT` instead of closing early.
+   * Per-session pending-reply watcher for agents that can queue wakes or start replies outside an
+   * open prompt (for example, a second background task finished while the first wake's reply was
+   * running). Baselines are captured before user prompts and on quiet-limit expiry so orphaned
+   * historical records do not hold later turns open through `ACP_OPEN_REPLY_QUIET_LIMIT`.
    */
-  readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
+  readonly watchPendingReply?: () => AcpPendingReplyWatch;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -2878,6 +2891,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               );
         const sessionScope = yield* Effect.scope;
+        const pendingReplyWatch = flavor.watchPendingReply?.();
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -11767,8 +11781,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
             const pendingReply =
-              !replyOpen && flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+              !replyOpen && pendingReplyWatch !== undefined
+                ? yield* pendingReplyWatch.hasPendingReply(context.nativeThreadId)
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {
@@ -11777,6 +11791,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* scheduleDeferredFinalize(context);
               return;
             }
+            let commitPendingReplyBaseline: (() => void) | undefined;
+            if (replyOpen && pendingReplyWatch !== undefined) {
+              commitPendingReplyBaseline = yield* pendingReplyWatch.captureBaseline(
+                context.nativeThreadId,
+              );
+            }
+            const shouldFinalize = yield* runtimeCallbackPermit.withPermit(
+              Effect.sync(() => {
+                if (!stillCurrent()) return false;
+                commitPendingReplyBaseline?.();
+                return true;
+              }),
+            );
+            if (!shouldFinalize) return;
             const status = context.promptSettledStatus ?? "completed";
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
@@ -11926,9 +11954,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (!stillCurrent() || recorded !== "completed") return "skipped" as const;
                 // Bounded: Stop waits on this permit. A slow probe keeps the turn open.
                 const pendingReply =
-                  flavor.hasPendingReply === undefined
+                  pendingReplyWatch === undefined
                     ? false
-                    : yield* flavor.hasPendingReply(context.nativeThreadId).pipe(
+                    : yield* pendingReplyWatch.hasPendingReply(context.nativeThreadId).pipe(
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                         Effect.orElseSucceed(() => true),
                       );
@@ -12732,8 +12760,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     defersFinalizeForBackgroundWork &&
                     status === "completed" &&
                     !context.interrupted &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                    pendingReplyWatch !== undefined
+                      ? yield* pendingReplyWatch.hasPendingReply(context.nativeThreadId)
                       : false;
                   const pendingSteerReply =
                     !pendingReply &&
@@ -12741,8 +12769,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status === "completed" &&
                     !context.interrupted &&
                     context.pendingPromptSteers.length > 0 &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                    pendingReplyWatch !== undefined
+                      ? yield* pendingReplyWatch.hasPendingReply(context.nativeThreadId)
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
@@ -13294,6 +13322,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : yield* flavor.watchPromptOutcome(requestedSessionId);
             context.turnOutcomeCheck = checkPromptOutcome;
             context.inactivityOutcomeCheck = checkPromptOutcome;
+            if (pendingReplyWatch !== undefined) {
+              const commitPendingReplyBaseline =
+                yield* pendingReplyWatch.captureBaseline(requestedSessionId);
+              commitPendingReplyBaseline();
+            }
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
