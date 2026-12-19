@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
-import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
 
 function Composer({
   dialog = false,
@@ -205,4 +205,17 @@ it("keeps a held Enter from changing the prompt it restored", async () => {
   await expect.element(editor()).toHaveValue("first prompt");
   await press("{Enter}");
   await expect.element(editor()).toHaveValue("first prompt\n");
+});
+
+it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {
+  const snippet = stashEntrySnippet({
+    id: "arabic",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    prompt:
+      "تحقق:\n~~~\nconst total = items.map(x => x.price).filter(Boolean);\nconsole.log(total)\n~~~\nهل يعمل؟",
+    attachments: [],
+    droppedImageNames: [],
+  });
+  expect(snippet.text).toMatch(/^تحقق: ~~~ const total/);
+  expect(snippet.direction).toBe("rtl");
 });

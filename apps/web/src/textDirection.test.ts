@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hasRightToLeftLetter, markdownProseDirection, textDirection } from "./textDirection";
+import {
+  hasRightToLeftLetter,
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+} from "./textDirection";
 
 describe("textDirection", () => {
   it.each([
@@ -92,11 +97,63 @@ describe("markdownProseDirection", () => {
     ["Hebrew immediately after an angle autolink", "<https://example.org>שלום", "rtl"],
     ["English around inline code", "Should I edit `useMemo` or keep it?", "ltr"],
     ["English quoting one Hebrew word", "Please check the שלום label before the release", "ltr"],
+    ["tildes inside Arabic prose", "API ~~~ هذا نص عربي واضح", "rtl"],
+    ["an escaped tilde run opening a line", "API\n\\~~~ هذا نص عربي واضح", "rtl"],
+    [
+      "Arabic around a tilde fence whose code holds a tilde run",
+      "تحقق:\n~~~js\nconst total = items.map((item) => item.price); // ~~~ later\nconsole.log(total);\n~~~\nهل يعمل؟",
+      "rtl",
+    ],
+    [
+      "Arabic before a tilde fence on lines that end in a lone carriage return",
+      "هل يعمل هذا المثال؟\r~~~js\rconst total = items.map(x => x.price).filter(Boolean);\r~~~",
+      "rtl",
+    ],
+    [
+      "Arabic around a tilde fence on lines that end in a lone carriage return",
+      "API\r~~~js\rconst total = items.map(x => x.price).filter(Boolean);\r~~~\rهل يعمل هذا المثال؟",
+      "rtl",
+    ],
+    ["Arabic inside a tilde fence", "API\n~~~\nهذا نص عربي واضح\n~~~", "ltr"],
+    ["Arabic inside an unclosed tilde fence", "API\n~~~\nهذا نص عربي واضح", "ltr"],
+    ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
+    ["Arabic inside a list tilde fence", "API\n1. - ~~~\n     هذا نص عربي واضح\n     ~~~", "ltr"],
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
   });
 
   it("leaves markdown without prose letters to its surroundings", () => {
     expect(markdownProseDirection("```\nconst a = 1;\n```")).toBeUndefined();
+  });
+
+  it("reads flattened prose as one line, still without its fenced code", () => {
+    const markdown =
+      "هل يعمل\n~~~\nهذا نص عربي واضح جدا\n~~~\nهل يعمل الآن\nRun the full build again now";
+    expect(markdownProseDirection(markdown)).toBe("rtl");
+    expect(markdownProseDirection(markdown, { flatten: true })).toBe("ltr");
+  });
+});
+
+describe("markdownFieldsDirection", () => {
+  it("weighs short option labels with the prose around them, not as sentences of their own", () => {
+    expect(
+      markdownFieldsDirection([
+        "قاعدة البيانات",
+        "أي محرك تريد استخدامه لتخزين البيانات في هذا المشروع؟",
+        "PostgreSQL",
+        "MySQL",
+        "SQLite",
+      ]),
+    ).toBe("rtl");
+  });
+
+  it("keeps a fence left open in one field from hiding the next", () => {
+    expect(
+      markdownFieldsDirection(["Review", "~~~js\nconst a = one;", "هل توافق على التغيير؟"]),
+    ).toBe("rtl");
+  });
+
+  it("finds a tilde fence that opens a later field", () => {
+    expect(markdownFieldsDirection(["API", "~~~\nهذا نص عربي واضح\n~~~"])).toBe("ltr");
   });
 });
