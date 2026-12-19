@@ -63,6 +63,12 @@ describe("appendTerminalOutput", () => {
     expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
   });
 
+  it("shifts the rest of the status left when the command deletes characters", () => {
+    const status = feed(["deploy: NOT READY"]);
+    expect(status.text).toBe("deploy: NOT READY");
+    expect(appendTerminalOutput(status, "\r\u001b[8C\u001b[4P").text).toBe("deploy: READY");
+  });
+
   it("inserts cells without overwriting the rest of command output", () => {
     expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
     expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
