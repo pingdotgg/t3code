@@ -1,5 +1,9 @@
+import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
@@ -12,6 +16,26 @@ const LIST_MARKER = /^(\s*)(?:(\d+)([.)])(?=\s)|([-+](?=\s)|[-=](?=[-=\s]*$)))/;
 // A `$skill` mention under any currency sign, as apps/mobile recognises them.
 const SKILL_MENTION = /\p{Sc}[A-Za-z0-9]/u;
 const MAX_CACHED = 256;
+
+const EMPTY_ATTACHMENT_IDS: ReadonlySet<string> = new Set();
+
+/** Attachments a user message's text references as inline chips. */
+export function inlineReferencedAttachmentIds(message: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ReadonlySet<string> {
+  const records = message.context?.records ?? [];
+  if (records.length === 0) return EMPTY_ATTACHMENT_IDS;
+  const referenced = new Set(
+    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
+  );
+  if (referenced.size === 0) return EMPTY_ATTACHMENT_IDS;
+  return new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
+    ),
+  );
+}
 
 const cache = new Map<string, string>();
 
