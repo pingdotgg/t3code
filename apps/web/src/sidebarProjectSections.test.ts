@@ -16,6 +16,7 @@ import {
   flattenSidebarSectionTree,
   isSectionDescendantOrSelf,
   listSidebarSectionMoveTargets,
+  mergeSidebarSectionStatusDot,
   moveSidebarProjectSection,
   normalizeSidebarProjectSections,
   reorderSidebarProjectSection,
@@ -269,6 +270,19 @@ describe("sidebarProjectSections", () => {
       threadCount: 4,
       dot: "attention",
     });
+    // Coordinator-only projects (threadCount 0) still bubble unread/working/failed/attention up deeply nested collapsed sections.
+    expect(buildWithDots(null, "unread")).toEqual({
+      projectCount: 2,
+      threadCount: 4,
+      dot: "unread",
+    });
+    expect(
+      mergeSidebarSectionStatusDot(
+        mergeSidebarSectionStatusDot(null, "unread"),
+        mergeSidebarSectionStatusDot("working", null),
+      ),
+    ).toBe("working");
+    expect(mergeSidebarSectionStatusDot("unread", "attention")).toBe("attention");
   });
 
   it("supports renaming, color updates, and sibling reordering", () => {

@@ -10,12 +10,14 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  RunId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
   type TerminalOpenInput,
   type TerminalWriteInput,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
@@ -49,6 +51,7 @@ import {
   overrideFakeEnvironmentScopes,
   rejectPendingCommand,
   threadWithHistory,
+  updateFakeThread,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
@@ -1897,4 +1900,274 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("shows Coordinator unread dot on the project row, clears it on open, and re-lights on new reply while away", async () => {
+  const visitedBefore = DateTime.makeUnsafe("2026-03-17T19:00:00.000Z");
+  const completedAt1 = DateTime.makeUnsafe("2026-03-17T19:15:00.000Z");
+  const completedAt2 = DateTime.makeUnsafe("2026-03-17T19:20:00.000Z");
+  const completedAt3 = DateTime.makeUnsafe("2026-03-17T19:25:00.000Z");
+
+  const worker = threadWithHistory("coord-dot-worker", 1);
+  const baseLead = threadWithHistory("coord-dot-lead", 1);
+  const lead = {
+    ...baseLead,
+    title: "[Coordinator] render",
+    updatedAt: completedAt1,
+    lastVisitedAt: visitedBefore,
+    runs: [
+      {
+        ...baseLead.runs[0]!,
+        completedAt: completedAt1,
+      },
+    ],
+  };
+  const projectKey = `${ENVIRONMENT_ID}:/workspace/render`;
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useCoordinatorHubStore.getState().clearProjectCoordinator(projectKey));
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _environment = installFakeEnvironment([worker, lead], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const workerPath = `/${ENVIRONMENT_ID}/${worker.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [workerPath] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const folderDot = () =>
+    document.querySelector<HTMLElement>('[data-testid="sidebar-project-folder-status-dot"]');
+
+  // 1. While viewing another thread, the Coordinator's unseen completion lights up the project row dot.
+  await vi.waitFor(() => {
+    expect(folderDot()?.getAttribute("data-status-dot")).toBe("unread");
+  });
+
+  // 2. Clicking the project row enters Coordinator Hub, persists thread.visit, and clears the unread dot.
+  const folder = page.getByTestId("sidebar-project-folder");
+  await folder.getByText("render").click();
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+  await vi.waitFor(() => {
+    expect(folderDot()).toBeNull();
+    expect(
+      dispatchedCommands().some(
+        (command) =>
+          command.type === "thread.visit" &&
+          command.threadId === lead.id &&
+          Date.parse(command.visitedAt) >= DateTime.toEpochMillis(completedAt1),
+      ),
+    ).toBe(true);
+  });
+
+  // 3. While staying on Coordinator Hub, a new completion immediately marks visited and never flashes unread.
+  await updateFakeThread(lead.id, (current) => ({
+    ...current,
+    updatedAt: completedAt2,
+    runs: [
+      ...current.runs,
+      {
+        ...current.runs[0]!,
+        id: RunId.make("coord-dot-run-2"),
+        completedAt: completedAt2,
+      },
+    ],
+  }));
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().some(
+        (command) =>
+          command.type === "thread.visit" &&
+          command.threadId === lead.id &&
+          Date.parse(command.visitedAt) >= DateTime.toEpochMillis(completedAt2),
+      ),
+    ).toBe(true);
+  });
+  expect(folderDot()).toBeNull();
+
+  // 4. Leaving Coordinator Hub back to the worker thread keeps the dot cleared (no bounce back).
+  await router.navigate({ to: workerPath });
+  await expect.element(page.getByTestId("project-coordinator-hub")).not.toBeInTheDocument();
+  expect(folderDot()).toBeNull();
+
+  // 5. Receiving another Coordinator completion while away lights up the unread dot again.
+  await updateFakeThread(lead.id, (current) => ({
+    ...current,
+    updatedAt: completedAt3,
+    runs: [
+      ...current.runs,
+      {
+        ...current.runs[0]!,
+        id: RunId.make("coord-dot-run-3"),
+        completedAt: completedAt3,
+      },
+    ],
+  }));
+  await vi.waitFor(() => {
+    expect(folderDot()?.getAttribute("data-status-dot")).toBe("unread");
+  });
+});
+
+it("lights Coordinator unread dot while the Hub window is unfocused and clears it once focus returns", async () => {
+  const visitedBefore = DateTime.makeUnsafe("2026-03-17T19:00:00.000Z");
+  const completedAt1 = DateTime.makeUnsafe("2026-03-17T19:15:00.000Z");
+  const completedAt2 = DateTime.makeUnsafe("2026-03-17T19:20:00.000Z");
+
+  const baseLead = threadWithHistory("coord-blur-lead", 1);
+  const lead = {
+    ...baseLead,
+    title: "[Coordinator] render",
+    updatedAt: completedAt1,
+    lastVisitedAt: visitedBefore,
+    runs: [
+      {
+        ...baseLead.runs[0]!,
+        completedAt: completedAt1,
+      },
+    ],
+  };
+  const projectKey = `${ENVIRONMENT_ID}:/workspace/render`;
+  let focused = true;
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useCoordinatorHubStore.getState().clearProjectCoordinator(projectKey));
+  using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _environment = installFakeEnvironment([lead], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/coordinator/${encodeURIComponent(projectKey)}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const folderDot = () =>
+    document.querySelector<HTMLElement>('[data-testid="sidebar-project-folder-status-dot"]');
+
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+  await vi.waitFor(() => {
+    expect(folderDot()).toBeNull();
+    expect(
+      dispatchedCommands().some(
+        (command) =>
+          command.type === "thread.visit" &&
+          command.threadId === lead.id &&
+          Date.parse(command.visitedAt) >= DateTime.toEpochMillis(completedAt1),
+      ),
+    ).toBe(true);
+  });
+
+  // Window stays visible (e.g. second monitor) but loses focus.
+  focused = false;
+  window.dispatchEvent(new Event("blur"));
+
+  await updateFakeThread(lead.id, (current) => ({
+    ...current,
+    updatedAt: completedAt2,
+    runs: [
+      ...current.runs,
+      {
+        ...current.runs[0]!,
+        id: RunId.make("coord-blur-run-2"),
+        completedAt: completedAt2,
+      },
+    ],
+  }));
+
+  await vi.waitFor(() => {
+    expect(folderDot()?.getAttribute("data-status-dot")).toBe("unread");
+  });
+  expect(
+    dispatchedCommands().some(
+      (command) =>
+        command.type === "thread.visit" &&
+        command.threadId === lead.id &&
+        Date.parse(command.visitedAt) >= DateTime.toEpochMillis(completedAt2),
+    ),
+  ).toBe(false);
+
+  // Returning focus dispatches thread.visit and clears the unread dot.
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().some(
+        (command) =>
+          command.type === "thread.visit" &&
+          command.threadId === lead.id &&
+          Date.parse(command.visitedAt) >= DateTime.toEpochMillis(completedAt2),
+      ),
+    ).toBe(true);
+    expect(folderDot()).toBeNull();
+  });
+});
+
+it("suppresses Coordinator unread dot during 1-RTT in full thread view only while focused", async () => {
+  const visitedBefore = DateTime.makeUnsafe("2026-03-17T19:00:00.000Z");
+  const completedAt1 = DateTime.makeUnsafe("2026-03-17T19:15:00.000Z");
+
+  const baseLead = threadWithHistory("coord-fullview-lead", 1);
+  const lead = {
+    ...baseLead,
+    title: "[Coordinator] render",
+    updatedAt: completedAt1,
+    lastVisitedAt: visitedBefore,
+    runs: [
+      {
+        ...baseLead.runs[0]!,
+        completedAt: completedAt1,
+      },
+    ],
+  };
+  const projectKey = `${ENVIRONMENT_ID}:/workspace/render`;
+  let focused = true;
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useCoordinatorHubStore.getState().clearProjectCoordinator(projectKey));
+  using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  // Hold thread.visit so the server watermark lags behind (simulating 1-RTT latency).
+  using _environment = installFakeEnvironment([lead], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.visit",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const folderDot = () =>
+    document.querySelector<HTMLElement>('[data-testid="sidebar-project-folder-status-dot"]');
+
+  // Focused full thread view suppresses the 1-RTT unread flash.
+  await expect.element(page.getByTestId("sidebar-project-folder")).toBeVisible();
+  expect(folderDot()).toBeNull();
+
+  // Losing focus stops suppressing the unread dot while the visit has not landed.
+  focused = false;
+  window.dispatchEvent(new Event("blur"));
+  await vi.waitFor(() => {
+    expect(folderDot()?.getAttribute("data-status-dot")).toBe("unread");
+  });
+
+  // Regaining focus suppresses the dot again while viewing the full thread.
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => {
+    expect(folderDot()).toBeNull();
+  });
 });

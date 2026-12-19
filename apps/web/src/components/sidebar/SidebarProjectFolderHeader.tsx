@@ -12,7 +12,11 @@ import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
-import { canDropProjectOnProjectFolder } from "../../sidebarProjectSections";
+import {
+  canDropProjectOnProjectFolder,
+  mergeSidebarSectionStatusDot,
+} from "../../sidebarProjectSections";
+import { resolveCoordinatorThreadsStatusDot } from "../coordinator/coordinatorHub.logic";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -60,7 +64,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   isCoordinatorHubActive?: boolean;
   isSelected?: boolean;
-  coordinatorAttention: "attention" | "failed" | null;
+  coordinatorThreads?: readonly EnvironmentThreadShell[];
+  activeCoordinatorThreadKey?: string | null;
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
   onDropProject: (group: SidebarProjectSnapshot) => void;
@@ -122,7 +127,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
-  const dot = folderDot === "attention" ? folderDot : (props.coordinatorAttention ?? folderDot);
+  const coordinatorDot =
+    props.coordinatorThreads && props.coordinatorThreads.length > 0
+      ? resolveCoordinatorThreadsStatusDot(props.coordinatorThreads, {
+          localLastVisitedAtById,
+          activeCoordinatorThreadKey: props.activeCoordinatorThreadKey ?? null,
+        })
+      : null;
+  const dot = mergeSidebarSectionStatusDot(folderDot, coordinatorDot);
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -225,7 +237,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           />
         ) : null}
         {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+          <span
+            data-testid="sidebar-project-folder-status-dot"
+            data-status-dot={dot}
+            className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}
+          >
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}

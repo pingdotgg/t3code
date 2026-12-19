@@ -146,6 +146,16 @@ it("sends an unseen completion without waiting for the throttle", () => {
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
+it("advances visitedAt to latestRun.completedAt when completedAt is newer than updatedAt", () => {
+  using t = setup("thread-completion-newer-than-updated", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: { completedAt: at(25) },
+  });
+  t.mount();
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(25), opened: true }]);
+});
+
 it("keeps a mark-unread on the open thread until new activity lands", () => {
   using t = setup("thread-unread", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
   t.mount();

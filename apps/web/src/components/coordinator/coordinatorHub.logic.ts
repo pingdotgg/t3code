@@ -1,5 +1,14 @@
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import {
+  mergeSidebarSectionStatusDot,
+  type SidebarSectionStatusDot,
+} from "../../sidebarProjectSections";
+import { isLatestRunSettled } from "../../session-logic";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -483,9 +492,80 @@ export function resolveCoordinatorBindingForEntry(input: {
   return { action: "create_or_empty" };
 }
 
-interface SidebarCoordinator {
+export interface SidebarCoordinator {
   latest: EnvironmentThreadShell | null;
-  attention: "attention" | "failed" | null;
+  threads: EnvironmentThreadShell[];
+}
+
+export function resolveCoordinatorThreadStatusDot(
+  thread: EnvironmentThreadShell,
+  options?: {
+    readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
+    readonly activeCoordinatorThreadKey?: string | null | undefined;
+  },
+): SidebarSectionStatusDot {
+  const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const lastVisitedAt = resolveThreadLastVisitedAt(
+    thread.lastVisitedAt,
+    options?.localLastVisitedAtById?.[threadKey],
+  );
+  const effectiveRuntime = coordinatorRowRuntime(thread, true, undefined);
+  const effectiveThread = {
+    ...thread,
+    runtime: effectiveRuntime,
+    lastVisitedAt,
+  };
+  const status = resolveThreadListRowStatus(effectiveThread);
+  if (
+    status === "input" ||
+    status === "action" ||
+    status === "approval" ||
+    status === "request" ||
+    status === "limited"
+  ) {
+    return "attention";
+  }
+  if (status === "failed") {
+    return "failed";
+  }
+  if (status === "working" || status === "preparing" || status === "waiting") {
+    return "working";
+  }
+  if (status === "ready") {
+    const hasPlanReady =
+      !thread.hasPendingUserInput &&
+      thread.interactionMode === "plan" &&
+      isLatestRunSettled(thread.latestRun, effectiveRuntime) &&
+      thread.hasActionableProposedPlan;
+    if (hasPlanReady) {
+      return "attention";
+    }
+    if (options?.activeCoordinatorThreadKey !== threadKey && hasUnseenCompletion(effectiveThread)) {
+      return "unread";
+    }
+  }
+  return null;
+}
+
+export function resolveCoordinatorThreadsStatusDot(
+  threads: readonly EnvironmentThreadShell[],
+  options?: {
+    readonly localLastVisitedAtById?: Readonly<Record<string, string>> | undefined;
+    readonly activeCoordinatorThreadKey?: string | null | undefined;
+  },
+): SidebarSectionStatusDot {
+  let dot: SidebarSectionStatusDot = null;
+  for (const thread of threads) {
+    dot = mergeSidebarSectionStatusDot(
+      dot,
+      resolveCoordinatorThreadStatusDot(thread, {
+        localLastVisitedAtById: options?.localLastVisitedAtById,
+        activeCoordinatorThreadKey: options?.activeCoordinatorThreadKey,
+      }),
+    );
+    if (dot === "attention") return "attention";
+  }
+  return dot;
 }
 
 export function sidebarCoordinators(
@@ -512,7 +592,7 @@ export function sidebarCoordinators(
     }
     const primary = group.memberProjectRefs[0];
     if (bindings[group.projectKey] || (primary && enabledEnvironments.has(primary.environmentId))) {
-      byProject.set(group.projectKey, { latest: null, attention: null });
+      byProject.set(group.projectKey, { latest: null, threads: [] });
     }
   }
   const hidden: EnvironmentThreadShell[] = [];
@@ -520,19 +600,9 @@ export function sidebarCoordinators(
     const key = keys.get(`${thread.environmentId}:${thread.projectId}`);
     if (!key || !isCoordinatorRoot(thread, bindings[key], providers)) return true;
     hidden.push(thread);
-    const project = byProject.get(key) ?? { latest: null, attention: null };
+    const project = byProject.get(key) ?? { latest: null, threads: [] };
     if (!project.latest || thread.updatedAt > project.latest.updatedAt) project.latest = thread;
-    const status = resolveThreadListStatus(thread);
-    if (
-      status === "approval" ||
-      status === "input" ||
-      status === "request" ||
-      status === "limited"
-    ) {
-      project.attention = "attention";
-    } else if (status === "failed" && !project.attention) {
-      project.attention = "failed";
-    }
+    project.threads.push(thread);
     byProject.set(key, project);
     return false;
   });

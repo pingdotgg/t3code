@@ -6,6 +6,7 @@ import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import {
   decodeProjectKeyParam,
   resolveCoordinatorBindingForEntry,
+  resolveProjectCoordinatorThread,
   sidebarCoordinators,
   resolveCoordinatorProviderCandidate,
 } from "./coordinator/coordinatorHub.logic";
@@ -297,7 +298,9 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { getDocumentActivity, subscribeDocumentActivity } from "../lib/documentActivity";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -564,6 +567,18 @@ function routeThreadOnly(
   if (routeThreadKey === null) return EMPTY_THREADS;
   const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+}
+
+function useDocumentViewed(): boolean {
+  const view = useOwnerWindow();
+  return useSyncExternalStore(
+    (onStoreChange) => subscribeDocumentActivity(onStoreChange, view),
+    () => {
+      const activity = getDocumentActivity(view);
+      return activity.visible && activity.focused;
+    },
+    () => true,
+  );
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
@@ -1167,7 +1182,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
+  const documentViewed = useDocumentViewed();
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -1427,6 +1443,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return null;
     },
   });
+  const activeCoordinatorThread =
+    activeCoordinatorProjectKey !== null
+      ? resolveProjectCoordinatorThread({
+          projectThreads:
+            coordinators.byProject.get(activeCoordinatorProjectKey)?.threads ?? EMPTY_THREADS,
+          storedBinding: bindings[activeCoordinatorProjectKey] ?? null,
+          providerEntriesByEnvironment,
+        })
+      : null;
+  const hubCoordinatorThreadKey = activeCoordinatorThread
+    ? scopedThreadKey(
+        scopeThreadRef(activeCoordinatorThread.environmentId, activeCoordinatorThread.id),
+      )
+    : null;
+  const routeCoordinatorThreadKey =
+    routeThreadKey !== null &&
+    coordinators.hidden.some(
+      (thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
+    )
+      ? routeThreadKey
+      : null;
+  // Only suppress unread dots while this window is visible, focused, and not covered by a modal.
+  const activeCoordinatorThreadKey =
+    documentViewed && !modalOpen ? (hubCoordinatorThreadKey ?? routeCoordinatorThreadKey) : null;
   const openProjectCoordinatorHub = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
     if (isMobile) {
       setOpenMobile(false);
@@ -4782,10 +4823,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : hasCoordinator
                                   ? {}
                                   : { onSelect: selectFlatProjectFolder })}
-                              coordinatorAttention={
-                                coordinators.byProject.get(folder.group.projectKey)?.attention ??
-                                null
+                              coordinatorThreads={
+                                coordinators.byProject.get(folder.group.projectKey)?.threads ??
+                                EMPTY_THREADS
                               }
+                              activeCoordinatorThreadKey={activeCoordinatorThreadKey}
                               {...(hasCoordinator
                                 ? { onOpenCoordinatorHub: enterCoordinator }
                                 : {})}
@@ -4864,10 +4906,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             node: SidebarSectionTreeNode<(typeof visibleFolders)[number]>,
                           ): {
                             readonly threads: EnvironmentThreadShell[];
-                            readonly coordinatorAttention: "attention" | "failed" | null;
+                            readonly coordinatorThreads: EnvironmentThreadShell[];
                           } => {
                             const collectedThreads: EnvironmentThreadShell[] = [];
-                            let attention: "attention" | "failed" | null = null;
+                            const collectedCoordinatorThreads: EnvironmentThreadShell[] = [];
                             const stack: SidebarSectionTreeNode<(typeof visibleFolders)[number]>[] =
                               [node];
                             while (stack.length > 0) {
@@ -4883,20 +4925,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 } else {
                                   collectedThreads.push(...folder.threads, ...folder.hiddenThreads);
                                 }
-                                const folderAttention =
-                                  coordinators.byProject.get(folder.group.projectKey)?.attention ??
-                                  null;
-                                if (folderAttention === "attention") {
-                                  attention = "attention";
-                                } else if (folderAttention === "failed" && attention === null) {
-                                  attention = "failed";
+                                const folderCoordinators = coordinators.byProject.get(
+                                  folder.group.projectKey,
+                                )?.threads;
+                                if (folderCoordinators && folderCoordinators.length > 0) {
+                                  collectedCoordinatorThreads.push(...folderCoordinators);
                                 }
                               }
                               for (const child of current.childSections) {
                                 stack.push(child);
                               }
                             }
-                            return { threads: collectedThreads, coordinatorAttention: attention };
+                            return {
+                              threads: collectedThreads,
+                              coordinatorThreads: collectedCoordinatorThreads,
+                            };
                           };
 
                           for (const row of flatProjectRows) {
@@ -4912,9 +4955,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   expanded={row.node.expanded}
                                   aggregate={row.node.aggregate}
                                   subtreeThreads={collapsedStatus?.threads ?? EMPTY_THREADS}
-                                  subtreeCoordinatorAttention={
-                                    collapsedStatus?.coordinatorAttention ?? null
+                                  subtreeCoordinatorThreads={
+                                    collapsedStatus?.coordinatorThreads ?? EMPTY_THREADS
                                   }
+                                  activeCoordinatorThreadKey={activeCoordinatorThreadKey}
                                   navigationParent={
                                     row.node.parentId
                                       ? sidebarSectionRowId(row.node.parentId)

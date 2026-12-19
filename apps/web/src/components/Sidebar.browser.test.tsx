@@ -2074,4 +2074,273 @@ describe("sidebar project sections", () => {
     await expect.element(page.getByLabelText("Section name")).toBeVisible();
     await expect.element(searchInput).not.toBeInTheDocument();
   });
+
+  it("shows Coordinator status dots with priority in folder mode and aggregates them into collapsed nested sections", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    useUiStateStore.setState({ sidebarSectionExpandedById: {} });
+    stack.defer(() => useUiStateStore.setState({ sidebarSectionExpandedById: previousExpanded }));
+
+    createMockSectionsStore({
+      sections: [
+        { id: "sec_hw", name: "Hardware", parentId: null, order: 0 },
+        { id: "sec_fw", name: "Firmware", parentId: "sec_hw", order: 0 },
+      ],
+      projectSectionByKey: { "local:/projects/alpha": "sec_fw" },
+    });
+
+    const alpha = project("alpha");
+    const completedRun = {
+      runId: RunId.make("coord-run-1"),
+      status: "completed" as const,
+      requestedAt: null,
+      startedAt: "2026-01-01T10:00:00.000Z",
+      completedAt: "2026-01-01T10:05:00.000Z",
+      assistantMessageId: null,
+    };
+    const makeCoordinator = (overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
+      makeThreadFixture({
+        environmentId: alpha.environmentId,
+        id: ThreadId.make("alpha-coordinator"),
+        projectId: alpha.id,
+        title: "[Coordinator] alpha",
+        updatedAt: "2026-01-01T10:05:00.000Z",
+        lastVisitedAt: "2026-01-01T10:00:00.000Z",
+        latestRun: completedRun,
+        runtime: {
+          status: "completed",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-01-01T10:05:00.000Z",
+        },
+        ...overrides,
+      });
+
+    let currentThreads: EnvironmentThreadShell[] = [makeCoordinator()];
+    vi.mocked(useProjects).mockReturnValue([alpha]);
+    vi.mocked(useQuietThreadShells).mockImplementation(() => currentThreads);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    const renderTree = () => (
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>
+    );
+
+    await using screen = await render(renderTree());
+
+    const alphaDot = () =>
+      screen.container
+        .querySelector(`button[data-project-folder="local:/projects/alpha"]`)
+        ?.querySelector('[data-testid="sidebar-project-folder-status-dot"]');
+
+    // 1. Expanded project folder shows unread Coordinator dot.
+    expect(alphaDot()?.getAttribute("data-status-dot")).toBe("unread");
+
+    // 2. Collapsing top-level Hardware section bubbles Coordinator unread dot through Firmware -> Hardware.
+    const hardwareButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="section:sec_hw"]`,
+    )!;
+    await userEvent.click(hardwareButton);
+    await expect.element(hardwareButton).toHaveAttribute("aria-expanded", "false");
+    const hardwareSectionDot = () =>
+      hardwareButton.closest("li")?.querySelector('[data-testid="sidebar-section-status-dot"]');
+    expect(hardwareSectionDot()?.getAttribute("data-status-dot")).toBe("unread");
+
+    // 3. Priority upgrades: working > unread, failed > working, attention (plan_ready) > failed.
+    currentThreads = [
+      makeCoordinator({
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("coord-run-2"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-01-01T10:06:00.000Z",
+        },
+      }),
+    ];
+    await screen.rerender(renderTree());
+    expect(hardwareSectionDot()?.getAttribute("data-status-dot")).toBe("working");
+
+    currentThreads = [
+      makeCoordinator({
+        latestRun: { ...completedRun, status: "failed" },
+        runtime: {
+          status: "failed",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: "boom",
+          updatedAt: "2026-01-01T10:07:00.000Z",
+        },
+      }),
+    ];
+    await screen.rerender(renderTree());
+    expect(hardwareSectionDot()?.getAttribute("data-status-dot")).toBe("failed");
+
+    currentThreads = [
+      makeCoordinator({
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        lastVisitedAt: "2026-01-01T10:05:00.000Z",
+      }),
+    ];
+    await screen.rerender(renderTree());
+    expect(hardwareSectionDot()?.getAttribute("data-status-dot")).toBe("attention");
+
+    // 4. Re-expanding Hardware shows attention on alpha; marking visited clears unread completely.
+    await userEvent.click(hardwareButton);
+    expect(alphaDot()?.getAttribute("data-status-dot")).toBe("attention");
+
+    currentThreads = [
+      makeCoordinator({
+        lastVisitedAt: "2026-01-01T10:05:00.000Z",
+      }),
+    ];
+    await screen.rerender(renderTree());
+    expect(alphaDot()).toBeNull();
+  });
+
+  it("shows Coordinator unread and working dots in flat mode and aggregates them into collapsed sections", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    stack.defer(() => closeSidebarProjectSectionDialog());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+    });
+    const previousExpanded = useUiStateStore.getState().sidebarSectionExpandedById;
+    useUiStateStore.setState({ sidebarSectionExpandedById: {} });
+    stack.defer(() => useUiStateStore.setState({ sidebarSectionExpandedById: previousExpanded }));
+
+    createMockSectionsStore({
+      sections: [{ id: "sec_flat_coord", name: "Robotics", parentId: null, order: 0 }],
+      projectSectionByKey: { "local:/projects/alpha": "sec_flat_coord" },
+    });
+
+    const alpha = project("alpha");
+    const makeFlatCoordinator = (overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
+      makeThreadFixture({
+        environmentId: alpha.environmentId,
+        id: ThreadId.make("alpha-flat-coordinator"),
+        projectId: alpha.id,
+        title: "[Coordinator] alpha",
+        updatedAt: "2026-01-01T10:05:00.000Z",
+        lastVisitedAt: "2026-01-01T10:00:00.000Z",
+        latestRun: {
+          runId: RunId.make("flat-coord-run-1"),
+          status: "completed",
+          requestedAt: null,
+          startedAt: "2026-01-01T10:00:00.000Z",
+          completedAt: "2026-01-01T10:05:00.000Z",
+          assistantMessageId: null,
+        },
+        runtime: {
+          status: "completed",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-01-01T10:05:00.000Z",
+        },
+        ...overrides,
+      });
+    let flatThreads: EnvironmentThreadShell[] = [makeFlatCoordinator()];
+    vi.mocked(useProjects).mockReturnValue([alpha]);
+    vi.mocked(useQuietThreadShells).mockImplementation(() => flatThreads);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useSidebarProjectSections).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    const renderTree = () => (
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      </SharedTooltipProvider>
+    );
+
+    await using screen = await render(renderTree());
+
+    const alphaButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-project-folder="local:/projects/alpha"]`,
+    )!;
+    await expect.element(alphaButton).toBeVisible();
+    expect(
+      alphaButton
+        .querySelector('[data-testid="sidebar-project-folder-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("unread");
+
+    const sectionButton = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="section:sec_flat_coord"]`,
+    )!;
+    await userEvent.click(sectionButton);
+    await expect.element(sectionButton).toHaveAttribute("aria-expanded", "false");
+    expect(
+      sectionButton
+        .closest("li")
+        ?.querySelector('[data-testid="sidebar-section-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("unread");
+
+    flatThreads = [
+      makeFlatCoordinator({
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("flat-coord-run-2"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-01-01T10:06:00.000Z",
+        },
+      }),
+    ];
+    await screen.rerender(renderTree());
+    expect(
+      sectionButton
+        .closest("li")
+        ?.querySelector('[data-testid="sidebar-section-status-dot"]')
+        ?.getAttribute("data-status-dot"),
+    ).toBe("working");
+  });
 });
