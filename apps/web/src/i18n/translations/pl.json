@@ -4224,6 +4224,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Wyłączona",
+  "990b6a78dc878559": "Minimalna",
+  "d4c47b2921ebb786": "Pełna",
+  "928306326d4ebe04": "Nie wysyła danych o użyciu, raportów o błędach ani diagnostyki.",
+  "e2975947d89f00fb": "Wysyła podstawowe dane o użyciu, na przykład o używanych dostawcach i modelach.",
+  "22f223ff60f70712": "Wysyła też raporty o błędach, dane o wydajności i nazwy modeli niestandardowych.",
+  "501567d807c92c56": "T3 Code to projekt open source. Telemetria pokazuje nam, ile osób z niego korzysta oraz jakich dostawców i modeli używają.",
   "f5655e9e3559a718": "W toku",
   "8f87dd57633cf866": "Wymaga zatwierdzenia",
   "775c4a4f12684201": "Wymaga Twojej odpowiedzi",
@@ -14305,6 +14312,7 @@
   "43849f5989514f7f": "Skonfiguruj swoich agentów.",
   "5305bbc5e369b63b": ["Skonfiguruj swoich agentów na ", ["computer"], "."],
   "379879dcccc4b8de": "Zainstaluj, zaloguj się, wklej kod.",
+  "da747dbbf25cb77b": ["Bez zmian: ", ["names"], "."],
   "1c91c20dd24869e1": ["Nie udało się włączyć: ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Włącz: ", ["agent"]],
@@ -14431,17 +14439,13 @@
   ],
   "e91952ce5869d80c": "teraz",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
-  "3ea437f214bc0c1d": "Wstecz",
-  "b089e0792d542bed": [
-    "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
+  "eaedd21a082e28dd": [
+    "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Aby zmienić poziom lub ją wyłączyć, otwórz Ustawienia. Szczegóły opisuje",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "polityka prywatności"
-    },
+    { "t": "a", "i": 1, "c": "polityka prywatności" },
     "."
   ],
+  "3ea437f214bc0c1d": "Wstecz",
   "b33f35083757b42c": [
     "Zobacz",
     " ",
@@ -20695,6 +20699,7 @@
   "62510e88066336b3": "Zresetuj język do domyślnego",
   "3f671ca6449aa067": "Zresetuj format czasu do domyślnego",
   "f2450e56e5c042ec": "Format znacznika czasu",
+  "63d8ab81051a8bf2": "Prywatność i telemetria",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter dla promptów wielowierszowych"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter zawsze"],
   "0c806b0d379af99e": "Pokazuj sformatowany Markdown w trakcie pisania.",
@@ -21881,6 +21886,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Zablokowana przez ", ["source"]],
+  "7f88501bdc37dd74": "Starsza wersja",
+  "91918dfbe73ab070": "Wstrzymana do odpowiedzi powłoki logowania",
+  "97f824a265ee1e18": "Telemetria jest wyłączona na tym komputerze.",
+  "6cbc054cf15f1091": "Wyłączyć telemetrię?",
+  "c80d8d0fee52ffa6": ["Użyć telemetrii na poziomie „", ["level"], "”?"],
+  "f9a8bf7a0e75f97a": ["Dotyczy: ", ["names"], "."],
+  "688280f8a1e75025": "Wyłącz",
+  "0ee7299e06421f87": ["Użyj: ", ["level"]],
+  "2521a9e6a981eb30": "Poziom telemetrii",
+  "5fbc215fa4304404": "Wysyłaj więcej także z",
+  "22b99825e8a1eb24": "Dowiedz się więcej",
+  "16d979b18d797ea4": "Zastosuj wszędzie",
   "97585565390197f6": "Odrzuć",
   "9d751177d2dfe094": "Połącz",
   "1be0173cb31a7f78": "Użyj tego",
@@ -22845,6 +22863,8 @@
   "f1c5283ef348ebb4": "wątek limit czasu aktywność panel boczny",
   "06fc34ffaa476b64": "powiadomienie dźwięk alert zakończenie wejście zatwierdzenie pulpit",
   "e53926e46882fb86": "powiadomienie toast wyskakujące zakończenie wejście zatwierdzenie niepowodzenie",
+  "6cb68f069d92ec24": "Telemetria",
+  "5d54f2709400fd46": "prywatność analityka dane o użyciu śledzenie rezygnacja diagnostyka raporty o awariach wyłączona minimalna pełna",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "znacznik czasu zegar ustawienia regionalne system przeglądarka system operacyjny 12 godzinny 24 godzinny",
   "91e5a5c66217e7d0": "wyjście token akapit buforowany czekaj tura starszy tryb",

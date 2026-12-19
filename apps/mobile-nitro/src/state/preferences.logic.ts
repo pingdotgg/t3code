@@ -18,7 +18,7 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { isTelemetryTier, TelemetryTier, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -280,7 +280,11 @@ const Preferences = Schema.Struct({
   threadRowLayout: ThreadRowLayoutSchema,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
   threadRowLayoutSetAt: Schema.String,
+  /** From before the three telemetry levels. `false` reads as Off until a level is chosen. */
   connectionTracesEnabled: Schema.Boolean,
+  telemetryTier: TelemetryTier,
+  /** When the user chose the level, or null for a level nobody chose. */
+  telemetryTierUpdatedAt: Schema.NullOr(Schema.String),
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
@@ -349,6 +353,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
+  telemetryTier: "minimal",
+  telemetryTierUpdatedAt: null,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
@@ -435,6 +441,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     Option.isSome(parsed) && typeof parsed.value === "object" && parsed.value !== null
       ? (parsed.value as Record<string, unknown>)
       : {};
+  // A file that exists but is not a preferences object may hold an opt-out. Only a missing file
+  // (`undefined`) is a first run.
+  const unreadable =
+    raw !== undefined &&
+    (Option.isNone(parsed) || record !== parsed.value || Array.isArray(record));
   const rawTerminalSize = record.terminalFontSize;
   const terminalFontSize =
     typeof rawTerminalSize === "number" && Number.isFinite(rawTerminalSize)
@@ -545,6 +556,19 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.connectionTracesEnabled,
       DEFAULT_PREFERENCES.connectionTracesEnabled,
     ),
+    // A saved level this build cannot read may be an opt-out, so it never reads as the default.
+    telemetryTier: unreadable
+      ? "off"
+      : record.telemetryTier === undefined
+        ? record.connectionTracesEnabled === false
+          ? "off"
+          : DEFAULT_PREFERENCES.telemetryTier
+        : fieldOr(TelemetryTier, record.telemetryTier, "off"),
+    // An Off that nobody chose has no time, so it does not spread to computers as a choice.
+    telemetryTierUpdatedAt:
+      unreadable || !isTelemetryTier(record.telemetryTier)
+        ? null
+        : fieldOr(Schema.String, record.telemetryTierUpdatedAt, null),
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,

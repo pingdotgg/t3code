@@ -3552,6 +3552,13 @@
       }
     ]
   ],
+  "dcc0fd24f848fc86": "Desactivada",
+  "990b6a78dc878559": "Mínima",
+  "d4c47b2921ebb786": "Completa",
+  "928306326d4ebe04": "No envía datos de uso, informes de errores ni diagnósticos.",
+  "e2975947d89f00fb": "Envía datos de uso básicos, como los proveedores y modelos que usas.",
+  "22f223ff60f70712": "También envía informes de errores, datos de rendimiento y nombres de modelos personalizados.",
+  "501567d807c92c56": "T3 Code es de código abierto. La telemetría nos indica cuántas personas lo usan y qué proveedores y modelos utilizan.",
   "f5655e9e3559a718": "Trabajando",
   "8f87dd57633cf866": "Necesita aprobación",
   "775c4a4f12684201": "Necesita tu respuesta",
@@ -13190,6 +13197,7 @@
   "43849f5989514f7f": "Configura tus agentes.",
   "5305bbc5e369b63b": ["Configura tus agentes en ", ["computer"], "."],
   "379879dcccc4b8de": "Instala, inicia sesión, pega un código.",
+  "da747dbbf25cb77b": ["Sin cambios: ", ["names"], "."],
   "1c91c20dd24869e1": ["No se pudo activar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Activar: ", ["agent"]],
@@ -13294,17 +13302,13 @@
   ],
   "e91952ce5869d80c": "ahora",
   "216ab7514aea1d61": "Empezar sin agente",
-  "3ea437f214bc0c1d": "Volver",
-  "b089e0792d542bed": [
-    "T3 Code recopila datos de uso del producto seudonimizados para mejorar la app. Para desactivarlo, consulta la",
+  "eaedd21a082e28dd": [
+    "T3 Code recopila datos de uso del producto seudonimizados para mejorar la app. Para cambiar el nivel o desactivarlo, abre Ajustes. Para más detalles, consulta la",
     " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidad"
-    },
+    { "t": "a", "i": 1, "c": "política de privacidad" },
     "."
   ],
+  "3ea437f214bc0c1d": "Volver",
   "b33f35083757b42c": [
     "Consulta la",
     " ",
@@ -19205,6 +19209,7 @@
   "62510e88066336b3": "Restablecer el idioma al valor predeterminado",
   "3f671ca6449aa067": "Restablecer el formato de hora al valor predeterminado",
   "f2450e56e5c042ec": "Formato de marca de tiempo",
+  "63d8ab81051a8bf2": "Privacidad y telemetría",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de varias líneas"],
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
   "0c806b0d379af99e": "Muestra el Markdown con formato mientras escribes.",
@@ -20361,6 +20366,19 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
+  "7f88501bdc37dd74": "Versión anterior",
+  "91918dfbe73ab070": "En pausa hasta que responda su shell de inicio de sesión",
+  "97f824a265ee1e18": "La telemetría está desactivada en este equipo.",
+  "6cbc054cf15f1091": "¿Desactivar la telemetría?",
+  "c80d8d0fee52ffa6": ["¿Usar la telemetría ", ["level"], "?"],
+  "f9a8bf7a0e75f97a": ["Se aplica a: ", ["names"], "."],
+  "688280f8a1e75025": "Desactivar",
+  "0ee7299e06421f87": ["Usar ", ["level"]],
+  "2521a9e6a981eb30": "Nivel de telemetría",
+  "5fbc215fa4304404": "Enviar más también desde",
+  "22b99825e8a1eb24": "Más información",
+  "16d979b18d797ea4": "Aplicar en todas partes",
   "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usarlo",
@@ -21282,6 +21300,8 @@
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
+  "6cb68f069d92ec24": "Telemetría",
+  "5d54f2709400fd46": "privacidad analítica datos de uso seguimiento exclusión diagnósticos informes de fallos desactivada mínima completa",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "salida token párrafo en búfer esperar turno heredado",

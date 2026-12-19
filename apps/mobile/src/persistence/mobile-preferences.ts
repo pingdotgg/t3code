@@ -27,7 +27,11 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  isTelemetryTier,
+  type TelemetryTier,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -160,10 +164,13 @@ export interface Preferences {
   readonly codeWordBreak?: boolean;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
-  /** Unset means on: crash reports are sent unless the user turns them off. */
+  /** From before the three telemetry levels. `false` still reads as Off: see `mobileTelemetry.ts`. */
   readonly crashReportsEnabled?: boolean;
-  /** Unset means on: connection traces are sent unless the user turns them off. */
+  /** From before the three telemetry levels. `false` still reads as Off. */
   readonly connectionTracesEnabled?: boolean;
+  /** This phone's telemetry level. Unset means the user has not chosen one. */
+  readonly telemetryTier?: TelemetryTier;
+  readonly telemetryTierUpdatedAt?: string;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];
@@ -291,6 +298,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
+    telemetryTier?: TelemetryTier;
+    telemetryTierUpdatedAt?: string;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     dismissedDatabaseStorageNotices?: readonly string[];
@@ -425,6 +434,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.connectionTracesEnabled === "boolean") {
     preferences.connectionTracesEnabled = parsed.connectionTracesEnabled;
+  }
+  // A saved level this build cannot read may be an opt-out, so it never reads as the default.
+  if (parsed.telemetryTier !== undefined) {
+    preferences.telemetryTier = isTelemetryTier(parsed.telemetryTier)
+      ? parsed.telemetryTier
+      : "off";
+  }
+  // An Off that stands in for a level this build cannot read is not a choice, so it has no time.
+  if (typeof parsed.telemetryTierUpdatedAt === "string" && isTelemetryTier(parsed.telemetryTier)) {
+    preferences.telemetryTierUpdatedAt = parsed.telemetryTierUpdatedAt;
   }
   if (Array.isArray(parsed.connectOnboardingOptOutAccounts)) {
     preferences.connectOnboardingOptOutAccounts = parsed.connectOnboardingOptOutAccounts.filter(
@@ -716,15 +735,25 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       (storedPreferences === null ||
         (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
 
+    // A copy that cannot be read may hold an opt-out, and it may be newer than a copy that can.
+    // Only a missing copy is absent; a blank or cut one is unreadable. Telemetry then reads as
+    // Off, and a save keeps Off until the user chooses a level.
+    let unreadable =
+      !databaseAvailable ||
+      fallbackResult._tag === "Failure" ||
+      (Option.isSome(storedJson) && storedPreferences === null) ||
+      (fallbackJson !== null && fallback === null);
     let parsed: Preferences | null = null;
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-      if (databaseAvailable) yield* saveJson(fallback.payload, fallback.updatedAt);
+      // Never over a copy that cannot be read: that would save this one's level in its place.
+      if (databaseAvailable && !unreadable) yield* saveJson(fallback.payload, fallback.updatedAt);
     } else if (storedPreferences !== null && Option.isSome(storedJson)) {
       parsed = storedPreferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      if (fallbackJson !== null) {
+      // Only a fallback known to be older. One that cannot be read may be the newer copy.
+      if (fallback !== null) {
         yield* secureStorage
           .removeItem(PREFERENCES_FALLBACK_KEY)
           .pipe(
@@ -740,8 +769,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (parsed === null) {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       const legacyPreferences = parsePayload(legacyJson);
+      unreadable ||= legacyJson !== null && legacyPreferences === null;
       parsed = legacyPreferences;
-      if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
+      if (legacyJson !== null && legacyPreferences !== null && databaseAvailable && !unreadable) {
         yield* saveJson(legacyJson);
         yield* secureStorage
           .removeItem(PREFERENCES_KEY)
@@ -755,7 +785,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    if (!unreadable) return preferences;
+    // Off without a time: nobody chose it, so it must not spread to hosts as a choice.
+    const { telemetryTierUpdatedAt: _time, ...rest } = preferences;
+    return { ...rest, telemetryTier: "off" as const };
   });
 
   const load = lock

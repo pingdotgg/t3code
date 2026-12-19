@@ -190,16 +190,21 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
-    case "settingsPatched":
-      return currentConfig === undefined
-        ? event
-        : {
-            version: 1,
-            type: "settingsUpdated",
-            payload: {
-              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
-            },
-          };
+    case "settingsPatched": {
+      if (currentConfig === undefined) return event;
+      const { set, reset, ...telemetryStatus } = event.payload;
+      return {
+        version: 1,
+        type: "settingsUpdated",
+        payload: {
+          settings: applyServerSettingsWirePatch(currentConfig.settings, {
+            set,
+            ...(reset === undefined ? {} : { reset }),
+          }),
+          ...telemetryStatus,
+        },
+      };
+    }
     default:
       return event;
   }
@@ -272,12 +277,20 @@ export function applyServerConfigProjection(
       });
     case "settingsUpdated":
       return Option.map(current, (projection) => {
+        const { telemetry, relayTracingAllowed } = event.payload;
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        // A host sends its telemetry status with the push when the status changed.
+        const observability = reuseUnchanged(projection.config.observability, {
+          ...projection.config.observability,
+          ...(telemetry === undefined ? {} : { telemetry }),
+          ...(relayTracingAllowed === undefined ? {} : { relayTracingAllowed }),
+        });
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings &&
+            observability === projection.config.observability
               ? projection.config
-              : { ...projection.config, settings },
+              : { ...projection.config, settings, observability },
           latestEvent: event,
           source: "live",
         };

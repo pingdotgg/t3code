@@ -28,8 +28,9 @@ export function createMobilePreferencesState(
       MobilePreferences.MobilePreferencesStore.pipe(
         Effect.flatMap((store) => store.load),
         Effect.catch((error) =>
+          // The saved telemetry level is unknown, and it may be an opt-out.
           Effect.logWarning("Could not load mobile preferences.", error).pipe(
-            Effect.as<MobilePreferences.Preferences>({}),
+            Effect.as<MobilePreferences.Preferences>({ telemetryTier: "off" }),
           ),
         ),
       ),

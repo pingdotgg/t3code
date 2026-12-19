@@ -55,6 +55,7 @@ import {
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
+import { telemetryFleet } from "./state/telemetry.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
@@ -164,6 +165,7 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
+    const stopTelemetry = telemetryFleet.start();
     installAppLinks();
     void restoreUnsentNewChats();
     // iOS can suspend the app before a debounced draft save runs.
@@ -183,6 +185,7 @@ export function App() {
       stopIdleThreadPages();
       stopDraftFlush();
       stopAgentRowLayout();
+      stopTelemetry();
       stopShortcuts();
       stopIntents();
       stopShares();
