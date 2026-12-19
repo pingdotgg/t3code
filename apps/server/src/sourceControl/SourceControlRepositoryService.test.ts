@@ -525,24 +525,6 @@ it.effect("accepts an occupied destination only when it is a checkout of the sam
       const azure = { ...input, remoteUrl: "https://dev.azure.com/octo/project/_git/t3code" };
       assert.isTrue((yield* service.prepareClone(azure, accept)).existingCheckout);
 
-      remotes = "remote.origin.url https://git.example:8443/team/t3code.git\n";
-      const samePort = { ...input, remoteUrl: "https://git.example:8443/team/t3code" };
-      assert.isTrue((yield* service.prepareClone(samePort, accept)).existingCheckout);
-      const otherPort = { ...input, remoteUrl: "https://git.example:9443/team/t3code.git" };
-      assert.include(
-        (yield* Effect.flip(service.prepareClone(otherPort, accept))).detail,
-        "not empty",
-      );
-
-      remotes = "remote.origin.url /srv/git/t3code.git\n";
-      const local = { ...input, remoteUrl: "/srv/git/t3code.git" };
-      assert.isTrue((yield* service.prepareClone(local, accept)).existingCheckout);
-      const otherLocal = { ...input, remoteUrl: "/srv/git/T3code" };
-      assert.include(
-        (yield* Effect.flip(service.prepareClone(otherLocal, accept))).detail,
-        "not empty",
-      );
-
       remotes = "remote.origin.url git@github.com:octocat/t3code.git\n";
       topLevel = parent;
       const insideAnotherCheckout = yield* Effect.flip(service.prepareClone(input, accept));

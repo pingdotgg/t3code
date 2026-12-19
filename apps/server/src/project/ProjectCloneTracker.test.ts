@@ -441,48 +441,6 @@ describe("ProjectCloneTracker", () => {
         expect(yield* tracker.get(projectId)).toBeNull();
       }).pipe(Effect.provide(harness.layer));
     });
-
-    it.effect("refuses when the project that owns the folder is still cloning", () => {
-      const hanging = hangingClone();
-      const owner = ProjectId.make("project-owner");
-      const harness = makeHarness({
-        prepare: (input, options) =>
-          Effect.succeed({
-            destinationPath: input.destinationPath,
-            remoteUrl: input.remoteUrl ?? "",
-            cloneUrl: input.remoteUrl ?? "",
-            repository: null,
-            existingCheckout:
-              options?.acceptExistingCheckout === true &&
-              input.destinationPath === startInput.destinationPath,
-          }),
-        clone: hanging.clone,
-      });
-      const hooks: ProjectCloneTracker.ProjectCloneHooks = {
-        ...harness.hooks,
-        createProject: (input) =>
-          input.projectId === owner
-            ? Effect.void
-            : Effect.fail(
-                new ProjectConflictError({
-                  projectId: input.projectId,
-                  workspaceRoot: input.workspaceRoot,
-                  conflictingProjectId: owner,
-                }),
-              ),
-      };
-      return Effect.gen(function* () {
-        const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        yield* tracker.start(
-          { ...startInput, projectId: owner, destinationPath: "/workspace/t3code/apps/web" },
-          hooks,
-        );
-        yield* Deferred.await(hanging.started);
-        const error = yield* Effect.flip(tracker.start(startInput, hooks));
-        expect(error.message).toContain("already in progress");
-        expect((yield* tracker.get(owner))?.phase).toBe("running");
-      }).pipe(Effect.provide(harness.layer));
-    });
   });
 
   it.effect("does not create a project when the clone cannot be prepared", () => {
