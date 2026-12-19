@@ -552,6 +552,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["bad.v:3: syntax error", "bad.v:3"],
+    ["bad.v:3: error: Malformed statement", "bad.v:3"],
+    ["top.sv:2: error: Could not find variable ``x'' in ``top''", "top.sv:2"],
+  ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
