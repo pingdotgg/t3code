@@ -1,7 +1,11 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   claudeAutoMemoryRestores,
+  isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 
@@ -118,4 +122,30 @@ describe("claudeAutoMemoryRestores", () => {
       { filePath: `${MEMORY}/MEMORY.md`, expected: "c", restore: "b" },
     ]);
   });
+});
+
+effectIt.layer(Path.layer)("isClaudeAutoMemoryPath", (it) => {
+  const isMemory = (filePath: string, autoMemoryDirs = ["/home/u/.claude/memory-shared"]) =>
+    Effect.map(Path.Path, (path) =>
+      isClaudeAutoMemoryPath(filePath, {
+        path,
+        projectsDir: "/home/u/.claude/projects",
+        autoMemoryDirs,
+      }),
+    );
+
+  it.effect("rejects sibling-prefix and traversal paths", () =>
+    Effect.gen(function* () {
+      for (const filePath of [
+        "/home/u/.claude/memory-shared",
+        "/home/u/.claude/memory-shared2/note.md",
+        "/home/u/.claude/memory-shared/../settings.json",
+        "/home/u/.claude/projects/-repo/memory/../../-other/a.md",
+        "/home/u/.claude/projects/../memory/a.md",
+        "memory-shared/note.md",
+      ]) {
+        expect(yield* isMemory(filePath), filePath).toBe(false);
+      }
+    }),
+  );
 });
