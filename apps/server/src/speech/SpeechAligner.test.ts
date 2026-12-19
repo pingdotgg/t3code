@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
+import { speechSentenceSpans } from "./synthesisAudio.ts";
 
 const RATE = 24_000;
 const ENCODER_DELAY = 1105 / RATE;
@@ -156,5 +157,71 @@ it.effect("has no session until the word timing model is installed", () => {
     const aligner = yield* SpeechAligner.SpeechAligner;
     expect(yield* aligner.session("Alpha beta.", "en")).toBeUndefined();
     expect(fake.align).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(fake.layer));
+});
+
+it.effect("keeps CJK sentence spans split without whitespace", () => {
+  const fake = setup({ installed: true });
+  return Effect.gen(function* () {
+    const aligner = yield* SpeechAligner.SpeechAligner;
+    const text = "こんにちは。元気ですか？";
+    const [first, second] = speechSentenceSpans(text);
+    const session = (yield* aligner.session(text, "ja"))!;
+    yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! });
+    const firstWords = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 1,
+      span: second!,
+    });
+    const secondWords = yield* session.finish;
+    expect(spoken(text, firstWords)).toEqual(["こんにちは。"]);
+    expect(spoken(text, secondWords)).toEqual(["元気ですか？"]);
+    expect(fake.align).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(fake.layer));
+});
+
+it.effect("keeps Latin words when sentence spans meet without whitespace", () => {
+  const fake = setup({
+    installed: true,
+    aligned: [
+      [
+        ["first", 0.1, 0.4],
+        ["sentence", 0.4, 0.8],
+      ],
+      [["second", 0.1, 0.5]],
+      [
+        ["third", 0.1, 0.4],
+        ["sentence", 0.4, 0.8],
+      ],
+    ],
+  });
+  return Effect.gen(function* () {
+    const aligner = yield* SpeechAligner.SpeechAligner;
+    const text = "First sentence. Second!Third sentence.";
+    const [first, second, third] = speechSentenceSpans(text);
+    const session = (yield* aligner.session(text, "en-US"))!;
+    yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! });
+    const firstWords = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 1,
+      span: second!,
+    });
+    const secondWords = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 2,
+      span: third!,
+    });
+    const thirdWords = yield* session.finish;
+    expect(spoken(text, firstWords)).toEqual(["First", "sentence."]);
+    expect(spoken(text, secondWords)).toEqual(["Second!"]);
+    expect(spoken(text, thirdWords)).toEqual(["Third", "sentence."]);
+    expect(fake.align.mock.calls.map(([request]) => request.text)).toEqual([
+      "first sentence",
+      "second",
+      "third sentence",
+    ]);
   }).pipe(Effect.provide(fake.layer));
 });
