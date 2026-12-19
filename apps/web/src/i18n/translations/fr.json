@@ -23826,6 +23826,28 @@
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
   "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " utilise HTTP en clair dans une plage IPv4 partagée employée par Tailscale et d'autres réseaux, si bien que cet environnement ne peut pas vérifier que la connexion est chiffrée. Pour protéger les identifiants du lien, utilisez le nom MagicDNS (*.ts.net) ou l'adresse HTTPS de la machine."
+  ],
+  "d91fd51ca67c2b66": [
+    "Cet environnement n'a pas pu joindre ",
+    ["name"],
+    " : ",
+    ["origin"],
+    " utilise HTTP en clair dans une plage IPv4 partagée employée par Tailscale et d'autres réseaux, si bien que cet environnement ne peut pas vérifier que la connexion est chiffrée. Pour protéger les identifiants du lien, utilisez le nom MagicDNS (*.ts.net) ou l'adresse HTTPS de la machine."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " utilise HTTP en clair, ce qui enverrait les identifiants du lien sans chiffrement. Utilisez son adresse HTTPS ou son adresse Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "Cet environnement n'a pas pu joindre ",
+    ["name"],
+    " : ",
+    ["origin"],
+    " utilise HTTP en clair, ce qui enverrait les identifiants du lien sans chiffrement. Utilisez son adresse HTTPS ou son adresse Tailscale."
+  ],
   "1774ab1bf4f8947d": "Largeur de panneau partagée",
   "0a29678f5952bd2d": "droite latéral panneau diff modifications navigateur redimensionner taille chaque tous fils",
   "b782e83d7a9d58a7": "Utilise la même largeur de panneau de droite dans chaque fil. Si désactivé, chaque fil conserve sa propre largeur.",

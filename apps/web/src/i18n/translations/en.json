@@ -23410,6 +23410,28 @@
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
   "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."
+  ],
+  "d91fd51ca67c2b66": [
+    "This environment could not reach ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address."
+  ],
+  "d650a61c941d3db2": [
+    "This environment could not reach ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address."
+  ],
   "b782e83d7a9d58a7": "Use one right panel width in every thread. When off, each thread keeps its own width.",
   "73002d07c97d5cdf": "Reset shared panel width to default",
   "7617d40445b3d64c": "Use the same right panel width in every thread",

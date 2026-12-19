@@ -70,6 +70,14 @@ export const PeerLinkRemoveResult = Schema.Struct({
 });
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
+/** Structured detail when a peer link address is refused because it uses plain http. */
+export const PeerLinkPlainHttpRefusal = Schema.Struct({
+  origin: Schema.String,
+  sharedAddressSpace: Schema.Boolean,
+  targetName: Schema.optionalKey(Schema.String),
+});
+export type PeerLinkPlainHttpRefusal = typeof PeerLinkPlainHttpRefusal.Type;
+
 /** Why linking or calling a peer failed, in words a user can act on. */
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
   reason: Schema.Literals([
@@ -86,6 +94,8 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
   message: Schema.String,
   /** The environment that answered at the addresses of the one the user picked, when one did. */
   answeredAs: Schema.optionalKey(Schema.String),
+  /** Structured detail when every tried address was refused as plain http. */
+  plainHttp: Schema.optionalKey(PeerLinkPlainHttpRefusal),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 

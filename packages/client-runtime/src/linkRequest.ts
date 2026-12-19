@@ -5,6 +5,7 @@ import {
   type EnvironmentMachineKind,
   type OrchestrationV2TurnItem,
   type PeerLinkRequestAnswerInput,
+  type PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
   resolveEnvironmentMachineKind,
@@ -532,6 +533,69 @@ const USER_FACING_FAILURE_TAGS = new Set([
 ]);
 
 /**
+ * Which link failures show their message. A refused pairing code can carry text the
+ * other environment wrote, so it gets the generic copy; a new reason must be classified.
+ */
+const USER_FACING_PEER_LINK_REASONS: Readonly<Record<PeerLinkError["reason"], boolean>> = {
+  unreachable: true,
+  not_a_t3_environment: true,
+  incompatible: true,
+  self: true,
+  pairing_rejected: false,
+  expired: true,
+  unknown_link: true,
+  storage: true,
+  disabled: true,
+};
+
+const isUserFacingFailure = (tag: string, failure: object) =>
+  tag === "PeerLinkError"
+    ? "reason" in failure &&
+      typeof failure.reason === "string" &&
+      Object.hasOwn(USER_FACING_PEER_LINK_REASONS, failure.reason) &&
+      USER_FACING_PEER_LINK_REASONS[failure.reason as PeerLinkError["reason"]]
+    : USER_FACING_FAILURE_TAGS.has(tag);
+
+const plainHttpFailureMessage = (failure: object, resolve: M): string | null => {
+  if (!("plainHttp" in failure)) return null;
+  const detail = failure.plainHttp;
+  if (
+    typeof detail !== "object" ||
+    detail === null ||
+    !("origin" in detail) ||
+    typeof detail.origin !== "string" ||
+    detail.origin.trim().length === 0 ||
+    !("sharedAddressSpace" in detail) ||
+    typeof detail.sharedAddressSpace !== "boolean"
+  ) {
+    return null;
+  }
+  const origin = detail.origin;
+  const name =
+    "targetName" in detail &&
+    typeof detail.targetName === "string" &&
+    detail.targetName.trim().length > 0
+      ? detail.targetName
+      : undefined;
+  if (detail.sharedAddressSpace) {
+    return name === undefined
+      ? resolve(
+          msg`${{ origin }} is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.`,
+        )
+      : resolve(
+          msg`This environment could not reach ${{ name }}: ${{ origin }} is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address.`,
+        );
+  }
+  return name === undefined
+    ? resolve(
+        msg`${{ origin }} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+      )
+    : resolve(
+        msg`This environment could not reach ${{ name }}: ${{ origin }} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+      );
+};
+
+/**
  * Inline error copy for a failed answer. Only known errors pass their message
  * through: anything else (transport or encoding failures) gets the generic
  * copy, so the pairing code can never surface in the UI.
@@ -542,12 +606,19 @@ export function linkRequestFailureMessage(failure: unknown, resolve: M = mSource
     failure !== null &&
     "_tag" in failure &&
     typeof failure._tag === "string" &&
-    USER_FACING_FAILURE_TAGS.has(failure._tag) &&
-    "message" in failure &&
-    typeof failure.message === "string" &&
-    failure.message.trim().length > 0
+    isUserFacingFailure(failure._tag, failure)
   ) {
-    return errorDisplayMessage(failure, resolve) ?? failure.message;
+    if (failure._tag === "PeerLinkError") {
+      const plainHttp = plainHttpFailureMessage(failure, resolve);
+      if (plainHttp !== null) return plainHttp;
+    }
+    if (
+      "message" in failure &&
+      typeof failure.message === "string" &&
+      failure.message.trim().length > 0
+    ) {
+      return errorDisplayMessage(failure, resolve) ?? failure.message;
+    }
   }
   return resolve(msg("Could not answer the request. Try again."));
 }

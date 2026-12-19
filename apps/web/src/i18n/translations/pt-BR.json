@@ -23727,6 +23727,28 @@
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " usa HTTP sem criptografia em uma faixa IPv4 compartilhada usada pelo Tailscale e por outras redes, portanto este ambiente não consegue verificar se a conexão é criptografada. Para proteger as credenciais do vínculo, use o nome MagicDNS (*.ts.net) ou o endereço HTTPS da máquina."
+  ],
+  "d91fd51ca67c2b66": [
+    "Este ambiente não conseguiu alcançar ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " usa HTTP sem criptografia em uma faixa IPv4 compartilhada usada pelo Tailscale e por outras redes, portanto este ambiente não consegue verificar se a conexão é criptografada. Para proteger as credenciais do vínculo, use o nome MagicDNS (*.ts.net) ou o endereço HTTPS da máquina."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " usa HTTP sem criptografia, o que enviaria as credenciais do vínculo sem criptografia. Use o endereço HTTPS ou o endereço Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "Este ambiente não conseguiu alcançar ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " usa HTTP sem criptografia, o que enviaria as credenciais do vínculo sem criptografia. Use o endereço HTTPS ou o endereço Tailscale."
+  ],
   "1774ab1bf4f8947d": "Largura de painel compartilhada",
   "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
   "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",

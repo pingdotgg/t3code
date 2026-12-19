@@ -14307,6 +14307,28 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."
+  ],
+  "d91fd51ca67c2b66": [
+    "This environment could not reach ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " is plain http in a shared IPv4 range that Tailscale and other networks use, so this environment cannot tell that it is encrypted. To protect the link's credentials, use the machine's MagicDNS name (*.ts.net) or its https address."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address."
+  ],
+  "d650a61c941d3db2": [
+    "This environment could not reach ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address."
+  ],
   "0a0aefcbfebac904": [["hop"], " · Failed"],
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],

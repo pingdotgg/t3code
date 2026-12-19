@@ -559,6 +559,7 @@ it.effect(
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
         expect(older.reason).toBe("incompatible");
+        expect(older.message).not.toContain("Box");
         // Nor one whose link's work could reach the user's own threads there.
         yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
         const unfenced = yield* a.links
@@ -584,13 +585,36 @@ it.effect(
           })
           .pipe(Effect.flip);
         expect(lanAlternate.message).toContain("plain http");
+        // Tailscale shares 100.64.0.0/10 with carrier NAT, so plain http there is refused too.
+        const shared = yield* a.links
+          .link({ url: "http://100.64.0.1:3773", pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip);
+        expect(shared.message).toContain("MagicDNS name");
+        expect(shared.plainHttp).toEqual({
+          origin: "http://100.64.0.1:3773",
+          sharedAddressSpace: true,
+        });
+        const sharedPicked = yield* a.links
+          .link({
+            url: "http://100.64.0.1:3773",
+            pairingCode: pairing.credential,
+            access: "auto",
+            expectedEnvironmentId: box.environmentId,
+            expectedLabel: "Box",
+          })
+          .pipe(Effect.flip);
+        expect(sharedPicked.plainHttp).toEqual({
+          origin: "http://100.64.0.1:3773",
+          sharedAddressSpace: true,
+          targetName: "Box",
+        });
 
         yield* Ref.set(b.descriptor, laptop);
         const self = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
         expect(self.reason).toBe("self");
-        // Neither attempt spent the pairing code on a session.
+        // No attempt spent the pairing code on a session.
         expect(yield* linkedSessions(b)).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -605,6 +629,17 @@ it.effect(
         const b = yield* serveB(box);
         const a = yield* makeA(laptop);
         const pairing = yield* b.auth.issuePairingCredential();
+        const wrong = yield* a.links
+          .link({
+            url: impostor.url,
+            pairingCode: pairing.credential,
+            access: "auto",
+            expectedEnvironmentId: box.environmentId,
+            expectedLabel: "Box",
+          })
+          .pipe(Effect.flip);
+        expect(wrong.answeredAs).toBe("Impostor");
+        expect(wrong.message).not.toContain("Impostor");
         const linked = yield* a.links.link({
           url: impostor.url,
           alternateUrls: [b.url],

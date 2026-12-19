@@ -25421,6 +25421,28 @@
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " używa zwykłego HTTP we współdzielonym zakresie IPv4 używanym przez Tailscale i inne sieci, więc to środowisko nie może stwierdzić, czy połączenie jest szyfrowane. Aby chronić dane uwierzytelniające połączenia, użyj nazwy MagicDNS (*.ts.net) lub adresu HTTPS tej maszyny."
+  ],
+  "d91fd51ca67c2b66": [
+    "To środowisko nie mogło połączyć się z ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " używa zwykłego HTTP we współdzielonym zakresie IPv4 używanym przez Tailscale i inne sieci, więc to środowisko nie może stwierdzić, czy połączenie jest szyfrowane. Aby chronić dane uwierzytelniające połączenia, użyj nazwy MagicDNS (*.ts.net) lub adresu HTTPS tej maszyny."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " używa zwykłego HTTP, co spowodowałoby wysłanie danych uwierzytelniających połączenia bez szyfrowania. Użyj jego adresu HTTPS lub adresu Tailscale."
+  ],
+  "d650a61c941d3db2": [
+    "To środowisko nie mogło połączyć się z ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " używa zwykłego HTTP, co spowodowałoby wysłanie danych uwierzytelniających połączenia bez szyfrowania. Użyj jego adresu HTTPS lub adresu Tailscale."
+  ],
   "1774ab1bf4f8947d": "Wspólna szerokość panelu",
   "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
   "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",

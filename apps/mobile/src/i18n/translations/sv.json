@@ -14393,6 +14393,28 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "d046d8f320b87c45": [
+    ["origin"],
+    " använder okrypterad HTTP i ett delat IPv4-intervall som Tailscale och andra nätverk använder, så den här miljön kan inte avgöra om anslutningen är krypterad. Använd datorns MagicDNS-namn (*.ts.net) eller dess HTTPS-adress för att skydda länkens inloggningsuppgifter."
+  ],
+  "d91fd51ca67c2b66": [
+    "Den här miljön kunde inte nå ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " använder okrypterad HTTP i ett delat IPv4-intervall som Tailscale och andra nätverk använder, så den här miljön kan inte avgöra om anslutningen är krypterad. Använd datorns MagicDNS-namn (*.ts.net) eller dess HTTPS-adress för att skydda länkens inloggningsuppgifter."
+  ],
+  "659f28fffcdaf81f": [
+    ["origin"],
+    " använder okrypterad HTTP, vilket skulle skicka länkens inloggningsuppgifter okrypterat. Använd dess HTTPS-adress eller dess Tailscale-adress."
+  ],
+  "d650a61c941d3db2": [
+    "Den här miljön kunde inte nå ",
+    ["name"],
+    ": ",
+    ["origin"],
+    " använder okrypterad HTTP, vilket skulle skicka länkens inloggningsuppgifter okrypterat. Använd dess HTTPS-adress eller dess Tailscale-adress."
+  ],
   "0a0aefcbfebac904": [["hop"], " · Misslyckades"],
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
