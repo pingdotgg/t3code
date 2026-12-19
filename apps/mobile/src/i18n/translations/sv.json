@@ -14492,5 +14492,7 @@
   "ce2f21ed64fe7c82": "Att göra-listan har ett format som den här versionen inte kan läsa.",
   "8e0d3ef2d381d5f3": "Botens mapp",
   "4fc83d1c1f8d08dc": "Standardmapp",
-  "a146667c98003bd7": "Mappen som boten arbetar i. Lämna tomt för att använda standardmappen."
+  "a146667c98003bd7": "Mappen som boten arbetar i. Lämna tomt för att använda standardmappen.",
+  "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " gånger i rad"],
+  "85f4633df91c9002": "Endast meddelanden"
 }

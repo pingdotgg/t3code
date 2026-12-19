@@ -14627,5 +14627,7 @@
   "ce2f21ed64fe7c82": "A lista de tarefas está em um formato que esta versão não consegue ler.",
   "8e0d3ef2d381d5f3": "Pasta do bot",
   "4fc83d1c1f8d08dc": "Pasta padrão",
-  "a146667c98003bd7": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão."
+  "a146667c98003bd7": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão.",
+  "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " vezes seguidas"],
+  "85f4633df91c9002": "Somente mensagens"
 }
