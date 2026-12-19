@@ -4,11 +4,16 @@ import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
+  getCloneDestinationBrowsePath,
+  getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
+  getCloneDirectoryLeafName,
   getCloneDirectoryPath,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { getFilesystemBrowsePath } from "@t3tools/client-runtime/state/filesystem";
+import { getBrowseParentPath, isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
+import { isExplicitRelativePath, resolvePastedPath } from "@t3tools/shared/path";
 import {
   type EnvironmentId,
   type ProjectIgnoredFile,
@@ -21,7 +26,7 @@ import {
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpIcon, FolderIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
@@ -41,10 +46,12 @@ import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
 import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { filterPinnedBrowseEntries, getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -60,6 +67,7 @@ import {
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { MiddleTruncate } from "./ui/middle-truncate";
+import { ScrollArea } from "./ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { textDirection } from "~/textDirection";
@@ -134,15 +142,17 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
 
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
+  const ghqCloneLayout = targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true;
   const defaultPath = getCloneDestinationPath(
     getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
-    getCloneDirectoryPath(
-      sourceUrl,
-      targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
-    ),
+    getCloneDirectoryPath(sourceUrl, ghqCloneLayout),
   );
-  const [pathOverride, setPathOverride] = useState<string | null>(null);
-  const destinationPath = pathOverride ?? defaultPath;
+  const [pathOverrides, setPathOverrides] = useState<ReadonlyMap<EnvironmentId, string>>(
+    () => new Map(),
+  );
+  const destinationPath = target
+    ? (pathOverrides.get(target.environmentId) ?? defaultPath)
+    : defaultPath;
 
   const capabilities = source?.serverConfig?.environment.capabilities;
   const canListFiles = capabilities?.ignoredFileListing === true;
@@ -181,6 +191,12 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const changeDestination = (path: string) => {
+    if (!target) return;
+    setPathOverrides((paths) => new Map(paths).set(target.environmentId, path));
+    setError(null);
+  };
 
   // The project or every target can vanish while the dialog is open. Submitting
   // before the file list loads would silently skip the default .env copies.
@@ -414,13 +430,24 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               <Input
                 id={`${id}-path`}
                 value={destinationPath}
-                onChange={(event) => {
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
-                  setError(null);
-                }}
+                disabled={!target || submitting}
+                onChange={(event) =>
+                  changeDestination(resolvePastedPath(destinationPath, event.target.value))
+                }
                 spellCheck={false}
                 autoComplete="off"
               />
+              {target && !submitting ? (
+                <CloneFolderBrowser
+                  environmentId={target.environmentId}
+                  platform={getEnvironmentBrowsePlatform(
+                    targetEnvironment?.serverConfig?.environment.platform.os,
+                  )}
+                  path={destinationPath}
+                  cloneDirectoryName={getCloneDirectoryLeafName(sourceUrl, ghqCloneLayout)}
+                  onChange={changeDestination}
+                />
+              ) : null}
             </div>
 
             {canListFiles ? (
@@ -537,6 +564,130 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         </form>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+const FOLDER_LIMIT = 100;
+
+function CloneFolderBrowser({
+  environmentId,
+  platform,
+  path,
+  cloneDirectoryName,
+  onChange,
+}: {
+  environmentId: EnvironmentId;
+  platform: string;
+  path: string;
+  cloneDirectoryName: string;
+  onChange: (path: string) => void;
+}) {
+  const gt = useGT();
+  const access = useFilesystemReadAccess(environmentId);
+  const query = path.trim() || "~/";
+  const browse = getFilesystemBrowsePath(query, platform, !isExplicitRelativePath(query));
+  const listing = useEnvironmentQuery(
+    access.canReadFiles && browse.isBrowsing
+      ? filesystemEnvironment.browse({
+          environmentId,
+          input: { partialPath: browse.directoryPath },
+        })
+      : null,
+  );
+  if (!browse.isBrowsing) {
+    return (
+      <p className="text-muted-foreground text-xs">{gt`Enter project path (e.g. ~/projects/my-app)`}</p>
+    );
+  }
+  if (!access.canReadFiles && !access.isPending) {
+    return (
+      <p role="status" className="text-muted-foreground text-xs">
+        {access.error ?? <T>This connection cannot browse folders. Enter an absolute path.</T>}
+      </p>
+    );
+  }
+
+  const caseSensitive = !isWindowsPlatform(platform);
+  const { visibleEntries } = filterPinnedBrowseEntries({
+    browseEntries: listing.data?.entries ?? [],
+    filterQuery: browse.filterQuery,
+    pinnedDirectoryName: cloneDirectoryName,
+    caseSensitive,
+  });
+  const directory = listing.data?.parentPath ?? browse.directoryPath;
+  const parent = getBrowseParentPath(directory);
+  const parentDestination = parent
+    ? getCloneDestinationForPickedFolder({ pickedPath: parent, cloneDirectoryName, caseSensitive })
+    : null;
+  const hiddenCount = visibleEntries.length - FOLDER_LIMIT;
+  const openFolder = (name: string) => {
+    onChange(
+      getCloneDestinationBrowsePath({
+        browseDirectoryPath: browse.directoryPath,
+        selectedDirectoryName: name,
+        cloneDirectoryName,
+        caseSensitive,
+      }),
+    );
+  };
+
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <div className="flex items-center gap-1.5 border-b bg-muted/40 px-1.5 py-1">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={gt`Parent folder`}
+          disabled={!parentDestination || (listing.data === null && !listing.error)}
+          onClick={() => {
+            if (parentDestination) onChange(parentDestination);
+          }}
+        >
+          <ArrowUpIcon />
+        </Button>
+        <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
+          <MiddleTruncate value={directory} />
+        </span>
+      </div>
+      <div className="h-34">
+        <ScrollArea key={`${environmentId}:${browse.directoryPath}`} scrollFade>
+          <div className="grid grid-cols-1 p-1 sm:grid-cols-2">
+            {listing.error ? (
+              <p
+                role="alert"
+                className="col-span-full wrap-anywhere px-2 py-1.5 text-muted-foreground text-xs"
+              >
+                {listing.error}
+              </p>
+            ) : visibleEntries.length === 0 ? (
+              <p role="status" className="col-span-full px-2 py-1.5 text-muted-foreground text-xs">
+                {listing.data === null ? <T>Loading folders…</T> : <T>No subfolders to show.</T>}
+              </p>
+            ) : (
+              visibleEntries.slice(0, FOLDER_LIMIT).map((entry) => (
+                <button
+                  type="button"
+                  key={entry.fullPath}
+                  aria-label={entry.name}
+                  className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => openFolder(entry.name)}
+                >
+                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <MiddleTruncate value={entry.name} />
+                </button>
+              ))
+            )}
+            {hiddenCount > 0 ? (
+              <p className="col-span-full px-2 py-1.5 text-xs text-muted-foreground">
+                <T>
+                  <Var>{hiddenCount}</Var> more. Keep typing to narrow the list.
+                </T>
+              </p>
+            ) : null}
+          </div>
+        </ScrollArea>
+      </div>
+    </div>
   );
 }
 
