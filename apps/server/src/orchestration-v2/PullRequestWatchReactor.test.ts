@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -533,6 +534,132 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ["#15: merged, stopped watching"],
       );
       assert.include(wakes[0]!.text, "merged into main by juliusmarminge as 3b2f958");
+    }),
+  );
+
+  it.effect("warns once during a prolonged host outage and reports the missed CI on recovery", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-outage");
+      const projectId = ProjectId.make("pr-watch-outage-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch outage",
+        workspaceRoot: "/workspace/watch-outage",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-outage-create"),
+        threadId,
+        projectId,
+        title: "Watch outage",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-outage-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 15,
+        watching: true,
+        until: "merged",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+      });
+      let outage = false;
+      let failedReads = 0;
+      let fingerprints = 0;
+      let checks: PullRequestDetail["checks"] = [
+        { name: "lint", status: "pending", description: null, url: null, required: true },
+      ];
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
+              detail: () =>
+                outage
+                  ? Effect.suspend(() => {
+                      failedReads++;
+                      return Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "detail",
+                          detail:
+                            "The GitHub CLI did not hand over a credential for github.com within 10 seconds.",
+                          cause: new PullRequestProviderError({
+                            provider: SourceControlProviderKind.make("github"),
+                            operation: "getChangeRequest",
+                            reason: "failed",
+                            detail: "GitHubCliTimeoutError",
+                          }),
+                        }),
+                      );
+                    })
+                  : Effect.succeed({
+                      ...watchedPullRequestDetail({
+                        projectId,
+                        number: 15,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      checks,
+                    }),
+            }),
+          ),
+        ),
+      );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.filter((message) => message.notification != null),
+      );
+      const watch = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const sweep = Effect.gen(function* () {
+        yield* TestClock.adjust("2 minutes");
+        yield* Effect.exit(reactor.sweep);
+        yield* worker.drain();
+      });
+
+      // Baseline: CI pending, nothing to report.
+      yield* Effect.exit(reactor.sweep);
+      yield* worker.drain();
+      assert.lengthOf(yield* wakes, 0);
+      assert.isTrue((yield* watch)?.checksPending);
+
+      // CI passes on the host while every read fails, for 20 minutes.
+      outage = true;
+      checks = [{ name: "lint", status: "success", description: null, url: null, required: true }];
+      for (let i = 0; i < 10; i++) yield* sweep;
+      assert.isAtLeast(failedReads, 10);
+      assert.isDefined(yield* watch, "the watch stays active through the outage");
+      const duringOutage = yield* wakes;
+      assert.lengthOf(
+        duringOutage,
+        1,
+        "the thread is warned once that the watch cannot read the PR",
+      );
+      assert.equal(duringOutage[0]!.notification?.outcome, "failed");
+
+      // Reads recover: the missed CI result is reported once.
+      outage = false;
+      yield* sweep;
+      yield* sweep;
+      const afterRecovery = yield* wakes;
+      assert.lengthOf(afterRecovery, 2);
+      assert.isFalse((yield* watch)?.checksPending);
     }),
   );
 
