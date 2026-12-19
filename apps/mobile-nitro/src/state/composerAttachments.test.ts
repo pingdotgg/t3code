@@ -24,6 +24,7 @@ import {
   draftImportsPending,
   pickDraftAttachments,
   readDraftAttachments,
+  removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
@@ -42,6 +43,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   cacheFiles,
+  cacheReads,
   removeCacheFiles,
   nativeImports,
 } = vi.hoisted(() => ({
@@ -51,6 +53,7 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   cacheFiles: new Map<string, string>(),
+  cacheReads: new Map<string, Promise<void>>(),
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   nativeImports: vi.fn(),
 }));
@@ -69,6 +72,7 @@ vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () => undefined,
     readCacheFileBytes: async (path: string) => {
+      await cacheReads.get(path);
       const contents = cacheFiles.get(path);
       if (contents === undefined) throw new Error("missing file");
       return new TextEncoder().encode(contents).buffer;
@@ -353,6 +357,44 @@ it("keeps one copy of a photo picked, shared and pasted into the same draft", as
     "composer-attachments/paste-3.png",
     "composer-attachments/paste-3.png.thumb",
   ]);
+});
+
+it("keeps an imported photo whose copy left the draft while it was being compared", async () => {
+  const { environmentId } = environment("repeat-removed", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const key = `${environmentId}:repeat-removed`;
+  const photo = (name: string) => {
+    const path = `composer-attachments/${name}`;
+    cacheFiles.set(path, "red");
+    return {
+      kind: "image",
+      path,
+      name,
+      mimeType: "image/png",
+      sizeBytes: 3,
+      width: 1,
+      height: 1,
+      thumbnailPath: "",
+    };
+  };
+  nativeImports.mockResolvedValueOnce({ attachments: [photo("first.png")], failedNames: [] });
+  await pickDraftAttachments({ key, environmentId, source: "media" });
+  const [original] = readDraftAttachments(key);
+
+  const again = photo("again.png");
+  const read = Promise.withResolvers<void>();
+  cacheReads.set(again.path, read.promise);
+  removeCacheFiles.mockClear();
+  nativeImports.mockResolvedValueOnce({ attachments: [again], failedNames: [] });
+  const imported = pickDraftAttachments({ key, environmentId, source: "media" });
+  await vi.waitFor(() => expect(nativeImports).toHaveBeenCalledTimes(2));
+  removeDraftAttachment(key, environmentId, original!.id);
+  read.resolve();
+  await imported;
+
+  expect(readDraftAttachments(key).map((attachment) => attachment.name)).toEqual(["again.png"]);
+  expect(removeCacheFiles.mock.calls.map(([path]) => path)).not.toContain(again.path);
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

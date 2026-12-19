@@ -587,14 +587,13 @@ async function withoutRepeatedImages(
     const hash = await digest(a.path);
     return hash !== null && hash === (await digest(b.path));
   };
-  const repeated: PickedAttachment[] = [];
-  let unique = imported;
-  // Another import can finish while this one hashes, so compare again until the draft held still.
+  // The draft can gain or lose an image while this hashes, so start over until it held still.
   for (;;) {
     const draft = readDraftAttachments(key);
     const seen: PickedAttachment[] = draft.filter((attachment) => attachment.kind === "image");
     const kept: PickedAttachment[] = [];
-    for (const attachment of unique) {
+    const repeated: PickedAttachment[] = [];
+    for (const attachment of imported) {
       let repeat = false;
       if (attachment.kind === "image") {
         for (const other of seen) {
@@ -607,11 +606,10 @@ async function withoutRepeatedImages(
       }
       (repeat ? repeated : kept).push(attachment);
     }
-    unique = kept;
-    if (readDraftAttachments(key) === draft) break;
+    if (readDraftAttachments(key) !== draft) continue;
+    discardAttachmentFiles(repeated);
+    return kept;
   }
-  discardAttachmentFiles(repeated);
-  return unique;
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
