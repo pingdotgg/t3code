@@ -624,6 +624,31 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
+    ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
+  ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
+    const start = line.length - path.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: line.length },
+    ]);
+  });
+
+  it.each([
+    ["a.groovy: 3: unexpected token: = @ line 3, column 13.", "a.groovy"],
+    ["src/a.groovy: 3: unexpected token: = @ line 3, column 13.", "src/a.groovy"],
+    ["/home/dev/a.groovy: 3: unexpected token: = @ line 3, column 13.", "/home/dev/a.groovy"],
+  ])("opens the script of the groovyc error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 0, end: path.length },
+    ]);
+  });
+
+  it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {
+    expect(extractTerminalLinks("notes.txt: 3: meet @ line 4, column 1.")).toEqual([]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });

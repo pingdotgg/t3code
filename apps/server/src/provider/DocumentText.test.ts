@@ -129,6 +129,78 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("preserves ODT Symbol font characters in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "symbols.odt");
+      // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, in a span whose style names the font.
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">' +
+          // A font-face name can differ from its family, as in "Symbol1"; only the family decides.
+          '<office:font-face-decls><style:font-face style:name="Symbol1" svg:font-family="Symbol" style:font-charset="x-symbol"/><style:font-face style:name="Sym Q" svg:font-family="&apos;Symbol&apos;"/><style:font-face style:name="Symbol2" svg:font-family="Arial"/></office:font-face-decls><office:automatic-styles>' +
+          '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="Symbol" style:font-pitch="variable" style:font-charset="x-symbol"/></style:style>' +
+          '<style:style style:name="T2" style:family="text"><style:text-properties style:font-name="Symbol"/></style:style>' +
+          '<style:style style:name="T3" style:family="text"><style:text-properties style:font-name="Wingdings"/></style:style>' +
+          '<style:style style:name="T4" style:family="text"><style:text-properties style:font-name="Symbol1"/></style:style>' +
+          '<style:style style:name="T5" style:family="text"><style:text-properties style:font-name="Sym Q"/></style:style>' +
+          '<style:style style:name="T6" style:family="text"><style:text-properties style:font-name="Symbol2"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Angle <text:span text:style-name="T1">\uf061</text:span> = 5<text:span text:style-name="T2">\uf0b1</text:span>2 <text:span text:style-name="T2"><text:span text:style-name="T3">\uf061</text:span>\uf0ae</text:span> \uf061<text:span text:style-name="T4">\uf0a3</text:span><text:span text:style-name="T5">\uf0b3</text:span><text:span text:style-name="T6">\uf0b1</text:span> <text:span text:style-name="T2"><text:ruby><text:ruby-base>\uf0ae</text:ruby-base><text:ruby-text text:style-name="T3">\uf061</text:ruby-text></text:ruby></text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v11.txt";
+      NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12");
+      const expected =
+        "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v13.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+      // A font-face declared only in styles.xml still names the family for content.xml.
+      const aliased = NodePath.join(config.attachmentsDir, "alias.odt");
+      const ns =
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
+      const aliasZip = buildZip({
+        "styles.xml": `<office:document-styles ${ns}><office:font-face-decls><style:font-face style:name="Symbol1" svg:font-family="Symbol"/><style:font-face style:name="OpenSymbol" svg:font-family="OpenSymbol"/></office:font-face-decls></office:document-styles>`,
+        "content.xml": `<office:document-content ${ns}><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:font-name="Symbol1"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:font-name="OpenSymbol"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="T1">\uf061</text:span><text:span text:style-name="T2">\uf061</text:span></text:p></office:text></office:body></office:document-content>`,
+      });
+      NodeFS.writeFileSync(
+        aliased,
+        Buffer.concat([...aliasZip.local, ...aliasZip.central, aliasZip.end]),
+      );
+      expect(yield* Effect.promise(() => extractDocumentText(aliased, ".odt"))).toBe(
+        "\u03b1\uf061",
+      );
+      // Impress and Calc save them the same way.
+      const styles =
+        '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-family="Symbol"/></style:style></office:automatic-styles>';
+      const root =
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">';
+      const cell = '<text:p>5<text:span text:style-name="T1">\uf0b1</text:span>2</text:p>';
+      for (const [extension, body] of [
+        [
+          ".ods",
+          `<office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell>${cell}</table:table-cell></table:table-row></table:table></office:spreadsheet>`,
+        ],
+        [
+          ".odp",
+          `<office:presentation><draw:page draw:name="P"><draw:frame><draw:text-box>${cell}</draw:text-box></draw:frame></draw:page></office:presentation>`,
+        ],
+      ] as const) {
+        const file = NodePath.join(config.attachmentsDir, `symbols${extension}`);
+        const zip = buildZip({
+          "content.xml": `${root}${styles}<office:body>${body}</office:body></office:document-content>`,
+        });
+        NodeFS.writeFileSync(file, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(file, extension))).toContain(
+          "5\u00b12",
+        );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
@@ -162,8 +234,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v23.txt");
-        expect(NodeFS.readFileSync(path + "-v23.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v24.txt");
+        expect(NodeFS.readFileSync(path + "-v24.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1171,7 +1243,7 @@ describe("DocumentText", () => {
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
-            NodeFS.writeFileSync(path + "-v11.txt", "614C");
+            NodeFS.writeFileSync(path + "-v12.txt", "614C");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1184,7 +1256,7 @@ describe("DocumentText", () => {
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v6.txt", "((a+b))^2");
-            NodeFS.writeFileSync(path + "-v7.txt", "614C");
+            NodeFS.writeFileSync(path + "-v8.txt", "614C");
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
@@ -1242,17 +1314,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
             NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
             NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
-            NodeFS.writeFileSync(path + "-v22.txt", "Carbon: 614C vs 614C.");
+            NodeFS.writeFileSync(path + "-v23.txt", "Carbon: 614C vs 614C.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v12.txt"
+              ? path + "-v13.txt"
               : item.ext === "docx"
                 ? path + "-v29.txt"
                 : item.ext === "pptx"
                   ? path + "-v26.txt"
                   : item.ext === "epub"
-                    ? path + "-v23.txt"
+                    ? path + "-v24.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1398,6 +1470,28 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
         "## Chapter 1\n☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads EPUB chapters whose manifest href has surrounding spaces", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "padded.epub");
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<manifest><item id="ch" href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\nHarbor opens at dawn.",
       );
     }).pipe(Effect.provide(layer)),
   );
