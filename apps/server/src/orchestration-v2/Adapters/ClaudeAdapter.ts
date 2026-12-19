@@ -13317,6 +13317,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return;
             }
+            // Claude Code emits this passive deprecation banner whenever a profile still sets
+            // `advisorModel`; keep it in `noticeTexts` so result fallback ignores it.
+            if (
+              message.subtype === "informational" &&
+              message.prevent_continuation !== true &&
+              /^Advisor is deprecated\b/i.test(message.content.trim())
+            ) {
+              return;
+            }
             const now = yield* DateTime.now;
             const nativeItemId = message.uuid;
             yield* emitProviderEvent({
