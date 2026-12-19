@@ -185,7 +185,12 @@ export function V5CardStackView(
               }}
               onWillAppear={() => {
                 cardRevealed.current = true;
-                if (isActiveTabSlot()) props.onRootVisibilityChange?.(index === 0);
+                // Under a pushed card only native Back reveals the root; UIKit can also replay the
+                // root's appearance, as when a notification opens a thread, which would show the dock.
+                if (isActiveTabSlot())
+                  props.onRootVisibilityChange?.(
+                    index === 0 && (props.state.index === 0 || nativePopSource.current !== null),
+                  );
                 props.navigation.emit({
                   type: "transitionStart",
                   target: route.key,
