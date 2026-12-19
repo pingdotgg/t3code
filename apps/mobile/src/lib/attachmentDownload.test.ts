@@ -177,3 +177,25 @@ describe("attachment preview files", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 });
+
+describe("repeated actions on one host file", () => {
+  it("reuses the downloaded original for Save, Share and Save while the file revision is unchanged", async () => {
+    const original = { name: "clip.mp4", mimeType: "video/mp4" };
+    const signedUrl = (token: string) =>
+      `https://chosen-environment.example/api/assets/${token}/clip.mp4`;
+    const revisioned = (token: string) => ({
+      url: signedUrl(token),
+      attachment: original,
+      fileRevision: "rev-1",
+      signal: new AbortController().signal,
+    });
+
+    const saved = await downloadAttachmentForPreview(revisioned("signed-a"));
+    saved?.dispose();
+    await downloadAndShareAttachment(revisioned("signed-b"));
+    const savedAgain = await downloadAttachmentForPreview(revisioned("signed-c"));
+    savedAgain?.dispose();
+
+    expect(mocks.download).toHaveBeenCalledTimes(1);
+  });
+});
