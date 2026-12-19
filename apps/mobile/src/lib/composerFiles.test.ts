@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   open: vi.fn(),
   size: vi.fn(),
+  digest: vi.fn(),
   readBase64: vi.fn(),
   manipulate: vi.fn(),
   release: vi.fn(),
@@ -67,6 +68,10 @@ vi.mock("expo-file-system", () => {
 
     async base64(): Promise<string> {
       return mocks.readBase64(this.uri);
+    }
+
+    async digest(algorithm: string): Promise<string> {
+      return mocks.digest(this.uri, algorithm);
     }
 
     delete(): void {
@@ -128,6 +133,8 @@ describe("composer file attachments", () => {
     mocks.delete.mockReset();
     mocks.open.mockReset();
     mocks.size.mockReset();
+    mocks.digest.mockReset();
+    mocks.digest.mockImplementation(async (uri: string) => imageFiles.get(uri) ?? "bytes");
     mocks.readBase64.mockReset();
     mocks.manipulate.mockReset();
     mocks.open.mockImplementation((uri: string) => {
@@ -220,6 +227,7 @@ describe("composer file attachments", () => {
               sizeBytes: 4,
               fileUri: `${STORED}-photo.jpg`,
               previewUri: `${STORED}-photo.jpg`,
+              contentDigest: "sha256:/9j/2Q==",
             },
           ],
           error: null,
@@ -392,6 +400,7 @@ describe("composer file attachments", () => {
             sizeBytes: 3,
             fileUri: `${STORED}-${name}`,
             previewUri: `${STORED}-${name}`,
+            contentDigest: "sha256:bytes",
           },
         ],
         error: null,

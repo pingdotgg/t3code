@@ -56,6 +56,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: mocks.preview }));
 vi.mock("./composerImages", () => ({
+  digestComposerImageFile: async () => "sha256:imported",
   persistComposerAttachmentFile: mocks.persist,
   removePersistedComposerAttachmentFile: mocks.remove,
 }));

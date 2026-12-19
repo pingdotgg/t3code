@@ -30,6 +30,7 @@ import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 import {
+  digestComposerImageFile,
   persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
@@ -276,24 +277,31 @@ async function persistImportedAttachment(
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
-  if (signal.aborted) {
-    await removePersistedComposerAttachmentFile(fileUri);
+  try {
     checkAborted(signal);
+    const { File } = await import("expo-file-system");
+    const file = new File(fileUri);
+    const contentDigest =
+      record.kind === "image" ? await digestComposerImageFile(fileUri) : undefined;
+    checkAborted(signal);
+    const common = {
+      id: uuidv4(),
+      fileUri,
+      name: record.name,
+      mimeType: record.mimeType,
+      sizeBytes: file.size,
+    };
+    return record.kind === "image"
+      ? {
+          ...common,
+          type: "image",
+          previewUri: fileUri,
+          contentDigest,
+          ...(record.source ? { source: record.source } : {}),
+        }
+      : { ...common, type: "file" };
+  } catch (error) {
+    await removePersistedComposerAttachmentFile(fileUri);
+    throw error;
   }
-  const { File } = await import("expo-file-system");
-  const common = {
-    id: uuidv4(),
-    fileUri,
-    name: record.name,
-    mimeType: record.mimeType,
-    sizeBytes: new File(fileUri).size,
-  };
-  return record.kind === "image"
-    ? {
-        ...common,
-        type: "image",
-        previewUri: fileUri,
-        ...(record.source ? { source: record.source } : {}),
-      }
-    : { ...common, type: "file" };
 }

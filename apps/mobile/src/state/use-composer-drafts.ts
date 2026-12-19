@@ -56,7 +56,12 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  COMPOSER_IMAGE_FILE_DIGEST_PREFIX,
+  digestComposerImageFile,
+  type DraftComposerAttachment,
+  type FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -882,6 +887,37 @@ async function getComposerDraftsFile() {
   return new File(directory, COMPOSER_DRAFTS_FILE);
 }
 
+async function migrateLegacyImageDigests(
+  drafts: Record<string, ComposerDraft>,
+): Promise<Record<string, ComposerDraft>> {
+  let changed = false;
+  const next: Record<string, ComposerDraft> = {};
+  for (const [key, draft] of Object.entries(drafts)) {
+    let draftChanged = false;
+    const attachments = await Promise.all(
+      draft.attachments.map(async (attachment) => {
+        if (
+          attachment.type !== "image" ||
+          attachment.fileUri === undefined ||
+          attachment.contentDigest?.startsWith(COMPOSER_IMAGE_FILE_DIGEST_PREFIX)
+        ) {
+          return attachment;
+        }
+        try {
+          const contentDigest = await digestComposerImageFile(attachment.fileUri);
+          draftChanged = true;
+          return { ...attachment, contentDigest };
+        } catch {
+          return attachment;
+        }
+      }),
+    );
+    if (draftChanged) changed = true;
+    next[key] = draftChanged ? { ...draft, attachments } : draft;
+  }
+  return changed ? next : drafts;
+}
+
 async function loadPersistedComposerState(): Promise<
   ReturnType<typeof decodePersistedComposerState>
 > {
@@ -899,7 +935,27 @@ async function loadPersistedComposerState(): Promise<
     operation = "read";
     const raw = await file.text();
     operation = "decode";
-    return decodePersistedComposerState(JSON.parse(raw) as unknown);
+    const state = decodePersistedComposerState(JSON.parse(raw) as unknown);
+    const signedOutEntries = await Promise.all(
+      Object.entries(state.cloudDrafts.signedOut).map(
+        async ([accountId, saved]) =>
+          [
+            accountId,
+            {
+              ...saved,
+              drafts: await migrateLegacyImageDigests(saved.drafts),
+            },
+          ] as const,
+      ),
+    );
+    return {
+      ...state,
+      drafts: await migrateLegacyImageDigests(state.drafts),
+      cloudDrafts: {
+        ...state.cloudDrafts,
+        signedOut: Object.fromEntries(signedOutEntries),
+      },
+    };
   } catch (cause) {
     throw new ComposerDraftPersistenceError({
       operation,
@@ -1503,7 +1559,7 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
-// Pasted images all share one name, so an image's bytes decide whether it is a repeat.
+// Persisted images get a new file name on every attach, so their bytes decide whether they repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
   if (a.type !== "image" || b.type !== "image") return true;
@@ -1923,6 +1979,28 @@ function mergeReferencedComposerContext(
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
 
+// Each image in a share gets its own ID, so repeated bytes are caught by content. Restores and
+// edits keep every attachment, since their text and context reference attachments by ID.
+function newMergedAttachments(
+  existing: ReadonlyArray<DraftComposerAttachment>,
+  content: ComposerDraftContent,
+): DraftComposerAttachment[] {
+  const seen = [...existing];
+  return content.attachments.filter((attachment) => {
+    const repeated = seen.some(
+      (other) =>
+        other.id === attachment.id ||
+        (content.sourceShareId !== undefined &&
+          attachment.type === "image" &&
+          other.type === "image" &&
+          isSameAttachment(other, attachment)),
+    );
+    if (repeated) return false;
+    seen.push(attachment);
+    return true;
+  });
+}
+
 export function mergeComposerDraftContentState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
@@ -1932,14 +2010,7 @@ export function mergeComposerDraftContentState(
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
     return current;
   }
-  const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
-  const incomingAttachments = content.attachments.filter((attachment) => {
-    if (attachmentIds.has(attachment.id)) {
-      return false;
-    }
-    attachmentIds.add(attachment.id);
-    return true;
-  });
+  const incomingAttachments = newMergedAttachments(existing.attachments, content);
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1991,16 +2062,13 @@ export async function mergeComposerDraftContent(
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
   const next = mergeComposerDraftContentState(current, draftKey, content);
-  const currentAttachmentIds = new Set(
-    normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
-  );
   const nextAttachmentIds = new Set(
     normalizeDraft(next[draftKey]).attachments.map((attachment) => attachment.id),
   );
-  const skippedAttachmentCount = content.attachments.filter(
-    (attachment) =>
-      !currentAttachmentIds.has(attachment.id) && !nextAttachmentIds.has(attachment.id),
-  ).length;
+  const skippedAttachmentCount = newMergedAttachments(
+    normalizeDraft(current[draftKey]).attachments,
+    content,
+  ).filter((attachment) => !nextAttachmentIds.has(attachment.id)).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
     appAtomRegistry.set(composerDraftsAtom, next);
