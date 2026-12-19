@@ -163,6 +163,51 @@ describe("linkBackOffer", () => {
       expect(hidden).toEqual({ kind: "hidden" });
     }
   });
+
+  it("hides an already-linked target even when the source is read-only or has no address", () => {
+    for (const sourceOverrides of [{ writable: false }, { urls: [] }]) {
+      expect(
+        offer({
+          source: sourceOverrides,
+          target: { links: [{ environmentId: id("source"), status: "reachable" }] },
+        }),
+      ).toEqual({ kind: "hidden" });
+      expect(
+        offer({
+          source: sourceOverrides,
+          target: { links: [{ environmentId: id("source"), status: "unreachable" }] },
+        }),
+      ).toEqual({ kind: "hidden" });
+    }
+    expect(offer({ source: { writable: false } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_access",
+    });
+    expect(offer({ source: { urls: [] } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_address",
+    });
+    expect(
+      offer({
+        source: { writable: false },
+        target: { links: [{ environmentId: id("source"), status: "expired" }] },
+      }),
+    ).toEqual({ kind: "blocked", reason: "source_no_access" });
+    expect(
+      offer({
+        source: { urls: [] },
+        target: { links: [{ environmentId: id("source"), status: "expired" }] },
+      }),
+    ).toEqual({ kind: "blocked", reason: "source_no_address" });
+    expect(offer({ source: { writable: false }, target: { links: null } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_access",
+    });
+    expect(offer({ source: { urls: [] }, target: { links: null } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_address",
+    });
+  });
 });
 
 describe("runLinkBatch link back", () => {
