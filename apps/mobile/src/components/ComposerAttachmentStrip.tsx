@@ -87,9 +87,9 @@ const TILE_ENTERING = new Keyframe({
 
 const TILE_EXITING = new Keyframe({
   0: { opacity: 1, transform: [{ scale: 1 }] },
-  100: { opacity: 0, transform: [{ scale: 0.9 }], easing: Easing.in(Easing.cubic) },
+  100: { opacity: 0, transform: [{ scale: 0.9 }], easing: Easing.in(Easing.quad) },
 })
-  .duration(140)
+  .duration(160)
   .reduceMotion(ReduceMotion.System);
 
 /** The tiles after a removed or added one slide to their new place. */
