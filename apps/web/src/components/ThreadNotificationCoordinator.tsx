@@ -57,6 +57,11 @@ import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
+import {
+  activeSidebarProfile,
+  effectiveSidebarProjectScopeKeys,
+  useSidebarProfilesStore,
+} from "../sidebarProfilesStore";
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -395,7 +400,7 @@ export function startThreadNotifications(
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
-        if (!state) return;
+        if (!state || !inProjectScope(environmentId, state.thread)) return;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
@@ -512,9 +517,15 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const profileState = useSidebarProfilesStore.getState();
+    const hasActiveProfile = activeSidebarProfile(profileState) !== null;
+    const { sidebarProjectScopeKeys, sidebarExcludedEnvironmentIds } = useUiStateStore.getState();
     const groups = buildSidebarProjectSnapshots(
       {
         projects: registry.get(environmentProjects.projectsAtom),
+        excludedEnvironmentIds: hasActiveProfile
+          ? new Set(sidebarExcludedEnvironmentIds)
+          : undefined,
         settings,
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
@@ -524,14 +535,28 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      keys: effectiveSidebarProjectScopeKeys(profileState, sidebarProjectScopeKeys),
+      hasActiveProfile,
       settings,
     });
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+    if (
+      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
+      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+    ) {
+      syncProjectScope();
+    }
+  });
+  const unsubscribeProfileScope = useSidebarProfilesStore.subscribe((state, previous) => {
+    if (
+      state.profiles !== previous.profiles ||
+      state.activeProfileId !== previous.activeProfileId
+    ) {
+      syncProjectScope();
+    }
   });
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
@@ -561,6 +586,7 @@ export function startThreadNotifications(
   return () => {
     unsubscribeSettings();
     unsubscribeProjectScope();
+    unsubscribeProfileScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();

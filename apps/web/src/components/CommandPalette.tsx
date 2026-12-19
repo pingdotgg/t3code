@@ -278,6 +278,7 @@ import {
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
+import { useCommandPaletteProfileItems } from "./CommandPaletteProfileItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -665,6 +666,7 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
+  const switchProfileItem = useCommandPaletteProfileItems();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -2030,6 +2032,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (switchProfileItem) actionItems.push(switchProfileItem);
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
 

@@ -6218,6 +6218,7 @@
   "9d13b8d79d337e93": ["Tâches ", ["done"], "/", ["total"], " · ", ["current"]],
   "3eea9d71e49b0c3f": ["Tâches ", ["done"], "/", ["total"]],
   "2f4fd2c1c3dd6a80": "Questions répondues",
+  "4f94fdfb0f0fb1aa": ["Profil ", ["number"]],
   "e3da1d6d6694b748": "Regrouper par dépôt",
   "36831bc0db6942ef": "Regrouper par chemin du dépôt",
   "8d8e2265dc1a2795": "Garder séparés",
@@ -6877,6 +6878,7 @@
   "e092f36585c645c5": "Saisis un numéro de port pour le rediriger",
   "68759d0de0b46dcf": "Rediriger un port",
   "8fc2e7e1744aa5e2": "Ports redirigés",
+  "72ffe5fca2e81e2c": "Changer de profil",
   "f844c41fac2d339c": "Actuel",
   "69154433587763c0": "Aucune action correspondante.",
   "90c3a382ecefa0ce": "Aucune commande, aucun projet ni aucun fil correspondant.",
@@ -8010,6 +8012,8 @@
   "67869bdb794465ef": "Résultats de la recherche de fils",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
   "783b07af89f80cc1": "Aucun fil trouvé",
+  "6a35cece5f412341": ["Aucun projet dans « ", ["profile"], " » pour le moment"],
+  "bf7c2fd2480c613c": ["Aucun projet disponible dans « ", ["profile"], " »"],
   "ca631f58b4dc43da": "Aucun fil actif dans ces projets",
   "90ed733a01d81862": ["Aucun fil actif dans ", ["project"]],
   "88ebc386a522f422": "Pas encore de fil dans ces projets",
@@ -21677,6 +21681,51 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
+  "471a2925771a7b86": [
+    [
+      "attention",
+      "plural",
+      {
+        "one": [["attention"], " fil demande votre attention"],
+        "other": [["attention"], " fils demandent votre attention"]
+      }
+    ]
+  ],
+  "118c4c8f704caaf0": [
+    [
+      "failed",
+      "plural",
+      {
+        "one": [["failed"], " fil en échec"],
+        "other": [["failed"], " fils en échec"]
+      }
+    ]
+  ],
+  "c3faa4415989581f": [
+    [
+      "done",
+      "plural",
+      {
+        "one": [["done"], " fil terminé"],
+        "other": [["done"], " fils terminés"]
+      }
+    ]
+  ],
+  "aea54096161e13c1": [
+    [
+      "working",
+      "plural",
+      {
+        "one": [["working"], " fil en cours"],
+        "other": [["working"], " fils en cours"]
+      }
+    ]
+  ],
+  "2d2efb334b5f3b96": "Nouveau profil",
+  "a132f783b3f42c9d": "Modifier le profil",
+  "970b485c0df86bbd": "Nom du profil",
+  "08743794f3ed21ca": "Couleur du profil",
+  "b6b6ddb6999a6842": "Double-cliquez ou faites un clic droit pour modifier le profil",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",

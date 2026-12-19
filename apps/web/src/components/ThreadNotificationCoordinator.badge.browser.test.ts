@@ -99,6 +99,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { selectSidebarProfile, useSidebarProfilesStore } from "../sidebarProfilesStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -531,4 +532,16 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("silences notifications for an empty profile and resumes on All projects", async () => {
+  await using app = setup();
+  app.start();
+  using stack = new DisposableStack();
+  const profile = useSidebarProfilesStore.getState().createProfile([]);
+  stack.defer(() => useSidebarProfilesStore.getState().deleteProfile(profile.id));
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "hidden" }));
+  selectSidebarProfile(null);
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "visible" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
 });

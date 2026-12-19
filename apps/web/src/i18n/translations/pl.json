@@ -6913,6 +6913,7 @@
   "9d13b8d79d337e93": ["Zadania ", ["done"], "/", ["total"], " · ", ["current"]],
   "3eea9d71e49b0c3f": ["Zadania ", ["done"], "/", ["total"]],
   "2f4fd2c1c3dd6a80": "Odpowiedziano na pytania",
+  "4f94fdfb0f0fb1aa": ["Profil ", ["number"]],
   "e3da1d6d6694b748": "Grupuj według repozytorium",
   "36831bc0db6942ef": "Grupuj według ścieżki repozytorium",
   "8d8e2265dc1a2795": "Zostaw osobno",
@@ -7570,6 +7571,7 @@
   "e092f36585c645c5": "Wpisz numer portu, aby go przekierować",
   "68759d0de0b46dcf": "Przekieruj port",
   "8fc2e7e1744aa5e2": "Przekierowane porty",
+  "72ffe5fca2e81e2c": "Przełącz profil",
   "f844c41fac2d339c": "Bieżący",
   "69154433587763c0": "Brak pasujących akcji.",
   "90c3a382ecefa0ce": "Brak pasujących poleceń, projektów ani wątków.",
@@ -8737,6 +8739,8 @@
   "67869bdb794465ef": "Wyniki wyszukiwania wątków",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
   "783b07af89f80cc1": "Nie znaleziono wątków",
+  "6a35cece5f412341": ["W profilu „", ["profile"], "” nie ma jeszcze projektów"],
+  "bf7c2fd2480c613c": ["W profilu „", ["profile"], "” nie ma dostępnych projektów"],
   "ca631f58b4dc43da": "Brak aktywnych wątków w tych projektach",
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
@@ -23177,6 +23181,59 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
+  "471a2925771a7b86": [
+    [
+      "attention",
+      "plural",
+      {
+        "one": [["attention"], " wątek wymaga uwagi"],
+        "few": [["attention"], " wątki wymagają uwagi"],
+        "many": [["attention"], " wątków wymaga uwagi"],
+        "other": [["attention"], " wątków wymaga uwagi"]
+      }
+    ]
+  ],
+  "118c4c8f704caaf0": [
+    [
+      "failed",
+      "plural",
+      {
+        "one": [["failed"], " wątek z błędem"],
+        "few": [["failed"], " wątki z błędem"],
+        "many": [["failed"], " wątków z błędem"],
+        "other": [["failed"], " wątków z błędem"]
+      }
+    ]
+  ],
+  "c3faa4415989581f": [
+    [
+      "done",
+      "plural",
+      {
+        "one": [["done"], " zakończony wątek"],
+        "few": [["done"], " zakończone wątki"],
+        "many": [["done"], " zakończonych wątków"],
+        "other": [["done"], " zakończonych wątków"]
+      }
+    ]
+  ],
+  "aea54096161e13c1": [
+    [
+      "working",
+      "plural",
+      {
+        "one": [["working"], " aktywny wątek"],
+        "few": [["working"], " aktywne wątki"],
+        "many": [["working"], " aktywnych wątków"],
+        "other": [["working"], " aktywnych wątków"]
+      }
+    ]
+  ],
+  "2d2efb334b5f3b96": "Nowy profil",
+  "a132f783b3f42c9d": "Edytuj profil",
+  "970b485c0df86bbd": "Nazwa profilu",
+  "08743794f3ed21ca": "Kolor profilu",
+  "b6b6ddb6999a6842": "Kliknij dwukrotnie lub prawym przyciskiem myszy, aby edytować",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",

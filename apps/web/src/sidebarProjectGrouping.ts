@@ -148,7 +148,9 @@ export function filterSidebarProjectScopeKeysByEnvironment(input: {
 }
 
 export function resolveSidebarProjectScope(
-  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
+  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0] & {
+    readonly hasActiveProfile?: boolean;
+  },
 ) {
   const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
     (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
@@ -160,7 +162,7 @@ export function resolveSidebarProjectScope(
           projectScopeKeys.includes(group.projectKey),
         );
   const scopedProjectKeys =
-    projectGroups.length === 0
+    projectGroups.length === 0 && !input.hasActiveProfile
       ? null
       : new Set(
           projectGroups.flatMap((group) =>

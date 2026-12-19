@@ -72,6 +72,7 @@ export interface SidebarProjectScopeMenuProps {
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
+  readonly allProjectsSelected: boolean;
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
@@ -93,6 +94,7 @@ export function SidebarProjectScopeMenu({
   scopeGroups,
   scopedProjectGroups,
   projectScopeKeys,
+  allProjectsSelected,
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
@@ -156,11 +158,11 @@ export function SidebarProjectScopeMenu({
     ? new Set(projectScopeKeys)
     : EMPTY_STRING_SET;
 
-  const selectedKey =
-    projectScopeKeys.length > 1
-      ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
-        ALL_PROJECTS_SCOPE_VALUE);
+  const selectedKey = allProjectsSelected
+    ? ALL_PROJECTS_SCOPE_VALUE
+    : projectScopeKeys.length === 1
+      ? (orderedKeys.find((key) => key === projectScopeKeys[0]) ?? null)
+      : null;
 
   const initialSelectedIndex =
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
@@ -398,9 +400,7 @@ export function SidebarProjectScopeMenu({
               );
             }
             const project = projectGroupByScopeKey.get(key) ?? null;
-            const isSelected = project
-              ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
+            const isSelected = project ? projectScopeKeySet.has(key) : allProjectsSelected;
             return (
               <ComboboxItem
                 key={key}

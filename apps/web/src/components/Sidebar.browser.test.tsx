@@ -55,13 +55,14 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useSidebarProfilesStore } from "../sidebarProfilesStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
-import { SidebarProvider } from "./ui/sidebar";
+import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -210,6 +211,159 @@ it("hides and restores an environment's threads and drafts from the project pick
   await page.getByRole("checkbox", { name: "All environments" }).click();
   await expect.element(remoteThread).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
+});
+
+it("switches sidebar profiles and preserves membership when an environment hides the last project", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const ui = useUiStateStore.getState();
+  const profiles = useSidebarProfilesStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  stack.defer(() => useSidebarProfilesStore.setState(profiles, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(local.id, 0),
+    { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
+  ]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  await using screen = await render(
+    <SidebarProvider>
+      <SharedTooltipProvider>
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SharedTooltipProvider>
+    </SidebarProvider>,
+  );
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  const web = screen.getByText("Thread 0").first();
+  const api = screen.getByText("Thread 1").first();
+  const name = page.getByRole("textbox", { name: "Profile name" });
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  await button("New profile").click();
+  await expect.element(name).toHaveFocus();
+  await userEvent.keyboard("Work");
+  await page.getByRole("checkbox", { name: "api" }).click();
+  await done.click();
+  await expect.element(button("Work")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(api).toBeInTheDocument();
+  await expect.element(web).not.toBeInTheDocument();
+
+  await button("New profile").click();
+  await name.fill("Personal");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByText("No projects in Personal yet")).toBeVisible();
+  await expect.element(api).not.toBeInTheDocument();
+  await expect.element(web).not.toBeInTheDocument();
+  await button("Edit profile").click();
+  await page.getByRole("checkbox", { name: "web" }).click();
+  await done.click();
+  await expect.element(web).toBeInTheDocument();
+  await expect.element(api).not.toBeInTheDocument();
+  await button("All projects").click();
+  await expect.element(api).toBeInTheDocument();
+  await expect.element(web).toBeInTheDocument();
+
+  await button("Work").click();
+  await expect.element(web).not.toBeInTheDocument();
+  await screen.getByRole("combobox", { name: "Projects: api" }).click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  await page.getByRole("checkbox", { name: "Studio" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("All projects")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(web).toBeInTheDocument();
+  await button("Work").click();
+  await expect.element(web).not.toBeInTheDocument();
+  await button("Show all environments").click();
+  await expect.element(api).toBeInTheDocument();
+  await expect.element(web).not.toBeInTheDocument();
+
+  await screen.getByRole("combobox", { name: "Projects: api" }).click();
+  await page.getByRole("option", { name: /web/ }).click();
+  await expect.element(button("All projects")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(web).toBeInTheDocument();
+  await expect.element(api).not.toBeInTheDocument();
+  await button("Work").click();
+  await expect.element(api).toBeInTheDocument();
+  await expect.element(web).not.toBeInTheDocument();
+
+  await button("Work").dblClick();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.element(button("Work")).not.toBeInTheDocument();
+  await expect.element(button("All projects")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(web).toBeInTheDocument();
+});
+
+it("scrolls the revealed row into view when navigating outside the active profile", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  const profiles = useSidebarProfilesStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  stack.defer(() => useSidebarProfilesStore.setState(profiles, true));
+  const web = project("web");
+  const api = project("api");
+  vi.mocked(useProjects).mockReturnValue([web, api]);
+  const threads = [threadShell(api.id, 0), threadShell(web.id, 1)];
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+  stack.defer(() => vi.mocked(useHandleNewThread).mockRestore());
+  const route = (threadRef: ScopedThreadRef) => {
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+  };
+  route(scopeThreadRef(threads[0]!.environmentId, threads[0]!.id));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const profile = useSidebarProfilesStore.getState().createProfile(["local:/projects/api"]);
+  stack.defer(() => useSidebarProfilesStore.getState().deleteProfile(profile.id));
+
+  const reveal = { observedKey: null, pendingKey: null };
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={reveal} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1").first()).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+
+  using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+  route(scopeThreadRef(threads[1]!.environmentId, threads[1]!.id));
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={reveal} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(useSidebarProfilesStore.getState().activeProfileId).toBeNull();
+    expect(
+      scrollIntoView.mock.contexts.some((element) =>
+        (element as Element).textContent?.includes("Thread 1"),
+      ),
+    ).toBe(true);
+  });
 });
 
 it("offers a way back when the environment filter hides every thread", async () => {

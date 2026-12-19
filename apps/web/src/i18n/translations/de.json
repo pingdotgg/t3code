@@ -6246,6 +6246,7 @@
   "9d13b8d79d337e93": ["Aufgaben ", ["done"], "/", ["total"], " · ", ["current"]],
   "3eea9d71e49b0c3f": ["Aufgaben ", ["done"], "/", ["total"]],
   "2f4fd2c1c3dd6a80": "Fragen beantwortet",
+  "4f94fdfb0f0fb1aa": ["Profil ", ["number"]],
   "e3da1d6d6694b748": "Nach Repository gruppieren",
   "36831bc0db6942ef": "Nach Repository-Pfad gruppieren",
   "8d8e2265dc1a2795": "Getrennt halten",
@@ -6903,6 +6904,7 @@
   "e092f36585c645c5": "Gib eine Portnummer ein, um sie weiterzuleiten",
   "68759d0de0b46dcf": "Port weiterleiten",
   "8fc2e7e1744aa5e2": "Weitergeleitete Ports",
+  "72ffe5fca2e81e2c": "Profil wechseln",
   "f844c41fac2d339c": "Aktuell",
   "69154433587763c0": "Keine passenden Aktionen.",
   "90c3a382ecefa0ce": "Keine passenden Befehle, Projekte oder Threads.",
@@ -8025,6 +8027,8 @@
   "67869bdb794465ef": "Suchergebnisse für Threads",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "783b07af89f80cc1": "Keine Threads gefunden",
+  "6a35cece5f412341": ["Noch keine Projekte in „", ["profile"], "“"],
+  "bf7c2fd2480c613c": ["In „", ["profile"], "“ sind keine Projekte verfügbar"],
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
@@ -21649,6 +21653,51 @@
   "4845d80ee1fe19a3": "Bis es behoben ist",
   "8ecce321b138f497": "Für 1 Stunde",
   "ade891d044b9530c": "Bis morgen",
+  "471a2925771a7b86": [
+    [
+      "attention",
+      "plural",
+      {
+        "one": [["attention"], " Thread braucht deine Aufmerksamkeit"],
+        "other": [["attention"], " Threads brauchen deine Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "118c4c8f704caaf0": [
+    [
+      "failed",
+      "plural",
+      {
+        "one": [["failed"], " fehlgeschlagener Thread"],
+        "other": [["failed"], " fehlgeschlagene Threads"]
+      }
+    ]
+  ],
+  "c3faa4415989581f": [
+    [
+      "done",
+      "plural",
+      {
+        "one": [["done"], " abgeschlossener Thread"],
+        "other": [["done"], " abgeschlossene Threads"]
+      }
+    ]
+  ],
+  "aea54096161e13c1": [
+    [
+      "working",
+      "plural",
+      {
+        "one": [["working"], " laufender Thread"],
+        "other": [["working"], " laufende Threads"]
+      }
+    ]
+  ],
+  "2d2efb334b5f3b96": "Neues Profil",
+  "a132f783b3f42c9d": "Profil bearbeiten",
+  "970b485c0df86bbd": "Profilname",
+  "08743794f3ed21ca": "Profilfarbe",
+  "b6b6ddb6999a6842": "Zum Bearbeiten doppelklicken oder mit der rechten Maustaste klicken",
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",

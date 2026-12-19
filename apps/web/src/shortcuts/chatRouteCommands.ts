@@ -31,6 +31,7 @@ import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScopeKeys,
 } from "../sidebarProjectGrouping";
+import { effectiveSidebarProjectScopeKeys, useSidebarProfilesStore } from "../sidebarProfilesStore";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
@@ -164,7 +165,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
-          keys: sidebarProjectScopeKeys,
+          keys: effectiveSidebarProjectScopeKeys(
+            useSidebarProfilesStore.getState(),
+            sidebarProjectScopeKeys,
+          ),
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
