@@ -11519,8 +11519,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           failure?: OrchestrationV2ProviderFailure,
           options?: {
             readonly childTurnsContinue?: boolean;
-            readonly threadDisposition?: "reusable" | "broken";
-            readonly modelCooldown?: AcpPromptOutcomeFailure["modelCooldown"];
+            readonly threadDisposition?: "reusable" | "broken" | undefined;
+            readonly modelCooldown?: AcpPromptOutcomeFailure["modelCooldown"] | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -12225,7 +12225,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed,
+                {
+                  threadDisposition: failed?.threadDisposition,
+                  modelCooldown: failed?.modelCooldown,
+                },
               );
               return "retired" as const;
             }),
@@ -12698,7 +12701,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* requireRuntimeRestart;
                             yield* terminalizeOpenForegroundTools(context, "failed");
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
-                              ...hiddenFailure,
+                              threadDisposition: hiddenFailure.threadDisposition,
+                              modelCooldown: hiddenFailure.modelCooldown,
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
                             });
                           }),
@@ -12737,7 +12741,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     // Unlike an RPC failure, the agent survives an idle error, so its
                     // background tools and subagents keep reporting to this run.
                     yield* finalizeTurn(context, "failed", failure, {
-                      ...hiddenFailure,
+                      threadDisposition: hiddenFailure?.threadDisposition,
+                      modelCooldown: hiddenFailure?.modelCooldown,
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                     });
                     return;
