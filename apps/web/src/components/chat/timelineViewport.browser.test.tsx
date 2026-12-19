@@ -88,8 +88,12 @@ describe("attachTimelineViewport", () => {
       new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", button: 1 }),
     );
     expect(releases).toEqual([false]);
+    const scrolled = new Promise((resolve) =>
+      timeline.addEventListener("scroll", resolve, { once: true }),
+    );
     timeline.scrollTop -= timeline.clientHeight;
-    await expect.poll(() => releases).toEqual([false, true]);
+    await scrolled;
+    expect(releases).toEqual([false, true]);
   });
 
   it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {
