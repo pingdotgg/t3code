@@ -6,6 +6,7 @@ import {
   lookupRate,
   parseRateTable,
   priceUsage,
+  priceUsageWithCacheSavings,
   sameRateTable,
 } from "./usagePricing.ts";
 
@@ -67,6 +68,30 @@ describe("usage pricing", () => {
       costUsd: 0,
       costSource: "providerReported",
     });
+  });
+
+  it("does not report unknown cache savings as a zero discount", () => {
+    const cachedOnly = {
+      uncachedInputTokens: 0,
+      cachedInputTokens: 1_000,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+    };
+    const unpriced = priceUsageWithCacheSavings(parseRateTable({}), {
+      model: "unknown-model",
+      totals: cachedOnly,
+      reportedCostUsd: 2,
+      speed: "standard",
+    });
+    const noDiscount = priceUsageWithCacheSavings(
+      parseRateTable({ "example-model": rate(1e-6, 1e-6) }),
+      { model: "example-model", totals: cachedOnly, reportedCostUsd: 2, speed: "standard" },
+    );
+
+    expect(unpriced).toMatchObject({ costUsd: 2, costSource: "providerReported" });
+    expect(noDiscount).toMatchObject({ costUsd: 2, cacheSavingsUsd: 0 });
+    expect(unpriced.cacheSavingsUsd).not.toBe(noDiscount.cacheSavingsUsd);
   });
 
   it("splits cost by category and prices the speed premium", () => {
