@@ -181,6 +181,14 @@
     },
     {
       "bundles": ["ios", "android", "mobile"],
+      "license": "BSD-3-Clause",
+      "name": "Zstandard decoder",
+      "version": "1.5.7",
+      "noticeFile": "apps/mobile-nitro/Modules/T3Platform/Vendor/zstd/LICENSE",
+      "sourceUrl": "https://github.com/facebook/zstd/tree/v1.5.7"
+    },
+    {
+      "bundles": ["ios", "android", "mobile"],
       "license": "Apache-2.0",
       "name": "wasm2c runtime (WABT)",
       "version": "1.0.42",
