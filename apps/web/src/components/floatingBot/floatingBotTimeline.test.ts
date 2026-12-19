@@ -5,6 +5,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -74,7 +75,7 @@ function userMessage(
   sender: Partial<
     Pick<
       Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
-      "createdBy" | "creationSource" | "inputIntent"
+      "createdBy" | "creationSource" | "inputIntent" | "scheduledTaskId"
     >
   > = {},
 ): OrchestrationV2TurnItem {
@@ -129,7 +130,13 @@ function bubblesOf(
     visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
     optimisticMessages: [],
     unfinishedRunIds: new Set(unfinishedRunIds),
-  }).map((bubble) => (bubble.kind === "error" ? bubble.message : bubble.text));
+  }).map((bubble) =>
+    bubble.kind === "error"
+      ? bubble.message
+      : bubble.kind === "automation"
+        ? bubble.runs.map((run) => run.summary).join(", ")
+        : bubble.text,
+  );
 }
 
 describe("floatingBotTimeline", () => {
@@ -237,8 +244,9 @@ describe("floatingBotTimeline", () => {
       agentPrompt("p2", 5),
       providerError(baseFields("e3", 6), rateLimit),
       providerError(baseFields("e4", 7), "Network unreachable."),
-      userMessage(baseFields("u2", 8), "다시 해줘"),
-      providerError(baseFields("e5", 9), rateLimit),
+      providerError(baseFields("e5", 8), rateLimit),
+      userMessage(baseFields("u2", 9), "다시 해줘"),
+      providerError(baseFields("e6", 10), rateLimit),
     ];
 
     expect(
@@ -251,8 +259,61 @@ describe("floatingBotTimeline", () => {
       { kind: "user", text: "상태 알려줘" },
       { kind: "error", id: "e1", message: rateLimit, count: 3 },
       { kind: "error", id: "e4", message: "Network unreachable.", count: 1 },
-      { kind: "user", text: "다시 해줘" },
       { kind: "error", id: "e5", message: rateLimit, count: 1 },
+      { kind: "user", text: "다시 해줘" },
+      { kind: "error", id: "e6", message: rateLimit, count: 1 },
+    ]);
+  });
+
+  it("shows a scheduled task's prompts as one automation row that lists its runs, and keeps a repeated error merged across them", () => {
+    const rateLimit = "Claude API rate limit reached. Try again later.";
+    const briefing = ScheduledTaskId.make("task-briefing");
+    const weekly = ScheduledTaskId.make("task-weekly");
+    const rows = [
+      userMessage(baseFields("u1", 1), "상태 알려줘"),
+      userMessage(baseFields("s1", 2), "아침 브리핑\n메일과 일정을 요약해 줘.", {
+        scheduledTaskId: briefing,
+      }),
+      providerError(baseFields("e1", 3), rateLimit),
+      userMessage(baseFields("p1", 4), "하위 스레드 보고", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+      userMessage(baseFields("s2", 5), "아침 브리핑\n메일과 일정을 요약해 줘.", {
+        scheduledTaskId: briefing,
+      }),
+      providerError(baseFields("e2", 6), rateLimit),
+      // Queued behind the run in progress: it gets a row once its own run starts.
+      {
+        ...userMessage(baseFields("s3", 7), "주간 보고", {
+          scheduledTaskId: weekly,
+          inputIntent: "queued_turn",
+        }),
+        status: "pending" as const,
+      },
+      sendMessage(baseFields("dt1", 8), "브리핑을 보냈습니다.", false),
+      userMessage(baseFields("s4", 9), "주간 보고", { scheduledTaskId: weekly }),
+    ];
+
+    expect(
+      deriveFloatingBotBubbles({
+        visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
+        optimisticMessages: [],
+        unfinishedRunIds: new Set(),
+      }),
+    ).toMatchObject([
+      { kind: "user", text: "상태 알려줘" },
+      {
+        kind: "automation",
+        id: "s1",
+        runs: [
+          { id: "s1", scheduledTaskId: briefing, summary: "아침 브리핑" },
+          { id: "s2", scheduledTaskId: briefing, summary: "아침 브리핑" },
+        ],
+      },
+      { kind: "error", id: "e1", message: rateLimit, count: 2 },
+      { kind: "assistant", text: "브리핑을 보냈습니다." },
+      { kind: "automation", id: "s4", runs: [{ id: "s4", summary: "주간 보고" }] },
     ]);
   });
 
