@@ -1968,6 +1968,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       tag: WS_METHODS.inboxList,
       staleTimeMs: 30_000,
     }),
+    // The server caches the list for 10 minutes, so a long client stale time costs nothing.
+    inboxRepositories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:inbox:repositories",
+      tag: WS_METHODS.inboxRepositories,
+      staleTimeMs: 10 * 60_000,
+    }),
     inboxWatch: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:inbox:watch",
       tag: WS_METHODS.inboxWatch,

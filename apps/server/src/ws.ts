@@ -4654,6 +4654,7 @@ const layerWsRpc = (
           [WS_METHODS.inboxWatch]: (input) => sourceControlInbox.watch(input),
           [WS_METHODS.inboxOutbox]: (input) => sourceControlInbox.outbox(input),
           [WS_METHODS.inboxDone]: (input) => sourceControlInbox.done(input),
+          [WS_METHODS.inboxRepositories]: () => sourceControlInbox.repositories(),
           [WS_METHODS.sourceControlPublishHost]: (input) =>
             sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),

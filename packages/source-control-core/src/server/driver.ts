@@ -3,6 +3,7 @@ import type {
   InboxError,
   InboxListInput,
   InboxListResult,
+  InboxRepositoriesResult,
   InboxPatchInput,
   PullRequestDiffResult,
   SourceControlAppAccess,
@@ -91,6 +92,7 @@ export interface SourceControlDriverInstance {
     ) => Effect.Effect<Omit<InboxListResult, "projectId">, InboxError>;
     readonly patch?: (input: InboxPatchInput) => Effect.Effect<PullRequestDiffResult, InboxError>;
     readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
+    readonly repositories?: () => Effect.Effect<InboxRepositoriesResult, InboxError>;
   };
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */

@@ -61,6 +61,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.inboxDone,
       WS_METHODS.inboxWatch,
       WS_METHODS.inboxOutbox,
+      WS_METHODS.inboxRepositories,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthSourceControlWriteScope);
     }

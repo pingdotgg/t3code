@@ -5,6 +5,7 @@ import {
   type InboxListInput,
   type InboxOutboxAction,
   type InboxPatchInput,
+  type InboxRepositoriesResult,
   type PullRequestDiffResult,
   type ProjectId,
   SourceControlProviderKind,
@@ -40,6 +41,7 @@ export class SourceControlInbox extends Context.Service<
       readonly expectedAccountId: string;
     }) => Effect.Effect<ProjectId, InboxError>;
     readonly patch: (input: InboxPatchInput) => Effect.Effect<PullRequestDiffResult, InboxError>;
+    readonly repositories: () => Effect.Effect<InboxRepositoriesResult, InboxError>;
     readonly outbox: (input: InboxOutboxAction) => Effect.Effect<void, InboxError>;
   }
 >()("t3/sourceControl/SourceControlInbox") {}
@@ -492,6 +494,11 @@ const make = Effect.gen(function* () {
       if (!input.repository || input.number === undefined)
         return yield* new InboxError({ reason: "failed" });
       yield* queue.done(input);
+    }),
+    repositories: Effect.fn("SourceControlInbox.repositories")(function* () {
+      const { inbox } = yield* resolveIdentity({ requireLive: true });
+      if (!inbox.repositories) return yield* new InboxError({ reason: "unavailable" });
+      return yield* inbox.repositories();
     }),
     outbox: Effect.fn("SourceControlInbox.outbox")(function* (input) {
       yield* resolveIdentity({ accountId: input.expectedAccountId });

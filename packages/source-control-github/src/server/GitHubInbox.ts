@@ -29,6 +29,12 @@ const inboxIdentity = { host, cwd: ".", personal: true, allowReserve: false } as
 const notificationPageSize = 50;
 const searchPageSize = 100;
 const lastSearchPage = 1000 / searchPageSize;
+const repositoryPageSize = 100;
+const lastRepositoryPage = 1000 / repositoryPageSize;
+const repositoriesTtlMs = 10 * 60 * 1000;
+const repositories = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ full_name: Schema.String }))),
+);
 const isNotificationThreadId = Schema.is(InboxDoneInput.fields.threadId);
 const notification = Schema.Struct({
   id: Schema.String,
@@ -539,10 +545,50 @@ export const make = Effect.gen(function* () {
       ),
     Effect.mapError(inboxError),
   );
+  // Keyed like the feeds: another credential for the same account can see other repositories.
+  const accessible = new Map<string, { readonly expiresAt: number; readonly names: string[] }>();
+  const readRepositories = Effect.fn("GitHubInbox.readRepositories")(
+    () =>
+      identity.withVerifiedCredential(
+        inboxIdentity,
+        Effect.fn("GitHubInbox.readRepositories.verified")(function* ({
+          accountId,
+          credentialFingerprint,
+        }) {
+          const key = `${accountId}\0${credentialFingerprint}`;
+          const cached = accessible.get(key);
+          if (cached && cached.expiresAt > (yield* Clock.currentTimeMillis)) {
+            return { repositories: cached.names };
+          }
+          const names = new Set<string>();
+          for (let page = 1; page <= lastRepositoryPage; page++) {
+            const response = yield* api.rest({
+              host,
+              operation: "inboxRepositories",
+              path: `user/repos?affiliation=owner,collaborator,organization_member&sort=full_name&per_page=${repositoryPageSize}&page=${page}`,
+              allowReserve: false,
+            });
+            for (const { full_name } of yield* repositories(response.body)) {
+              if (validRepository(full_name)) names.add(full_name);
+            }
+            if (!hasNext(response)) break;
+          }
+          const sorted = [...names].sort((a, b) => a.localeCompare(b));
+          accessible.set(key, {
+            expiresAt: (yield* Clock.currentTimeMillis) + repositoriesTtlMs,
+            names: sorted,
+          });
+          if (accessible.size > 4) accessible.delete(accessible.keys().next().value!);
+          return { repositories: sorted };
+        }),
+      ),
+    Effect.mapError(inboxError),
+  );
   const patch = makeInboxPatch(api, identity);
   return {
     list,
     done,
+    repositories: readRepositories,
     getIdentity,
     getCredentialFingerprint,
     patch: (input: InboxPatchInput) => patch(input).pipe(Effect.mapError(inboxError)),

@@ -11,17 +11,19 @@ import {
 import { useState } from "react";
 
 import type { InboxCondition, InboxConditionKind } from "../inbox/inbox";
-import { useInboxSettings } from "../inbox/useInbox";
+import { useInbox, useInboxSettings } from "../inbox/useInbox";
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import {
   Autocomplete,
   AutocompleteInput,
   AutocompleteItem,
   AutocompleteList,
+  AutocompleteListHeading,
 } from "../ui/autocomplete";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { useInboxRepositoryLists } from "~/state/pullRequests";
 
 const ITEM_KINDS = ["org", "repo", "type", "author", "ping"] as const;
 const ICONS = {
@@ -79,6 +81,29 @@ function AuthorAvatar({ login }: { login: string }) {
   return <PullRequestActorAvatar actor={{ login, name: null, avatarUrl }} className="size-3.5" />;
 }
 
+// Fetched only while a repository or organization editor is open, never on Inbox load.
+function useAccessibleRepositories(enabled: boolean) {
+  const { sync } = useInbox();
+  const view = useInboxRepositoryLists(
+    enabled
+      ? sync
+          .filter(({ offline, rateLimited }) => !offline && !rateLimited)
+          .map(({ environmentId }) => ({ environmentId, input: {} }))
+      : [],
+  );
+  return {
+    repositories: [...new Set(view.values.flatMap(([, { repositories }]) => repositories))],
+    viewers: sync.map(({ viewer }) => viewer),
+  };
+}
+
+const splitRepository = (value: string) => {
+  const slash = value.indexOf("/");
+  return slash === -1
+    ? { owner: "", name: value }
+    : { owner: value.slice(0, slash), name: value.slice(slash + 1) };
+};
+
 function SuggestedValues({
   kind,
   label,
@@ -92,11 +117,24 @@ function SuggestedValues({
 }) {
   const gt = useGT();
   const { suggestions } = useInboxSettings();
+  const { repositories: accessible, viewers } = useAccessibleRepositories(
+    kind === "repo" || kind === "org",
+  );
+  const unique = (values: readonly string[]) => {
+    const byKey = new Map<string, string>();
+    for (const value of values)
+      if (!byKey.has(value.toLowerCase())) byKey.set(value.toLowerCase(), value);
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  };
   const options =
     kind === "repo"
-      ? suggestions.repositories
+      ? unique([...suggestions.repositories, ...accessible])
       : kind === "org"
-        ? suggestions.organizations
+        ? unique([
+            ...suggestions.organizations,
+            ...viewers,
+            ...accessible.map((repository) => splitRepository(repository).owner),
+          ])
         : suggestions.authors;
   const split = text.lastIndexOf(",") + 1;
   const prefix = text.slice(0, split);
@@ -118,18 +156,30 @@ function SuggestedValues({
       />
       {matches.length > 0 && (
         <AutocompleteList scrollAreaClassName="max-h-40">
+          <AutocompleteListHeading>
+            {kind === "repo" ? gt`Repositories` : kind === "org" ? gt`Organizations` : gt`People`}
+          </AutocompleteListHeading>
           {matches.map((value) => (
             <AutocompleteItem
               key={value}
               value={value}
               onClick={() => onChange(prefix ? `${prefix} ${value}` : value)}
             >
-              {kind === "author" ? (
+              {kind === "repo" ? (
+                <AuthorAvatar login={splitRepository(value).owner} />
+              ) : kind === "org" || kind === "author" ? (
                 <AuthorAvatar login={value} />
               ) : (
                 <Icon className="size-3.5 shrink-0" />
               )}
-              <span className="truncate">{value}</span>
+              {kind === "repo" ? (
+                <span className="truncate">
+                  <span className="text-muted-foreground">{splitRepository(value).owner}/</span>
+                  {splitRepository(value).name}
+                </span>
+              ) : (
+                <span className="truncate">{value}</span>
+              )}
             </AutocompleteItem>
           ))}
         </AutocompleteList>

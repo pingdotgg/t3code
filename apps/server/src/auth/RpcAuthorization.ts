@@ -172,6 +172,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.inboxPatch]: AuthSourceControlWriteScope,
   [WS_METHODS.inboxList]: AuthSourceControlWriteScope,
   [WS_METHODS.inboxWatch]: AuthSourceControlWriteScope,
+  [WS_METHODS.inboxRepositories]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsList]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsListStats]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsFilterOptions]: AuthOrchestrationReadScope,

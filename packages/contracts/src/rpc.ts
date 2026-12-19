@@ -5,6 +5,7 @@ import {
   InboxError,
   InboxListInput,
   InboxListResult,
+  InboxRepositoriesResult,
 } from "./inbox.ts";
 import {
   BrokerSandboxStartConversationInput,
@@ -774,6 +775,7 @@ export const WS_METHODS = {
   inboxWatch: "inbox.watch",
   inboxOutbox: "inbox.outbox",
   inboxDone: "inbox.done",
+  inboxRepositories: "inbox.repositories",
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
   pullRequestsFilterOptions: "pullRequests.filterOptions",
@@ -1522,6 +1524,12 @@ const WsInboxWatchRpc = Rpc.make(WS_METHODS.inboxWatch, {
 const WsInboxOutboxRpc = Rpc.make(WS_METHODS.inboxOutbox, {
   payload: InboxOutboxAction,
   success: Schema.Void,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+
+const WsInboxRepositoriesRpc = Rpc.make(WS_METHODS.inboxRepositories, {
+  payload: Schema.Struct({}),
+  success: InboxRepositoriesResult,
   error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
 });
 
@@ -3082,6 +3090,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsInboxWatchRpc,
   WsInboxOutboxRpc,
   WsInboxDoneRpc,
+  WsInboxRepositoriesRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
