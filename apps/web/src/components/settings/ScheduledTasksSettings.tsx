@@ -478,6 +478,10 @@ export function ScheduledTasksSettings(target: {
     if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
+  const linkedActionsId =
+    editor?.task && editor.task.id === target.taskId && editor.environmentId === linkedEnvironmentId
+      ? taskActionsId(editor.environmentId, editor.task.id)
+      : undefined;
   const closeEditor = async () => {
     setEditor(null);
     if (target.taskId === undefined) return;
@@ -486,10 +490,8 @@ export function ScheduledTasksSettings(target: {
       search: ({ taskId: _closed, ...rest }) => rest,
       replace: true,
     });
-    // The thread pencil is behind Settings. Focus the row after navigation so it scrolls into view.
-    if (editor?.task?.id === target.taskId && editor.environmentId === linkedEnvironmentId) {
-      document.getElementById(taskActionsId(editor.environmentId, editor.task.id))?.focus();
-    }
+    // The thread link is behind Settings. Focus the row after navigation so it scrolls into view.
+    if (linkedActionsId) document.getElementById(linkedActionsId)?.focus();
   };
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
@@ -572,6 +574,7 @@ export function ScheduledTasksSettings(target: {
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
+          linked={linkedActionsId !== undefined}
           task={editor.task}
           template={editor.template}
           onClose={closeEditor}
@@ -1435,11 +1438,13 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
 }
 
 function ScheduledTaskEditorDialog({
+  linked,
   initialEnvironmentId,
   task,
   template,
   onClose,
 }: {
+  readonly linked: boolean;
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly template?: Partial<DraftState> | undefined;
@@ -1456,7 +1461,7 @@ function ScheduledTaskEditorDialog({
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" {...(linked && { finalFocus: false })}>
         <ScheduledTaskEditorForm
           initialEnvironmentId={initialEnvironmentId}
           task={task}
