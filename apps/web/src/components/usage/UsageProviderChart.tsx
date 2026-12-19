@@ -1,7 +1,7 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { UsageProviderKind } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
 import {
@@ -250,11 +250,7 @@ function UsageChartTooltip({
   return (
     <div
       ref={tooltipRef}
-      className="surface-glass pointer-events-none absolute z-10 min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
-      style={{
-        left: "var(--usage-tooltip-left, 0px)",
-        top: "var(--usage-tooltip-top, 0px)",
-      }}
+      className="surface-glass pointer-events-none absolute top-0 left-0 z-10 min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
     >
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
@@ -292,6 +288,31 @@ function UsageChartTooltip({
   );
 }
 
+function createPointerStore() {
+  let fraction: number | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => fraction,
+    set(next: number | null) {
+      if (next === fraction) return;
+      fraction = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function bucketAt(fraction: number | null, count: number) {
+  return fraction === null || count === 0
+    ? null
+    : Math.min(count - 1, Math.round(fraction * (count - 1)));
+}
+
 function UsageChartPlot({
   periods,
   columns,
@@ -311,15 +332,16 @@ function UsageChartPlot({
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
-  // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
-  const [hoverFraction, setHoverFraction] = useState<number | null>(null);
+  // The pointer's exact x as a fraction of the plot, so a period change re-derives the hovered
+  // bucket in the same render. Moves within a bucket keep the same snapshot and skip React.
+  const [pointer] = useState(createPointerStore);
+  const hoverIndex = useSyncExternalStore(pointer.subscribe, () =>
+    bucketAt(pointer.get(), periods.length),
+  );
   const plotRef = useRef<HTMLDivElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
-  const hoverIndex =
-    hoverFraction === null || periods.length === 0
-      ? null
-      : Math.min(periods.length - 1, Math.round(hoverFraction * (periods.length - 1)));
+  const visible = hoverIndex !== null;
 
   const positionTooltip = () => {
     const plot = plotRef.current;
@@ -342,21 +364,22 @@ function UsageChartPlot({
         : hoverPosition.y - gap - tooltipHeight;
     const left = Math.min(Math.max(0, preferredLeft), Math.max(0, plotWidth - tooltipWidth));
     const top = Math.min(Math.max(0, preferredTop), Math.max(0, plotHeight - tooltipHeight));
-    plot.style.setProperty("--usage-tooltip-left", `${left}px`);
-    plot.style.setProperty("--usage-tooltip-top", `${top}px`);
+    // The tooltip's own transform keeps each move out of the plot's style inheritance.
+    tooltip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the hover tooltip through plot CSS variables before paint and on ResizeObserver
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- places the tooltip for the new bucket's content before paint
   useLayoutEffect(() => {
-    if (hoverIndex === null) return;
-    positionTooltip();
+    if (hoverIndex !== null) positionTooltip();
+  }, [hoverIndex, positionTooltip]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the tooltip placed while the plot or tooltip resizes, for the hover's lifetime
+  useLayoutEffect(() => {
     const plot = plotRef.current;
     const tooltip = tooltipRef.current;
-    if (plot === null || tooltip === null) return;
-
+    if (!visible || plot === null || tooltip === null) return;
     return observeResize([plot, tooltip], positionTooltip);
-  }, [hoverIndex, positionTooltip]);
+  }, [visible, positionTooltip]);
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
@@ -367,7 +390,7 @@ function UsageChartPlot({
     const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
     hoverPositionRef.current = { x: localX, y: localY };
     positionTooltip();
-    setHoverFraction(localX / bounds.width);
+    pointer.set(localX / bounds.width);
   };
 
   const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
@@ -379,7 +402,7 @@ function UsageChartPlot({
       onMouseMove={handleMove}
       onMouseLeave={() => {
         hoverPositionRef.current = null;
-        setHoverFraction(null);
+        pointer.set(null);
       }}
     >
       <svg
