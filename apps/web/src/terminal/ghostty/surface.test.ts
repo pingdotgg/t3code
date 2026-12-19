@@ -620,6 +620,78 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelection()).toBe("hello");
   });
 
+  async function runPointerDrags(move: { pointerId: number; pointerType: string }) {
+    const dispatch = (
+      target: EventTarget,
+      type: string,
+      init: {
+        clientX: number;
+        clientY: number;
+        buttons: number;
+        pointerId: number;
+        pointerType: string;
+        button?: number;
+      },
+    ) => {
+      target.dispatchEvent(
+        Object.assign(
+          Object.defineProperty(new Event(type, { cancelable: true }), "timeStamp", { value: 0 }),
+          { button: 0, ...init },
+        ),
+      );
+    };
+    const mouse = { pointerId: 1, pointerType: "mouse" };
+
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({
+      canActivateLink: () => true,
+      onLinkActivate,
+    });
+    surface.write("hello world");
+    harness.flushFrame();
+    dispatch(harness.canvas, "pointerdown", { ...mouse, clientX: 5, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointermove", { ...move, clientX: 37, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointerup", { ...mouse, clientX: 37, clientY: 5, buttons: 0 });
+    expect(surface.getSelection()).toBe("hello");
+
+    // Dragging across a link cancels activation and selects text instead.
+    surface.clearSelection();
+    surface.write("\r\x1b[2Ksrc/main.ts");
+    harness.flushFrame();
+    dispatch(harness.canvas, "pointerdown", { ...mouse, clientX: 5, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointermove", { ...move, clientX: 45, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointerup", { ...mouse, clientX: 5, clientY: 5, buttons: 0 });
+    expect(onLinkActivate).not.toHaveBeenCalled();
+    expect(surface.getSelection()).not.toBe("");
+
+    // Dragging the scrollbar thumb scrolls into scrollback, even once the pointer leaves the track.
+    surface.write("\r\n" + Array.from({ length: 40 }, (_, i) => `line-${i}`).join("\r\n"));
+    harness.flushFrame();
+    const beforeScroll = harness.renderedSnapshot.rowData[0]?.text;
+    dispatch(surface.scrollbar, "pointerdown", { ...mouse, clientX: 165, clientY: 96, buttons: 1 });
+    dispatch(window, "pointermove", { ...move, clientX: 120, clientY: 2, buttons: 1 });
+    dispatch(surface.scrollbar, "pointerup", { ...mouse, clientX: 165, clientY: 2, buttons: 0 });
+    harness.flushFrame();
+    expect(harness.renderedSnapshot.rowData[0]?.text).not.toBe(beforeScroll);
+
+    // DEC 1002 button-event mouse tracking reports motion during a drag.
+    harness.onData.mockClear();
+    surface.write("\x1b[?1002h\x1b[?1006h");
+    harness.flushFrame();
+    dispatch(harness.canvas, "pointerdown", { ...mouse, clientX: 5, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointermove", { ...move, clientX: 37, clientY: 5, buttons: 1 });
+    dispatch(harness.canvas, "pointerup", { ...mouse, clientX: 37, clientY: 5, buttons: 0 });
+    expect(harness.onData.mock.calls.map(([data]) => data)).toContain("\x1b[<32;5;1M");
+  }
+
+  it.each([
+    ["a steady mouse pointer", { pointerId: 1, pointerType: "mouse" }],
+    ["WSLg's pen moves", { pointerId: 2, pointerType: "pen" }],
+  ])("drags terminal selection, links, scrollbar, and mouse tracking with %s", async (_, move) => {
+    await runPointerDrags(move);
+  });
+
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -778,6 +850,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     lookup.mockClear();
     harness.pointer("pointermove", 21, 0);
     expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolls a visible scrollbar even when the terminal program tracks the mouse", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    expect(surface.scrollbar.hidden).toBe(false);
+    const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
+    const wheel = (x: number) =>
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: -48,
+        deltaMode: 0,
+        clientX: x,
+        clientY: 38,
+        buttons: 0,
+      });
+
+    surface.scrollbar.dispatchEvent(wheel(165));
+    expect(scroll).toHaveBeenCalledWith(-3);
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    harness.canvas.dispatchEvent(wheel(21));
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
   });
 
   it("scrolls when the wheel turns over the scrollbar", async () => {

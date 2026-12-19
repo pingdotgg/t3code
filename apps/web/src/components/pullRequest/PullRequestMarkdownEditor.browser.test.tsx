@@ -132,7 +132,7 @@ it("keeps an edited draft when a refresh brings a new value, and follows it when
   expect(textarea.value).toBe("My unsaved edit");
 });
 
-it("completes @mentions and !references on Enter, and Escape closes the list until the next keystroke", async () => {
+it("completes @mentions, also in parentheses, and !references on Enter, and Escape closes the list until the next keystroke", async () => {
   setup();
   permissions.allowed.add(secondary);
   await using screen = await openEditor({ value: "" });
@@ -155,6 +155,15 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
+
+  await userEvent.type(textarea, "()");
+  await userEvent.keyboard("{ArrowLeft}");
+  await userEvent.type(textarea, "@th");
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius and @t fixes !12 (@theo)");
+  expect(textarea.selectionStart).toBe(textarea.value.length - 1);
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
 });

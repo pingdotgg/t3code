@@ -123,7 +123,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail, revealUrl?: string) => (
+const tab = (value = detail, revealUrl?: string, activityPending = false) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     revealUrl={revealUrl}
@@ -132,7 +132,7 @@ const tab = (value = detail, revealUrl?: string) => (
     reference={value}
     detail={value}
     observedAt={value.observedAt}
-    activityPending={false}
+    activityPending={activityPending}
     activityError={null}
     onRefresh={() => {}}
     onRefreshChecks={state.refreshFromHost}
@@ -257,4 +257,15 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
+  setup();
+  await using screen = await renderUi(tab(detail, undefined, true));
+  expect(screen.container.innerText).toContain("Comments (…)");
+  expect(screen.container.innerText).not.toContain("None");
+
+  await screen.rerender(tab(detail));
+  expect(screen.container.innerText).toContain("Comments (0)");
+  expect(screen.container.innerText).toContain("None");
 });
