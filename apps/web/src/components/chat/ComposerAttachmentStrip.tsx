@@ -224,8 +224,12 @@ export function ComposerAttachmentMediaRow({
   readonly environmentId: EnvironmentId;
   readonly attachmentDraftTarget: ScopedThreadRef | DraftId;
   readonly canOperateThread: boolean;
-  readonly onCopySnapshot: (imageId: string) => Promise<void>;
-  readonly onSaveImageEdit: (imageId: string, file: File) => Promise<EditedImage | null>;
+  /** Absent where a SnapShot cannot be copied as context, as in the floating bot's dock. */
+  readonly onCopySnapshot?: ((imageId: string) => Promise<void>) | undefined;
+  /** Absent where the expanded preview offers no drawing. */
+  readonly onSaveImageEdit?:
+    | ((imageId: string, file: File) => Promise<EditedImage | null>)
+    | undefined;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
   readonly onRemoveImage: (imageId: string) => void;
@@ -320,7 +324,9 @@ export function ComposerAttachmentMediaRow({
               {source?.kind === "snap-shot" ? (
                 <SnapShotAttachmentDetails
                   source={source}
-                  onCopySnapshot={ready ? () => onCopySnapshot(ready.id) : undefined}
+                  onCopySnapshot={
+                    ready && onCopySnapshot ? () => onCopySnapshot(ready.id) : undefined
+                  }
                   className={cn(
                     upload?.status === "uploading" && "bottom-4",
                     upload?.status === "failed" && "bottom-8",
@@ -608,17 +614,16 @@ export function ComposerAttachmentFileList({
   );
 }
 
-export function ComposerFilePreviewDialog({
-  file,
-  onRemove,
-  onPreviewFileIdChange,
-}: {
-  readonly file: ComposerFileAttachment;
-  readonly onRemove: (fileId: string) => void;
-  readonly onPreviewFileIdChange: (fileId: string | null) => void;
+/** A file's preview in a dialog, for a surface with no file panel to open it in. */
+export function AttachmentFilePreviewDialog({
+  onClose,
+  ...preview
+}: Pick<
+  ComponentProps<typeof AttachmentFilePreview>,
+  "name" | "mimeType" | "sizeBytes" | "file" | "asset" | "origin" | "onRemove"
+> & {
+  readonly onClose: () => void;
 }) {
-  const gt = useGT();
-  const onClose = () => onPreviewFileIdChange(null);
   return (
     <Dialog
       open
@@ -631,30 +636,46 @@ export function ComposerFilePreviewDialog({
         className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden"
         showCloseButton={false}
       >
-        <DialogTitle className="sr-only">{file.name}</DialogTitle>
-        <AttachmentFilePreview
-          key={file.id}
-          name={file.name}
-          mimeType={file.mimeType}
-          sizeBytes={file.sizeBytes}
-          file={file.file}
-          origin={gt({ context: "where an attachment comes from: the unsent message" })`Draft`}
-          {...(file.uploadedAttachmentId && file.uploadEnvironmentId
-            ? {
-                asset: {
-                  environmentId: file.uploadEnvironmentId,
-                  attachmentId: file.uploadedAttachmentId,
-                },
-              }
-            : {})}
-          onRemove={() => {
-            onRemove(file.id);
-            onClose();
-          }}
-          onClose={onClose}
-        />
+        <DialogTitle className="sr-only">{preview.name}</DialogTitle>
+        <AttachmentFilePreview {...preview} onClose={onClose} />
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function ComposerFilePreviewDialog({
+  file,
+  onRemove,
+  onPreviewFileIdChange,
+}: {
+  readonly file: ComposerFileAttachment;
+  readonly onRemove: (fileId: string) => void;
+  readonly onPreviewFileIdChange: (fileId: string | null) => void;
+}) {
+  const gt = useGT();
+  const onClose = () => onPreviewFileIdChange(null);
+  return (
+    <AttachmentFilePreviewDialog
+      key={file.id}
+      name={file.name}
+      mimeType={file.mimeType}
+      sizeBytes={file.sizeBytes}
+      file={file.file}
+      origin={gt({ context: "where an attachment comes from: the unsent message" })`Draft`}
+      {...(file.uploadedAttachmentId && file.uploadEnvironmentId
+        ? {
+            asset: {
+              environmentId: file.uploadEnvironmentId,
+              attachmentId: file.uploadedAttachmentId,
+            },
+          }
+        : {})}
+      onRemove={() => {
+        onRemove(file.id);
+        onClose();
+      }}
+      onClose={onClose}
+    />
   );
 }
 
