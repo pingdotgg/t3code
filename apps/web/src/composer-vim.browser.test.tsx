@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -19,6 +20,7 @@ function Composer({
   disabled = false,
   richTextEnabled = true,
   vimrc = "",
+  onVimClipboardPaste = () => false,
   onCommandKeyDown = () => false,
 }: {
   value: string;
@@ -26,6 +28,7 @@ function Composer({
   disabled?: boolean;
   richTextEnabled?: boolean;
   vimrc?: string;
+  onVimClipboardPaste?: (text: string) => boolean;
   onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
@@ -38,6 +41,7 @@ function Composer({
       richTextEnabled={richTextEnabled}
       vimModeEnabled
       vimrc={vimrc}
+      onVimClipboardPaste={onVimClipboardPaste}
       contextRecords={new Map()}
       skills={[]}
       disabled={disabled}
@@ -132,6 +136,7 @@ it.each([
   },
   { value: "# Title\n\nbody", keys: "ggyyGp", expected: "# Title\n\nbody\n# Title" },
   { value: "# Title", keys: "dd", expected: "" },
+  { value: "# A", keys: "0xiB{Escape}", expected: "# B" },
   { value: "**bold**", keys: "0xux", expected: "**old**" },
   { value: "# Title\nfoo bar", keys: "gg0y$j0lp", expected: "# Title\nfoTitleo bar" },
   { value: "# Title\n- item1\nplain", keys: "ggyyjVp", expected: "# Title\n# Title\nplain" },
@@ -404,7 +409,10 @@ it("does not put a pending clipboard read into a replacement prompt", async () =
 });
 
 it("only restores a clipboard register's formatting while its text matches", async () => {
-  await using screen = await mountVimComposer({ value: "# Title\nbody" });
+  await using screen = await mountVimComposer({
+    value: "# Title\nbody",
+    onVimClipboardPaste: (text) => detectPastedSecrets(text) !== null,
+  });
   const { VimHost } = await import("./vim/vimEngine");
   using write = vi.spyOn(VimHost, "writeClipboard").mockImplementation(() => {});
   using read = vi
@@ -416,6 +424,9 @@ it("only restores a clipboard register's formatting while its text matches", asy
   expect(screen.value()).toBe("# Title\nbody\n# Title");
   await userEvent.keyboard('gg$"+p');
   expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.value()).toBe("# Title!\nbody\n# Title");
+  read.mockResolvedValueOnce(`ghp_${"aB3dEF5gH7jK9mN1pQ".repeat(2)}`);
+  await userEvent.keyboard('"+p');
   expect(screen.value()).toBe("# Title!\nbody\n# Title");
 });
 

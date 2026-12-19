@@ -74,6 +74,7 @@ export interface ComposerVimOptions {
   readonly pasteTooLarge: string;
   readonly richText: boolean;
   readonly literalText?: boolean;
+  readonly onClipboardPaste?: (text: string) => boolean;
   /** Parses prompt Markdown into blocks, the way a paste does. */
   readonly parseMarkdown: (markdown: string) => JSONContent[];
   /** Serializes referenced context chip payloads for cross-draft yanks. */

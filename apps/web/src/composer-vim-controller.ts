@@ -120,7 +120,8 @@ Vim.defineAction("paste", function (this: vimActions, cm, args, vim) {
   const register: VimRegister = Vim.getRegisterController().getRegister(args.registerName);
   const put = (text: string) => {
     const external =
-      args.registerName === "+" && text !== expandComposerVimAtoms(register.toString());
+      args.registerName === "+" &&
+      text !== VimHost.clipboardText(register.toString(), register.data);
     const linewise = args.linewise ?? (!external && register.linewise);
     const rich = external ? undefined : register.data;
     const size = rich?.markdown.length ?? text.length;
@@ -190,6 +191,7 @@ class ComposerVimHost extends VimHost {
     )
       return;
     this.clipboardRequest = null;
+    if (this.buffer.options.onClipboardPaste?.(text)) return;
     this.operation(() => {
       if (this.curOp) this.curOp.isVimOp = true;
       put(text);
@@ -213,7 +215,11 @@ class ComposerVimHost extends VimHost {
     VimHost.pendingRichCapture = null;
     const key = registerKey(text);
     const { buffer } = this;
-    if (!key || buffer.literalText || (!buffer.richText && text.search(COMPOSER_VIM_ATOM) < 0))
+    if (
+      !key ||
+      buffer.literalText ||
+      (!buffer.richText && text.search(COMPOSER_VIM_ATOM) < 0 && !text.includes("\ufffc"))
+    )
       return;
     const markdown = buffer.markdownBetween(from, to);
     const contextFragment = buffer.buildContextFragment(markdown);
@@ -307,13 +313,13 @@ class ComposerVimBuffer implements VimBuffer {
     else this.view.dispatch(this.view.state.tr.setSelection(selection));
   }
 
-  replace(from: number, to: number, text: string) {
+  replace(from: number, to: number, text: string, linewise = false) {
     const paste = this.host.pasting;
     if (paste && !this.literalText && (this.richText || paste.rich)) {
       this.flush();
       if (this.pasteRich(from, to, paste)) return;
     }
-    this.replaceRange(this.projection, from, to, text);
+    this.replaceRange(this.projection, from, to, text, linewise);
     if (!this.host.curOp?.$d) this.flush();
   }
 
@@ -366,13 +372,19 @@ class ComposerVimBuffer implements VimBuffer {
     }
   }
 
-  private replaceRange(projection: ComposerVimProjection, from: number, to: number, text: string) {
+  private replaceRange(
+    projection: ComposerVimProjection,
+    from: number,
+    to: number,
+    text: string,
+    linewise = false,
+  ) {
     const [snappedFrom, snappedTo] = snapVimRange(projection.text, from, to);
     const tr = (this.pendingTr ??= this.view.state.tr);
     if (!replaceInlinePreservingMarks(tr, projection, snappedFrom, snappedTo, text)) {
-      // Deleted lines take their blocks along, so the next line keeps its own kind. Replaced lines
-      // keep the first block, as typing over them would.
-      const at = deleteRange(tr, projection, snappedFrom, snappedTo, text === "");
+      // Vim selects the range first. Tiptap otherwise treats the last character as Select All.
+      if (!linewise && !text) tr.setMeta("preventClearDocument", true);
+      const at = deleteRange(tr, projection, snappedFrom, snappedTo, linewise);
       if (text) insertLines(tr, at, text);
     }
   }

@@ -201,7 +201,7 @@ index 3cafa6bcf0..f832e39558 100644
        }
        if (registerName === '+') {
 -        navigator.clipboard.writeText(text);
-+        CM.writeClipboard(text);
++        CM.writeClipboard(CM.clipboardText(text, data));
        }
        // The unnamed register always has the same value as the last used
        // register.
@@ -252,7 +252,8 @@ index 3cafa6bcf0..f832e39558 100644
            }
          }
 -        text = cm.getRange(anchor, head);
-         cm.replaceRange('', anchor, head);
+-        cm.replaceRange('', anchor, head);
++        cm.replaceRange('', anchor, head, args.linewise ? 'deleteLine' : 'delete');
          finalHead = anchor;
 @@ -2841,8 +2887,6 @@ export function initVim(CM) {
            endLine--;

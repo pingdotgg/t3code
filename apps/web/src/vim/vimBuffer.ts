@@ -48,7 +48,7 @@ export interface VimBuffer {
   /** The element that receives keys and focus. */
   readonly input: HTMLElement;
   setSelection(anchor: number, head: number): void;
-  replace(from: number, to: number, text: string): void;
+  replace(from: number, to: number, text: string, linewise?: boolean): void;
   replaceRanges(edits: readonly VimReplacement[]): void;
   /** Breaks the line at the cursor the way Enter would, keeping list and code structure. */
   newline(): void;

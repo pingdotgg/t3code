@@ -281,6 +281,7 @@ export interface ComposerPromptEditorProps {
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
   /** Stored draft accessors so citation-comment dictation survives switching threads. */
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
+  onVimClipboardPaste?: (text: string) => boolean;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -1416,6 +1417,7 @@ function ComposerPromptEditorTiptapInner(
     onCitationDraftSave,
     citationVoiceDraft,
     onPaste,
+    onVimClipboardPaste,
     editorRef,
     restoreFocusRef,
   } = props;
@@ -1430,6 +1432,7 @@ function ComposerPromptEditorTiptapInner(
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
+    onVimClipboardPaste,
     onCommandKeyDown,
     onPageScrollKeyDown,
     onPageScrollRelease,
@@ -2213,6 +2216,7 @@ function ComposerPromptEditorTiptapInner(
           isKnownModel,
         }) as JSONContent[],
       buildContextFragment: (ids) => readCallbacks().buildContextClipboardFragment?.(ids) ?? null,
+      onClipboardPaste: (text) => readCallbacks().onVimClipboardPaste?.(text) ?? false,
       importContextFragment: (fragment) =>
         readCallbacks().importContextFragment?.(fragment) ?? new Map(),
       vimrc,
