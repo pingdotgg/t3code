@@ -319,11 +319,16 @@ export function InboxPage() {
   const groupTabs = [null, ...filled.map(({ group }) => group.id)];
   const tabsId = useId();
   const shownTab = groupTabs.indexOf(shownGroup?.group.id ?? null);
-  const showGroup = (id: string | null) => {
-    setGroupId(id);
+  if (!loading && !error && !loadMore && !partial && groupId !== null && !shownGroup) {
+    setGroupId(null);
+  }
+  const showGroup = (next: number) => {
+    setGroupId(groupTabs[next] ?? null);
     setCursor(null);
     setPreview(false);
     list.current?.scrollTo({ top: 0 });
+    const tab = document.getElementById(`${tabsId}-tab-${next}`);
+    if (tab?.parentElement?.contains(document.activeElement)) tab.focus();
   };
   const items = shown.flatMap(({ items }) => items);
   const index = items.findIndex((item) => item.id === cursor?.id);
@@ -399,7 +404,7 @@ export function InboxPage() {
               ? Number(key) - 1
               : -1;
       if (next >= 0 && next < groupTabs.length) {
-        showGroup(groupTabs[next]!);
+        showGroup(next);
         event.preventDefault();
         return;
       }
@@ -572,6 +577,7 @@ export function InboxPage() {
               aria-label={gt`Inbox groups`}
               className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1"
               onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 const last = groupTabs.length - 1;
                 const next =
                   event.key === "ArrowRight"
@@ -589,8 +595,7 @@ export function InboxPage() {
                           : -1;
                 if (next < 0) return;
                 event.preventDefault();
-                showGroup(groupTabs[next]!);
-                document.getElementById(`${tabsId}-tab-${next}`)?.focus();
+                showGroup(next);
               }}
             >
               {groupTabs.map((id, index) => {
@@ -606,7 +611,7 @@ export function InboxPage() {
                     aria-controls={`${tabsId}-panel`}
                     tabIndex={selectedTab ? 0 : -1}
                     className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2"
-                    onClick={() => showGroup(id)}
+                    onClick={() => showGroup(index)}
                   >
                     <span className="max-w-48 truncate">
                       {section ? section.group.name : gt`All`}
