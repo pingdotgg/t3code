@@ -733,6 +733,7 @@ describe("ThreadContinuityService", () => {
 
         const userRun = makeRun(ThreadId.make("t-p3"), RunId.make("run-user-active"), EPOCH, {
           providerInstanceId: ProviderInstanceId.make("codex"),
+          ordinal: 2,
           status: "running",
         });
         yield* sink.write({
