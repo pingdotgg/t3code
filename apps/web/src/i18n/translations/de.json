@@ -11033,6 +11033,7 @@
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "76f336fffe09d3f4": [["count"], " nicht in der Liste"],
+  "1599432631d231b2": "Die Nachricht zu dieser Frage wurde nicht gefunden",
   "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
   "32a0adeb7a2e63cf": "Antworten senden",
   "6ed0d92c93f6b161": [
@@ -11048,6 +11049,7 @@
   "ef5edd2b47698b04": "Wartet auf deine Antwort",
   "c6fda216837ebf4e": "An den Bot gesendet",
   "639348f571c60d8b": "Geschlossene Fragen",
+  "80f7630ac601bc2b": "Im Gespräch anzeigen",
   "1cb79e944d17b42f": ["„", ["answer"], "“ gesendet, wartet darauf, dass der Bot sie erfasst"],
   "64464b63d87c3af8": "Erneut antworten",
   "8ae9247689a73694": "Wird beim nächsten Senden ausgelassen",

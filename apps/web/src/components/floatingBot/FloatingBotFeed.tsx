@@ -17,6 +17,7 @@ import {
 } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
+import { flashBotMessage } from "../../botMessageJump";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
@@ -164,7 +165,12 @@ export function FloatingBotFeed({
   footer,
   dock,
   endInset = 0,
+  jump = null,
+  onJumped,
 }: {
+  /** Pane only. A message to scroll to and ring once its bubble is drawn, then `onJumped`. */
+  readonly jump?: { readonly itemId: string } | null;
+  readonly onJumped?: () => void;
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
@@ -587,6 +593,29 @@ export function FloatingBotFeed({
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
   }, [keepPlace, newestSentAt]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the message a question asked for once its bubble is drawn, and leaves the end so the feed stays there
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    const node =
+      jump === null || scroller === null ? null : findBubbleElement(scroller, jump.itemId);
+    if (node === null || scroller === null) return;
+    stickToBottomRef.current = false;
+    jumpingToLatestRef.current = false;
+    pendingPlaceRef.current = null;
+    prependActiveRef.current = false;
+    prependAnchorRef.current = null;
+    const reducedMotion =
+      ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    const offset = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({
+      top: scroller.scrollTop + offset - scroller.clientHeight / 4,
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+    flashBotMessage(node);
+    onJumped?.();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
+  }, [jump, feedLayoutKey, ownerWindow, onJumped]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {

@@ -12738,6 +12738,8 @@
   "79977d0c5da9592a": ["Avbruten: ", ["reason"]],
   "8add4081e25298b3": "Besvarad",
   "3c759bd460fcd593": ["Svar: ", ["answer"]],
+  "80f7630ac601bc2b": "Visa i konversationen",
+  "1599432631d231b2": "Det gick inte att hitta meddelandet för den här frågan",
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "667bf02685203ecc": "Stäng ordna trådar",

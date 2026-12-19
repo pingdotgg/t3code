@@ -1,12 +1,25 @@
-import type { EnvironmentId, MessageId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import type { StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
+import { botReplyAssistantItemIdBySentItemId } from "./turnItemPresentation.ts";
 
 // The bot folder's hooks own these files. T3 only reads them, so a format it does not know
 // shows as unreadable (to-dos, questions) or as no link (runs) instead of failing.
@@ -114,6 +127,8 @@ const BotQuestionRecord = Schema.Struct({
   askedAt: Schema.String,
   resolvedAt: Schema.NullOr(Schema.String),
   closeReason: Schema.NullOr(Schema.String),
+  /** The `tool_use_id` of the bot's `send_message` call that explains the question. */
+  messageToolUseId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type BotQuestion = typeof BotQuestionRecord.Type;
 
@@ -257,6 +272,125 @@ export function botAnswersTurnInput(input: {
     resendUntilAnswered: true,
   };
 }
+
+const itemTime = (item: OrchestrationV2TurnItem) =>
+  DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
+
+const isSentMessage = (item: OrchestrationV2TurnItem) =>
+  item.type === "dynamic_tool" &&
+  item.status === "completed" &&
+  sentMessageFromToolItem(item) !== undefined;
+
+export type BotQuestionMessageStep =
+  | { readonly _tag: "found"; readonly item: OrchestrationV2TurnItem }
+  | { readonly _tag: "load"; readonly gapSeamItemId?: string }
+  | { readonly _tag: "missing" };
+
+/**
+ * The bot message a question came from, as the conversation shows it: the `send_message` call its
+ * `messageToolUseId` names, or else the one nearest `askedAt` in the run that asked. History loads
+ * back past `askedAt` first, and a history gap loads before the message counts as missing.
+ */
+export function botQuestionMessageStep(input: {
+  readonly question: BotQuestion;
+  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "startedAt">>;
+  readonly history: {
+    readonly hasMoreHistory: boolean;
+    readonly gaps?: ReadonlyArray<{ readonly seamItemId: string }> | undefined;
+  };
+}): BotQuestionMessageStep {
+  const { question, rows } = input;
+  const askedAt = Date.parse(question.askedAt);
+  const reached =
+    !input.history.hasMoreHistory ||
+    Number.isNaN(askedAt) ||
+    rows.some(({ item }) => itemTime(item) <= askedAt);
+  if (!reached) return { _tag: "load" };
+  const toolUseId = question.messageToolUseId;
+  const named =
+    toolUseId == null
+      ? undefined
+      : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
+          ?.item;
+  let runId: string | undefined;
+  let runStart = Number.NEGATIVE_INFINITY;
+  for (const run of input.runs) {
+    const start = run.startedAt === null ? Number.NaN : DateTime.toEpochMillis(run.startedAt);
+    if (start <= askedAt && start >= runStart) {
+      runId = run.id;
+      runStart = start;
+    }
+  }
+  const nearest = rows
+    .filter(({ item }) => item.runId === runId && isSentMessage(item))
+    .reduce<OrchestrationV2TurnItem | undefined>(
+      (best, { item }) =>
+        best === undefined ||
+        Math.abs(itemTime(item) - askedAt) < Math.abs(itemTime(best) - askedAt)
+          ? item
+          : best,
+      undefined,
+    );
+  const sent = named ?? nearest;
+  if (sent === undefined) {
+    const gap = input.history.gaps?.[0];
+    return gap === undefined
+      ? { _tag: "missing" }
+      : { _tag: "load", gapSeamItemId: gap.seamItemId };
+  }
+  const settledId = botReplyAssistantItemIdBySentItemId(rows).get(sent.id);
+  return {
+    _tag: "found",
+    item: rows.find(({ item }) => item.id === settledId)?.item ?? sent,
+  };
+}
+
+// ponytail: pages one older history page at a time; a question far back stops at this cap.
+const MAX_QUESTION_HISTORY_PAGES = 20;
+
+/** Loads the bot's history until the message a question came from is in it, or null. */
+export async function findBotQuestionMessage(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly details: Pick<
+    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
+    "quietThreadAtom" | "timelineVisibleTurnItemsAtom" | "historyAtom"
+  >;
+  readonly loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"];
+  readonly thread: ScopedThreadRef;
+  readonly question: BotQuestion;
+}): Promise<OrchestrationV2TurnItem | null> {
+  const { registry, details, thread } = input;
+  for (let page = 0; ; page += 1) {
+    const detail = registry.get(details.quietThreadAtom(thread));
+    if (detail === null) return null;
+    const step = botQuestionMessageStep({
+      question: input.question,
+      rows: registry.get(details.timelineVisibleTurnItemsAtom(thread)),
+      runs: detail.projection.runs,
+      history: registry.get(details.historyAtom(thread)),
+    });
+    if (step._tag === "found") return step.item;
+    if (step._tag === "missing" || page === MAX_QUESTION_HISTORY_PAGES) return null;
+    const result = await runAtomCommand(
+      registry,
+      input.loadEarlier,
+      {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.threadId,
+          ...(step.gapSeamItemId === undefined ? {} : { gapSeamItemId: step.gapSeamItemId }),
+        },
+      },
+      { label: "load bot question history", reportFailure: false },
+    );
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+  }
+}
+
+/** The id a conversation row uses for a bot message: its message id, or a sent message's item id. */
+export const botMessageSourceId = (item: OrchestrationV2TurnItem): string =>
+  item.type === "assistant_message" ? item.messageId : item.id;
 
 /** The bot's work panel shows the agents it started, its questions, its to-do list, or its token usage. */
 export const BotWorkTab = Schema.Literals(["coding", "questions", "todos", "tokens"]);
