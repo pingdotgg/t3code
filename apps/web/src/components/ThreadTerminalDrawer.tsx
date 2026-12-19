@@ -1720,7 +1720,7 @@ function TerminalSidebarGroup({
               className={cn(
                 "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
                 isActive
-                  ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                  ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 text-accent-foreground"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
@@ -2154,7 +2154,7 @@ export default function ThreadTerminalDrawer({
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
                 ? "cursor-not-allowed opacity-64 hover:bg-transparent"
-                : "hover:bg-accent"
+                : "hover:bg-accent hover:text-accent-foreground"
             }`}
             onClick={onSplitTerminalAction}
             label={splitTerminalActionLabel}
@@ -2167,7 +2167,7 @@ export default function ThreadTerminalDrawer({
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
                 ? "cursor-not-allowed opacity-64 hover:bg-transparent"
-                : "hover:bg-accent"
+                : "hover:bg-accent hover:text-accent-foreground"
             }`}
             onClick={onSplitTerminalVerticalAction}
             label={splitTerminalVerticalActionLabel}
@@ -2177,7 +2177,7 @@ export default function ThreadTerminalDrawer({
           <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
             disabled={!canOperateTerminal}
-            className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+            className="p-1 text-foreground/90 transition-colors hover:bg-accent hover:text-accent-foreground"
             onClick={onNewTerminalAction}
             label={newTerminalActionLabel}
           >
@@ -2186,7 +2186,7 @@ export default function ThreadTerminalDrawer({
           <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
             disabled={!canOperateTerminal}
-            className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+            className="p-1 text-foreground/90 transition-colors hover:bg-accent hover:text-accent-foreground"
             onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
             label={closeTerminalActionLabel}
           >
