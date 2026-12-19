@@ -61,6 +61,7 @@ import {
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
+  gatewayRateModel,
   isUnlistedModel,
   parseRateTable,
   priceUsage,
@@ -2709,10 +2710,13 @@ export const make = Effect.gen(function* () {
           const { totals } = turn;
           const promptTokens =
             totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
+          const model = modelAliases.get(turn.model) ?? turn.model;
+          const rateModel = gatewayRateModel(table, model);
           const priced = priceUsage(
             table,
             {
-              model: modelAliases.get(turn.model) ?? turn.model,
+              model,
+              ...(rateModel === undefined ? {} : { rateModel }),
               totals,
               cacheCreation1hTokens: turn.cacheCreation1hTokens,
               // Tiers compare the average request with their thresholds; one token per call keeps
