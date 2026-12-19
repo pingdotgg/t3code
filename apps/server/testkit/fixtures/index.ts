@@ -123,6 +123,8 @@ import { assertOpenCode2SkillOutput } from "./opencode2_skill/output.ts";
 import { assertOpenCode2SimpleOutput } from "./opencode2_simple/output.ts";
 import { assertOpenCode2MissingStepUsageOutput } from "./opencode2_missing_step_usage/output.ts";
 import { assertCodexModelRerouteOutput } from "./codex_model_reroute/output.ts";
+import { codexFullAccessMcpToolApprovalInput } from "./codex_full_access_mcp_tool_approval/input.ts";
+import { assertCodexFullAccessMcpToolApprovalOutput } from "./codex_full_access_mcp_tool_approval/output.ts";
 import { openCode2ToolCallInput } from "./opencode2_tool_call/input.ts";
 import { assertOpenCode2ToolCallOutput } from "./opencode2_tool_call/output.ts";
 import { assertOpenCodeSubagentOutput } from "./opencode_subagent/output.ts";
@@ -1348,6 +1350,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: OPENCODE_MODEL_SELECTION,
         assertOutput: assertOpenCodeRunningChildApprovalOutput,
+      },
+    ],
+  },
+  {
+    name: "codex_full_access_mcp_tool_approval",
+    buildInput: codexFullAccessMcpToolApprovalInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("codex"),
+        transcriptFile: new URL(
+          "./codex_full_access_mcp_tool_approval/codex_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CODEX_MODEL_SELECTION,
+        assertOutput: assertCodexFullAccessMcpToolApprovalOutput,
       },
     ],
   },

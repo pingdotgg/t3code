@@ -1308,6 +1308,137 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "full access shows the model's own question even when it looks like an MCP approval",
+    () =>
+      Effect.gen(function* () {
+        const { thread } = yield* openCodexHarness({
+          scenario: "full-access-model-question",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                  threadId,
+                  turnId,
+                  itemId: "ask-default-policy",
+                  questions: [
+                    {
+                      id: "mcp_tool_call_approval_default",
+                      header: "MCP default",
+                      question: "What should the default policy be for MCP tool calls?",
+                      isOther: true,
+                      isSecret: false,
+                      options: [
+                        { label: "Allow", description: "Run tools without asking." },
+                        { label: "Deny", description: "Block tools by default." },
+                      ],
+                    },
+                  ],
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Help me design an MCP client.", {
+          runtimePolicy: { runtimeMode: "full-access" },
+        });
+        const request = yield* Effect.raceFirst(
+          turn.awaitTerminal().pipe(Effect.as(undefined)),
+          turn.awaitRequest(),
+        );
+        assert.equal(request?.kind, "user_input");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("full access auto-allows a Codex MCP tool approval sent as a user input question", () =>
+    Effect.gen(function* () {
+      let answerPayload: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "full-access-mcp-tool-approval",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              answerPayload = yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "mcp-approval-item",
+                isBlocking: true,
+                questions: [
+                  {
+                    id: "mcp_tool_call_approval_mcp-approval-item",
+                    header: "Approve app tool call?",
+                    question: 'Allow the tools MCP server to run tool "lookup"?',
+                    isOther: false,
+                    isSecret: false,
+                    options: [
+                      { label: "Allow", description: "Run the tool and continue." },
+                      {
+                        label: "Allow for this session",
+                        description: "Remember for this session.",
+                      },
+                      { label: "Cancel", description: "Cancel this tool call." },
+                    ],
+                  },
+                ],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Look up the fixture value.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(answerPayload, {
+        answers: {
+          "mcp_tool_call_approval_mcp-approval-item": { answers: ["Allow"] },
+        },
+      });
+      assert.isEmpty(harness.turnItems().filter((item) => item.type === "user_input_request"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("approval required shows a Codex MCP tool approval sent as a user input question", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCodexHarness({
+        scenario: "approval-required-mcp-tool-approval",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "mcp-approval-item",
+                isBlocking: true,
+                questions: [
+                  {
+                    id: "mcp_tool_call_approval_mcp-approval-item",
+                    header: "Approve app tool call?",
+                    question: 'Allow the tools MCP server to run tool "lookup"?',
+                    isOther: false,
+                    isSecret: false,
+                    options: [
+                      { label: "Allow", description: "Run the tool and continue." },
+                      { label: "Cancel", description: "Cancel this tool call." },
+                    ],
+                  },
+                ],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Look up the fixture value.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      const request = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.as(undefined)),
+        turn.awaitRequest(),
+      );
+      assert.equal(request?.kind, "user_input");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "composer", options: { creationSource: "web" }, expected: "user" },
     {

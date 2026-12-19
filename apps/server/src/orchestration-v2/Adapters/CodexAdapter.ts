@@ -766,6 +766,42 @@ function answerValueToStrings(value: unknown): ReadonlyArray<string> {
   return [JSON.stringify(value)];
 }
 
+// Exception: granular policy cannot auto-allow MCP tool approvals, and `never` would also
+// reject browser/app prompts. With `tool_call_mcp_elicitation` off they arrive here instead of
+// as elicitations, so Full access answers only Codex's own approvals, like its command and
+// elicitation approvals. The model's own questions still go to the user.
+const CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX = "mcp_tool_call_approval_";
+const CODEX_MCP_TOOL_APPROVAL_ALLOW = "Allow";
+
+/** Full access answers Codex's MCP tool approval questions itself; undefined means ask. */
+function codexFullAccessMcpToolApprovalAnswers(
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  questions: CodexSchema.ToolRequestUserInputParams["questions"],
+): CodexSchema.ToolRequestUserInputResponse["answers"] | undefined {
+  if (
+    runtimePolicy.runtimeMode !== "full-access" ||
+    runtimePolicy.approvalPolicy !== undefined ||
+    runtimePolicy.sandboxPolicy !== undefined ||
+    questions.length === 0
+  ) {
+    return undefined;
+  }
+  const answers: Record<string, { readonly answers: ReadonlyArray<string> }> = {};
+  for (const question of questions) {
+    // "Allow" covers this call only, so a later switch out of Full access asks again.
+    // Codex marks the model's own request_user_input questions isOther; its approvals never are.
+    if (
+      question.isOther === true ||
+      !question.id.startsWith(CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX) ||
+      question.options?.some((option) => option.label === CODEX_MCP_TOOL_APPROVAL_ALLOW) !== true
+    ) {
+      return undefined;
+    }
+    answers[question.id] = { answers: [CODEX_MCP_TOOL_APPROVAL_ALLOW] };
+  }
+  return answers;
+}
+
 function toCodexUserInputAnswers(
   answers: ProviderUserInputAnswers,
   nativeQuestionIds: ReadonlyMap<string, string>,
@@ -7569,6 +7605,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
+            }
+            const fullAccessAnswers = codexFullAccessMcpToolApprovalAnswers(
+              context.input.runtimePolicy,
+              payload.questions,
+            );
+            if (fullAccessAnswers !== undefined) {
+              return {
+                answers: fullAccessAnswers,
+              } satisfies CodexSchema.ToolRequestUserInputResponse;
             }
 
             const artifacts = yield* buildUserInputRequestArtifacts({
