@@ -1104,35 +1104,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           Effect.provideService(HostProcess.HomeDirectory, home),
         );
         assert.deepInclude(fromHome.settings, { skillOverrides: { lint: "off" } });
-        assert.isUndefined(
-          (fromHome.settings as { readonly env?: Record<string, string> } | undefined)?.env
-            ?.GIT_CONFIG_COUNT,
-        );
-
-        // regression: #59956 preserve user/project settings.json GIT_CONFIG_* entries and append guard
-        yield* fileSystem.makeDirectory(NodePath.join(cwd, ".claude"), { recursive: true });
-        yield* fileSystem.writeFileString(
-          NodePath.join(cwd, ".claude", "settings.json"),
-          JSON.stringify({
-            env: {
-              GIT_CONFIG_COUNT: "1",
-              GIT_CONFIG_KEY_0: "core.sshCommand",
-              GIT_CONFIG_VALUE_0: "ssh -i k",
-            },
-          }),
-        );
-        const withGitConfigSettings = yield* openWith("");
-        assert.deepEqual(
-          (withGitConfigSettings.settings as { readonly env?: Record<string, string> } | undefined)
-            ?.env,
-          {
-            GIT_CONFIG_COUNT: "3",
-            GIT_CONFIG_KEY_1: "maintenance.auto",
-            GIT_CONFIG_VALUE_1: "false",
-            GIT_CONFIG_KEY_2: "gc.auto",
-            GIT_CONFIG_VALUE_2: "0",
-          },
-        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
