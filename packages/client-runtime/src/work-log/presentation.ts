@@ -1150,6 +1150,8 @@ const plainText = (unlinked: string) =>
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
+const maxThoughtPrefix = 1024;
+
 function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
   const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
@@ -1161,9 +1163,14 @@ export function liveThoughtLine(markdown: string): string {
   if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
-  // line, so a prefix with none left open reads the same as the whole text up to its end.
+  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
+  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
   const blankLine = /\n[ \t]*\n/g;
-  while (blankLine.exec(markdown) && blankLine.lastIndex * 2 < markdown.length) {
+  while (
+    blankLine.exec(markdown) &&
+    blankLine.lastIndex <= maxThoughtPrefix &&
+    blankLine.lastIndex * 2 < markdown.length
+  ) {
     const prefix = markdown.slice(0, blankLine.lastIndex);
     blankLine.lastIndex *= 2;
     if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
