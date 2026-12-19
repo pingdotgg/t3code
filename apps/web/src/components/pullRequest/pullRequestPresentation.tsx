@@ -318,9 +318,15 @@ const CHECKS_STATE_PRESENTATION = {
 >;
 
 export function pullRequestChecksStatePresentation(
-  state: PullRequestChecksState,
+  state: PullRequestChecksState | "unconfirmed",
   resolve: MessageResolver = mSource,
 ) {
+  if (state === "unconfirmed") {
+    return {
+      ...CHECK_STATUS_PRESENTATION["action-required"],
+      label: resolve(msg("Needs attention")),
+    };
+  }
   const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
 }
