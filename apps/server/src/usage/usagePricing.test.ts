@@ -372,4 +372,36 @@ describe("usage pricing", () => {
       );
     }
   });
+
+  it("prices records inside a LiteLLM off_peak_pricing window at the off-peak rates", () => {
+    // Shape of opencode_go/deepseek-v4.1-flash in LiteLLM's table.
+    const table = parseRateTable({
+      "opencode_go/deepseek-v4.1-flash": {
+        input_cost_per_token: 3e-7,
+        output_cost_per_token: 1.2e-6,
+        cache_read_input_token_cost: 6e-9,
+        off_peak_pricing: {
+          input_cost_per_token: 1.5e-7,
+          output_cost_per_token: 6e-7,
+          cache_read_input_token_cost: 3e-9,
+          windows: [
+            { hours_utc: ["00:00-01:00", "04:00-06:00", "10:00-00:00"], weekdays: [1, 2, 3, 4, 5] },
+            { hours_utc: "00:00-00:00", weekdays: [6, 7] },
+          ],
+        },
+      },
+    });
+    const at = (timestampMs: number) => ({
+      model: "opencode_go/deepseek-v4.1-flash",
+      totals: { ...totals, cacheCreationTokens: 0 },
+      reportedCostUsd: null,
+      speed: "standard" as const,
+      timestampMs,
+    });
+
+    // Monday 07:00 UTC is peak; Saturday noon and Monday 12:00 UTC are off-peak.
+    expect(priceUsage(table, at(Date.UTC(2026, 11, 21, 7))).costUsd).toBeCloseTo(1.506, 9);
+    expect(priceUsage(table, at(Date.UTC(2026, 11, 19, 12))).costUsd).toBeCloseTo(0.753, 9);
+    expect(priceUsage(table, at(Date.UTC(2026, 11, 21, 12))).costUsd).toBeCloseTo(0.753, 9);
+  });
 });
