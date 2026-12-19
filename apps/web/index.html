@@ -2,6 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (() => {
+        try {
+          const raw = localStorage.getItem("t3code:client-settings:v1");
+          const language = raw ? JSON.parse(raw).language : "en";
+          const tag =
+            !language || language === "system"
+              ? navigator.languages?.[0] || navigator.language || "en"
+              : language;
+          const arabic = /^ar(?:[-_]|$)/i.test(String(tag));
+          document.documentElement.lang = arabic
+            ? "ar"
+            : language && language !== "system"
+              ? language
+              : "en";
+          document.documentElement.dir = "ltr";
+        } catch {
+          // Keep the default English LTR shell if storage is missing or unreadable.
+        }
+      })();
+    </script>
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
