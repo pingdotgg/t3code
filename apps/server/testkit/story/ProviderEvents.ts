@@ -623,6 +623,10 @@ export const ProviderEvents = {
       /** The model the provider reports the child running on, once it knows. */
       readonly model?: string;
       readonly modelSelection?: ModelSelection;
+      readonly childTitle?: Extract<
+        ProviderAdapter.ProviderAdapterEvent,
+        { readonly type: "subagent.updated" }
+      >["childTitle"];
     },
   ) =>
     builder(
@@ -660,6 +664,7 @@ export const ProviderEvents = {
             {
               type: "subagent.updated",
               driver: turn.driver,
+              ...(input.childTitle === undefined ? {} : { childTitle: input.childTitle }),
               subagent: {
                 id: subagentId,
                 threadId: turn.threadId,

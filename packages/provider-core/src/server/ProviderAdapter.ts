@@ -184,6 +184,8 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    /** Replace an unchanged fallback title when the provider supplies a more descriptive one. */
+    childTitle: Schema.optional(Schema.Struct({ from: Schema.String, to: Schema.String })),
     /** Persist a change seen after the run settled, when no run subscriber receives it. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),
