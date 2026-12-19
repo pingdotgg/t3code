@@ -18,10 +18,13 @@ import {
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
   htmlRenderResult,
+  htmlRenderStateMessage,
+  isHtmlRenderStateRequest,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderStateChange,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -48,6 +51,12 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
+import {
+  htmlRenderStateKey,
+  readHtmlRenderState,
+  subscribeHtmlRenderState,
+  writeHtmlRenderState,
+} from "~/htmlRenderStateStore";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
@@ -352,6 +361,8 @@ export function HtmlRenderDocument(props: {
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
+  /** The HTML render's id; with `threadRef`, keeps the page's state across remounts and reloads. */
+  readonly renderId?: string | undefined;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
@@ -461,6 +472,23 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+  const stateKey =
+    props.threadRef !== undefined && props.renderId !== undefined
+      ? htmlRenderStateKey(props.threadRef, props.renderId)
+      : null;
+  // Set while this page shows a state another view saved: its changes then are echoes, which could
+  // land after a newer edit and overwrite it. The reader focusing the page makes it a writer again.
+  const followsPeer = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes state saved by another view of this render (inline or fullscreen) into this page
+  useEffect(() => {
+    if (stateKey === null) return;
+    return subscribeHtmlRenderState(stateKey, (state, source) => {
+      const target = frameRef.current?.contentWindow;
+      if (!target || target === source) return;
+      followsPeer.current = true;
+      target.postMessage(htmlRenderStateMessage(state), "*");
+    });
+  }, [frameRef, stateKey]);
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
@@ -468,6 +496,19 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(followHeight(height, event.timeStamp));
+      return;
+    }
+    const state = readHtmlRenderStateChange(event.data);
+    if (state !== undefined) {
+      if (frame.ownerDocument.activeElement === frame) followsPeer.current = false;
+      if (stateKey !== null && !followsPeer.current) {
+        writeHtmlRenderState(stateKey, state, frame.contentWindow);
+      }
+      return;
+    }
+    if (isHtmlRenderStateRequest(event.data)) {
+      const saved = stateKey === null ? null : readHtmlRenderState(stateKey);
+      if (saved !== null) frame.contentWindow?.postMessage(htmlRenderStateMessage(saved), "*");
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
@@ -522,6 +563,9 @@ export function HtmlRenderDocument(props: {
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
+        onFocus={() => {
+          followsPeer.current = false;
+        }}
         onLoad={(event) => {
           setLoaded(true);
           const frame = event.currentTarget;
