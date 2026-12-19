@@ -19,6 +19,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: vi.fn(() => vi.fn()) as never,
 }));
+const settingsScope = vi.hoisted(() => ({ kind: "environment" }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -34,7 +35,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     };
     return {
-      scope: { kind: "environment" },
+      scope: { kind: settingsScope.kind, members: [] },
       environment,
       environments: [environment],
       connectedEnvironments: [environment],
@@ -102,6 +103,20 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       });
     },
   );
+});
+
+it("keeps environment-wide keybindings read-only while a project is selected", async () => {
+  settingsScope.kind = "project";
+  try {
+    await using screen = await render(<KeybindingsSettingsPanel />);
+
+    await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
+    await expect
+      .element(screen.getByText("Environment-wide setting. Select an environment to change it."))
+      .toBeVisible();
+  } finally {
+    settingsScope.kind = "environment";
+  }
 });
 
 it("finds a command with no shortcut in search and assigns one", async () => {
