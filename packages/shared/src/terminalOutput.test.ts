@@ -91,6 +91,13 @@ describe("appendTerminalOutput", () => {
     expect(feed(["abcdefg\r\u001b[P\r\b\u001b[1m\u001b[5C\r\u001b[P", "\u001b[Px"]).text).toBe(
       "\u001b[0;1mx\u001b[0mefg",
     );
+    expect(feed(["abcdefgh\r\u001b[P\u001b[C\u001b[P\u001b[C\u001b[2P\r\u001b[P"]).text).toBe(
+      "dgh",
+    );
+    expect(feed(["a世e\u0301界z\r\u001b[2C\u001b[P\u001b[2C\u001b[P\u001b[D\u001b[P"]).text).toBe(
+      "a e\u0301z",
+    );
+    expect(feed(["abc\r\u001b[P\u001b[2Cd\u001b[2D\u001b[P"]).text).toBe("bd");
     expect(feed(["one\ntwo\r\u001b[P\u001b[A\u001b[C\u001b[P\u001b[B!"]).text).toBe("oe\nw!");
     expect(feed(["ab\ncd\r\u001b[P\u001b[A\u001bMx"]).text).toBe("x\nab\nd");
   });

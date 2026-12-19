@@ -300,6 +300,54 @@ function eraseLine(line: Line, col: number, mode: number): Line {
   return mode === 2 ? [] : line;
 }
 
+/** Removes the cells in `cuts` (sorted, disjoint `[start, end)` columns) in one pass over the line. */
+function deleteCells(line: Line, cuts: ReadonlyArray<readonly [number, number]>): Array<Run> {
+  const out: Array<Run> = [];
+  let col = 0;
+  let cut = 0;
+  // A mark stays only with a glyph kept whole; marks before the first glyph stay.
+  let keepMarks = true;
+  const removed = (cell: number) => {
+    while (cut < cuts.length && cuts[cut]![1] <= cell) cut += 1;
+    return cut < cuts.length && cuts[cut]![0] <= cell;
+  };
+  for (const run of line) {
+    let text = "";
+    if (ASCII.test(run.text)) {
+      for (let at = 0; at < run.text.length;) {
+        keepMarks = !removed(col + at);
+        const next = cuts[cut];
+        const stop = Math.min(
+          run.text.length,
+          (keepMarks ? (next?.[0] ?? Infinity) : next![1]) - col,
+        );
+        if (keepMarks) text += run.text.slice(at, stop);
+        at = stop;
+      }
+      col += run.text.length;
+    } else {
+      for (const character of run.text) {
+        const width = characterWidth(character);
+        if (width === 0) {
+          if (keepMarks) text += character;
+          continue;
+        }
+        let kept = 0;
+        for (let cell = col; cell < col + width; cell += 1) if (!removed(cell)) kept += 1;
+        // Deleting either half of a wide glyph clears that glyph's other cell.
+        keepMarks = kept === width;
+        text += keepMarks ? character : " ".repeat(kept);
+        col += width;
+      }
+    }
+    pushRun(out, { pen: run.pen, text });
+  }
+  return out;
+}
+
+// Bounds the search for a delete's place among the pending ones.
+const MAX_PENDING_DELETES = 256;
+
 function serializeLine(line: Line): string {
   let out = "";
   let current = "";
@@ -549,12 +597,11 @@ class Terminal {
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
   /**
-   * A Delete Character not yet applied, at the cell it was issued for. Rebuilding a line costs its
-   * length, so a redraw that repeats DCH between cursor moves is applied as one rebuild, before
-   * the next operation that reads or changes any line.
+   * Delete Characters not yet applied, per line: the deleted spans as sorted, disjoint columns of
+   * the line as it still is. Rebuilding a line costs its length, so a redraw that deletes at many
+   * cells is one rebuild, done when something else reads or edits that line.
    */
-  private deleting: { readonly row: number; readonly col: number; readonly count: number } | null =
-    null;
+  private readonly deleting = new Map<Line, { cuts: Array<[number, number]>; removed: number }>();
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -566,32 +613,89 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  applyDelete(): void {
-    const pending = this.deleting;
-    if (pending === null) return;
-    this.deleting = null;
-    const line = this.lines[pending.row]!;
-    const width = lineWidth(line);
-    const runs = sliceLine(line, 0, pending.col, true);
-    for (const run of sliceLine(line, pending.col + pending.count, width, false)) {
-      pushRun(runs, run);
+  /** Applies the pending deletes of one row, or of every row. */
+  applyDelete(row?: number): void {
+    if (this.deleting.size === 0) return;
+    if (row === undefined) {
+      for (let each = 0; each < this.lines.length; each += 1) this.applyDelete(each);
+      this.deleting.clear();
+      return;
     }
-    lineWidths.set(runs, Math.max(pending.col, width - pending.count));
-    this.lines[pending.row] = runs;
+    const line = this.lines[row]!;
+    const pending = this.deleting.get(line);
+    if (pending === undefined) return;
+    this.deleting.delete(line);
+    const runs = deleteCells(line, pending.cuts);
+    lineWidths.set(runs, lineWidth(line) - pending.removed);
+    this.owned.add(runs);
+    this.lines[row] = runs;
+  }
+
+  private lastLineIsBlank(): boolean {
+    const row = this.lines.length - 1;
+    const last = this.lines[row]!;
+    if (this.deleting.get(last)?.removed === lineWidth(last)) this.applyDelete(row);
+    return this.lines[row]!.length === 0;
+  }
+
+  deleteCharacters(count: number): void {
+    if ((this.deleting.get(this.lines[this.row]!)?.cuts.length ?? 0) >= MAX_PENDING_DELETES) {
+      this.applyDelete(this.row);
+    }
+    const line = this.lines[this.row]!;
+    const width = lineWidth(line);
+    let pending = this.deleting.get(line);
+    const available = width - (pending?.removed ?? 0) - this.col;
+    if (available <= 0) return;
+    if (pending === undefined) this.deleting.set(line, (pending = { cuts: [], removed: 0 }));
+    const { cuts } = pending;
+    // The cursor column counts cells still shown; step over the spans already deleted before it.
+    let start = this.col;
+    let first = 0;
+    while (first < cuts.length && cuts[first]![0] <= start) {
+      start += cuts[first]![1] - cuts[first]![0];
+      first += 1;
+    }
+    let end = start;
+    let last = first;
+    for (let left = Math.min(count, available); left > 0;) {
+      const gap = (cuts[last]?.[0] ?? width) - end;
+      if (left < gap) {
+        end += left;
+        break;
+      }
+      left -= gap;
+      end = cuts[last]?.[1] ?? width;
+      last += 1;
+    }
+    if (first > 0 && cuts[first - 1]![1] === start) {
+      first -= 1;
+      start = cuts[first]![0];
+    }
+    cuts.splice(first, last - first, [start, end]);
+    pending.removed += Math.min(count, available);
   }
 
   write(text: string, insert = false): void {
-    this.applyDelete();
     let line = this.lines[this.row]!;
+    let pending = this.deleting.get(line);
+    // Text appended after the last cell leaves the deleted spans where they are.
+    if (pending !== undefined && (insert || this.col !== lineWidth(line) - pending.removed)) {
+      this.applyDelete(this.row);
+      line = this.lines[this.row]!;
+      pending = undefined;
+    }
+    const before = line;
     const length = lineWidth(line);
+    const col = pending === undefined ? this.col : length;
     const width = textWidth(text);
-    if (this.col === length && this.owned.has(line)) {
+    if (col === length && this.owned.has(line)) {
       const units = lineLength(line);
       pushRun(line as Array<Run>, { pen: this.pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen, width, insert);
+      line = writeLine(line, col, text, this.pen, width, insert);
       this.owned.add(line);
     }
     if (!insert) this.col += width;
@@ -609,6 +713,15 @@ class Terminal {
       lineLengths.set(line, units);
       this.owned.add(line);
     }
+    if (pending !== undefined && line !== before) {
+      this.deleting.delete(before);
+      this.deleting.set(line, pending);
+    }
+    this.lines[this.row] = line;
+    if (pending !== undefined && lineLength(line) > this.maxChars) {
+      this.applyDelete(this.row);
+      line = this.lines[this.row]!;
+    }
     // The output budget is UTF-16 units; cursor positions are terminal columns.
     const current = lineLength(line);
     if (current > this.maxChars) {
@@ -623,7 +736,6 @@ class Terminal {
   }
 
   newline(): void {
-    this.applyDelete();
     this.row += 1;
     this.col = 0;
     if (this.row === this.lines.length) this.lines.push([]);
@@ -631,6 +743,7 @@ class Terminal {
   }
 
   scrollOut(): number {
+    this.applyDelete(0);
     const line = this.lines.shift()!;
     this.settle(serializeLine(line));
     this.row -= 1;
@@ -673,8 +786,8 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
-    // Cursor moves and unsupported sequences leave a pending delete alone.
-    if ("@bXKMJSTL".includes(final)) this.applyDelete();
+    // Only edits that read the cursor's line need its pending deletes applied.
+    if ("@bXKJ".includes(final)) this.applyDelete(this.row);
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
@@ -732,18 +845,8 @@ class Terminal {
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
-      case "P": {
-        const pending = this.deleting;
-        if (pending?.row === this.row && pending.col === this.col) {
-          this.deleting = { ...pending, count: pending.count + count };
-          return;
-        }
-        this.applyDelete();
-        if (this.col < lineWidth(this.lines[this.row]!)) {
-          this.deleting = { row: this.row, col: this.col, count };
-        }
-        return;
-      }
+      case "P":
+        return this.deleteCharacters(count);
       case "M": {
         // Rows below move up and blank rows refill the bottom, keeping the window's height.
         const deleted = this.lines.splice(this.row, count).length;
@@ -782,8 +885,7 @@ class Terminal {
         }
         // Blanks below the cursor need not materialize. Neither scroll moves the cursor or
         // appends the displaced rows to scrollback.
-        while (this.lines.length > this.row + 1 && this.lines.at(-1)!.length === 0)
-          this.lines.pop();
+        while (this.lines.length > this.row + 1 && this.lastLineIsBlank()) this.lines.pop();
         this.moveTo(this.row, this.col);
         return;
       }
@@ -829,9 +931,8 @@ class Terminal {
       } else {
         // At the top edge, reverse index scrolls the live rows down and keeps the cursor; the
         // bottom row falls off when the window is full or it is blank, so the height holds.
-        this.applyDelete();
         this.lines.unshift([]);
-        if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
+        if (this.lines.length > LIVE_LINES || this.lastLineIsBlank()) this.lines.pop();
       }
     } else if (sequence === `${ESC}E`) {
       this.newline();
