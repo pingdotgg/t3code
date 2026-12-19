@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import type {
   EditorId,
   EnvironmentId,
@@ -67,7 +68,7 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
-  readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;

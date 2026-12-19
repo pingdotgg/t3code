@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -12,20 +12,13 @@ import type {
   PreviewAnnotationPoint,
   PreviewAnnotationRect,
   PreviewAnnotationRegionTarget,
-  PreviewAnnotationStrokeTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
 } from "@t3tools/contracts";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
-import {
-  addStrokePoint,
-  openStrokePath,
-  startStroke,
-  strokeBounds,
-  type StrokeGeometry,
-} from "./AnnotationStroke.ts";
+import { createAnnotationDrawing } from "./AnnotationDrawing.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
@@ -145,8 +138,6 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
       "phase" in point && point.phase === "click" ? "click" : "move",
     );
 });
-
-type AnnotationTool = "select" | "marquee" | "draw" | "erase";
 
 interface SelectedElement {
   id: string;
@@ -637,7 +628,7 @@ function startAnnotation(
   const toolbar = document.createElement("div");
   toolbar.setAttribute(OVERLAY_ATTRIBUTE, "");
   toolbar.className =
-    "pointer-events-auto fixed top-2.5 left-1/2 flex -translate-x-1/2 gap-0.5 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
+    "pointer-events-auto fixed top-2.5 left-1/2 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
   toolbar.style.zIndex = String(CHROME_LAYER_Z_INDEX);
   root.appendChild(toolbar);
 
@@ -999,9 +990,7 @@ function startAnnotation(
 
   const selected = new Map<Element, SelectedElement>();
   const regions: PreviewAnnotationRegionTarget[] = [];
-  const strokes: PreviewAnnotationStrokeTarget[] = [];
   const styleChanges = new Map<string, PreviewAnnotationStyleChange>();
-  const toolButtons = new Map<AnnotationTool, HTMLButtonElement>();
   // Chromium draws a PDF in its own viewer frame, so pointer and key input over it
   // never reaches this document. A transparent layer above the viewer catches the
   // pointer and takes focus for Escape and the tool keys. A PDF has no elements to
@@ -1013,14 +1002,7 @@ function startAnnotation(
     inputLayer.tabIndex = -1;
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
-  let tool: AnnotationTool = isPdf ? "marquee" : "select";
   let dragStart: PreviewAnnotationPoint | null = null;
-  let activeStroke: {
-    target: PreviewAnnotationStrokeTarget;
-    geometry: StrokeGeometry;
-    group: SVGGElement;
-    path: SVGPathElement;
-  } | null = null;
   let pendingCapture = false;
   let editorExpanded = false;
   let editorWasShown = false;
@@ -1042,7 +1024,7 @@ function startAnnotation(
   });
 
   const updateStatus = (): void => {
-    const hasTargets = selected.size > 0 || regions.length > 0 || strokes.length > 0;
+    const hasTargets = selected.size > 0 || regions.length > 0 || drawing.marks.length > 0;
     if (!hasTargets && voiceBusy) {
       pendingVoiceSubmission = null;
       sendVoice("cancel");
@@ -1053,22 +1035,14 @@ function startAnnotation(
     adjust.disabled = !hasTargets;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
-    if (hasTargets && !editorWasShown) {
+    if (
+      hasTargets &&
+      !editorWasShown &&
+      (drawing.tool === "select" || drawing.tool === "marquee")
+    ) {
       editorWasShown = true;
       window.setTimeout(() => comment.focus({ preventScroll: true }), 0);
     }
-  };
-
-  const refreshToolButtons = (): void => {
-    for (const [candidate, button] of toolButtons) {
-      const active = candidate === tool;
-      button.classList.toggle("bg-primary/10", active);
-      button.classList.toggle("text-primary", active);
-      button.classList.toggle("text-foreground", !active);
-    }
-    if (tool !== "select") clearHoverOutline();
-    if (tool !== "marquee") marqueeBox.style.display = "none";
-    document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
   const longhandsOf = (property: string): string[] => {
@@ -1404,33 +1378,34 @@ function startAnnotation(
     gap.value = computed.gap === "normal" ? "0px" : computed.gap;
   };
 
-  const tools: ReadonlyArray<[AnnotationTool, string, string]> = [
-    ["select", "Select", "Select elements (V)"],
-    ["marquee", "Region", "Draw a region or marquee-select elements (R)"],
-    ["draw", "Draw", "Draw freehand (D)"],
-    ["erase", "Erase", "Remove an annotation target (E)"],
-  ];
-  for (const [candidate, label, title] of tools) {
-    const button = createButton(label, title);
-    button.className += " h-8 px-2.5 text-sm";
-    button.addEventListener("click", () => {
-      tool = candidate;
-      refreshToolButtons();
-    });
-    toolButtons.set(candidate, button);
-    toolbar.appendChild(button);
-  }
+  const drawing = createAnnotationDrawing({
+    root,
+    toolbar,
+    svg,
+    nextId: () => nextId("stroke"),
+    primary: () => annotationTheme?.primary ?? "#2563eb",
+    onChange: updateStatus,
+    onTool: (tool) => {
+      if (tool !== "select") clearHoverOutline();
+      if (tool !== "marquee") {
+        marqueeBox.style.display = "none";
+        dragStart = null;
+      }
+      document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
+    },
+  });
 
   const clampEditorPosition = (left: number, top: number): { left: number; top: number } => {
     const margin = 8;
     const rect = editor.getBoundingClientRect();
+    const minimumTop = editorExpanded ? margin : toolbar.getBoundingClientRect().bottom + margin;
     return {
       left: Math.min(
         Math.max(margin, left),
         Math.max(margin, window.innerWidth - rect.width - margin),
       ),
       top: Math.min(
-        Math.max(margin, top),
+        Math.max(minimumTop, top),
         Math.max(margin, window.innerHeight - rect.height - margin),
       ),
     };
@@ -1452,7 +1427,7 @@ function startAnnotation(
           (rect) => rect.width > 0 && rect.height > 0,
         ),
         ...regions.map((region) => region.rect),
-        ...strokes.map((stroke) => stroke.bounds),
+        ...drawing.marks.map(({ target }) => target.bounds),
       ],
       0,
     );
@@ -1580,6 +1555,7 @@ function startAnnotation(
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
+    if (drawing.erase({ x, y })) return true;
     for (const target of Array.from(selected.values()).toReversed()) {
       const rect = target.element.getBoundingClientRect();
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
@@ -1598,19 +1574,6 @@ function startAnnotation(
     if (regionIndex >= 0) {
       const [removed] = regions.splice(regionIndex, 1);
       root.querySelector(`[data-region-id="${removed?.id}"]`)?.remove();
-      updateStatus();
-      return true;
-    }
-    const strokeIndex = strokes.findIndex(
-      (stroke) =>
-        x >= stroke.bounds.x &&
-        x <= stroke.bounds.x + stroke.bounds.width &&
-        y >= stroke.bounds.y &&
-        y <= stroke.bounds.y + stroke.bounds.height,
-    );
-    if (strokeIndex >= 0) {
-      const [removed] = strokes.splice(strokeIndex, 1);
-      svg.querySelector(`[data-stroke-id="${removed?.id}"]`)?.remove();
       updateStatus();
       return true;
     }
@@ -1657,81 +1620,57 @@ function startAnnotation(
       clearHoverOutline();
       return;
     }
-    if (tool === "select" && dragStart === null) {
+    if (drawing.tool === "select" && dragStart === null) {
       hoverPoint = { x: event.clientX, y: event.clientY };
       paintHoverOutline();
       return;
     }
     clearHoverOutline();
-    if (tool === "marquee" && dragStart) {
+    if (drawing.tool === "marquee" && dragStart) {
       positionBox(
         marqueeBox,
         normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY),
       );
       return;
     }
-    if (tool === "draw" && activeStroke) {
-      const closedPath = addStrokePoint(activeStroke.geometry, {
-        x: event.clientX,
-        y: event.clientY,
-      });
-      activeStroke.target.bounds = strokeBounds(activeStroke.geometry, activeStroke.target.width);
-      if (closedPath !== null) {
-        activeStroke.path.setAttribute("d", closedPath);
-        activeStroke.path = activeStroke.group.appendChild(
-          document.createElementNS("http://www.w3.org/2000/svg", "path"),
-        );
-      }
-      activeStroke.path.setAttribute("d", openStrokePath(activeStroke.geometry));
-    }
+    drawing.move(event);
   };
 
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
+    if (
+      pendingCapture ||
+      drawing.active ||
+      dragStart ||
+      (event.pointerType && !event.isPrimary) ||
+      event.button !== 0 ||
+      isAnnotationNode(event.target as Element)
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
-    if (tool === "select") {
+    if (drawing.tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
       return;
     }
-    if (tool === "erase") {
+    if (drawing.tool === "erase") {
       removeTargetAtPoint(event.clientX, event.clientY);
       return;
     }
-    dragStart = { x: event.clientX, y: event.clientY };
-    if (tool === "draw") {
-      const geometry = startStroke(dragStart);
-      const stroke: PreviewAnnotationStrokeTarget = {
-        id: nextId("stroke"),
-        color: annotationTheme?.primary ?? "#2563eb",
-        width: 4,
-        points: geometry.points,
-        bounds: { x: dragStart.x, y: dragStart.y, width: 1, height: 1 },
-      };
-      const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      group.setAttribute(OVERLAY_ATTRIBUTE, "");
-      group.setAttribute("data-stroke-id", stroke.id);
-      group.setAttribute("fill", "none");
-      group.setAttribute("stroke", stroke.color);
-      group.setAttribute("stroke-width", String(stroke.width));
-      group.setAttribute("stroke-linecap", "round");
-      group.setAttribute("stroke-linejoin", "round");
-      const path = group.appendChild(
-        document.createElementNS("http://www.w3.org/2000/svg", "path"),
-      );
-      svg.appendChild(group);
-      activeStroke = { target: stroke, geometry, group, path };
-    }
+    const point = { x: event.clientX, y: event.clientY };
+    if (drawing.tool === "marquee") dragStart = point;
+    else drawing.begin(event, point);
   };
 
   const onPointerUp = (event: PointerEvent): void => {
-    if (!dragStart) return;
+    if (!dragStart && !drawing.active) return;
     event.preventDefault();
     event.stopPropagation();
-    if (tool === "marquee") {
+    drawing.end(event);
+    if (!dragStart) return;
+    marqueeBox.style.display = "none";
+    if (event.type === "pointerup") {
       const rect = normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY);
-      marqueeBox.style.display = "none";
       if (isUsableRect(rect)) {
         const found = selectElementsInRect(rect);
         if (found === 0) {
@@ -1746,10 +1685,6 @@ function startAnnotation(
           root.appendChild(regionBox);
         }
       }
-    } else if (tool === "draw" && activeStroke) {
-      if (activeStroke.target.points.length > 1) strokes.push(activeStroke.target);
-      else activeStroke.group.remove();
-      activeStroke = null;
     }
     dragStart = null;
     updateStatus();
@@ -1809,6 +1744,9 @@ function startAnnotation(
   };
   const onWindowBlur = (): void => {
     sendVoice("blur");
+    drawing.cancelStroke();
+    dragStart = null;
+    marqueeBox.style.display = "none";
     clearHoverOutline();
   };
 
@@ -1826,6 +1764,7 @@ function startAnnotation(
     window.removeEventListener("pointermove", onPointerMove, true);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("pointercancel", onPointerUp, true);
     window.removeEventListener("pointerout", onPointerOut, true);
     window.removeEventListener("click", onClick, true);
     window.removeEventListener("blur", onWindowBlur);
@@ -1866,6 +1805,7 @@ function startAnnotation(
     sendVoice("key", event);
   };
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (pendingCapture) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
       if (event.key === "Escape" && voiceBusy) {
@@ -1884,6 +1824,16 @@ function startAnnotation(
         return;
       }
     }
+    if (
+      drawing.editingLabel(shadowRoot.activeElement) &&
+      (event.key === "Enter" || event.key === "Escape")
+    ) {
+      if (drawing.key(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
@@ -1891,17 +1841,14 @@ function startAnnotation(
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
-    // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
-    const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
-    if (keys.has("v")) tool = "select";
-    else if (keys.has("r")) tool = "marquee";
-    else if (keys.has("d")) tool = "draw";
-    else if (keys.has("e")) tool = "erase";
-    else return;
-    refreshToolButtons();
+    if (drawing.key(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
 
   const submitAnnotation = (submission: PreviewAnnotationSubmission): void => {
+    if (pendingCapture || drawing.active || dragStart) return;
     if (submission === "send" && !sendEnabled) return;
     if (voicePhase === "preparing") return;
     // Submitting while dictating finishes the recording and submits once the text lands.
@@ -1913,15 +1860,16 @@ function startAnnotation(
       }
       return;
     }
-    if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
-      return;
+    drawing.finishLabel();
+    if (selected.size === 0 && regions.length === 0 && drawing.marks.length === 0) return;
     pendingCapture = true;
+    toolbar.inert = true;
     submit.disabled = true;
     submit.textContent = "Capturing…";
     // Snapshot the submitted comment before context lookup lets the user edit it.
     const submittedComment = comment.value.trim();
     const submittedRegions = [...regions];
-    const submittedStrokes = [...strokes];
+    const submittedStrokes = drawing.marks.map(({ target }) => target);
     const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
     void Promise.all(
       Array.from(selected.values()).map(async (target) => {
@@ -1994,6 +1942,7 @@ function startAnnotation(
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
+  window.addEventListener("pointercancel", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
   window.addEventListener("click", onClick, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
@@ -2017,7 +1966,6 @@ function startAnnotation(
   window.addEventListener("toggle", onPageToggle, true);
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
   rootResizeObserver.observe(document.documentElement);
-  refreshToolButtons();
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
