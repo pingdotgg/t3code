@@ -479,6 +479,26 @@ describe("acpRegistrySnapshotReadiness", () => {
     },
   );
 
+  it("keeps every model a large catalog advertises", () => {
+    const options = Array.from({ length: 435 }, (_, index) => ({
+      value: `kilo/model-${index}`,
+      name: `Model ${index}`,
+    }));
+    const configuration = normalizeAcpRegistryLiveConfiguration([
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "kilo/model-0",
+        options,
+      },
+    ]);
+    expect(configuration.models.map((model) => model.id)).toEqual(
+      options.map((option) => option.value),
+    );
+  });
+
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {
     const provider = providerWithModels(
       [
