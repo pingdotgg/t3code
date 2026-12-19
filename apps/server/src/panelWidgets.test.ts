@@ -72,10 +72,13 @@ const makeProject = Effect.gen(function* () {
 const page = { id: "build", title: "Build", html: "<p></p>" };
 const following = (path: string) => ({ ...page, refresh: { type: "file", path } }) as const;
 
-/** The widget's events, and what each read of its file came to. */
+/** The widget's events, what each read of its file came to, and the folders it watches. */
 const follow = Effect.fn("follow")(function* (projectId: ProjectId) {
+  const fs = yield* FileSystem.FileSystem;
   const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
   const reads = yield* Queue.unbounded<string>();
+  const unwatched = yield* Queue.unbounded<string>();
+  const everWatched = new Set<string>();
   const events = yield* Queue.unbounded<PanelWidgetDataEvent>();
   const watched = Layer.fresh(PanelWidgets.layer).pipe(
     Layer.provide(
@@ -88,6 +91,16 @@ const follow = Effect.fn("follow")(function* (projectId: ProjectId) {
           ),
       }),
     ),
+    Layer.provide(
+      Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        watch: (folder, options) =>
+          Stream.suspend(() => {
+            everWatched.add(folder);
+            return fs.watch(folder, options);
+          }).pipe(Stream.ensuring(Queue.offer(unwatched, folder))),
+      }),
+    ),
   );
   const widgets = yield* Layer.build(watched).pipe(
     Effect.flatMap((context) =>
@@ -98,11 +111,17 @@ const follow = Effect.fn("follow")(function* (projectId: ProjectId) {
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
   );
-  const awaitRead = (outcome: string): Effect.Effect<void> =>
-    Queue.take(reads).pipe(
-      Effect.flatMap((read) => (read === outcome ? Effect.void : awaitRead(outcome))),
+  const awaitValue = (queue: Queue.Dequeue<string>, expected: string): Effect.Effect<void> =>
+    Queue.take(queue).pipe(
+      Effect.flatMap((value) => (value === expected ? Effect.void : awaitValue(queue, expected))),
     );
-  return { widgets, next: Queue.take(events), awaitRead };
+  return {
+    widgets,
+    next: Queue.take(events),
+    awaitRead: (outcome: string) => awaitValue(reads, outcome),
+    awaitUnwatched: (folder: string) => awaitValue(unwatched, folder),
+    everWatched,
+  };
 });
 
 // Real files and their watches need the real clock.
@@ -228,6 +247,59 @@ it.layer(layer, { excludeTestServices: true })("PanelWidgetService", (it) => {
         yield* fs.writeFileString(path.join(root, "other.json"), '{"n":4}');
         yield* widgets.set({ ...following("other.json"), projectId });
         assert.deepStrictEqual(yield* next, { _tag: "data", json: '{"n":4}' });
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "follows a link to its target, in any folder of the project but none outside it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, projectId } = yield* makeProject;
+        const outside = yield* makeProject;
+        const { widgets, next, awaitRead, awaitUnwatched, everWatched } = yield* follow(projectId);
+        const link = path.join(root, "status.json");
+        const pointAt = (target: string) =>
+          fs.symlink(target, `${link}.tmp`).pipe(Effect.andThen(fs.rename(`${link}.tmp`, link)));
+        const data = (n: number) => ({ _tag: "data", json: `{"n":${n}}` }) as const;
+        const write = (file: string, n: number) => fs.writeFileString(file, data(n).json);
+        const first = path.join(root, "first", "actual.json");
+        const second = path.join(root, "second", "actual.json");
+        const secret = path.join(outside.root, "secret.json");
+        yield* fs.makeDirectory(path.dirname(first));
+        yield* fs.makeDirectory(path.dirname(second));
+        yield* write(first, 1);
+        yield* write(second, 3);
+        yield* write(secret, 0);
+
+        yield* pointAt("first/actual.json");
+        yield* widgets.set({ ...following("status.json"), projectId });
+        assert.deepStrictEqual(yield* next, data(1));
+        yield* write(first, 2);
+        assert.deepStrictEqual(yield* next, data(2));
+
+        yield* pointAt("second/actual.json");
+        assert.deepStrictEqual(yield* next, data(3));
+        yield* awaitUnwatched(path.dirname(first));
+        yield* write(second, 4);
+        assert.deepStrictEqual(yield* next, data(4));
+
+        yield* pointAt(secret);
+        yield* awaitRead("WorkspaceFilePathEscapeError");
+        yield* awaitUnwatched(path.dirname(second));
+
+        yield* write(first, 5);
+        yield* pointAt("first/actual.json");
+        assert.deepStrictEqual(yield* next, data(5));
+        yield* write(first, 6);
+        assert.deepStrictEqual(yield* next, data(6));
+        yield* widgets.delete({ projectId, id: page.id });
+        yield* awaitUnwatched(path.dirname(first));
+        assert.deepStrictEqual(
+          [...everWatched].sort(),
+          [root, path.dirname(first), path.dirname(second)].sort(),
+        );
       }),
   );
 });

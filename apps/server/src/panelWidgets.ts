@@ -9,6 +9,8 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +27,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import { isWithinRoot } from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 
@@ -188,8 +191,37 @@ const make = Effect.gen(function* () {
       Stream.provideService(FileSystem.FileSystem, fs),
       Stream.provideService(Path.Path, path),
       Stream.catchCause((cause) =>
-        Stream.fromEffectDrain(Effect.logWarning("A panel widget's file watch stopped.", cause)),
+        Cause.hasInterruptsOnly(cause)
+          ? Stream.empty
+          : Stream.fromEffectDrain(
+              Effect.logWarning("A panel widget's file watch stopped.", cause),
+            ),
       ),
+    );
+  };
+
+  /**
+   * Watches the file a link leads to, since saving it changes nothing beside the link. Polls where
+   * that is: a link further along the chain can be replaced in a folder nothing watches.
+   */
+  const linkTargetChanges = (root: string, file: string) => {
+    const targetInProject = Effect.gen(function* () {
+      const target = yield* resolveSymlinkTarget(file);
+      if (target === file) return undefined;
+      // The target need not exist yet, so its folder is what must be in the project.
+      const folder = yield* fs.realPath(path.dirname(target));
+      return isWithinRoot(path, folder, yield* fs.realPath(root))
+        ? path.join(folder, path.basename(target))
+        : undefined;
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return Stream.tick("1 second").pipe(
+      Stream.mapEffect(() => targetInProject),
+      Stream.changes,
+      Stream.switchMap((target) => (target === undefined ? Stream.empty : fileChanges(target))),
     );
   };
 
@@ -219,7 +251,7 @@ const make = Effect.gen(function* () {
         };
         return Stream.concat(
           Stream.fromEffect(read),
-          fileChanges(file).pipe(
+          Stream.merge(fileChanges(file), linkTargetChanges(root, file)).pipe(
             // Not a debounce: a file written without pause would never settle.
             Stream.buffer({ capacity: 1, strategy: "sliding" }),
             Stream.mapEffect(() => Effect.sleep(SETTLE_DELAY).pipe(Effect.andThen(read))),
