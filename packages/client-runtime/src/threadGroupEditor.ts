@@ -88,12 +88,16 @@ export function groupIconNames(query: string) {
 }
 
 export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide" }>) {
-  const key = icon.name
+  return lucideIconSvg(icon.name, PROJECT_ICON_COLORS[icon.color]);
+}
+
+/** A Lucide icon by its kebab-case name as SVG markup, stroked in `color`. */
+export function lucideIconSvg(name: string, color: string) {
+  const key = name
     .split("-")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join("");
   const nodes = iconsByName[key] ?? icons.FolderCode;
-  const color = PROJECT_ICON_COLORS[icon.color];
   const body = nodes
     .map(([tag, attrs]) => {
       const attributes = Object.entries(attrs)

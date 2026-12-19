@@ -15,7 +15,9 @@ import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
-import { useDeviceType } from "../../native/native-layout-metrics";
+import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
+import { verticalBarTrailingSlots } from "../../lib/reserved-regions";
+import { useWorkspaceTabBarCount } from "../../features/layout/workspace/navigation-tabs";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -71,6 +73,8 @@ export function AppBar(props: AppBarProps) {
   const locale = useLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
+  const nativeMetrics = useNativeLayoutMetrics();
+  const workspaceTabs = useWorkspaceTabBarCount();
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
@@ -132,39 +136,40 @@ export function AppBar(props: AppBarProps) {
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
-  // and a Live Activity pushes them down further. More than one tool shares one menu there.
-  const groupTrailing =
-    usesNativeWorkspaceColumns &&
-    isDuoDevice(deviceType) &&
-    props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
-  const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [
-        {
-          title: gt`More actions`,
-          icon: "ellipsis",
-          items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: action.onPress,
-            })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
-          ],
-        },
-      ]
-    : trailingMenus;
+  // and a Live Activity pushes them down further. Tools that don't fit share one menu there.
+  const duoBar =
+    usesNativeWorkspaceColumns && isDuoDevice(deviceType) && props.onClose === undefined;
+  const nativeBack =
+    splitBack === null && !listBeside && !props.guardBack && navigation?.canGoBack() === true;
+  const leadingButtons = [nativeBack || rootBack, splitBack, sidebarToggle].filter(Boolean).length;
+  const barSlots = verticalBarTrailingSlots(nativeMetrics, leadingButtons, workspaceTabs);
+  const tools = (props.actions?.length ?? 0) + trailingMenus.length;
+  // Without a vertical bar (or before its metrics arrive) the Duo keeps one shared menu.
+  const keep =
+    !duoBar || tools <= Math.max(1, barSlots ?? 1) ? tools : Math.max(0, (barSlots ?? 1) - 1);
+  const actions = (props.actions ?? []).slice(0, keep);
+  const keptMenus = trailingMenus.slice(0, keep - actions.length);
+  const overflow = [
+    ...(props.actions ?? []).slice(actions.length).map((action) => ({
+      id: action.accessibilityLabel,
+      title: action.accessibilityLabel,
+      icon: iosIcon(action.icon),
+      subtitle: action.subtitle,
+      disabled: action.disabled || action.loading,
+      selected: action.selected,
+      destructive: action.destructive,
+      onPress: action.onPress,
+    })),
+    ...trailingMenus.slice(keptMenus.length).map((menu) => ({
+      id: menu.title,
+      title: menu.title,
+      icon: iosIcon(menu.icon),
+      items: menu.items,
+    })),
+  ];
+  const visibleMenus: ReadonlyArray<AppBarMenu> = overflow.length
+    ? [...keptMenus, { title: gt`More actions`, icon: "ellipsis", items: overflow }]
+    : keptMenus;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
@@ -174,7 +179,7 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
   const { title, subtitle } =
-    props.titleMenu?.items.length && !groupTrailing
+    props.titleMenu?.items.length && !(duoBar && tools > 1)
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",

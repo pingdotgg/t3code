@@ -91,3 +91,46 @@ export function deriveSharedTopBand(metrics: NativeLayoutMetrics | null) {
   }
   return null;
 }
+
+// Measured on the Duo: bar buttons are 38pt on a 52pt pitch within a glass group, with 8pt
+// between the leading and trailing groups; workspace tabs are 58pt on a 50pt pitch, ending just
+// above the bottom bar inset.
+const BAR_BUTTON = { size: 38, pitch: 52, groupGap: 8, belowStatus: 5 };
+const BAR_TAB = { size: 58, pitch: 50, aboveInset: 2, clearance: 8 };
+
+/**
+ * How many trailing buttons fit in the vertical bar between the screen's leading buttons and the
+ * workspace tab bar. UIKit never overflows that bar: extra buttons slide under the tabs. Null
+ * where there is no vertical bar.
+ */
+export function verticalBarTrailingSlots(
+  metrics: NativeLayoutMetrics | null,
+  leadingButtons: number,
+  tabs: number,
+) {
+  if (!metrics || metrics.verticalBarEdge === "none") return null;
+  const onBar = (region: ReservedRegion) =>
+    metrics.verticalBarEdge === "right"
+      ? region.x + region.width >= metrics.width - 1
+      : region.x <= 1;
+  // The status block, grown by any Live Activity, tops the bar.
+  const statusBottom = Math.max(
+    0,
+    ...metrics.reservedRegions
+      .filter((region) => region.kind === "occlusion" && region.y <= 0 && onBar(region))
+      .map((region) => region.height),
+  );
+  const firstTop =
+    statusBottom +
+    BAR_BUTTON.belowStatus +
+    (leadingButtons > 0 ? leadingButtons * BAR_BUTTON.pitch + BAR_BUTTON.groupGap : 0);
+  const tabsTop =
+    metrics.height -
+    (metrics.bottomBarInset ?? metrics.safeArea.bottom) -
+    BAR_TAB.aboveInset -
+    BAR_TAB.size -
+    Math.max(0, tabs - 1) * BAR_TAB.pitch -
+    BAR_TAB.clearance;
+  const room = tabsTop - firstTop;
+  return room < BAR_BUTTON.size ? 0 : Math.floor((room - BAR_BUTTON.size) / BAR_BUTTON.pitch) + 1;
+}
