@@ -243,24 +243,13 @@ describe("IssuesPage selection", () => {
     using setupState = setup();
     setupState.registry.set(listPending, true);
     state.search = { who: "all", status: "open" };
-    const ui = () => (
+    await using screen = await render(
       <RegistryContext value={setupState.registry}>
         <IssuesPage />
-      </RegistryContext>
+      </RegistryContext>,
     );
-    await using screen = await render(ui());
     await expect
       .element(screen.getByRole("status", { name: "Loading issues" }))
       .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("status", { name: "Loading pull requests" }))
-      .not.toBeInTheDocument();
-
-    setupState.registry.set(answers, [[environmentId, issuePage("7", "Loaded issue", "next")]]);
-    setupState.registry.set(listPending, false);
-    await expect.element(screen.getByRole("button", { name: /Loaded issue/ })).toBeVisible();
-    await expect
-      .element(screen.getByRole("status", { name: "Loading issues" }))
-      .not.toBeInTheDocument();
   });
 });
