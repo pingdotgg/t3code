@@ -6,6 +6,8 @@ import { openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
+// A settled catalog needs two reads inside the probe's 5 second budget, so this must stay short.
+const DEFAULT_MODEL_TIMEOUT = "1 second";
 
 const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
@@ -17,7 +19,7 @@ const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
 const readDefaultModel = (client: OpenCodeClient, directory: string | undefined) =>
   client.model.default(locationOf(directory)).pipe(
     Effect.map((result) => result.data),
-    Effect.timeout(PROVIDER_NAME_TIMEOUT),
+    Effect.timeout(DEFAULT_MODEL_TIMEOUT),
     Effect.orElseSucceed(() => undefined),
   );
 
