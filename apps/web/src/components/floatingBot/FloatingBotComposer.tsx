@@ -779,7 +779,8 @@ export function FloatingBotComposer({
         onDragLeave={handleDragLeave}
         onDropCapture={handleDrop}
         className={cn(
-          "floating-bot-glass-island pointer-events-auto flex shrink-0 flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
+          // The dock may shrink: in a short panel its attachment strip scrolls, and the send row stays in view.
+          "floating-bot-glass-island pointer-events-auto flex min-h-0 shrink flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
           draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
           dragOver && "ring-1 ring-primary",
         )}
@@ -791,7 +792,7 @@ export function FloatingBotComposer({
 
         {standaloneImages.length > 0 || preparingImages.length > 0 || composerVideos.length > 0 ? (
           // Two rows of tiles, then the strip scrolls: the feed above keeps its room.
-          <div className="-mb-2 max-h-38 overflow-y-auto px-0.5 pt-0.5">
+          <div className="-mb-2 max-h-38 min-h-0 shrink overflow-y-auto px-0.5 pt-0.5">
             <ComposerAttachmentMediaRow
               images={composerImages}
               expandedImages={standaloneImages}
@@ -815,7 +816,7 @@ export function FloatingBotComposer({
           </div>
         ) : null}
         {composerOtherFiles.length > 0 ? (
-          <div className="-mb-2 px-1">
+          <div className="-mb-2 shrink-0 px-1">
             <ComposerAttachmentFileList
               files={composerOtherFiles}
               resolvedTheme={resolvedTheme}
@@ -841,7 +842,7 @@ export function FloatingBotComposer({
           disabled={!canOperate || shell === null}
           ariaLabel={gt`Message Bot`}
           placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
-          containerClassName="px-1.5 py-1.5 text-xs"
+          containerClassName="shrink-0 px-1.5 py-1.5 text-xs"
           className="max-h-27 min-h-6 leading-4"
           placeholderClassName="leading-4"
           onChange={handlePromptChange}
@@ -849,7 +850,7 @@ export function FloatingBotComposer({
           onPaste={handlePaste}
         />
 
-        <div className="flex h-7 items-center gap-1.5">
+        <div className="flex h-7 shrink-0 items-center gap-1.5">
           {closeButton}
           <Button
             size="icon-xs"

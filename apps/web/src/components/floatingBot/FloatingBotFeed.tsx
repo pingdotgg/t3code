@@ -779,9 +779,22 @@ function FloatingBotUserBubble({
   const environmentId = threadRef.environmentId;
   const resources = selectMessageImageResources(bubble.attachments);
   const previewUrls = useAssetUrls(environmentId, resources);
-  const userImages = bubble.attachments.filter(isImageAttachment).map((image) => {
+  const images = bubble.attachments.filter(isImageAttachment);
+  // The bubble stays the same one once its message is sent, so it keeps the local previews it
+  // showed while pending: the tiles do not blink to the file name while the server's copy loads.
+  const pendingPreviews = bubble.pending ? images.map((image) => image.previewUrl ?? null) : null;
+  const [localPreviews, setLocalPreviews] = useState(pendingPreviews);
+  if (
+    pendingPreviews !== null &&
+    (localPreviews === null ||
+      pendingPreviews.length !== localPreviews.length ||
+      pendingPreviews.some((url, index) => url !== localPreviews[index]))
+  ) {
+    setLocalPreviews(pendingPreviews);
+  }
+  const userImages = images.map((image, imageIndex) => {
     const index = resources.findIndex((resource) => resource.attachmentId === image.id);
-    const previewUrl = index < 0 ? undefined : previewUrls[index];
+    const previewUrl = localPreviews?.[imageIndex] ?? (index < 0 ? undefined : previewUrls[index]);
     return previewUrl ? { ...image, previewUrl } : image;
   });
   const { userVideos, userAudio, otherUserFiles, unknownAttachments } = partitionUserMessageFiles(

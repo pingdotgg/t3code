@@ -896,7 +896,7 @@ function FloatingBotAirFloatShell({
     ownerWindow.setTimeout(() => editorRef.current?.focus(), 0);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of messages still unconfirmed when the panel goes away
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of the messages sent from this panel when it goes away
   useEffect(
     () => () => {
       revokeOptimisticPreviews(optimisticMessagesRef.current);
@@ -942,7 +942,7 @@ function FloatingBotAirFloatShell({
 
   const pruneOptimisticMessages = useStableCallback((messageIds: ReadonlyArray<string>) => {
     const committed = new Set(messageIds);
-    releaseOptimisticMessages(committed);
+    // A sent bubble keeps showing its local previews, so they are released with the panel.
     setOptimisticByThread((current) => {
       const existing = current[threadKey];
       if (!existing || existing.length === 0) return current;

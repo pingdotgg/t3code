@@ -58,7 +58,7 @@ export function loneImageFrameSize(natural: { width: number; height: number }) {
 }
 
 /** An annotation owns only the screenshot its record names; messages from before structured context matched by file name. */
-export function resolvePreviewAnnotationImage(input: {
+function resolvePreviewAnnotationImage(input: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   recordsById: ReadonlyMap<string, ComposerContextRecord>;
   userImages: ReadonlyArray<ChatImageAttachment>;
