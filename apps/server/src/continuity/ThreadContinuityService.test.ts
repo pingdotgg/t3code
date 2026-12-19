@@ -15,12 +15,12 @@ import {
   type RuntimeMode,
   type ThreadContinuityConfig,
 } from "@t3tools/contracts";
-import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -43,14 +43,19 @@ import * as WorkspaceIsolation from "./WorkspaceIsolation.ts";
 const EPOCH = DateTime.makeUnsafe("2026-12-19T12:00:00.000Z");
 const PROJECT_ID = ProjectId.make("project-continuity-test");
 
-class TestGitStubError extends Data.TaggedError("TestGitStubError")<{
-  readonly message: string;
-}> {}
+class TestGitStubError extends Schema.TaggedError<TestGitStubError>()("TestGitStubError", {
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 function makeHarness(options: { readonly name: string; readonly config?: ThreadContinuityConfig }) {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const interrupted: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
-  const forceStopped: Array<{ readonly threadId: ThreadId; readonly runId: RunId | undefined }> = [];
+  const forceStopped: Array<{ readonly threadId: ThreadId; readonly runId: RunId | undefined }> =
+    [];
   const workingTree = {
     files: [] as Array<{
       readonly path: string;
@@ -118,7 +123,7 @@ function makeHarness(options: { readonly name: string; readonly config?: ThreadC
     invalidateLocalStatus: () => Effect.void,
     localStatus: () =>
       workingTree.unreadable
-        ? Effect.fail(new TestGitStubError({ message: "index.lock" }))
+        ? Effect.fail(new TestGitStubError({ detail: "index.lock" }))
         : Effect.succeed({
             isRepo: true,
             hasPrimaryRemote: false,
@@ -1341,9 +1346,7 @@ describe("ThreadContinuityService", () => {
         for (let sweep = 0; sweep < 7; sweep += 1) {
           yield* continuity.enforceActiveTimeouts();
         }
-        expect(
-          harness.interrupted.filter((call) => call.runId === "run-stuck-r9"),
-        ).toHaveLength(5);
+        expect(harness.interrupted.filter((call) => call.runId === "run-stuck-r9")).toHaveLength(5);
         expect(harness.forceStopped).toHaveLength(1);
         expect(harness.forceStopped[0]?.runId).toBe("run-stuck-r9");
         expect(
@@ -1388,7 +1391,7 @@ describe("ThreadContinuityService", () => {
                 headPath: (cwd: string) => Effect.succeed(`${cwd}/.git/worktrees/wt/HEAD`),
                 invalidateLocalStatus: () => Effect.void,
                 localStatus: () =>
-                  Effect.fail(new TestGitStubError({ message: "should use real git" })),
+                  Effect.fail(new TestGitStubError({ detail: "should use real git" })),
               } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
             ),
           ),

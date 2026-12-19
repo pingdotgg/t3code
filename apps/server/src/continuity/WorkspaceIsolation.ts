@@ -6,9 +6,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ContinuityWorkspaceInfo, RunId, ThreadId } from "@t3tools/contracts";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -44,9 +44,12 @@ function formatStatFallback(info: FileSystem.File.Info): string {
   return `stat:${String(info.size)}:${String(info.mtime)}`;
 }
 
-class ContinuityGitReadError extends Data.TaggedError("ContinuityGitReadError")<{
-  readonly cause: unknown;
-}> {}
+class ContinuityGitReadError extends Schema.TaggedError<ContinuityGitReadError>()(
+  "ContinuityGitReadError",
+  {
+    cause: Schema.Defect(),
+  },
+) {}
 
 function runGitReadOnly(
   cwd: string,
@@ -159,7 +162,9 @@ async function tagIgnoredEntry(fullPath: string, isDir: boolean): Promise<string
       const limit = Math.min(sorted.length, MAX_DIGEST_FILES);
       for (let i = 0; i < limit; i += 1) {
         const entry = sorted[i]!;
-        const childStat = await NodeFSP.lstat(NodePath.join(fullPath, entry.name)).catch(() => null);
+        const childStat = await NodeFSP.lstat(NodePath.join(fullPath, entry.name)).catch(
+          () => null,
+        );
         parts.push(
           `${entry.name}:${childStat === null ? "missing" : `${childStat.size}:${Math.trunc(childStat.mtimeMs)}`}`,
         );
@@ -281,9 +286,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const contentTag =
-          canonicalRoot === null
-            ? "no-root"
-            : yield* hashPathContentTag(canonicalRoot, file.path);
+          canonicalRoot === null ? "no-root" : yield* hashPathContentTag(canonicalRoot, file.path);
         parts.push(`${file.path}:${file.insertions}:${file.deletions}:${contentTag}`);
       }
       if (sorted.length > MAX_DIGEST_FILES) {
@@ -298,98 +301,111 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const inspectRealGitSnapshot = Effect.fn("WorkspaceIsolation.inspectRealGitSnapshot")(
-    function* (canonicalRoot: string, options?: { readonly baseHeadSha?: string | null }) {
-      const headRes = yield* runGitReadOnly(canonicalRoot, ["rev-parse", "HEAD"]).pipe(
-        Effect.result,
-      );
-      if (headRes._tag === "Failure") return null;
-      const headSha = headRes.success.trim();
-      if (headSha.length === 0) return null;
+  const inspectRealGitSnapshot = Effect.fn("WorkspaceIsolation.inspectRealGitSnapshot")(function* (
+    canonicalRoot: string,
+    options?: { readonly baseHeadSha?: string | null },
+  ) {
+    const headRes = yield* runGitReadOnly(canonicalRoot, ["rev-parse", "HEAD"]).pipe(Effect.result);
+    if (headRes._tag === "Failure") return null;
+    const headSha = headRes.success.trim();
+    if (headSha.length === 0) return null;
 
-      const statusRes = yield* runGitReadOnly(canonicalRoot, [
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "-uall",
-        "--ignored=matching",
-      ]).pipe(Effect.result);
-      if (statusRes._tag === "Failure") return null;
-      const parsed = parsePorcelainStatusZ(statusRes.success);
+    const statusRes = yield* runGitReadOnly(canonicalRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "-uall",
+      "--ignored=matching",
+    ]).pipe(Effect.result);
+    if (statusRes._tag === "Failure") return null;
+    const parsed = parsePorcelainStatusZ(statusRes.success);
 
-      const lsFilesRes = yield* runGitReadOnly(canonicalRoot, ["ls-files", "-v", "-z"]).pipe(
-        Effect.result,
-      );
-      if (lsFilesRes._tag === "Failure") return null;
+    const lsFilesRes = yield* runGitReadOnly(canonicalRoot, ["ls-files", "-v", "-z"]).pipe(
+      Effect.result,
+    );
+    if (lsFilesRes._tag === "Failure") return null;
 
-      const dirtySet = new Set<string>(parsed.dirtyPaths);
-      const extraTags: Array<string> = [];
-      for (const token of lsFilesRes.success.split("\0")) {
-        if (token.length < 3 || token[1] !== " ") continue;
-        const flag = token[0]!;
-        if (!/^[a-z]$/.test(flag)) continue;
-        const trackedPath = token.slice(2);
-        const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
-        extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
-        const [diskHashRes, headHashRes] = yield* Effect.all([
-          runGitReadOnly(canonicalRoot, ["hash-object", "--", trackedPath]).pipe(Effect.result),
-          runGitReadOnly(canonicalRoot, ["rev-parse", `HEAD:${trackedPath}`]).pipe(Effect.result),
-        ]);
-        if (
-          diskHashRes._tag === "Failure" ||
-          headHashRes._tag === "Failure" ||
-          diskHashRes.success.trim() !== headHashRes.success.trim()
-        ) {
-          dirtySet.add(trackedPath);
-        }
-      }
-
+    const dirtySet = new Set<string>(parsed.dirtyPaths);
+    const extraTags: Array<string> = [];
+    for (const token of lsFilesRes.success.split("\0")) {
+      if (token.length < 3 || token[1] !== " ") continue;
+      const flag = token[0]!;
+      if (!/^[a-z]$/.test(flag)) continue;
+      const trackedPath = token.slice(2);
+      const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
+      extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
+      const [diskHashRes, headHashRes] = yield* Effect.all([
+        runGitReadOnly(canonicalRoot, ["hash-object", "--", trackedPath]).pipe(Effect.result),
+        runGitReadOnly(canonicalRoot, ["rev-parse", `HEAD:${trackedPath}`]).pipe(Effect.result),
+      ]);
       if (
-        options?.baseHeadSha !== undefined &&
-        options.baseHeadSha !== null &&
-        options.baseHeadSha !== headSha
+        diskHashRes._tag === "Failure" ||
+        headHashRes._tag === "Failure" ||
+        diskHashRes.success.trim() !== headHashRes.success.trim()
       ) {
-        const diffRes = yield* runGitReadOnly(canonicalRoot, [
-          "diff",
-          "--name-only",
-          "-z",
-          `${options.baseHeadSha}..HEAD`,
-        ]).pipe(Effect.result);
-        if (diffRes._tag === "Failure") return null;
-        for (const committedPath of diffRes.success.split("\0")) {
-          if (committedPath.length > 0) dirtySet.add(committedPath);
-        }
+        dirtySet.add(trackedPath);
       }
+    }
 
-      const ignoredSnapshot = new Map<string, string>();
-      const sortedIgnored = [...parsed.ignoredEntries].toSorted();
+    if (
+      options?.baseHeadSha !== undefined &&
+      options.baseHeadSha !== null &&
+      options.baseHeadSha !== headSha
+    ) {
+      const diffRes = yield* runGitReadOnly(canonicalRoot, [
+        "diff",
+        "--name-only",
+        "-z",
+        `${options.baseHeadSha}..HEAD`,
+      ]).pipe(Effect.result);
+      if (diffRes._tag === "Failure") return null;
+      for (const committedPath of diffRes.success.split("\0")) {
+        if (committedPath.length > 0) dirtySet.add(committedPath);
+      }
+    }
+
+    const ignoredSnapshot = new Map<string, string>();
+    const sortedIgnored = [...parsed.ignoredEntries].toSorted();
+    for (const ignoredEntry of sortedIgnored) {
+      const isDir = ignoredEntry.endsWith("/");
+      const fullPath = NodePath.join(canonicalRoot, ignoredEntry);
+      const tag = yield* Effect.tryPromise({
+        try: () => tagIgnoredEntry(fullPath, isDir),
+        catch: () => "unreadable",
+      }).pipe(Effect.orElseSucceed(() => "unreadable"));
+      ignoredSnapshot.set(ignoredEntry, tag);
+      extraTags.push(`ignored:${ignoredEntry}:${tag}`);
+    }
+
+    const allDirtyPaths = [...dirtySet].toSorted();
+    if (allDirtyPaths.length > MAX_DIGEST_FILES) {
+      return {
+        headSha,
+        statusDigest: null,
+        dirtyPaths: allDirtyPaths,
+        ignoredSnapshot,
+        capped: true,
+        hasEscapingSymlink: false,
+      } satisfies WorkingTreeInspection;
+    }
+
+    let hasEscapingSymlink = false;
+    for (const relPath of allDirtyPaths) {
+      const escapes = yield* Effect.tryPromise({
+        try: () => checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, relPath)),
+        catch: () => true,
+      }).pipe(Effect.orElseSucceed(() => true));
+      if (escapes) {
+        hasEscapingSymlink = true;
+        break;
+      }
+    }
+    if (!hasEscapingSymlink) {
       for (const ignoredEntry of sortedIgnored) {
-        const isDir = ignoredEntry.endsWith("/");
-        const fullPath = NodePath.join(canonicalRoot, ignoredEntry);
-        const tag = yield* Effect.tryPromise({
-          try: () => tagIgnoredEntry(fullPath, isDir),
-          catch: () => "unreadable",
-        }).pipe(Effect.orElseSucceed(() => "unreadable"));
-        ignoredSnapshot.set(ignoredEntry, tag);
-        extraTags.push(`ignored:${ignoredEntry}:${tag}`);
-      }
-
-      const allDirtyPaths = [...dirtySet].toSorted();
-      if (allDirtyPaths.length > MAX_DIGEST_FILES) {
-        return {
-          headSha,
-          statusDigest: null,
-          dirtyPaths: allDirtyPaths,
-          ignoredSnapshot,
-          capped: true,
-          hasEscapingSymlink: false,
-        } satisfies WorkingTreeInspection;
-      }
-
-      let hasEscapingSymlink = false;
-      for (const relPath of allDirtyPaths) {
+        if (ignoredEntry.endsWith("/")) continue;
         const escapes = yield* Effect.tryPromise({
-          try: () => checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, relPath)),
+          try: () =>
+            checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, ignoredEntry)),
           catch: () => true,
         }).pipe(Effect.orElseSucceed(() => true));
         if (escapes) {
@@ -397,37 +413,23 @@ export const make = Effect.gen(function* () {
           break;
         }
       }
-      if (!hasEscapingSymlink) {
-        for (const ignoredEntry of sortedIgnored) {
-          if (ignoredEntry.endsWith("/")) continue;
-          const escapes = yield* Effect.tryPromise({
-            try: () =>
-              checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, ignoredEntry)),
-            catch: () => true,
-          }).pipe(Effect.orElseSucceed(() => true));
-          if (escapes) {
-            hasEscapingSymlink = true;
-            break;
-          }
-        }
-      }
+    }
 
-      const statusDigest = yield* computeWorkingTreeDigest(
-        canonicalRoot,
-        allDirtyPaths.map((path) => ({ path, insertions: 0, deletions: 0 })),
-        undefined,
-        extraTags,
-      );
-      return {
-        headSha,
-        statusDigest,
-        dirtyPaths: allDirtyPaths,
-        ignoredSnapshot,
-        capped: false,
-        hasEscapingSymlink,
-      } satisfies WorkingTreeInspection;
-    },
-  );
+    const statusDigest = yield* computeWorkingTreeDigest(
+      canonicalRoot,
+      allDirtyPaths.map((path) => ({ path, insertions: 0, deletions: 0 })),
+      undefined,
+      extraTags,
+    );
+    return {
+      headSha,
+      statusDigest,
+      dirtyPaths: allDirtyPaths,
+      ignoredSnapshot,
+      capped: false,
+      hasEscapingSymlink,
+    } satisfies WorkingTreeInspection;
+  });
 
   const inspectWorkingTreePaths = Effect.fn("WorkspaceIsolation.inspectWorkingTreePaths")(
     function* (effectiveCwd: string | null, options?: { readonly baseHeadSha?: string | null }) {

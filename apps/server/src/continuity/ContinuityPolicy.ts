@@ -300,8 +300,7 @@ export function evaluateThreadContinuity(
       contract.baseHeadSha !== workspace.headSha ||
       contract.baseStatusDigest !== workspace.statusDigest);
   const costCapConfigured =
-    contract !== null &&
-    (contract.maxCostUsd !== null || config.maxCostUsdPerObjective !== null);
+    contract !== null && (contract.maxCostUsd !== null || config.maxCostUsdPerObjective !== null);
   const spendUnverified = costCapConfigured && input.estimatedContractCostUsd === null;
   const costCapExhausted =
     contract !== null &&
